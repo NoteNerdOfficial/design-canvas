@@ -60,10 +60,10 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Agents design from a prompt; the same commands as the UI
 
 ### Phase 4: Website capture (weeks 8 to 11)
-- URL bar view with viewport presets
-- Webview loads the page, the injected walker records boxes, styles, text, images and SVG
-- Conversion: drop wrappers that draw nothing, flex containers become auto layout, repeated subtrees become candidate components
-- Capture at several widths, one frame each
+- [x] URL bar view with viewport presets
+- [x] Webview loads the page, the injected walker records boxes, styles, text, images and SVG
+- [x] Conversion: drop wrappers that draw nothing, flex containers become auto layout, repeated subtrees become candidate components
+- [x] Capture at several widths, one frame each
 
 ### Phase 5: Obsidian-native features (weeks 10 to 12)
 - Embed frames in notes (`![[file.design#Frame]]`) with live previews

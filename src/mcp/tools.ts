@@ -1,5 +1,6 @@
 import { App, TFile, WorkspaceLeaf, normalizePath } from "obsidian";
 import { AgentOp, applyAgentOps, describeVariables, summarize } from "../engine/agent";
+import { VIEWPORTS, addCapturesToDesign, captureOffscreen, normalizeUrl } from "../capture/capturer";
 import { exportBounds, exportPng } from "../engine/export";
 import { DESIGN_EXTENSION, DesignView, VIEW_TYPE_DESIGN } from "../view/DesignView";
 import { ToolDef, ToolResult } from "./protocol";
@@ -21,6 +22,8 @@ edit operations (ids may be "$ref" to use something created earlier in the same 
 - {"op":"bind","id":"...","path":"fills.0.color","variable":"$accent"} (paths: fills.N.color, strokes.N.color, cornerRadius, layout.gap, layout.padding.top, ...)
 - {"op":"set_mode","id":"<frame>","mode":"Dark"} (null to inherit)
 - {"op":"select","ids":["..."]} to show the user what changed
+
+To start from an existing web page, call capture_website: it adds the page as frames of editable layers that you can then read and edit.
 
 props: name, x, y, width, height, rotation, opacity (0-1), visible, cornerRadius, clipsContent,
 fill ("#rrggbb" shorthand) or fills ([{"type":"solid","color":"#rrggbb","opacity":1}]), stroke ({"color":"#rrggbb","width":1}) or strokes,
@@ -53,8 +56,7 @@ function designViews(app: App): DesignView[] {
 }
 
 /** The design to work on: the named file (opened in a background tab if needed), else the active or last used design. */
-async function viewFor(host: ToolHost, file: string | undefined): Promise<DesignView> {
-	const { app } = host;
+export async function designViewFor(app: App, file: string | undefined): Promise<DesignView> {
 	if (file) {
 		let path = normalizePath(file);
 		if (!path.endsWith(`.${DESIGN_EXTENSION}`)) path += `.${DESIGN_EXTENSION}`;
@@ -135,7 +137,7 @@ export function createTools(host: ToolHost): ToolDef[] {
 			},
 			annotations: { readOnlyHint: true },
 			run: async (args) => {
-				const view = await viewFor(host, str(args, "file"));
+				const view = await designViewFor(host.app, str(args, "file"));
 				const ed = view.editor;
 				const id = str(args, "id") ?? ed.pageId;
 				if (!ed.doc.get(id)) throw new Error(`No layer ${id}`);
@@ -150,7 +152,7 @@ export function createTools(host: ToolHost): ToolDef[] {
 			inputSchema: { type: "object", properties: { file: FILE, depth: { type: "number", description: "Levels of children to include (default 2)." } } },
 			annotations: { readOnlyHint: true },
 			run: async (args) => {
-				const view = await viewFor(host, str(args, "file"));
+				const view = await designViewFor(host.app, str(args, "file"));
 				const depth = typeof args.depth === "number" ? Math.max(0, Math.min(20, args.depth)) : 2;
 				return text({ file: view.file?.path, selection: view.editor.selection.map((id) => summarize(view.editor, id, depth)) });
 			},
@@ -162,7 +164,7 @@ export function createTools(host: ToolHost): ToolDef[] {
 			inputSchema: { type: "object", properties: { file: FILE, ids: { type: "array", items: { type: "string" } } }, required: ["ids"] },
 			annotations: { readOnlyHint: true },
 			run: async (args) => {
-				const view = await viewFor(host, str(args, "file"));
+				const view = await designViewFor(host.app, str(args, "file"));
 				const ids = Array.isArray(args.ids) ? (args.ids as unknown[]).map(String) : [];
 				return text(ids.map((id) => view.editor.doc.get(id) ?? { id, error: "not found" }));
 			},
@@ -173,7 +175,7 @@ export function createTools(host: ToolHost): ToolDef[] {
 			description: "Returns the design's variables (colours and numbers) with a value for each mode, such as Light and Dark.",
 			inputSchema: { type: "object", properties: { file: FILE } },
 			annotations: { readOnlyHint: true },
-			run: async (args) => text(describeVariables((await viewFor(host, str(args, "file"))).editor)),
+			run: async (args) => text(describeVariables((await designViewFor(host.app, str(args, "file"))).editor)),
 		},
 		{
 			name: "edit",
@@ -190,10 +192,34 @@ export function createTools(host: ToolHost): ToolDef[] {
 			},
 			annotations: { destructiveHint: true },
 			run: async (args) => {
-				const view = await viewFor(host, str(args, "file"));
+				const view = await designViewFor(host.app, str(args, "file"));
 				if (!Array.isArray(args.operations) || !args.operations.length) throw new Error("operations must be a non-empty list");
 				const result = applyAgentOps(view.editor, args.operations as AgentOp[]);
 				return text({ file: view.file?.path, ...result });
+			},
+		},
+		{
+			name: "capture_website",
+			title: "Capture a web page",
+			description:
+				"Loads a web page in a private session and adds it to a design as editable layers: one frame per width, with text, images and icons, auto layout where the page uses flex rows and columns, and repeated parts as components. Use it to start from an existing page.",
+			inputSchema: {
+				type: "object",
+				properties: {
+					url: { type: "string", description: "The page address (http or https)." },
+					file: FILE,
+					widths: { type: "array", items: { type: "number" }, description: `Viewport widths in pixels (default [1440]). Presets: ${VIEWPORTS.map((v) => `${v.label.toLowerCase()} ${v.width}`).join(", ")}.` },
+				},
+				required: ["url"],
+			},
+			run: async (args) => {
+				const url = normalizeUrl(str(args, "url") ?? "");
+				const widths = (Array.isArray(args.widths) && args.widths.length ? (args.widths as unknown[]).map(Number) : [1440]).filter((w) => w >= 240 && w <= 3840).slice(0, 4);
+				if (!widths.length) throw new Error("widths must be between 240 and 3840");
+				const pages = await captureOffscreen(url, widths.sort((a, b) => b - a));
+				const view = await designViewFor(host.app, str(args, "file"));
+				const frames = await addCapturesToDesign(host.app, view, pages);
+				return text({ file: view.file?.path, frames, truncated: pages.some((p) => p.truncated) || undefined });
 			},
 		},
 		{
@@ -210,7 +236,7 @@ export function createTools(host: ToolHost): ToolDef[] {
 			},
 			annotations: { readOnlyHint: true },
 			run: async (args) => {
-				const view = await viewFor(host, str(args, "file"));
+				const view = await designViewFor(host.app, str(args, "file"));
 				const ed = view.editor;
 				const ids = Array.isArray(args.ids) && args.ids.length ? (args.ids as unknown[]).map(String) : ed.page.children.filter((id) => ed.doc.must(id).visible);
 				for (const id of ids) if (!ed.doc.get(id)) throw new Error(`No layer ${id}`);
