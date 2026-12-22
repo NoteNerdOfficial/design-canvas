@@ -113,7 +113,7 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Text and effect styles: shared, with changed-state, update, reset, detach; in Assets; agent ops
 - [x] Select matching layers and batch rename
 - [x] Inspect for developers: read-only facts with tokens, own CSS, hover distances
-- [ ] Image crop, paste to replace, minimap
+- [x] Image crop, paste to replace, page map
 - [ ] Comments as notes
 - [ ] Visual history and compare
 

@@ -34,3 +34,23 @@ describe("batch rename", () => {
 		expect(readingOrder(items).map((i) => i.id)).toEqual(["a", "b", "c"]);
 	});
 });
+
+describe("paste to replace", () => {
+	it("puts the copy where each selected layer was, in its place in the parent", () => {
+		const ed = new Editor(emptyFile(), measurer);
+		const f = ed.createNode("frame", { x: 0, y: 0, width: 300, height: 300 });
+		const a = ed.createNode("rect", { x: 10, y: 10, width: 40, height: 40 }, { name: "Old A" }, f.id);
+		ed.createNode("rect", { x: 100, y: 10, width: 40, height: 40 }, { name: "Top" }, f.id);
+		const icon = ed.createNode("ellipse", { x: 500, y: 500, width: 20, height: 20 }, { name: "Dot" });
+		ed.select([icon.id]);
+		const clip = ed.copySelection()!;
+		ed.select([a.id]);
+		expect(ed.pasteReplace(clip)).toBe(true);
+		const frame = ed.doc.must(f.id);
+		const placed = ed.doc.must(frame.children[0]);
+		expect(placed.name).toBe("Dot");
+		expect([placed.x, placed.y]).toEqual([20, 20]);
+		expect(ed.doc.get(a.id)).toBeUndefined();
+		expect(ed.selection).toEqual([placed.id]);
+	});
+});

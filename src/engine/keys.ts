@@ -5,6 +5,8 @@ export interface KeyHost {
 	copy(text: string): void;
 	/** Pastes whatever the clipboard holds: layers, an image or text. */
 	paste(): Promise<void>;
+	/** Swaps the selection for what was copied. */
+	pasteReplace?(): Promise<void>;
 	exportSelection?(format: "png" | "svg"): void;
 	placeImage?(): void;
 	togglePanels?(): void;
@@ -13,6 +15,8 @@ export interface KeyHost {
 	/** Shows or hides the layout grid, or with snap, turns snapping to it on or off. */
 	toggleGrid?(snap: boolean): void;
 	find?(): void;
+	/** Shows or hides the page map. */
+	toggleMinimap?(): void;
 }
 
 const TOOL_KEYS: Record<string, Tool> = {
@@ -78,6 +82,10 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 				host.copy(text);
 				editor.deleteSelection();
 			}
+			return true;
+		}
+		if (code === "KeyR" && e.shiftKey && host.pasteReplace) {
+			void host.pasteReplace();
 			return true;
 		}
 		if (key === "v") {
@@ -166,6 +174,7 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 	if (code === "KeyA" && e.shiftKey && !mod && !e.altKey) return run(() => editor.addAutoLayout());
 	if (code === "KeyH" && e.shiftKey && !mod && !e.altKey) return run(() => editor.flipSelection("x"));
 	if (code === "KeyV" && e.shiftKey && !mod && !e.altKey) return run(() => editor.flipSelection("y"));
+	if (code === "KeyM" && e.shiftKey && !mod && !e.altKey && host.toggleMinimap) return run(() => host.toggleMinimap?.());
 	if (code === "KeyL" && e.shiftKey && !mod && !e.altKey) return run(() => editor.setTool("arrow"));
 	if (!e.shiftKey && TOOL_KEYS[key]) return run(() => editor.setTool(TOOL_KEYS[key]));
 	return false;

@@ -15,6 +15,8 @@ export interface DesignCanvasSettings {
 	decisionTemplateFolder: string;
 	/** Floating panels the user collapsed, and the left panel's open tab. */
 	panels: { left: boolean; right: boolean; tab: string; leftWidth?: number; folded?: Record<string, boolean> };
+	/** Show a small map of the page in the canvas's corner. */
+	minimap?: boolean;
 	/** Show a character on the canvas that follows what an agent is doing. */
 	agentCompanion: boolean;
 	/** Vault folder of imported icons: SVG files, one subfolder per set. */

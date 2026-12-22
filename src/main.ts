@@ -119,6 +119,7 @@ export default class DesignCanvasPlugin extends Plugin {
 			name: "Create new design",
 			callback: () => void this.createDesign(),
 		});
+		this.addCommand({ id: "paste-replace", name: "Paste to replace selected layers", checkCallback: (checking) => this.withView(checking, (v) => void v.pasteReplace()) });
 		this.addCommand({ id: "rename-layers", name: "Rename selected layers", checkCallback: (checking) => this.withView(checking, (v) => v.renameLayers()) });
 		this.addCommand({
 			id: "select-matching",

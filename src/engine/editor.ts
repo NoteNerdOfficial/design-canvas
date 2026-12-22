@@ -1899,6 +1899,46 @@ export class Editor {
 	}
 
 	/**
+	 * Swaps each selected layer for a copy of what was copied: the copy takes
+	 * the layer's place in its parent, centred where the layer was, and the
+	 * layer goes. With nothing selected it pastes as usual.
+	 */
+	pasteReplace(text: string): boolean {
+		let data: ClipboardData;
+		try {
+			data = JSON.parse(text) as ClipboardData;
+		} catch {
+			return false;
+		}
+		if (data.type !== CLIP_MARKER || !data.roots.length) return false;
+		const targets = this.selectedNodes().filter((n) => n.type !== "page");
+		if (!targets.length) return false;
+		this.transact("Paste to replace", (tx) => {
+			const out: string[] = [];
+			for (const target of targets) {
+				const parent = this.doc.get(target.parent);
+				if (!parent) continue;
+				const nodes = this.cloneTree(data.roots[0], (id) => data.nodes[id]);
+				if (!nodes.length) continue;
+				const root = nodes[0];
+				// Centred on the layer it replaces, in the parent's own space.
+				root.x = target.x + target.width / 2 - root.width / 2;
+				root.y = target.y + target.height / 2 - root.height / 2;
+				root.rotation = target.rotation;
+				const index = parent.children.indexOf(target.id);
+				const inserted = this.insertTree(tx, nodes, parent.id, index);
+				if (target.absolute) tx.mutate(inserted.id, (n) => (n.absolute = true));
+				if (target.sizing) tx.mutate(inserted.id, (n) => (n.sizing = { ...target.sizing! }));
+				tx.remove(target.id);
+				out.push(inserted.id);
+			}
+			this.selection = out;
+			this.refitGroups(tx, out);
+		});
+		return true;
+	}
+
+	/**
 	 * Places an image as a rectangle with an image fill, centred on a world
 	 * point (the middle of the view by default). Large images are scaled down
 	 * to fit the view; small ones keep their natural size.

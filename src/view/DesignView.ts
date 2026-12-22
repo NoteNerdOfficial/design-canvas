@@ -48,6 +48,7 @@ import { chooseCopy, draggedCopyLink, linkFrameText } from "./copy-link";
 import { StartCard, type StartAction } from "./start-card";
 import { PlayModal, openPrototypeLink } from "./player";
 import { RenameLayersModal } from "./rename-modal";
+import { Minimap } from "./minimap";
 import { MATCH_LABELS, matchOptions, matchingLayers } from "../engine/matching";
 import { flowFrames, topFrameOf } from "../engine/prototype";
 import { NoteTextSync } from "./note-sync";
@@ -111,6 +112,7 @@ export class DesignView extends TextFileView {
 	readonly measurer = new CanvasTextMeasurer();
 	private renderer: Renderer | null = null;
 	private interaction: Interaction | null = null;
+	minimap: Minimap | null = null;
 	/** On phones and tablets designs open in a viewer: pan, zoom and follow links, no editing. */
 	readonly viewer = Platform.isMobile;
 	private viewerInput: ViewerInput | null = null;
@@ -221,6 +223,8 @@ export class DesignView extends TextFileView {
 	private keyHost = {
 		copy: (text: string) => void navigator.clipboard.writeText(text),
 		paste: () => this.paste(),
+		pasteReplace: () => this.pasteReplace(),
+		toggleMinimap: () => this.toggleMinimap(),
 		exportSelection: (format: "png" | "svg") => void this.exportSelection(format),
 		placeImage: () => void this.placeImage(),
 		togglePanels: () => this.togglePanels(),
@@ -265,6 +269,19 @@ export class DesignView extends TextFileView {
 	}
 
 	/** Pastes layers copied from a design, else an image, else plain text. */
+	/** Swaps the selected layers for the copied one. */
+	async pasteReplace(): Promise<void> {
+		let text = "";
+		try {
+			text = await navigator.clipboard.readText();
+		} catch {
+			text = "";
+		}
+		if (!text || !Editor.isClipboardData(text)) return void new Notice("Copy a layer first, then select the layers to replace.");
+		if (!this.editor.selection.length) return void new Notice("Select the layers to replace.");
+		this.editor.pasteReplace(text);
+	}
+
 	async paste(): Promise<void> {
 		let text = "";
 		try {
@@ -1338,6 +1355,9 @@ export class DesignView extends TextFileView {
 	private buildZoomControl(stage: HTMLElement): void {
 		const z = stage.createEl("button", { cls: "dc-zoom" });
 		this.zoomLabel = z;
+		this.minimap = new Minimap(stage, this.editor);
+		this.minimap.show(!!this.plugin.settings.minimap);
+		this.register(() => this.minimap?.dispose());
 		setTooltip(z, "Zoom");
 		z.addEventListener("click", (e) => {
 			const ed = this.editor;
@@ -1358,10 +1378,19 @@ export class DesignView extends TextFileView {
 			menu.addItem((i) => i.setTitle("Show pixel grid").setChecked(v.showPixelGrid).onClick(() => set({ showPixelGrid: !v.showPixelGrid })));
 			menu.addItem((i) => i.setTitle("Play shaders").setChecked(v.animateShaders).onClick(() => set({ animateShaders: !v.animateShaders })));
 			menu.addItem((i) => i.setTitle("Replay shaders").onClick(() => this.replayShaders()));
-			menu.showAt(z, "above");
+			menu.addSeparator();
+			menu.addItem((i) => i.setTitle("Show page map").setHint("⇧M").setChecked(!!this.plugin.settings.minimap).onClick(() => this.toggleMinimap()));
+			menu.showAt(z, "below");
 			void e;
 		});
 		this.updateZoomLabel();
+	}
+
+	/** Shows or hides the page map in every open design. */
+	toggleMinimap(): void {
+		this.plugin.settings.minimap = !this.plugin.settings.minimap;
+		void this.plugin.saveSettings();
+		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DESIGN)) if (leaf.view instanceof DesignView) leaf.view.minimap?.show(!!this.plugin.settings.minimap);
 	}
 
 	private updateZoomLabel(): void {
@@ -1384,6 +1413,7 @@ export class DesignView extends TextFileView {
 		menu.addItem((i) =>
 			i.setTitle("Paste").setHint("⌘V").setIcon("clipboard-paste").onClick(() => void this.paste()),
 		);
+		if (has) menu.addItem((i) => i.setTitle("Paste to replace").setHint("⇧⌘R").setIcon("replace").onClick(() => void this.pasteReplace()));
 		menu.addItem((i) => i.setTitle("Place image…").setIcon("image").onClick(() => void this.placeImage(this.worldAt(e))));
 		if (has) {
 			const linked = nodes.length === 1 ? nodes[0].link : undefined;
