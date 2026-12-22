@@ -40,6 +40,9 @@ export interface RpcResponse {
 
 export const SUPPORTED_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
+/** The name the last connecting agent gave, such as "claude-code", for showing who is working. */
+export const client = { name: "" };
+
 export interface ServerInfo {
 	name: string;
 	version: string;
@@ -58,6 +61,8 @@ export async function handleMessage(msg: unknown, tools: ToolDef[], info: Server
 	switch (req.method) {
 		case "initialize": {
 			const asked = typeof req.params?.protocolVersion === "string" ? req.params.protocolVersion : "";
+			const who = (req.params?.clientInfo as { name?: unknown } | undefined)?.name;
+			if (typeof who === "string") client.name = who.slice(0, 40);
 			return reply({
 				protocolVersion: SUPPORTED_VERSIONS.includes(asked) ? asked : SUPPORTED_VERSIONS[0],
 				capabilities: { tools: { listChanged: false } },

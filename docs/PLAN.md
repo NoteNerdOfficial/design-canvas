@@ -91,7 +91,7 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Properties panel: header with the layer and a create-component button; alignment; position with rotation, rotate 90° and flips; layout with direction, a nine-point alignment grid, gap or space between/around, padding per side, fill and hug; appearance with opacity, radius per corner, visibility and clipping; ellipse arcs; fill, stroke and effects; code (format, copy, save, capture); export (scale, format, export N layers); link
 - [x] Pages: add, rename, reorder, duplicate and delete pages; each has its own canvas
 - [x] Capture: choosing a size resizes the browser preview to that width
-- [ ] Agent companion: a pixel character on the canvas that moves to what an agent is working on and says what it is doing
+- [x] Agent companion: a pixel character on the canvas that moves to what an agent is working on and says what it is doing
 - [ ] Design systems: starting token sets (colours, type, radii, light and dark) and their rules, from an MIT-licensed collection
 - [ ] Bringing designs in from other apps: SVG import, and a guide for agents converting a design through the other app's own agent tools
 

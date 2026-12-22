@@ -6,6 +6,7 @@ import { AGENT_GUIDE, createTools } from "./mcp/tools";
 import { DEFAULT_SETTINGS, DesignCanvasSettingTab, DesignCanvasSettings, newToken } from "./settings";
 import { CaptureView, VIEW_TYPE_CAPTURE } from "./view/CaptureView";
 import { DESIGN_EXTENSION, DesignView, VIEW_TYPE_DESIGN } from "./view/DesignView";
+import { closeMenus } from "./view/popover";
 import { registerDesignEmbeds } from "./view/embed";
 import { newDesignFromTemplate, noteToDesign, saveAsTemplate, updateReferences } from "./view/notes";
 import { DesignFile } from "./engine/types";
@@ -152,6 +153,10 @@ export default class DesignCanvasPlugin extends Plugin {
 	 * Opens (or shows) the website capture tab. From a design it opens beside
 	 * it, with that design chosen as where captures go.
 	 */
+	hideAgentCompanions(): void {
+		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DESIGN)) if (leaf.view instanceof DesignView) leaf.view.hideAgentCompanion();
+	}
+
 	async openCapture(target?: string): Promise<CaptureView> {
 		let existing: WorkspaceLeaf | undefined = this.app.workspace.getLeavesOfType(VIEW_TYPE_CAPTURE)[0];
 		// From a design, a capture tab in the same tab group would hide the design; open one beside it instead.
@@ -170,6 +175,9 @@ export default class DesignCanvasPlugin extends Plugin {
 
 	onunload(): void {
 		this.mcp?.stop();
+		// Menus live on the document body, outside any view.
+		closeMenus();
+		activeDocument.querySelectorAll(".dc-pop").forEach((el) => el.remove());
 	}
 
 	async saveSettings(): Promise<void> {

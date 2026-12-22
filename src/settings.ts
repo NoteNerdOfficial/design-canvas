@@ -8,6 +8,8 @@ export interface DesignCanvasSettings {
 	templateFolder: string;
 	/** Floating panels the user collapsed, and the left panel's open tab. */
 	panels: { left: boolean; right: boolean; tab: string };
+	/** Show a character on the canvas that follows what an agent is doing. */
+	agentCompanion: boolean;
 }
 
 export const DEFAULT_SETTINGS: DesignCanvasSettings = {
@@ -16,6 +18,7 @@ export const DEFAULT_SETTINGS: DesignCanvasSettings = {
 	mcpToken: "",
 	templateFolder: "",
 	panels: { left: true, right: true, tab: "layers" },
+	agentCompanion: true,
 };
 
 /** A random token for the agent server: 32 hex characters. */
@@ -65,6 +68,17 @@ export class DesignCanvasSettingTab extends PluginSettingTab {
 					await this.plugin.saveSettings();
 					await this.plugin.restartMcp();
 					this.display();
+				}),
+			);
+
+		new Setting(containerEl)
+			.setName("Show the agent on the canvas")
+			.setDesc("A small character walks to the layers an agent is reading or changing and says what it is doing.")
+			.addToggle((t) =>
+				t.setValue(s.agentCompanion).onChange(async (v) => {
+					s.agentCompanion = v;
+					await this.plugin.saveSettings();
+					if (!v) this.plugin.hideAgentCompanions();
 				}),
 			);
 

@@ -17,6 +17,20 @@ import { FindBox } from "./find";
 import { PopMenu, closeMenus } from "./popover";
 import type { ExportFormat } from "./properties";
 import { PagesPanel } from "./pages";
+import { AgentCompanion, Expression, Mood } from "./agent-companion";
+import { client } from "../mcp/protocol";
+import { unionRects } from "../engine/geometry";
+
+/** The connected agent's name for the companion's bubble: "claude-code" reads "Claude Code". */
+function agentName(): string {
+	const raw = client.name.trim();
+	if (!raw) return "Agent";
+	return raw
+		.split(/[-_\s]+/)
+		.filter(Boolean)
+		.map((w) => w[0].toUpperCase() + w.slice(1))
+		.join(" ");
+}
 import { AssetsPanel, COMPONENT_DRAG_TYPE } from "./assets";
 import { LinkSuggest } from "./link-suggest";
 import { VaultImages, isImageFile, naturalSize, pickImage, saveAttachment } from "./images";
@@ -94,6 +108,10 @@ export class DesignView extends TextFileView {
 		restore?: HTMLElement;
 	} | null = null;
 	private pages: PagesPanel | null = null;
+	private stageEl: HTMLElement | null = null;
+	private companion: AgentCompanion | null = null;
+	/** Where in the design the companion stands, so it can follow the view. */
+	private companionWorld: { x: number; y: number } | null = null;
 	private currentTab = "layers";
 	private resizeObserver: ResizeObserver | null = null;
 	private lastSaved = "";
@@ -353,6 +371,10 @@ export class DesignView extends TextFileView {
 
 		this.buildToolbar(stage);
 		this.setupDrop(stage);
+		this.stageEl = stage;
+		// The agent companion stays over the same spot of the design as the view moves.
+		this.register(this.editor.on("camera", () => this.companion?.follow(this.companionWorld ? this.editor.worldToScreen(this.companionWorld) : null)));
+		this.register(this.editor.on("page", () => this.companion?.hide()));
 		this.buildZoomControl(stage);
 		this.watch(stage);
 
@@ -420,6 +442,8 @@ export class DesignView extends TextFileView {
 		this.layers?.dispose();
 		this.assets?.dispose();
 		this.pages?.dispose();
+		this.companion?.dispose();
+		this.companion = null;
 		closeMenus();
 		this.props?.dispose();
 		this.images.dispose();
@@ -731,6 +755,51 @@ export class DesignView extends TextFileView {
 			this.plugin.settings.panels.tab = id;
 			void this.plugin.saveSettings();
 		}
+	}
+
+	/**
+	 * Shows what an agent is doing: the companion walks to the layers
+	 * (on the page they are on) and says it in its bubble.
+	 */
+	agentActivity(a: { doing: string; target: string; ids?: string[]; mood?: Mood | null; expression?: Expression }): void {
+		const stage = this.stageEl;
+		if (!stage || this.viewer || !this.plugin.settings.agentCompanion) return;
+		const ed = this.editor;
+		if (!this.companion) this.companion = new AgentCompanion(stage, agentName());
+		else this.companion.setName(agentName());
+		const ids = (a.ids ?? []).filter((id) => ed.doc.get(id) && ed.pageOf(id) === ed.pageId);
+		let point: { x: number; y: number } | null = null;
+		if (ids.length) {
+			const b = unionRects(ids.map((id) => ed.doc.worldBounds(id)));
+			if (b) {
+				// Work out of sight is brought into view, so the user can watch it happen.
+				const vis = ed.visibleRect();
+				const tl = ed.screenToWorld({ x: vis.x, y: vis.y });
+				const br = ed.screenToWorld({ x: vis.x + vis.width, y: vis.y + vis.height });
+				const seen = b.x < br.x && b.x + b.width > tl.x && b.y < br.y && b.y + b.height > tl.y;
+				if (!seen) {
+					const fits = b.width * ed.camera.zoom < vis.width * 0.9 && b.height * ed.camera.zoom < vis.height * 0.9;
+					if (fits) {
+						const c = ed.worldToScreen({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+						const mid = ed.visibleCenter();
+						ed.setCamera({ zoom: ed.camera.zoom, x: ed.camera.x + mid.x - c.x, y: ed.camera.y + mid.y - c.y });
+					} else ed.zoomToRect(b, 64, ed.camera.zoom);
+				}
+				// The top-left corner of what it works on, kept inside the canvas and clear of the toolbar.
+				const v = ed.visibleRect();
+				const s = ed.worldToScreen({ x: b.x, y: b.y });
+				const e = ed.worldToScreen({ x: b.x + b.width, y: b.y + b.height });
+				const x = Math.max(v.x + 24, Math.min(v.x + v.width - 60, s.x + Math.min(24, (e.x - s.x) / 2)));
+				const y = Math.max(v.y + 24, Math.min(v.y + v.height - 140, s.y + Math.min(24, (e.y - s.y) / 2)));
+				point = { x, y };
+				this.companionWorld = ed.screenToWorld(point);
+			}
+		}
+		this.companion.show({ doing: a.doing, target: a.target, point, mood: a.mood ?? null, expression: a.expression });
+	}
+
+	hideAgentCompanion(): void {
+		this.companion?.hide();
 	}
 
 	addPage(): void {

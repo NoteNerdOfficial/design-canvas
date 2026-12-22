@@ -1946,3 +1946,501 @@ button.dc-wide {
 	color: var(--text-faint);
 	font-size: var(--font-ui-smaller);
 }
+
+/* ---------------------------------------------------------------- agent companion
+   The pixel character that shows what an agent is doing on the canvas
+   (view/agent-companion.ts). From the Terminus plugin by the same author. */
+.dc-agent {
+  --dc-agent-accent: var(--color-orange, #e8834e);
+}
+
+.dc-agent.is-tracking {
+  transition: none;
+}
+
+.dc-agent.is-leaving {
+  opacity: 0;
+}
+
+.dc-agent-ripples {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.dc-agent-ripple {
+  position: absolute;
+  left: var(--dc-cursor-x);
+  top: var(--dc-cursor-y);
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border: 2px solid var(--dc-agent-accent);
+  border-radius: 50%;
+  animation: dc-agent-ripple 800ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes dc-agent-ripple {
+  from { transform: scale(0.6); opacity: 1; }
+  to { transform: scale(3.4); opacity: 0; }
+}
+
+
+/* The agent's cursor (browser/agentCursor.ts), in pixel art: a pointer whose
+   tip sits on the point it acted at, a companion in the agent's colour that
+   never stands still, and a speech bubble. Nothing here takes pointer events. */
+.dc-agent {
+  --dc-px: 2.5px;
+  --dc-pixel-ink: #1b1b1f;
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 2;
+  pointer-events: none;
+  color: var(--dc-agent-accent);
+  transform: translate(var(--dc-cursor-x, 0px), var(--dc-cursor-y, 0px));
+  transition: transform 650ms cubic-bezier(0.22, 1, 0.36, 1), opacity 400ms ease-out;
+}
+
+.dc-agent svg {
+  display: block;
+  overflow: visible;
+  image-rendering: pixelated;
+}
+
+.dc-agent .px-o,
+.dc-agent .px-e {
+  fill: var(--dc-pixel-ink);
+}
+
+/* Body tints, all from the agent's colour: deep, body, highlight */
+.dc-agent .px-d {
+  fill: color-mix(in srgb, currentColor 92%, white);
+}
+
+.dc-agent .px-l {
+  fill: color-mix(in srgb, currentColor 58%, white);
+}
+
+.dc-agent .px-w {
+  fill: color-mix(in srgb, currentColor 18%, white);
+}
+
+/* Effect colours: fixed, since they sit on the page, not on Obsidian */
+.dc-agent .px-p { fill: #ff6f9c; opacity: 0.75; }
+.dc-agent .px-r { fill: #e5484d; }
+.dc-agent .px-y { fill: #f5c400; }
+.dc-agent .px-t { fill: #4aa3ff; }
+.dc-agent .px-g { fill: #3ccf6e; }
+.dc-agent .px-a { fill: #a8a8b3; }
+
+/* The pointer: 8 x 8 pixels, its tip at the top-left corner */
+.dc-agent-arrow {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc(8 * var(--dc-px));
+  height: calc(8 * var(--dc-px));
+  filter: drop-shadow(0 2px 0 rgba(0, 0, 0, 0.18));
+}
+
+/* The companion: 16 x 17 pixels, drawn in a 26 x 24 area (5 pixels to
+   its left, 7 above) that leaves room for its effects. */
+.dc-agent-buddy {
+  position: absolute;
+  left: calc(14px - 5 * var(--dc-px));
+  top: calc(16px - 7 * var(--dc-px));
+  width: calc(26 * var(--dc-px));
+  height: calc(24 * var(--dc-px));
+  transition: left 300ms ease-out;
+}
+
+.dc-agent-buddy svg {
+  width: 100%;
+  height: 100%;
+}
+
+.dc-agent .buddy-sprite {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: dc-pixel-bob 800ms steps(1, end) infinite;
+}
+
+.dc-agent.is-facing-left .buddy-sprite {
+  scale: -1 1;
+}
+
+/* Two-frame walk: the second frame of legs and arms shows half the time */
+.dc-agent .buddy-frame-1 {
+  animation: dc-pixel-frame 800ms steps(1, end) infinite;
+}
+
+.dc-agent .buddy-frame-0 {
+  animation: dc-pixel-frame-alt 800ms steps(1, end) infinite;
+}
+
+/* Faces: the plain one unless an expression or the resting state picks another */
+.dc-agent .buddy-face,
+.dc-agent .buddy-fx {
+  display: none;
+}
+
+.dc-agent .buddy-face-plain {
+  display: inline;
+}
+
+.dc-agent:is(.is-resting, .is-expr-hello, .is-expr-love, .is-expr-wow, .is-expr-cool, .is-expr-alarm, .is-expr-cross, .is-expr-sad) .buddy-face-plain {
+  display: none;
+}
+
+.dc-agent.is-resting .buddy-face-sleepy,
+.dc-agent:is(.is-expr-hello, .is-expr-love) .buddy-face-happy,
+.dc-agent:is(.is-expr-wow, .is-expr-alarm) .buddy-face-wow,
+.dc-agent.is-expr-cool .buddy-face-cool,
+.dc-agent.is-expr-cross .buddy-face-cross,
+.dc-agent.is-expr-sad .buddy-face-sad {
+  display: inline;
+}
+
+/* An expression wins over the resting face */
+.dc-agent.is-resting:is(.is-expr-hello, .is-expr-love, .is-expr-wow, .is-expr-cool, .is-expr-alarm, .is-expr-cross, .is-expr-sad) .buddy-face-sleepy {
+  display: none;
+}
+
+.dc-agent.is-resting .buddy-fx-zzz,
+.dc-agent.is-expr-hello .buddy-fx-hello,
+.dc-agent.is-expr-love .buddy-fx-love,
+.dc-agent.is-expr-wow .buddy-fx-wow,
+.dc-agent.is-expr-alarm .buddy-fx-alarm,
+.dc-agent.is-expr-cross .buddy-fx-cross,
+.dc-agent.is-expr-sad .buddy-fx-sad {
+  display: inline;
+}
+
+/* Hello, love and wow: cheering, both arms up and down */
+.dc-agent .buddy-arms-up {
+  display: none;
+}
+
+.dc-agent:is(.is-expr-hello, .is-expr-love, .is-expr-wow) .buddy-arms.buddy-frame-1 {
+  display: none;
+}
+
+.dc-agent:is(.is-expr-hello, .is-expr-love, .is-expr-wow) .buddy-arms-up {
+  display: inline;
+  animation: dc-pixel-frame 300ms steps(1, end) infinite;
+}
+
+.dc-agent:is(.is-expr-hello, .is-expr-love, .is-expr-wow) .buddy-arms.buddy-frame-0 {
+  animation: dc-pixel-frame-alt 300ms steps(1, end) infinite;
+}
+
+/* Alarm: a jolt */
+.dc-agent.is-expr-alarm .buddy-sprite {
+  animation: dc-pixel-jolt 300ms steps(2, end) 3;
+}
+
+.dc-agent .buddy-fx {
+  transform-box: fill-box;
+}
+
+.dc-agent .buddy-fx-hello,
+.dc-agent .buddy-fx-alarm,
+.dc-agent .buddy-fx-love {
+  animation: dc-pixel-blink-fx 500ms steps(1, end) infinite;
+}
+
+.dc-agent .buddy-fx-love {
+  animation: dc-pixel-float 900ms steps(3, end) infinite;
+}
+
+.dc-agent .buddy-fx-wow [class^="buddy-fx-part-"]:nth-child(odd) {
+  animation: dc-pixel-blink-fx 400ms steps(1, end) infinite;
+}
+
+.dc-agent .buddy-fx-wow [class^="buddy-fx-part-"]:nth-child(even) {
+  animation: dc-pixel-blink-fx 400ms steps(1, end) infinite reverse;
+}
+
+.dc-agent .buddy-fx-sad,
+.dc-agent .buddy-fx-cross .buddy-fx-part-1 {
+  animation: dc-pixel-drip 700ms steps(3, end) infinite;
+}
+
+.dc-agent .buddy-fx-cross .buddy-fx-part-1 {
+  animation-name: dc-pixel-float;
+}
+
+.dc-agent .buddy-fx-zzz {
+  animation: dc-pixel-zzz 1800ms steps(3, end) infinite;
+}
+
+/* Travelling: a quick march */
+.dc-agent.is-moving .buddy-sprite {
+  animation-duration: 240ms;
+}
+
+.dc-agent.is-moving .buddy-frame-0,
+.dc-agent.is-moving .buddy-frame-1 {
+  animation-duration: 240ms;
+}
+
+/* Typing: arms tapping, feet planted */
+.dc-agent.is-typing .buddy-arms.buddy-frame-0,
+.dc-agent.is-typing .buddy-arms.buddy-frame-1 {
+  animation-duration: 180ms;
+}
+
+.dc-agent.is-typing .buddy-legs.buddy-frame-1 {
+  animation: none;
+  opacity: 0;
+}
+
+.dc-agent.is-typing .buddy-legs.buddy-frame-0 {
+  animation: none;
+  opacity: 1;
+}
+
+/* Reading: looks one way, then the other */
+.dc-agent.is-reading .buddy-sprite {
+  animation: dc-pixel-look 900ms steps(1, end) infinite;
+}
+
+/* Clicking: a hop */
+.dc-agent.is-clicking .buddy-sprite {
+  animation: dc-pixel-hop 520ms steps(4, end);
+}
+
+/* Resting: faded, slow, dozing */
+.dc-agent.is-resting {
+  opacity: 0.55;
+}
+
+.dc-agent.is-resting .buddy-sprite,
+.dc-agent.is-resting .buddy-frame-0,
+.dc-agent.is-resting .buddy-frame-1 {
+  animation-duration: 1800ms;
+}
+
+.dc-agent.is-resting .dc-agent-bubble {
+  display: none;
+}
+
+/* Hovering: awake between actions while its session works in the terminal.
+   It floats in a small loop and paddles slowly, eyes open; the bubble goes
+   until the next action says something new. */
+.dc-agent.is-hovering .buddy-sprite {
+  animation: dc-pixel-hover 2400ms steps(1, end) infinite;
+}
+
+.dc-agent.is-hovering .buddy-frame-0,
+.dc-agent.is-hovering .buddy-frame-1 {
+  animation-duration: 1200ms;
+}
+
+.dc-agent.is-hovering .dc-agent-bubble {
+  display: none;
+}
+
+/* The speech bubble: themed, rounded, the corner nearest the companion tucked in */
+.dc-agent-bubble {
+  position: absolute;
+  left: 60px;
+  top: 16px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
+  /* Sized by its text: inside the zero-size cursor it would otherwise shrink to nothing. */
+  width: max-content;
+  max-width: min(320px, var(--dc-bubble-room, 320px));
+  padding: 6px 11px 7px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 12px 12px 12px 4px;
+  background: var(--background-primary);
+  color: var(--text-normal);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 8px 22px -10px rgba(0, 0, 0, 0.4);
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.dc-agent-bubble.is-new {
+  animation: dc-agent-bubble 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dc-agent-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.dc-agent-name::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dc-agent-accent);
+}
+
+.dc-agent-line {
+  display: flex;
+  gap: 5px;
+  min-width: 0;
+  font-size: var(--font-ui-small);
+}
+
+.dc-agent-doing {
+  color: var(--text-muted);
+  flex: none;
+}
+
+.dc-agent-target {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+
+/* Near the right edge, the companion and bubble go to the pointer's left */
+.dc-agent.is-flipped .dc-agent-buddy {
+  left: -44px;
+}
+
+.dc-agent.is-flipped .dc-agent-bubble {
+  left: auto;
+  right: 50px;
+  border-radius: 12px 12px 4px 12px;
+}
+
+@keyframes dc-pixel-frame {
+  0% { opacity: 0; }
+  50% { opacity: 1; }
+}
+
+@keyframes dc-pixel-frame-alt {
+  0% { opacity: 1; }
+  50% { opacity: 0; }
+}
+
+@keyframes dc-pixel-blink-fx {
+  0% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+@keyframes dc-pixel-float {
+  0% { translate: 0 0; }
+  33% { translate: 0 -1px; }
+  66% { translate: 0 -2px; }
+  100% { translate: 0 0; }
+}
+
+@keyframes dc-pixel-drip {
+  0% { translate: 0 0; opacity: 1; }
+  66% { translate: 0 2px; opacity: 1; }
+  100% { translate: 0 3px; opacity: 0; }
+}
+
+@keyframes dc-pixel-jolt {
+  0% { translate: calc(-1 * var(--dc-px)) 0; }
+  50% { translate: var(--dc-px) 0; }
+}
+
+@keyframes dc-pixel-bob {
+  0% { translate: 0 0; }
+  50% { translate: 0 var(--dc-px); }
+}
+
+@keyframes dc-pixel-hover {
+  0% { translate: 0 0; }
+  12.5% { translate: var(--dc-px) calc(-1 * var(--dc-px)); }
+  25% { translate: var(--dc-px) calc(-2 * var(--dc-px)); }
+  37.5% { translate: 0 calc(-3 * var(--dc-px)); }
+  50% { translate: calc(-1 * var(--dc-px)) calc(-3 * var(--dc-px)); }
+  62.5% { translate: calc(-1 * var(--dc-px)) calc(-2 * var(--dc-px)); }
+  75% { translate: 0 calc(-1 * var(--dc-px)); }
+  87.5% { translate: 0 0; }
+}
+
+@keyframes dc-pixel-look {
+  0% { scale: 1 1; }
+  50% { scale: -1 1; }
+}
+
+@keyframes dc-pixel-hop {
+  0% { translate: 0 0; }
+  25% { translate: 0 calc(-3 * var(--dc-px)); }
+  50% { translate: 0 calc(-4 * var(--dc-px)); }
+  75% { translate: 0 calc(-2 * var(--dc-px)); }
+  100% { translate: 0 0; }
+}
+
+@keyframes dc-pixel-zzz {
+  0% { opacity: 1; translate: 0 0; }
+  33% { opacity: 1; translate: 1px -3px; }
+  66% { opacity: 0.6; translate: 2px -6px; }
+  100% { opacity: 0; translate: 2px -6px; }
+}
+
+@keyframes dc-agent-bubble {
+  from { opacity: 0.4; transform: translateY(3px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dc-review-layer .dc-review-pin,
+  .dc-review-layer .dc-review-pin.is-ghost,
+  .dc-review-intent-thumb,
+  .dc-review-outline,
+  .dc-review-card,
+  .dc-review-card .dc-review-locate {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .dc-agent,
+  .dc-agent-buddy,
+  .dc-agent-browser-edge {
+    transition: none;
+  }
+
+  .dc-agent .buddy-sprite,
+  .dc-agent .buddy-frame-0,
+  .dc-agent .buddy-frame-1,
+  .dc-agent.is-moving .buddy-sprite,
+  .dc-agent.is-moving .buddy-frame-0,
+  .dc-agent.is-moving .buddy-frame-1,
+  .dc-agent.is-reading .buddy-sprite,
+  .dc-agent.is-clicking .buddy-sprite,
+  .dc-agent.is-resting .buddy-sprite,
+  .dc-agent.is-resting .buddy-frame-0,
+  .dc-agent.is-resting .buddy-frame-1,
+  .dc-agent.is-hovering .buddy-sprite,
+  .dc-agent.is-hovering .buddy-frame-0,
+  .dc-agent.is-hovering .buddy-frame-1,
+  .dc-agent .buddy-fx-zzz,
+  .dc-agent .buddy-fx-hello,
+  .dc-agent .buddy-fx-alarm,
+  .dc-agent .buddy-fx-love,
+  .dc-agent .buddy-fx-sad,
+  .dc-agent .buddy-fx-cross .buddy-fx-part-1,
+  .dc-agent .buddy-fx-wow [class^="buddy-fx-part-"]:nth-child(odd),
+  .dc-agent .buddy-fx-wow [class^="buddy-fx-part-"]:nth-child(even),
+  .dc-agent.is-expr-alarm .buddy-sprite,
+  .dc-agent:is(.is-expr-hello, .is-expr-love, .is-expr-wow) .buddy-arms.buddy-frame-0,
+  .dc-agent:is(.is-expr-hello, .is-expr-love, .is-expr-wow) .buddy-arms-up,
+  .dc-agent.is-typing .buddy-arms.buddy-frame-0,
+  .dc-agent.is-typing .buddy-arms.buddy-frame-1,
+  .dc-agent-bubble.is-new,
+  .dc-agent-ripple {
+    animation: none;
+  }
+
+
+  .dc-agent .buddy-frame-1,
+  .dc-agent-ripple {
+    opacity: 0;
+  }
+}
+
