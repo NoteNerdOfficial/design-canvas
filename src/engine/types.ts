@@ -137,6 +137,8 @@ export interface DNode {
 	bindings?: Record<string, string>;
 	/** Frames and pages: which mode of each collection applies inside. */
 	modes?: Record<string, string>;
+	/** A link to a note or other file, as link text such as "Folder/Note" or "Note#Heading". */
+	link?: string;
 }
 
 export interface VariableMode {

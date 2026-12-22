@@ -150,6 +150,10 @@ export class LayersPanel {
 		if (n.isComponent || n.isComponentSet || n.instanceOf) row.addClass("is-component");
 		else if (n.sourceId) row.addClass("in-instance");
 		const name = row.createSpan({ cls: "dc-layer-name", text: n.name });
+		if (n.link) {
+			const badge = row.createSpan({ cls: "dc-layer-link", attr: { "aria-label": `Links to ${n.link}` } });
+			setIcon(badge, "link");
+		}
 
 		const tools = row.createSpan({ cls: "dc-layer-tools" });
 		const lock = tools.createSpan({ cls: "dc-layer-tool clickable-icon" + (n.locked ? " is-on" : "") });

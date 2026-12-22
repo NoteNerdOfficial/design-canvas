@@ -5,12 +5,14 @@ export interface DesignCanvasSettings {
 	mcpEnabled: boolean;
 	mcpPort: number;
 	mcpToken: string;
+	templateFolder: string;
 }
 
 export const DEFAULT_SETTINGS: DesignCanvasSettings = {
 	mcpEnabled: false,
 	mcpPort: 7860,
 	mcpToken: "",
+	templateFolder: "",
 };
 
 /** A random token for the agent server: 32 hex characters. */
@@ -29,6 +31,20 @@ export class DesignCanvasSettingTab extends PluginSettingTab {
 		const { containerEl } = this;
 		const s = this.plugin.settings;
 		containerEl.empty();
+
+		new Setting(containerEl).setName("Templates").setHeading();
+		new Setting(containerEl)
+			.setName("Template folder")
+			.setDesc("Designs in this folder are offered by the new design from template command. Leave empty to use the core templates folder.")
+			.addText((t) =>
+				t
+					.setPlaceholder(this.plugin.templateFolder())
+					.setValue(s.templateFolder)
+					.onChange(async (v) => {
+						s.templateFolder = v;
+						await this.plugin.saveSettings();
+					}),
+			);
 
 		new Setting(containerEl).setName("Agent server").setHeading();
 		containerEl.createEl("p", {

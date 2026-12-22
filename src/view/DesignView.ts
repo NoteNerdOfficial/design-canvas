@@ -7,8 +7,11 @@ import { Interaction } from "../engine/interaction";
 import { handleKeyDown, handleKeyUp } from "../engine/keys";
 import { Renderer, Theme } from "../engine/render";
 import { CanvasTextMeasurer } from "../engine/text";
+import { splitLink } from "../engine/references";
 import { DesignFile } from "../engine/types";
 import type DesignCanvasPlugin from "../main";
+import { findFrame } from "./embed";
+import { LinkSuggest } from "./link-suggest";
 import { VaultImages, isImageFile, naturalSize, pickImage, saveAttachment } from "./images";
 import { LayersPanel } from "./layers";
 import { VariablesModal } from "./variables-modal";
@@ -33,7 +36,7 @@ interface DragManagerLike {
 
 const IMAGE_MIME = /^image\/(png|jpe?g|gif|webp|svg\+xml|bmp|avif)$/;
 
-function parseFile(data: string): DesignFile {
+export function parseFile(data: string): DesignFile {
 	if (!data.trim()) return emptyFile();
 	const parsed = JSON.parse(data) as Partial<DesignFile>;
 	if (parsed.format !== "design-canvas" || typeof parsed.nodes !== "object" || !Array.isArray(parsed.pages)) {
@@ -56,6 +59,7 @@ export class DesignView extends TextFileView {
 	private lastSaved = "";
 	private loadError: string | null = null;
 	private placedCamera = false;
+	private pendingFrame: string | null = null;
 	readonly images: VaultImages;
 	private loaded = false;
 
@@ -98,6 +102,20 @@ export class DesignView extends TextFileView {
 	};
 
 	private variablesModal: VariablesModal | null = null;
+
+	/** Opens a layer's link in a new tab, so the design stays open; split opens it beside the design. */
+	openLink(link: string, split: boolean): void {
+		const { path } = splitLink(link);
+		if (/^[a-z][a-z0-9+.-]*:\/\//i.test(link)) {
+			window.open(link);
+			return;
+		}
+		if (!this.app.metadataCache.getFirstLinkpathDest(path, this.file?.path ?? "")) {
+			new Notice(`No note named ${path}`);
+			return;
+		}
+		void this.app.workspace.openLinkText(link, this.file?.path ?? "", split ? "split" : "tab");
+	}
 
 	openVariables(): void {
 		this.variablesModal?.close();
@@ -216,12 +234,16 @@ export class DesignView extends TextFileView {
 		this.interaction = new Interaction(canvas, stage, this.editor, this.renderer, {
 			contextMenu: (e) => this.showContextMenu(e),
 			renameLabel: (id) => this.renameFrame(id),
+			openLink: (link, split) => this.openLink(link, split),
 		});
 		this.layers = new LayersPanel(layersEl, this.editor);
 		this.props = new PropertiesPanel(propsEl, this.editor, {
 			exportSelection: (f) => void this.exportSelection(f),
 			openVariables: () => this.openVariables(),
 			chooseImage: async () => (await pickImage(this.app))?.path ?? null,
+			attachLinkSuggest: (input, onChoose) => new LinkSuggest(this.app, input, () => this.file?.path ?? "", onChoose),
+			openLink: (link, split) => this.openLink(link, split),
+			linkResolves: (link) => /^[a-z][a-z0-9+.-]*:\/\//i.test(link) || !!this.app.metadataCache.getFirstLinkpathDest(splitLink(link).path, this.file?.path ?? ""),
 			imageUrl: (path) => {
 				const file = this.app.vault.getAbstractFileByPath(path);
 				return file instanceof TFile ? this.app.vault.getResourcePath(file) : null;
@@ -307,6 +329,30 @@ export class DesignView extends TextFileView {
 		canvas.setCssStyles({ width: `${w}px`, height: `${h}px` });
 		this.renderer.resize(w, h, window.devicePixelRatio || 1);
 		if (!this.placedCamera && this.file && this.loaded) this.placeCamera();
+		this.focusPendingFrame();
+	}
+
+	/** Opening "file.design#Frame" (from a link or an embed) selects that frame and zooms to it. */
+	setEphemeralState(state: unknown): void {
+		super.setEphemeralState(state);
+		const subpath = (state as { subpath?: unknown } | null)?.subpath;
+		if (typeof subpath === "string" && subpath.length > 1) {
+			this.pendingFrame = subpath;
+			this.focusPendingFrame();
+		}
+	}
+
+	private focusPendingFrame(): void {
+		const stage = this.canvasEl?.parentElement;
+		if (!this.pendingFrame || !this.loaded || !stage?.clientWidth || !stage.clientHeight) return;
+		const id = findFrame(this.editor.doc, this.pendingFrame);
+		this.pendingFrame = null;
+		if (!id) return;
+		const page = this.editor.doc.ancestors(id).find((a) => a.type === "page");
+		if (page && page.id !== this.editor.pageId) this.editor.pageId = page.id;
+		this.placedCamera = true;
+		this.editor.select([id]);
+		this.editor.zoomToSelection();
 	}
 
 	/** Restores the last camera for this file, or fits the content. */
@@ -370,6 +416,7 @@ export class DesignView extends TextFileView {
 			this.editor.select([]);
 		}
 		if (!this.placedCamera) this.placeCamera();
+		this.focusPendingFrame();
 		this.renderer?.schedule();
 	}
 
@@ -456,6 +503,11 @@ export class DesignView extends TextFileView {
 		);
 		menu.addItem((i) => i.setTitle("Place image…").setIcon("image").onClick(() => void this.placeImage(this.worldAt(e))));
 		if (has) {
+			const linked = nodes.length === 1 ? nodes[0].link : undefined;
+			if (linked) {
+				menu.addItem((i) => i.setTitle(`Open ${splitLink(linked).path.split("/").pop() ?? "link"}`).setIcon("arrow-up-right").onClick(() => this.openLink(linked, false)));
+				menu.addSeparator();
+			}
 			menu.addItem((i) => i.setTitle("Duplicate").setIcon("copy-plus").onClick(() => ed.duplicateSelection()));
 			menu.addItem((i) => i.setTitle("Delete").setIcon("trash-2").onClick(() => ed.deleteSelection()));
 			menu.addSeparator();

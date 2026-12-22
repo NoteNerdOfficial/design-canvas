@@ -14,6 +14,11 @@ export interface PropertiesHost {
 	/** A URL the panel can show as a thumbnail. */
 	imageUrl(path: string): string | null;
 	openVariables(): void;
+	/** Suggests notes as the user types a link; calls back with the chosen link text. */
+	attachLinkSuggest(input: HTMLInputElement, onChoose: (link: string) => void): void;
+	openLink(link: string, split: boolean): void;
+	/** True when link text points at a file that exists. */
+	linkResolves(link: string): boolean;
 }
 
 const FONT_SUGGESTIONS = ["Inter", "system-ui", "Helvetica Neue", "Arial", "Georgia", "Times New Roman", "Menlo", "SF Pro Display", "Roboto", "Segoe UI"];
@@ -161,6 +166,7 @@ export class PropertiesPanel {
 		if (nodes.every((n) => n.type !== "group" && n.type !== "line")) this.renderFills(nodes);
 		if (nodes.every((n) => n.type !== "group")) this.renderStrokes(nodes);
 		this.renderEffects(nodes);
+		this.renderLink();
 
 		const exp = this.section("Export");
 		const row = exp.createDiv({ cls: "dc-row" });
@@ -551,6 +557,53 @@ export class PropertiesPanel {
 		const grid = body.createDiv({ cls: "dc-grid2" });
 		this.add(numberField(grid, ed, { label: "icon:blend", tooltip: "Opacity", suffix: "%", scale: 100, min: 0, max: 1, precision: 0, get: () => common(this.nodes(), (n) => n.opacity), set: (v) => this.edit((n) => (n.opacity = v), "opacity") }));
 		void nodes;
+	}
+
+	private renderLink(): void {
+		const ed = this.editor;
+		const body = this.section("Link");
+		const row = body.createDiv({ cls: "dc-link-row" });
+		const input = row.createEl("input", { type: "text", cls: "dc-link-input", placeholder: "Link to a note" });
+		input.spellcheck = false;
+		const open = iconButton(row, "arrow-up-right", "Open link in a new tab (⌘-click to open beside)", (e) => {
+			const link = common(this.nodes(), (n) => n.link ?? "");
+			if (link) this.host.openLink(link, e.metaKey || e.ctrlKey);
+		});
+		const clear = iconButton(row, "x", "Remove link", () => ed.setLink(null));
+		const commit = (value: string) => {
+			const v = value.trim().replace(/^\[\[|\]\]$/g, "");
+			const current = common(this.nodes(), (n) => n.link ?? "");
+			if (v !== (current ?? "")) ed.setLink(v || null);
+		};
+		input.addEventListener("keydown", (e) => {
+			if (e.key === "Enter") {
+				e.preventDefault();
+				input.blur();
+			} else if (e.key === "Escape") {
+				input.value = common(this.nodes(), (n) => n.link ?? "") ?? "";
+				input.blur();
+			}
+			e.stopPropagation();
+		});
+		input.addEventListener("blur", () => commit(input.value));
+		this.host.attachLinkSuggest(input, (link) => {
+			input.value = link;
+			commit(link);
+		});
+		this.add({
+			el: row,
+			update: () => {
+				const link = common(this.nodes(), (n) => n.link ?? "");
+				if (activeDocument.activeElement !== input) {
+					input.value = link ?? "";
+					input.placeholder = link === null ? "Mixed" : "Link to a note";
+				}
+				const has = !!link;
+				open.toggleClass("is-hidden", !has);
+				clear.toggleClass("is-hidden", !has && link !== null);
+				input.toggleClass("is-unresolved", has && !this.host.linkResolves(link));
+			},
+		}).update();
 	}
 
 	private renderText(nodes: DNode[]): void {

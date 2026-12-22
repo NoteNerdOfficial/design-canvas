@@ -66,6 +66,8 @@ export interface InteractionHost {
 	contextMenu?(e: MouseEvent): void;
 	/** Double-click on a frame name label. */
 	renameLabel?(id: string): void;
+	/** Click on a linked layer's open-link chip; split when a modifier was held. */
+	openLink?(link: string, split: boolean): void;
 }
 
 /** Turns pointer and wheel input on the canvas into editor commands. */
@@ -168,6 +170,7 @@ export class Interaction {
 		const { handle, rotate } = this.handleAt(screen);
 		if (handle) return this.setCursor(handle.kind.startsWith("end") ? "crosshair" : this.resizeCursor(handle));
 		if (rotate) return this.setCursor(ROTATE_CURSOR);
+		if (ed.linkBadgeAt(screen)) return this.setCursor("pointer");
 		this.setCursor("default");
 	}
 
@@ -239,6 +242,14 @@ export class Interaction {
 		const world = ed.screenToWorld(screen);
 		const pan = e.button === 1 || ed.spacePan || ed.tool === "hand";
 		if (e.button !== 0 && !pan) return;
+		if (!pan && ed.tool === "move") {
+			const linked = ed.linkBadgeAt(screen);
+			const link = linked ? ed.doc.must(linked).link : undefined;
+			if (link) {
+				this.host.openLink?.(link, e.metaKey || e.ctrlKey);
+				return;
+			}
+		}
 		this.canvas.setPointerCapture(e.pointerId);
 
 		if (pan) {

@@ -6,6 +6,9 @@ import { AGENT_GUIDE, createTools } from "./mcp/tools";
 import { DEFAULT_SETTINGS, DesignCanvasSettingTab, DesignCanvasSettings, newToken } from "./settings";
 import { CaptureView, VIEW_TYPE_CAPTURE } from "./view/CaptureView";
 import { DESIGN_EXTENSION, DesignView, VIEW_TYPE_DESIGN } from "./view/DesignView";
+import { registerDesignEmbeds } from "./view/embed";
+import { newDesignFromTemplate, noteToDesign, saveAsTemplate, updateReferences } from "./view/notes";
+import { DesignFile } from "./engine/types";
 
 export default class DesignCanvasPlugin extends Plugin {
 	/** Last camera per file path, kept for the session. */
@@ -29,6 +32,23 @@ export default class DesignCanvasPlugin extends Plugin {
 		this.registerExtensions([DESIGN_EXTENSION], VIEW_TYPE_DESIGN);
 
 		this.addRibbonIcon("pen-tool", "New design", () => void this.createDesign());
+		registerDesignEmbeds(this);
+		this.addCommand({ id: "new-design-from-template", name: "Create new design from template", callback: () => newDesignFromTemplate(this) });
+		this.addCommand({
+			id: "save-as-template",
+			name: "Save design as template",
+			checkCallback: (checking) => this.withView(checking, (v) => void saveAsTemplate(this, v)),
+		});
+		this.addCommand({
+			id: "note-to-design",
+			name: "Turn note into design",
+			checkCallback: (checking) => {
+				const file = this.app.workspace.getActiveFile();
+				if (!file || file.extension !== "md") return false;
+				if (!checking) void noteToDesign(this, file);
+				return true;
+			},
+		});
 
 		this.registerView(VIEW_TYPE_CAPTURE, (leaf) => new CaptureView(leaf, this));
 		this.addCommand({ id: "capture-website", name: "Capture website", callback: () => void this.openCapture() });
@@ -61,6 +81,10 @@ export default class DesignCanvasPlugin extends Plugin {
 
 		this.registerEvent(
 			this.app.workspace.on("file-menu", (menu, file) => {
+				if (file instanceof TFile && file.extension === "md") {
+					menu.addItem((item) => item.setTitle("Turn into design").setIcon("pen-tool").onClick(() => void noteToDesign(this, file)));
+					return;
+				}
 				if (!(file instanceof TFolder)) return;
 				menu.addItem((item) =>
 					item
@@ -68,6 +92,7 @@ export default class DesignCanvasPlugin extends Plugin {
 						.setIcon("pen-tool")
 						.onClick(() => void this.createDesign(file)),
 				);
+				menu.addItem((item) => item.setTitle("New design from template").setIcon("layout-template").onClick(() => newDesignFromTemplate(this, file)));
 			}),
 		);
 		this.addCommand({
@@ -82,11 +107,8 @@ export default class DesignCanvasPlugin extends Plugin {
 		});
 		this.registerEvent(
 			this.app.vault.on("rename", (file, oldPath) => {
-				// Open designs keep pointing at images that move or get renamed.
-				for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DESIGN)) {
-					const view = leaf.view;
-					if (view instanceof DesignView) view.editor.renameImagePath(oldPath, file.path);
-				}
+				// Designs keep pointing at images and notes that move or get renamed.
+				if (file instanceof TFile || file instanceof TFolder) void updateReferences(this.app, file, oldPath);
 				const cam = this.cameras.get(oldPath);
 				if (cam) {
 					this.cameras.delete(oldPath);
@@ -132,6 +154,14 @@ export default class DesignCanvasPlugin extends Plugin {
 		}
 	}
 
+	/** Folder of design templates: the plugin setting, else the core Templates folder, else "Templates". */
+	templateFolder(): string {
+		if (this.settings.templateFolder.trim()) return this.settings.templateFolder.trim();
+		const key = "internalPlugins";
+		const internal = (this.app as unknown as Record<string, { getPluginById?: (id: string) => { instance?: { options?: { folder?: string } } } | null } | undefined>)[key];
+		return internal?.getPluginById?.("templates")?.instance?.options?.folder?.trim() || "Templates";
+	}
+
 	mcpStatus(): string {
 		if (!this.settings.mcpEnabled) return "Off.";
 		if (this.mcpError) return `Not running: ${this.mcpError}`;
@@ -149,7 +179,7 @@ export default class DesignCanvasPlugin extends Plugin {
 	 * Creates an empty design and opens it: at a given vault path, or as an
 	 * untitled design next to the active file (or in a folder).
 	 */
-	async createDesign(folder?: TFolder, at?: string, focus = true): Promise<TFile> {
+	async createDesign(folder?: TFolder, at?: string, focus = true, content?: DesignFile): Promise<TFile> {
 		let path: string;
 		if (at) {
 			path = normalizePath(at.endsWith(`.${DESIGN_EXTENSION}`) ? at : `${at}.${DESIGN_EXTENSION}`);
@@ -164,7 +194,7 @@ export default class DesignCanvasPlugin extends Plugin {
 				path = normalizePath(`${dir}Untitled design ${i}.${DESIGN_EXTENSION}`);
 			}
 		}
-		const file: TFile = await this.app.vault.create(path, JSON.stringify(emptyFile(), null, "\t") + "\n");
+		const file: TFile = await this.app.vault.create(path, JSON.stringify(content ?? emptyFile(), null, "\t") + "\n");
 		await this.app.workspace.getLeaf(true).openFile(file, { active: focus });
 		return file;
 	}

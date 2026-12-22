@@ -91,11 +91,13 @@ export async function loadPage(wv: WebviewTag, url: string): Promise<void> {
 export async function setViewport(wv: WebviewTag, width: number): Promise<void> {
 	wv.style.width = `${width}px`;
 	wv.style.height = `${VIEWPORT_HEIGHT}px`;
+	let w = 0;
 	for (let i = 0; i < 40; i++) {
 		await sleep(75);
-		const w = Number(await wv.executeJavaScript("window.innerWidth").catch(() => 0));
+		w = Number(await wv.executeJavaScript("window.innerWidth").catch(() => 0));
 		if (Math.abs(w - width) <= 1) break;
 	}
+	if (Math.abs(w - width) > 1) throw new Error(`Could not resize the page to ${width} px (it stayed at ${w} px).`);
 	await sleep(350);
 }
 

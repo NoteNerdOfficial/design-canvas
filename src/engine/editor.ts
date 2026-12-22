@@ -1,3 +1,4 @@
+import { ReferenceFix, fixReferences } from "./references";
 import { Change, Doc, History, Transaction, clone, fitGroup, makeNode, newId } from "./document";
 import {
 	Matrix,
@@ -484,6 +485,26 @@ export class Editor {
 		const style = { fontFamily: "system-ui", fontSize: 11, fontWeight: 500, lineHeight: null, letterSpacing: 0, align: "left" as const };
 		const width = Math.min(this.measurer.measure(n.name, style) + 2, Math.max(20, n.width * this.camera.zoom));
 		return { x: tl.x, y: tl.y - 18, width, height: 16 };
+	}
+
+	/** The open-link chip beside a linked layer that is selected or hovered, in screen space. */
+	linkBadgeRect(id: string): Rect | null {
+		const n = this.doc.get(id);
+		if (!n?.link || !n.visible || this.inGesture) return null;
+		if (!this.selection.includes(id) && this.hover !== id) return null;
+		const b = this.doc.worldBounds(id);
+		const tr = this.worldToScreen({ x: b.x + b.width, y: b.y });
+		return { x: tr.x + 6, y: tr.y, width: 20, height: 20 };
+	}
+
+	/** The linked layer whose chip is under a screen point. */
+	linkBadgeAt(screen: Point): string | null {
+		const ids = new Set([...this.selection, ...(this.hover ? [this.hover] : [])]);
+		for (const id of ids) {
+			const r = this.linkBadgeRect(id);
+			if (r && screen.x >= r.x && screen.x <= r.x + r.width && screen.y >= r.y && screen.y <= r.y + r.height) return id;
+		}
+		return null;
 	}
 
 	labelAt(screen: Point): string | null {
@@ -1425,6 +1446,48 @@ export class Editor {
 			}
 		});
 		return true;
+	}
+
+	/** Updates image paths and layer links after files move, as one step. */
+	applyReferenceFix(fix: ReferenceFix): boolean {
+		const patches = fixReferences(this.doc.nodes.values(), fix);
+		if (!patches.size) return false;
+		this.transact("Update links", (tx) => {
+			for (const [id, patch] of patches) tx.update(id, patch);
+		});
+		return true;
+	}
+
+	/** Sets or clears (with null) the link on the selected layers. */
+	setLink(link: string | null): void {
+		const ids = this.selection;
+		if (!ids.length) return;
+		this.transact(link ? "Add link" : "Remove link", (tx) => {
+			for (const id of ids) tx.mutate(id, (n) => {
+				if (link) n.link = link;
+				else delete n.link;
+			});
+		});
+	}
+
+	/**
+	 * Adds a built tree (root first, then descendants depth-first) to the page,
+	 * to the right of what is there; selects it and returns its root id.
+	 */
+	addTree(nodes: DNode[], label: string): string {
+		const root = nodes[0];
+		const right = this.page.children.reduce((m, id) => {
+			const b = this.doc.worldBounds(id);
+			return Math.max(m, b.x + b.width);
+		}, -Infinity);
+		root.x = Number.isFinite(right) ? Math.round(right + 160) : 0;
+		root.y = 0;
+		this.transact(label, (tx) => {
+			this.insertTree(tx, nodes, this.pageId);
+			for (const n of nodes) if (n.type === "text") this.fitText(tx, n.id);
+			this.selection = [root.id];
+		});
+		return root.id;
 	}
 
 	/** Pastes plain text as a new text layer in the middle of the view. */

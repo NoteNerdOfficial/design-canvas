@@ -922,10 +922,13 @@ body.dc-scrubbing * {
 	border: 0;
 }
 
+/* Hidden but inside the window: a webview placed outside it never resizes. */
 .dc-webview-offscreen {
 	position: fixed;
-	left: -20000px;
+	left: 0;
 	top: 0;
+	opacity: 0;
+	z-index: -1;
 	pointer-events: none;
 }
 
@@ -951,4 +954,64 @@ body.dc-scrubbing * {
 
 .dc-capture-status.is-error {
 	color: var(--text-error);
+}
+
+/* Links and embeds */
+
+.dc-link-row {
+	display: flex;
+	align-items: center;
+	gap: var(--size-2-2);
+}
+
+.dc-link-row .dc-link-input {
+	flex: 1;
+	min-width: 0;
+	height: 26px;
+	font-size: var(--font-ui-small);
+}
+
+.dc-link-row .dc-link-input.is-unresolved {
+	color: var(--text-faint);
+	text-decoration: underline dotted;
+}
+
+.dc-link-row .is-hidden {
+	display: none;
+}
+
+.dc-layer-link {
+	display: inline-flex;
+	color: var(--text-faint);
+	margin-left: var(--size-2-2);
+}
+
+.dc-layer-link svg {
+	width: 12px;
+	height: 12px;
+}
+
+.dc-embed {
+	display: block;
+	cursor: pointer;
+	max-width: 100%;
+}
+
+.dc-embed-canvas {
+	display: block;
+	max-width: 100%;
+	border-radius: var(--radius-s);
+}
+
+.dc-embed:hover .dc-embed-canvas {
+	outline: 2px solid var(--interactive-accent);
+	outline-offset: 2px;
+}
+
+.dc-embed-message {
+	padding: var(--size-4-3);
+	border: 1px dashed var(--background-modifier-border);
+	border-radius: var(--radius-s);
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
 }

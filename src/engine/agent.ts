@@ -41,7 +41,7 @@ export interface AgentResult {
 
 const ALLOWED = new Set([
 	"name", "x", "y", "width", "height", "rotation", "visible", "locked", "opacity", "fills", "strokes", "effects", "cornerRadius",
-	"clipsContent", "text", "textResize", "sizing", "absolute", "constraints", "bindings",
+	"clipsContent", "text", "textResize", "sizing", "absolute", "constraints", "bindings", "link",
 ]);
 const TYPES: NodeType[] = ["frame", "group", "rect", "ellipse", "line", "text"];
 const HEX = /^#[0-9a-f]{6}$/i;

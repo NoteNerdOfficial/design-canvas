@@ -496,6 +496,30 @@ export class Renderer {
 			ctx.lineCap = "butt";
 		}
 
+		// Open-link chips beside linked layers.
+		for (const id of new Set([...editor.selection, ...(editor.hover ? [editor.hover] : [])])) {
+			const r = editor.linkBadgeRect(id);
+			if (!r) continue;
+			ctx.fillStyle = theme.accent;
+			ctx.beginPath();
+			ctx.roundRect(r.x, r.y, r.width, r.height, 5);
+			ctx.fill();
+			// An arrow pointing up and to the right.
+			ctx.strokeStyle = "#ffffff";
+			ctx.lineWidth = 1.6;
+			ctx.lineCap = "round";
+			ctx.lineJoin = "round";
+			ctx.beginPath();
+			ctx.moveTo(r.x + 6.5, r.y + 13.5);
+			ctx.lineTo(r.x + 13.5, r.y + 6.5);
+			ctx.moveTo(r.x + 8, r.y + 6.5);
+			ctx.lineTo(r.x + 13.5, r.y + 6.5);
+			ctx.lineTo(r.x + 13.5, r.y + 12);
+			ctx.stroke();
+			ctx.lineCap = "butt";
+			ctx.lineJoin = "miter";
+		}
+
 		// Marquee.
 		const mq = editor.marquee;
 		if (mq) {

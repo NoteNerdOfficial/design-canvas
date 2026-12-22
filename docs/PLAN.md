@@ -66,9 +66,9 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Capture at several widths, one frame each
 
 ### Phase 5: Obsidian-native features (weeks 10 to 12)
-- Embed frames in notes (`![[file.design#Frame]]`) with live previews
-- Links from layers to notes
-- Templates; turn a note into a design
+- [x] Embed frames in notes (`![[file.design#Frame]]`) with live previews
+- [x] Links from layers to notes
+- [x] Templates; turn a note into a design
 
 ### Phase 6: Feel and polish (ongoing)
 - Smooth drags, snapping thresholds, cursor states, 60 fps on large files

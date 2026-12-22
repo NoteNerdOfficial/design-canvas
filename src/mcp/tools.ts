@@ -32,7 +32,10 @@ text, textStyle ({"fontFamily":"Inter","fontSize":16,"fontWeight":400,"lineHeigh
 textResize ("width" grows, "height" wraps at the width, "fixed"),
 layout on frames: {"direction":"vertical"|"horizontal","gap":8,"padding":16,"justify":"start"|"center"|"end"|"space-between","align":"start"|"center"|"end"} (null removes it; new auto-layout frames hug their content),
 sizing: {"h":"fixed"|"hug"|"fill","v":...} (fill takes the space left in an auto-layout parent), absolute (ignore parent auto layout),
+link: a note in the vault as link text ("Folder/Note", "Note#Heading"), or null to remove it,
 constraints for children of normal frames: {"h":"left"|"right"|"left-right"|"center"|"scale","v":"top"|"bottom"|"top-bottom"|"center"|"scale"}.
+
+Notes can show a design or one top-level frame with an embed such as ![[Designs/App.design#Sign in]] (the frame's name after #), and the picture updates as the design changes.
 
 Tips: build screens as frames with auto layout so spacing stays consistent; give layers clear names; colours are #rrggbb.`;
 
@@ -62,6 +65,9 @@ export async function designViewFor(app: App, file: string | undefined): Promise
 		if (!path.endsWith(`.${DESIGN_EXTENSION}`)) path += `.${DESIGN_EXTENSION}`;
 		const open = designViews(app).find((v) => v.file?.path === path);
 		if (open) return waitLoaded(open);
+		// Tabs Obsidian has not loaded yet still know their file.
+		const deferred = app.workspace.getLeavesOfType(VIEW_TYPE_DESIGN).find((l) => (l.getViewState().state as { file?: unknown } | undefined)?.file === path);
+		if (deferred) return waitLoaded(await loadedView(deferred));
 		const f = app.vault.getAbstractFileByPath(path);
 		if (!(f instanceof TFile)) throw new Error(`No design at ${path}. Use list_designs to see the designs in the vault.`);
 		const leaf = app.workspace.getLeaf("tab");
