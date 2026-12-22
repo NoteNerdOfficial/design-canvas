@@ -17,6 +17,7 @@ import { FindBox } from "./find";
 import { PopMenu, closeMenus } from "./popover";
 import type { ExportFormat } from "./properties";
 import { PagesPanel } from "./pages";
+import { DesignSystemsModal } from "./design-systems-modal";
 import { AgentCompanion, Expression, Mood } from "./agent-companion";
 import { client } from "../mcp/protocol";
 import { unionRects } from "../engine/geometry";
@@ -110,6 +111,7 @@ export class DesignView extends TextFileView {
 	private pages: PagesPanel | null = null;
 	private stageEl: HTMLElement | null = null;
 	private companion: AgentCompanion | null = null;
+	private systemsModal: DesignSystemsModal | null = null;
 	/** Where in the design the companion stands, so it can follow the view. */
 	private companionWorld: { x: number; y: number } | null = null;
 	private currentTab = "layers";
@@ -180,6 +182,16 @@ export class DesignView extends TextFileView {
 			return;
 		}
 		void this.app.workspace.openLinkText(path + subpath, this.file?.path ?? "", split ? "split" : "tab");
+	}
+
+	openDesignSystems(): void {
+		if (this.viewer) return;
+		this.systemsModal?.close();
+		this.systemsModal = new DesignSystemsModal(this.app, this.editor, () => {
+			// Show what was added.
+			this.showTab("assets");
+		});
+		this.systemsModal.open();
 	}
 
 	openVariables(): void {
@@ -664,7 +676,7 @@ export class DesignView extends TextFileView {
 		this.panelEls = { left, right, title, actions, tabs, bodies: new Map([["layers", layersEl]]), labels: new Map() };
 		this.addPanelTab("layers", "Layers", "layers");
 		const assetsEl = left.createDiv({ cls: "dc-float-body is-hidden" });
-		this.assets = new AssetsPanel(assetsEl, this.editor, { measurer: this.measurer, images: this.images, openVariables: () => this.openVariables() });
+		this.assets = new AssetsPanel(assetsEl, this.editor, { measurer: this.measurer, images: this.images, openVariables: () => this.openVariables(), openDesignSystems: () => this.openDesignSystems() });
 		this.addPanelTab("assets", "Assets", "shapes", assetsEl);
 		const pagesEl = left.createDiv({ cls: "dc-float-body is-hidden" });
 		this.pages = new PagesPanel(pagesEl, this.editor);

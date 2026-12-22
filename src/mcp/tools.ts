@@ -3,7 +3,7 @@ import { AgentOp, applyAgentOps, describeVariables, summarize } from "../engine/
 import { VIEWPORTS, addCapturesToDesign, captureOffscreen, normalizeUrl } from "../capture/capturer";
 import { exportBounds, exportPng } from "../engine/export";
 import { toCode } from "../engine/code";
-import { GUIDE_TOPICS, topicList } from "./guides";
+import { GUIDE_TOPICS, topicList, topicText } from "./guides";
 import { DESIGN_EXTENSION, DesignView, VIEW_TYPE_DESIGN } from "../view/DesignView";
 import { ToolDef, ToolResult } from "./protocol";
 
@@ -161,7 +161,7 @@ export function createTools(host: ToolHost): ToolDef[] {
 				if (!topic) return text(`${AGENT_GUIDE}\n\nDesign guides (guide with topic):\n${topicList()}`);
 				const t = GUIDE_TOPICS[topic];
 				if (!t) throw new Error(`No guide "${topic}". Topics:\n${topicList()}`);
-				return text(`# ${t.title}\n\n${t.text}`);
+				return text(`# ${t.title}\n\n${topicText(topic)}`);
 			},
 		},
 		{

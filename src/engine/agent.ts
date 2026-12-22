@@ -1,8 +1,9 @@
+import { findDesignSystem, mergeDesignSystem } from "./design-systems";
 import { createInstance } from "./components";
-import { makeNode, newId } from "./document";
+import { Doc, makeNode, newId } from "./document";
 import { Editor } from "./editor";
 import { defaultLayout } from "./layout";
-import { AutoLayout, DNode, NodeType, Paint, Stroke, TextStyle, VariableType } from "./types";
+import { AutoLayout, DNode, NodeType, Paint, Stroke, TextStyle, Variable, VariableType } from "./types";
 import { collections, defaultCollection, findVariable, variableHolder } from "./variables";
 
 /**
@@ -23,7 +24,8 @@ export type AgentOp =
 	| { op: "set_mode"; id: string; mode: string | null }
 	| { op: "select"; ids: string[] }
 	| { op: "add_page"; name?: string; ref?: string }
-	| { op: "show_page"; id: string };
+	| { op: "show_page"; id: string }
+	| { op: "add_design_system"; name: string; ref?: string };
 
 /** Layer properties an agent may set, plus a few shorthands. */
 export type AgentProps = Partial<Omit<DNode, "id" | "type" | "parent" | "children" | "textStyle" | "layout">> & {
@@ -264,8 +266,10 @@ export function applyAgentOps(ed: Editor, ops: AgentOp[]): AgentResult {
 				}
 				case "bind": {
 					const n = node(op.id, where);
-					const vid = op.variable === null ? null : resolve(op.variable, where);
-					if (vid && !findVariable(doc, vid)) throw new OpError(`${where}: no variable ${op.variable}`);
+					let vid = op.variable === null ? null : resolve(op.variable, where);
+					// A variable may also be named, as "primary" or "Collection/primary".
+					if (vid && !findVariable(doc, vid)) vid = variableByName(doc, vid)?.id ?? null;
+					if (op.variable !== null && !vid) throw new OpError(`${where}: no variable ${op.variable}`);
 					tx.mutate(n.id, (m) => {
 						if (vid) m.bindings = { ...m.bindings, [op.path]: vid };
 						else if (m.bindings) delete m.bindings[op.path];
@@ -290,6 +294,18 @@ export function applyAgentOps(ed: Editor, ops: AgentOp[]): AgentResult {
 					const page = tx.addPage(makeNode("page", { name: typeof op.name === "string" && op.name.trim() ? op.name.trim() : `Page ${doc.pages.length + 1}` }));
 					remember(op.ref, page.id);
 					showAfter = page.id;
+					break;
+				}
+				case "add_design_system": {
+					const system = findDesignSystem(String(op.name ?? ""));
+					if (!system) throw new OpError(`${where}: no design system ${op.name}; call the guide tool with topic "design-systems" for the list`);
+					let id = "";
+					if (!holder) throw new OpError("the design has no page");
+					tx.mutate(holder.id, (h) => {
+						h.variables ??= [];
+						id = mergeDesignSystem(h.variables, system);
+					});
+					remember(op.ref, id);
 					break;
 				}
 				case "show_page": {
@@ -373,4 +389,16 @@ export function describeVariables(ed: Editor): Record<string, unknown> {
 
 function round(v: number): number {
 	return Math.round(v * 100) / 100;
+}
+
+/** A variable by its name, or by "Collection/name" when names repeat across collections. */
+function variableByName(doc: Doc, name: string): Variable | null {
+	const slash = name.indexOf("/");
+	for (const c of collections(doc)) {
+		if (slash > 0 && c.name.toLowerCase() !== name.slice(0, slash).toLowerCase()) continue;
+		const want = (slash > 0 ? name.slice(slash + 1) : name).toLowerCase();
+		const v = c.variables.find((x) => x.name.toLowerCase() === want);
+		if (v) return v;
+	}
+	return null;
 }

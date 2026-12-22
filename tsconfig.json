@@ -6,6 +6,7 @@
     "module": "ESNext",
     "target": "ES2020",
     "allowSyntheticDefaultImports": true,
+    "resolveJsonModule": true,
     "outDir": ".",
     "moduleResolution": "node",
     "importHelpers": true,

@@ -1,10 +1,12 @@
+import { DESIGN_SYSTEMS, describeDesignSystem } from "../engine/design-systems";
+
 /**
  * Design guidance for agents, read through the guide tool. Each topic is
  * short enough to read before starting and concrete enough to follow: real
  * numbers, an order of work, and what to check at the end.
  */
 
-export const GUIDE_TOPICS: Record<string, { title: string; text: string }> = {
+export const GUIDE_TOPICS: Record<string, { title: string; text: string | (() => string) }> = {
 	principles: {
 		title: "Design principles",
 		text: `How to make screens that look considered rather than assembled.
@@ -34,7 +36,22 @@ Detail
 - Corner radius: pick one or two (for example 8 for controls, 12-16 for cards) and keep them.
 - Shadows are subtle: y 1-4, blur 4-16, opacity 0.06-0.12. Prefer a 1 px border to a heavy shadow.
 - Align edges. Things in a column share a left edge; numbers in a table align right.
-- Name every layer for what it is ("Price", "Plan card", "Primary button"), not "Frame 12".`,
+- Name every layer for what it is ("Price", "Plan card", "Primary button"), not "Frame 12".
+- Nested corners: an inner radius is the outer radius minus the padding between them (a 16 card with 8 padding holds 8-radius items), not just the next size down.
+
+Words
+- Use as few words as carry the meaning: headlines around six words, at most one short supporting line per section, no filler adjectives and no exclamation marks.
+- A first view should read in seconds: roughly 60 words or fewer. If a section needs three sentences to explain itself, fix its layout instead.
+- Start a section with its heading. Don't put a small label, category or "eyebrow" above a heading.
+- Labels, table headers and badges are sentence case at normal letter spacing, never tiny spaced capitals.
+- Don't join two facts with a dot ("Ari · 18 min"): lead with the one that matters and let the other recede by size or colour.
+- Never invent customers, quotes, user counts or awards. Use clear placeholders and say so.
+
+Hierarchy
+- Give each screen one main task. Show at most three major regions and five visible actions at first; move the rest lower or behind a tab.
+- The main figure or heading is at least 1.5 times the body size; bold is for that, section headings and active values.
+- Show the selected item with its fill, weight or text colour, not a coloured bar down its left edge. The same goes for callouts.
+- Icons, not emoji, for status and actions.`,
 	},
 	mobile: {
 		title: "Mobile screens",
@@ -81,7 +98,7 @@ Detail
 		text: `Reuse, so designs stay consistent and quick to change.
 
 Tokens (variables)
-- Before building, check get_variables. Captured websites bring a "Captured styles" collection (Text 1, Background 1, Accent 1, Radius 8, Spacing 16 ...): reuse those to match the site.
+- Before building, check get_variables. To start from a finished set, add a ready-made design system (see the "design-systems" topic). Captured websites bring a "Captured styles" collection (Text 1, Background 1, Accent 1, Radius 8, Spacing 16 ...): reuse those to match the site.
 - Otherwise add a small set: colours for background, surface, border, text, text secondary, accent, accent text; numbers for radius and the spacing steps you use.
 - Give colour variables a value for each mode (Light and Dark), then bind fills and strokes to them with bind (path fills.0.color, strokes.0.color). Bind radius (cornerRadius) and spacing (layout.gap, layout.padding.top ...) too where it helps.
 - Preview dark mode with set_mode on a copy of the screen.
@@ -91,6 +108,23 @@ Components
 - Instances can change their own text and colours; everything else follows the main component. Edit the main to change all of them.
 - Name components for what they are ("Button", "Plan card"); the assets list shows them by name.
 - Keep components small and nest them: a card can contain button instances.`,
+	},
+	"design-systems": {
+		title: "Ready-made design systems",
+		text: () => `Start a design from a finished set of tokens instead of inventing colours.
+
+- Add one with the edit operation { op: "add_design_system", name: "Atelier" }. It adds a collection named after the system with these variables:
+  colours: background, foreground, card, card-foreground, popover, popover-foreground, primary, primary-foreground, secondary, secondary-foreground, muted, muted-foreground, accent, accent-foreground, destructive, destructive-foreground, success, success-foreground, warning, warning-foreground, border, input, ring, chart-1 to chart-5;
+  numbers: radius-sm, radius-md, radius-lg, radius-xl, and the spacing steps space-inset, space-card, space-gap, space-section.
+- Bind by name: { op: "bind", id, path: "fills.0.color", variable: "primary" }, or "Atelier/primary" when two collections share a name.
+- Pair each surface with its text: card with card-foreground, primary with primary-foreground. Use muted-foreground for secondary text, border for lines, primary for the one main action.
+- Use radius-lg for cards and radius-md for controls; the nested-corner rule in "principles" still applies.
+- Set text in the system's typeface (fontFamily), listed below; "system font" means leave the default.
+- Systems marked "light and dark" have both modes: preview with set_mode.
+- Adding the same system again refreshes its values and keeps bindings.
+
+Systems (name: modes, typeface, card corners):
+${DESIGN_SYSTEMS.map((d) => `- ${d.name}: ${describeDesignSystem(d)}`).join("\n")}`,
 	},
 	review: {
 		title: "Checking your work",
@@ -111,4 +145,9 @@ export function topicList(): string {
 	return Object.entries(GUIDE_TOPICS)
 		.map(([id, t]) => `- ${id}: ${t.title}`)
 		.join("\n");
+}
+
+export function topicText(id: string): string | undefined {
+	const t = GUIDE_TOPICS[id];
+	return t && (typeof t.text === "function" ? t.text() : t.text);
 }

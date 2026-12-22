@@ -13,6 +13,7 @@ export interface AssetsHost {
 	measurer: TextMeasurer;
 	images: ImageSource | null;
 	openVariables(): void;
+	openDesignSystems(): void;
 }
 
 const THUMB = 44;
@@ -110,6 +111,9 @@ export class AssetsPanel {
 		}
 
 		const tokSec = this.section("Tokens", tokens.length, (head) => {
+			const sys = head.createEl("button", { cls: "dc-asset-edit clickable-icon", attr: { "aria-label": "Add a design system" } });
+			setIcon(sys, "palette");
+			sys.addEventListener("click", () => this.host.openDesignSystems());
 			const edit = head.createEl("button", { cls: "dc-asset-edit clickable-icon", attr: { "aria-label": "Edit tokens" } });
 			setIcon(edit, "square-pen");
 			edit.addEventListener("click", () => this.host.openVariables());
@@ -117,8 +121,14 @@ export class AssetsPanel {
 		if (!tokens.length) {
 			tokSec.createDiv({
 				cls: "dc-hint",
-				text: q ? "No tokens match." : "Tokens are named colours and sizes you can reuse and switch between modes. Captured websites bring theirs; add your own with the edit button.",
+				text: q ? "No tokens match." : "Tokens are named colours and sizes you can reuse and switch between modes. Start from a ready-made design system, capture a website, or add your own with the edit button.",
 			});
+			if (!q) {
+				const start = tokSec.createEl("button", { cls: "dc-btn dc-wide", text: "Add a design system" });
+				setIcon(start.createSpan({ cls: "dc-btn-icon" }), "palette");
+				start.prepend(start.lastChild as Node);
+				start.addEventListener("click", () => this.host.openDesignSystems());
+			}
 		}
 		let lastCol = "";
 		const multi = collections(ed.doc).length > 1;

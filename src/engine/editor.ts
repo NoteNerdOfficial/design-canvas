@@ -1,3 +1,4 @@
+import { DesignSystem, mergeDesignSystem } from "./design-systems";
 import { ReferenceFix, fixReferences } from "./references";
 import { Change, Doc, History, Transaction, clone, fitGroup, makeNode, newId } from "./document";
 import {
@@ -1078,6 +1079,17 @@ export class Editor {
 				}),
 			key,
 		);
+	}
+
+	/**
+	 * Adds a design system's tokens as a collection of its own. Adding one the
+	 * file already has refreshes its values in place, keeping its ids (and so
+	 * every binding). An empty starter collection is replaced.
+	 */
+	addDesignSystem(system: DesignSystem): string {
+		let id = "";
+		this.editVariables(`Add ${system.name}`, (cols) => (id = mergeDesignSystem(cols, system)));
+		return id;
 	}
 
 	addVariable(type: VariableType, name?: string): string {
