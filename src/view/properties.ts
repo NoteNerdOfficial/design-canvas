@@ -351,19 +351,18 @@ export class PropertiesPanel {
 		if (!nodes.length) return this.renderEmpty();
 
 		this.renderHeader(nodes);
+		this.renderContext(nodes);
 		this.renderComponent(nodes);
 		this.renderAlignment();
 		this.renderPosition(nodes);
 		this.renderLayoutSection(nodes);
 		if (nodes.every((n) => { const p = this.editor.doc.get(n.parent); return p?.type === "frame" && !p.layout; })) this.renderConstraints();
 		this.renderAppearance(nodes);
-		this.renderLink();
 		if (nodes.every((n) => n.type === "ellipse")) this.renderArc();
 		if (nodes.every((n) => n.type === "polygon")) this.renderPolygon();
 		if (nodes.every((n) => n.type === "line")) this.renderLineEnds();
 		if (nodes.length === 1 && nodes[0].type === "path") this.renderPath(nodes[0]);
 		if (nodes.every((n) => n.type === "text")) this.renderText(nodes);
-		if (nodes.length === 1 && nodes[0].type === "text") this.renderTextFrom();
 		if (nodes.every((n) => n.type === "icon")) this.renderIcon(nodes);
 		if (nodes.every((n) => n.type === "group" && n.booleanOp)) this.renderBoolean();
 		if (nodes.every((n) => (n.type !== "group" || n.booleanOp) && n.type !== "line")) this.renderFills(nodes);
@@ -1325,17 +1324,32 @@ export class PropertiesPanel {
 		void ed;
 	}
 
-	private renderLink(): void {
+	/**
+	 * First thing under the name: the note this layer is about, and for text,
+	 * the note its words come from. This is what ties a design to the vault,
+	 * so it says what linking does rather than waiting to be found.
+	 */
+	private renderContext(nodes: DNode[]): void {
+		const body = this.section("Context");
+		body.addClass("dc-context");
+		this.renderLink(body);
+		if (nodes.length === 1 && nodes[0].type === "text") this.renderTextFrom(body);
+	}
+
+	private renderLink(body: HTMLElement): void {
 		const ed = this.editor;
-		const body = this.section("Link");
+		const label = body.createDiv({ cls: "dc-context-label" });
+		setIcon(label.createSpan({ cls: "dc-context-label-icon" }), "link");
+		label.createSpan({ text: "Linked note" });
 		const row = body.createDiv({ cls: "dc-link-row" });
-		const input = row.createEl("input", { type: "text", cls: "dc-link-input", placeholder: "Link to a note" });
+		const input = row.createEl("input", { type: "text", cls: "dc-link-input", placeholder: "Search your notes…" });
 		input.spellcheck = false;
 		const open = iconButton(row, "arrow-up-right", "Open link in a new tab (⌘-click to open beside)", (e) => {
 			const link = common(this.nodes(), (n) => n.link ?? "");
 			if (link) this.host.openLink(link, e.metaKey || e.ctrlKey);
 		});
 		const clear = iconButton(row, "x", "Remove link", () => ed.setLink(null));
+		const hint = body.createDiv({ cls: "dc-context-hint" });
 		const commit = (value: string) => {
 			const v = value.trim().replace(/^\[\[|\]\]$/g, "");
 			const current = common(this.nodes(), (n) => n.link ?? "");
@@ -1362,9 +1376,16 @@ export class PropertiesPanel {
 				const link = common(this.nodes(), (n) => n.link ?? "");
 				if (activeDocument.activeElement !== input) {
 					input.value = link ?? "";
-					input.placeholder = link === null ? "Mixed" : "Link to a note";
+					input.placeholder = link === null ? "Mixed" : "Search your notes…";
 				}
 				const has = !!link;
+				hint.setText(
+					link === null
+						? "These layers link to different notes."
+						: has
+							? "Agents read this note before they design. It's in the Notes tab too."
+							: "Add context: link a brief, research or spec. Agents read it before they design.",
+				);
 				open.toggleClass("is-hidden", !has);
 				clear.toggleClass("is-hidden", !has && link !== null);
 				input.toggleClass("is-unresolved", has && !this.host.linkResolves(link));
@@ -1373,9 +1394,11 @@ export class PropertiesPanel {
 	}
 
 	/** Where a text layer's words come from: a note's section or block, or one of its properties, chosen from a list. */
-	private renderTextFrom(): void {
+	private renderTextFrom(body: HTMLElement): void {
 		const ed = this.editor;
-		const body = this.section("Text from note");
+		const label = body.createDiv({ cls: "dc-context-label" });
+		setIcon(label.createSpan({ cls: "dc-context-label-icon" }), "type");
+		label.createSpan({ text: "Text from note" });
 		const row = body.createDiv({ cls: "dc-link-row" });
 		const pick = row.createEl("button", { cls: "dc-btn dc-grow dc-text-from-pick" });
 		const pickIcon = pick.createSpan({ cls: "dc-text-from-icon" });

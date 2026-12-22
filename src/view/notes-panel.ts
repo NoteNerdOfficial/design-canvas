@@ -193,7 +193,7 @@ export class NotesPanel {
 		box.createDiv({ cls: "dc-notes-empty-title", text: "No notes yet" });
 		const ul = box.createEl("ul");
 		ul.createEl("li", { text: "Embed a frame in a note with ![[Design.design#Frame]]." });
-		ul.createEl("li", { text: "Link a layer to a note from Link in the right panel." });
+		ul.createEl("li", { text: "Link a layer to a note under Context, at the top of the right panel." });
 		ul.createEl("li", { text: "Record why a frame looks the way it does with a decision." });
 		box.createDiv({ cls: "dc-notes-empty-foot", text: "Agents read these notes before they design." });
 	}

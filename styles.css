@@ -4071,3 +4071,35 @@ button.dc-dropdown.dc-team-lean {
 	padding: 0 0 12px;
 	margin-top: -6px;
 }
+
+/* Context: the first section under the layer's name. */
+.dc-context-label {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin-bottom: 6px;
+	font-size: var(--font-ui-smaller);
+	font-weight: var(--font-medium);
+	color: var(--text-muted);
+}
+
+.dc-context-label:not(:first-child) {
+	margin-top: 14px;
+}
+
+.dc-context-label-icon {
+	display: flex;
+	color: var(--text-faint);
+}
+
+.dc-context-label-icon svg {
+	width: 12px;
+	height: 12px;
+}
+
+.dc-context-hint {
+	margin-top: 6px;
+	font-size: var(--font-ui-smaller);
+	line-height: 1.4;
+	color: var(--text-faint);
+}
