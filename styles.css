@@ -1286,3 +1286,182 @@ body.dc-scrubbing * {
 	padding: 8px 12px;
 	color: var(--text-muted);
 }
+
+/* Assets tab */
+
+.dc-assets {
+	display: flex;
+	flex-direction: column;
+}
+
+.dc-assets-search {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin: 2px 8px 6px;
+	padding: 0 8px;
+	border-radius: 6px;
+	background: var(--background-modifier-form-field);
+	border: 1px solid var(--background-modifier-border);
+}
+
+.dc-assets-search-icon {
+	display: flex;
+	color: var(--text-faint);
+}
+
+.dc-assets-search-icon svg {
+	width: 14px;
+	height: 14px;
+}
+
+.dc-assets-search input {
+	flex: 1;
+	height: 26px;
+	padding: 0;
+	border: none;
+	background: transparent;
+	box-shadow: none;
+	font-size: var(--font-ui-small);
+}
+
+.dc-assets-search input:focus {
+	box-shadow: none;
+}
+
+.dc-asset-section {
+	padding: 4px 8px 10px;
+}
+
+.dc-asset-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 26px;
+	padding: 0 4px;
+}
+
+.dc-asset-title {
+	font-weight: var(--font-semibold);
+}
+
+.dc-asset-count {
+	padding: 0 5px;
+	border-radius: 8px;
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+	background: var(--background-modifier-hover);
+}
+
+.dc-asset-edit.clickable-icon {
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.dc-asset-edit svg {
+	width: 13px;
+	height: 13px;
+}
+
+.dc-asset-grid {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 6px;
+}
+
+.dc-asset-card {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 4px;
+	border-radius: 8px;
+	cursor: grab;
+}
+
+.dc-asset-card:hover {
+	background: var(--background-modifier-hover);
+}
+
+.dc-asset-thumb {
+	width: 100%;
+	height: 44px;
+	border-radius: 6px;
+	background: var(--background-secondary);
+}
+
+.dc-asset-name {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+	font-size: var(--font-ui-smaller);
+}
+
+.dc-asset-name span:first-child {
+	min-width: 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.dc-asset-group {
+	margin: 6px 4px 2px;
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+}
+
+.dc-token-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: 28px;
+	padding: 0 4px;
+	border-radius: 6px;
+}
+
+.dc-token-row.is-clickable {
+	cursor: pointer;
+}
+
+.dc-token-row:hover {
+	background: var(--background-modifier-hover);
+}
+
+.dc-token-icon {
+	display: flex;
+	width: 16px;
+	justify-content: center;
+	color: var(--text-muted);
+}
+
+.dc-token-icon svg {
+	width: 14px;
+	height: 14px;
+}
+
+.dc-token-name {
+	flex: 1;
+	min-width: 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.dc-token-value {
+	flex: none;
+	max-width: 50%;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	font-family: var(--font-monospace);
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+}
+
+.dc-token-sep {
+	color: var(--text-faint);
+}

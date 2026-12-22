@@ -29,3 +29,20 @@ describe("copy names", () => {
 		expect(ed.selectedNodes()[0].name).toBe("Sign in (v1) 2");
 	});
 });
+
+describe("placing instances", () => {
+	it("never puts an instance inside its own component or another instance", async () => {
+		const { applyAgentOps } = await import("../src/engine/agent");
+		const ed = new Editor(emptyFile(), measurer);
+		const r = applyAgentOps(ed, [
+			{ op: "create", type: "frame", ref: "page", props: { name: "Page", width: 800, height: 600 } },
+			{ op: "create", type: "frame", ref: "card", parent: "$page", props: { name: "Card", x: 100, y: 100, width: 300, height: 200 } },
+			{ op: "create", type: "rect", parent: "$card", props: { name: "Body", x: 10, y: 10, width: 50, height: 50 } },
+			{ op: "create_component", id: "$card" },
+		]);
+		const inside = ed.createInstanceOf(r.created.card, { x: 150, y: 150 });
+		expect(inside?.parent).toBe(r.created.page);
+		const again = ed.createInstanceOf(r.created.card, { x: (inside?.x ?? 0) + 5, y: (inside?.y ?? 0) + 5 });
+		expect(again?.parent).toBe(r.created.page);
+	});
+});

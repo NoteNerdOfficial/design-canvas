@@ -14,6 +14,7 @@ import type DesignCanvasPlugin from "../main";
 import { findFrame } from "./embed";
 import { CodeModal } from "./code-modal";
 import { FindBox } from "./find";
+import { AssetsPanel, COMPONENT_DRAG_TYPE } from "./assets";
 import { LinkSuggest } from "./link-suggest";
 import { VaultImages, isImageFile, naturalSize, pickImage, saveAttachment } from "./images";
 import { LayersPanel } from "./layers";
@@ -77,6 +78,7 @@ export class DesignView extends TextFileView {
 	private shapeTool: Tool = "rect";
 	private shapeButton: { el: HTMLElement; show: (tool: Tool) => void } | null = null;
 	private findBox: FindBox | null = null;
+	private assets: AssetsPanel | null = null;
 	private zoomLabel: HTMLElement | null = null;
 	private panelEls: { left: HTMLElement; right: HTMLElement; tabs: HTMLElement; bodies: Map<string, HTMLElement>; restore?: HTMLElement } | null = null;
 	private resizeObserver: ResizeObserver | null = null;
@@ -228,6 +230,11 @@ export class DesignView extends TextFileView {
 		fonts.addEventListener("loadingdone", onFonts);
 		this.register(() => fonts.removeEventListener("loadingdone", onFonts));
 		this.registerDomEvent(stage, "dragover", (e) => {
+			if (e.dataTransfer?.types.includes(COMPONENT_DRAG_TYPE)) {
+				e.preventDefault();
+				e.dataTransfer.dropEffect = "copy";
+				return;
+			}
 			const hasFiles = e.dataTransfer?.types.includes("Files");
 			if (!hasFiles && !this.draggedVaultImages().length) return;
 			e.preventDefault();
@@ -240,6 +247,17 @@ export class DesignView extends TextFileView {
 		this.registerDomEvent(stage, "drop", (e) => {
 			stage.removeClass("is-drop-target");
 			const at = this.worldAt(e);
+			// A component dragged from the assets list becomes an instance where it is dropped.
+			const component = e.dataTransfer?.getData(COMPONENT_DRAG_TYPE);
+			if (component) {
+				e.preventDefault();
+				const main = this.editor.doc.get(component);
+				// Centre it on the pointer.
+				const p = at && main ? { x: at.x - main.width / 2, y: at.y - main.height / 2 } : at;
+				this.editor.createInstanceOf(component, p);
+				this.canvasEl?.focus();
+				return;
+			}
 			const vault = this.draggedVaultImages();
 			const files = [...(e.dataTransfer?.files ?? [])].filter((f) => IMAGE_MIME.test(f.type));
 			if (!vault.length && !files.length) return;
@@ -366,6 +384,7 @@ export class DesignView extends TextFileView {
 		this.viewerInput?.dispose();
 		this.renderer?.dispose();
 		this.layers?.dispose();
+		this.assets?.dispose();
 		this.props?.dispose();
 		this.images.dispose();
 		// The window edits this view's design, so it goes with the view.
@@ -544,6 +563,10 @@ export class DesignView extends TextFileView {
 		sep();
 		this.toolButtons.set("note", button("sticky-note", "Sticky note (N)", () => pick("note")));
 		if (Platform.isDesktopApp) button("globe", "Capture a website", () => void this.plugin.openCapture(this.file?.path));
+		button("shapes", "Assets: components and tokens", () => {
+			if (!this.plugin.settings.panels.left) this.showPanels(true);
+			this.showTab("assets");
+		});
 		button("search", "Find (⌘F)", () => this.openFind());
 		this.updateToolbar();
 	}
@@ -576,6 +599,9 @@ export class DesignView extends TextFileView {
 		const propsEl = right.createDiv({ cls: "dc-float-body" });
 		this.panelEls = { left, right, tabs, bodies: new Map([["layers", layersEl]]) };
 		this.addPanelTab("layers", "Layers");
+		const assetsEl = left.createDiv({ cls: "dc-float-body is-hidden" });
+		this.assets = new AssetsPanel(assetsEl, this.editor, { measurer: this.measurer, images: this.images, openVariables: () => this.openVariables() });
+		this.addPanelTab("assets", "Assets", assetsEl);
 		const collapse = head.createEl("button", { cls: "dc-float-collapse clickable-icon" });
 		setIcon(collapse, "panel-left-close");
 		setTooltip(collapse, "Hide panels (⌘\\)");
@@ -609,6 +635,7 @@ export class DesignView extends TextFileView {
 		if (!p) return;
 		if (!p.bodies.has(id)) id = "layers";
 		for (const [k, el] of p.bodies) el.toggleClass("is-hidden", k !== id);
+		this.assets?.setVisible(id === "assets");
 		for (const b of Array.from(p.tabs.children) as HTMLElement[]) b.toggleClass("is-active", b.dataset.tab === id);
 		if (save && this.plugin.settings.panels.tab !== id) {
 			this.plugin.settings.panels.tab = id;

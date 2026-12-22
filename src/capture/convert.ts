@@ -1,3 +1,5 @@
+import { CAPTURED_COLLECTION, captureTokens } from "./tokens";
+import { variableHolder } from "../engine/variables";
 import { differingKeys } from "../engine/components";
 import { makeNode } from "../engine/document";
 import { Editor } from "../engine/editor";
@@ -302,6 +304,18 @@ export function convertPage(page: CapturedPage, opts: ConvertOptions): Converted
  * there, as one undo step. Repeated structures become a component and
  * instances that keep their own content as overrides.
  */
+/**
+ * A readable component name from a captured element's name, such as
+ * "div.pricing-card" giving "Pricing card"; plain tags give "Component".
+ */
+export function componentName(raw: string): string {
+	const m = /[.#]([^.#\s]+)$/.exec(raw.trim());
+	const words = (m ? m[1] : "").replace(/([a-z])([A-Z])/g, "$1 $2").split(/[-_\s]+/).filter(Boolean);
+	if (!words.length) return "Component";
+	const text = words.join(" ").toLowerCase();
+	return text[0].toUpperCase() + text.slice(1);
+}
+
 export function insertCaptures(ed: Editor, frames: ConvertedFrame[]): string[] {
 	const page = ed.page;
 	const right = page.children.reduce((m, id) => {
@@ -310,7 +324,18 @@ export function insertCaptures(ed: Editor, frames: ConvertedFrame[]): string[] {
 	}, -Infinity);
 	let x = Number.isFinite(right) ? Math.round(right + 200) : 0;
 	const roots: string[] = [];
+	// Repeated colours, sizes and spacing become tokens the layers are bound to.
+	const holder = variableHolder(ed.doc);
+	const existing = holder?.variables?.find((c) => c.name === CAPTURED_COLLECTION) ?? null;
+	const tokens = holder ? captureTokens(frames.flatMap((f) => f.nodes), existing) : null;
+	const usedNames = new Set([...ed.doc.nodes.values()].filter((n) => n.isComponent).map((n) => n.name));
 	ed.transact("Capture website", (tx) => {
+		if (holder && tokens) {
+			tx.mutate(holder.id, (n) => {
+				const others = (n.variables ?? []).filter((c) => c.id !== tokens.id);
+				n.variables = [...others, tokens];
+			});
+		}
 		for (const f of frames) {
 			const [root, ...rest] = f.nodes;
 			root.x = x;
@@ -324,7 +349,12 @@ export function insertCaptures(ed: Editor, frames: ConvertedFrame[]): string[] {
 			roots.push(root.id);
 			for (const group of f.repeats) {
 				const [mainId, ...others] = group;
-				tx.update(mainId, { isComponent: true });
+				// Copies share the main's name, which is shown in the assets list.
+				let name = componentName(ed.doc.must(mainId).name);
+				for (let k = 2; usedNames.has(name); k++) name = `${componentName(ed.doc.must(mainId).name)} ${k}`;
+				usedNames.add(name);
+				tx.update(mainId, { isComponent: true, name });
+				for (const id of others) tx.update(id, { name });
 				const order = (id: string): string[] => [id, ...ed.doc.descendants(id).map((d) => d.id)];
 				const mainOrder = order(mainId);
 				for (const id of others) {

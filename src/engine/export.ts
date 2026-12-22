@@ -178,3 +178,20 @@ export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, image
 	return `<svg xmlns="http://www.w3.org/2000/svg" width="${b.width}" height="${b.height}" viewBox="0 0 ${b.width} ${b.height}">${defs.length ? `<defs>${defs.join("")}</defs>` : ""}${body}</svg>\n`;
 }
 
+
+/** Draws a layer scaled to fit a small canvas, centred, for previews such as the assets list. */
+export function drawThumbnail(canvas: HTMLCanvasElement, doc: Doc, id: string, measurer: TextMeasurer, images: ImageSource | null = null, pad = 4): void {
+	const ctx = canvas.getContext("2d");
+	if (!ctx || !doc.get(id)) return;
+	const b = exportBounds(doc, [id]);
+	const w = canvas.width - pad * 2;
+	const h = canvas.height - pad * 2;
+	const scale = Math.min(w / Math.max(1, b.width), h / Math.max(1, b.height));
+	const ox = pad + (w - b.width * scale) / 2;
+	const oy = pad + (h - b.height * scale) / 2;
+	ctx.setTransform(1, 0, 0, 1, 0, 0);
+	ctx.clearRect(0, 0, canvas.width, canvas.height);
+	const m = multiply([scale, 0, 0, scale, ox - b.x * scale, oy - b.y * scale], doc.parentMatrix(id));
+	ctx.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
+	drawNode(ctx, doc, id, { measurer, scale, images });
+}

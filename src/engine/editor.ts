@@ -1073,13 +1073,18 @@ export class Editor {
 	}
 
 	/** Places a new instance of a main component beside it, or at a point. */
-	createInstanceOf(mainId: string, at?: Point): DNode | null {
+	/** Places an instance of a component at a world point, inside the frame there, or on the page itself with onPage. */
+	createInstanceOf(mainId: string, at?: Point, onPage = false): DNode | null {
 		const main = this.doc.get(mainId);
 		if (!main?.isComponent) return null;
 		return this.transact("Create instance", (tx) => {
 			const b = this.doc.worldBounds(main.id);
 			const world = at ?? { x: b.x + b.width + 40, y: b.y };
-			const parent = this.frameAt(world) ?? this.page;
+			// Never inside its own component (it would contain itself), another instance or a component set.
+			let parent = (onPage ? null : this.frameAt(world)) ?? this.page;
+			while (parent.type !== "page" && (parent.id === main.id || this.doc.isAncestor(main.id, parent.id) || instanceRootOf(this.doc, parent.id) || parent.isComponentSet)) {
+				parent = this.doc.get(parent.parent) ?? this.page;
+			}
 			const local = parent.type === "page" ? world : this.doc.toLocal(parent.id, world);
 			const inst = createInstance(tx, main.id, parent.id, local);
 			this.selection = [inst.id];

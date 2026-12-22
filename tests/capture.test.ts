@@ -81,7 +81,10 @@ describe("website capture", () => {
 		expect(title.text).toBe("Title 2");
 		expect(title.overrides).toContain("text");
 		// Editing the main's look reaches the copies but not their text.
-		ed.transact("restyle", (tx) => tx.update(cards[0].id, { cornerRadius: 20 }));
+		// (Edited as the properties panel does, which also unbinds the captured radius token.)
+		ed.select([cards[0].id]);
+		ed.updateNodes([cards[0].id], (n) => (n.cornerRadius = 20), "cornerRadius");
+		expect(ed.doc.must(cards[0].id).bindings?.cornerRadius).toBeUndefined();
 		expect(ed.doc.must(cards[1].id).cornerRadius).toBe(20);
 		expect(ed.doc.must(ed.doc.must(cards[1].id).children[0]).text).toBe("Title 1");
 		// One undo removes the whole capture.
