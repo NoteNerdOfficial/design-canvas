@@ -1,4 +1,4 @@
-import { Notice, Platform, Plugin, TAbstractFile, WorkspaceLeaf, TFile, TFolder, normalizePath } from "obsidian";
+import { Keymap, Menu, Notice, Platform, Plugin, TAbstractFile, WorkspaceLeaf, TFile, TFolder, normalizePath } from "obsidian";
 import { setIconProvider } from "./engine/icons";
 import { AGENT_LIFETIME_MS, TeamModal, terminusApi } from "./team";
 import type { AgentIdentity } from "./mcp/protocol";
@@ -51,6 +51,8 @@ export default class DesignCanvasPlugin extends Plugin {
 			void this.restartMcp();
 			void this.reloadIcons();
 			void offerWelcome(this);
+			// Added once the workspace is ready, so a new icon joins the end of the ribbon like other plugins' icons.
+			this.addRibbonIcon("pen-tool", "Design Canvas", (evt) => this.ribbonMenu(evt));
 		});
 		// Icons added to, changed in or removed from the icon folder show up straight away.
 		let iconTimer = 0;
@@ -79,7 +81,6 @@ export default class DesignCanvasPlugin extends Plugin {
 			}
 		}
 
-		this.addRibbonIcon("pen-tool", "New design", () => void this.createDesign());
 		registerDesignEmbeds(this);
 		this.addCommand({ id: "new-design-from-template", name: "Create new design from template", callback: () => newDesignFromTemplate(this) });
 		this.addCommand({
@@ -241,6 +242,33 @@ export default class DesignCanvasPlugin extends Plugin {
 
 	hideAgentCompanions(): void {
 		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DESIGN)) if (leaf.view instanceof DesignView) leaf.view.hideAgentCompanion();
+	}
+
+	/** The ribbon icon's menu: start a design, reopen a recent one, or open the welcome design. */
+	private ribbonMenu(evt: MouseEvent): void {
+		const menu = new Menu();
+		menu.addItem((i) => i.setTitle("New design").setIcon("file-plus").onClick(() => void this.createDesign()));
+		menu.addItem((i) => i.setTitle("New design from template…").setIcon("layout-template").onClick(() => newDesignFromTemplate(this)));
+		if (Platform.isDesktopApp) menu.addItem((i) => i.setTitle("Capture a website…").setIcon("globe").onClick(() => void this.openCapture()));
+		const recent = this.app.vault
+			.getFiles()
+			.filter((f) => f.extension === DESIGN_EXTENSION)
+			.sort((a, b) => b.stat.mtime - a.stat.mtime)
+			.slice(0, 5);
+		if (recent.length) {
+			menu.addSeparator();
+			for (const f of recent) {
+				menu.addItem((i) =>
+					i
+						.setTitle(f.basename)
+						.setIcon("pen-tool")
+						.onClick((e) => void this.app.workspace.getLeaf(Keymap.isModEvent(e)).openFile(f)),
+				);
+			}
+		}
+		menu.addSeparator();
+		menu.addItem((i) => i.setTitle("Open welcome design").setIcon("sparkles").onClick(() => void openWelcome(this)));
+		menu.showAtMouseEvent(evt);
 	}
 
 	async openCapture(target?: string): Promise<CaptureView> {

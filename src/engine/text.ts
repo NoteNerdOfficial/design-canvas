@@ -2,6 +2,8 @@ import { DNode, TextStyle } from "./types";
 
 export interface TextMeasurer {
 	measure(text: string, style: TextStyle): number;
+	/** How far below the middle of a line its alphabetic baseline sits, for placing text drawn from a baseline. */
+	baseline?(style: TextStyle): number;
 }
 
 export interface TextLine {
@@ -57,6 +59,20 @@ export class CanvasTextMeasurer implements TextMeasurer {
 		if (this.cache.size > 100000) this.cache.clear();
 		this.cache.set(key, w);
 		return w;
+	}
+
+	baseline(style: TextStyle): number {
+		if (!this.ctx) this.ctx = document.createElement("canvas").getContext("2d");
+		const ctx = this.ctx;
+		if (!ctx) return style.fontSize * 0.3;
+		const font = fontString(style);
+		if (font !== this.font) ctx.font = this.font = font;
+		const was = ctx.textBaseline;
+		ctx.textBaseline = "middle";
+		// Measured from the middle line, the alphabetic baseline is below it: a negative distance.
+		const d = -ctx.measureText("Hg").alphabeticBaseline;
+		ctx.textBaseline = was;
+		return Number.isFinite(d) && d > 0 ? d : style.fontSize * 0.3;
 	}
 
 	/** Forget measurements, for example after a web font finishes loading. */

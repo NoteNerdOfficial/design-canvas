@@ -29,6 +29,9 @@ export type AgentOp =
 	| { op: "show_page"; id: string }
 	| { op: "add_design_system"; name: string; ref?: string };
 
+/** What an agent may set on a page with update. */
+const PAGE_PROPS = new Set(["name", "fill", "fills"]);
+
 /** Layer properties an agent may set, plus a few shorthands. */
 export type AgentProps = Partial<Omit<DNode, "id" | "type" | "parent" | "children" | "textStyle" | "layout">> & {
 	textStyle?: Partial<TextStyle>;
@@ -278,7 +281,15 @@ export function applyAgentOps(ed: Editor, ops: AgentOp[]): AgentResult {
 				}
 				case "update": {
 					const n = node(op.id, where);
-					if (n.type === "page") throw new OpError(`${where}: pages cannot be edited this way`);
+					if (n.type === "page") {
+						// A page has a name and a background, and nothing else to set.
+						const props = op.props ?? {};
+						const other = Object.keys(props).filter((k) => !PAGE_PROPS.has(k));
+						if (other.length) throw new OpError(`${where}: a page takes only name, fill or fills (its background), not ${other.join(", ")}`);
+						if (props.name !== undefined && !(typeof props.name === "string" && props.name.trim())) throw new OpError(`${where}: a page needs a name`);
+						tx.mutate(n.id, (m) => applyProps(m, typeof props.name === "string" ? { ...props, name: props.name.trim() } : props, where));
+						break;
+					}
 					tx.mutate(n.id, (m) => applyProps(m, op.props ?? {}, where));
 					ed.markEdited(n.id);
 					if (n.type === "text" && (op.props.text !== undefined || op.props.textStyle || op.props.textResize)) ed.fitText(tx, n.id);

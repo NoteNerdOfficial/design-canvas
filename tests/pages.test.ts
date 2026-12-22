@@ -87,3 +87,17 @@ describe("pages", () => {
 		expect(ed.camera).toEqual({ x: 123, y: 45, zoom: 2 });
 	});
 });
+
+describe("pages for agents", () => {
+	it("renames a page and sets its background, and nothing else", () => {
+		const ed = new Editor(emptyFile(), measurer);
+		const page = ed.pageId;
+		applyAgentOps(ed, [{ op: "update", id: page, props: { name: "  Checkout  ", fill: "#f4f4f6" } }]);
+		expect(ed.page.name).toBe("Checkout");
+		expect(ed.page.fills[0]).toMatchObject({ type: "solid", color: "#f4f4f6" });
+		expect(() => applyAgentOps(ed, [{ op: "update", id: page, props: { x: 10 } }])).toThrow(/only name, fill or fills/);
+		expect(() => applyAgentOps(ed, [{ op: "update", id: page, props: { name: " " } }])).toThrow(/needs a name/);
+		ed.undo();
+		expect(ed.page.name).toBe("Page 1");
+	});
+});

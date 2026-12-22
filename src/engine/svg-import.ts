@@ -12,7 +12,8 @@
  */
 import { makeNode } from "./document";
 import { pathBox } from "./shapes";
-import { DNode, LayoutAlign, PathPoint, Paint, Stroke } from "./types";
+import { DNode, LayoutAlign, PathPoint, Paint, Stroke, TextStyle } from "./types";
+import { lineHeightOf, type TextMeasurer } from "./text";
 
 // ---------------------------------------------------------------- XML
 
@@ -463,8 +464,12 @@ export interface SvgImport {
 
 const SKIP = new Set(["defs", "clipPath", "mask", "pattern", "marker", "symbol", "title", "desc", "metadata", "style", "script", "filter", "linearGradient", "radialGradient", "foreignObject"]);
 
-/** Reads an SVG file into layers: a frame the size of the drawing holding its groups and shapes. */
-export function importSvg(source: string, name = "SVG"): SvgImport {
+/**
+ * Reads an SVG file into layers: a frame the size of the drawing holding its groups and shapes.
+ * With a measurer, text gets its real width and sits on the drawing's baseline,
+ * and rows that hold text can get auto layout too.
+ */
+export function importSvg(source: string, name = "SVG", measurer: TextMeasurer | null = null): SvgImport {
 	const svg = parseXml(source);
 	if (!svg || !/(^|:)svg$/.test(svg.tag)) throw new Error("This file is not an SVG drawing.");
 	const byId = new Map<string, XNode>();
@@ -690,19 +695,23 @@ export function importSvg(source: string, name = "SVG"): SvgImport {
 				const size = parseFloat(st["font-size"] ?? "16") * scaleOf(m);
 				const { fills } = paints(st, m);
 				const weight = st["font-weight"] === "bold" ? 700 : st["font-weight"] === "normal" ? 400 : parseInt(st["font-weight"] ?? "400", 10) || 400;
-				const estimate = text.length * size * 0.55;
 				const anchor = st["text-anchor"];
-				const p = ap(m, x, y);
-				const at = { x: p.x - (anchor === "middle" ? estimate / 2 : anchor === "end" ? estimate : 0), y: p.y - size * 0.92 };
 				const family = (st["font-family"] ?? "").split(",")[0].replace(/['"]/g, "").trim();
+				const style: TextStyle = { fontFamily: family || "Inter", fontSize: round(size), fontWeight: weight, lineHeight: null, letterSpacing: parseFloat(st["letter-spacing"] ?? "0") || 0, align: anchor === "middle" ? "center" : anchor === "end" ? "right" : "left" };
+				const width = measurer ? measurer.measure(text, style) : text.length * size * 0.55;
+				const lineHeight = lineHeightOf(style);
+				// The drawing gives the baseline; a text layer is drawn about the middle of its line.
+				const below = measurer?.baseline?.(style) ?? size * 0.3;
+				const p = ap(m, x, y);
+				const at = { x: p.x - (anchor === "middle" ? width / 2 : anchor === "end" ? width : 0), y: p.y - below - lineHeight / 2 };
 				const n = makeNode("text", {
 					name: text.slice(0, 40),
 					...at,
-					width: Math.max(1, round(estimate)),
-					height: round(size * 1.2),
+					width: Math.max(1, round(width)),
+					height: round(lineHeight),
 					text,
 					textResize: "width",
-					textStyle: { fontFamily: family || "Inter", fontSize: round(size), fontWeight: weight, lineHeight: null, letterSpacing: parseFloat(st["letter-spacing"] ?? "0") || 0, align: anchor === "middle" ? "center" : anchor === "end" ? "right" : "left" },
+					textStyle: style,
 					fills: fills.length ? fills : [{ type: "solid", color: "#000000", opacity: 1, visible: true }],
 					opacity,
 				});
@@ -725,7 +734,7 @@ export function importSvg(source: string, name = "SVG"): SvgImport {
 	const rootStyle = styleOf(svg, {});
 	for (const c of svg.children) visit(c, frame, rootM, rootStyle, 0);
 
-	nestInBackgrounds(frame, nodes, abs);
+	nestInBackgrounds(frame, nodes, abs, !!measurer);
 
 	// Groups take the box of what they hold; every position becomes relative to its parent.
 	const box = (n: DNode): { x: number; y: number; width: number; height: number } => {
@@ -746,7 +755,7 @@ export function importSvg(source: string, name = "SVG"): SvgImport {
 		n.y = round(a.y - p.y);
 	}
 	const get = new Map(nodes.map((n) => [n.id, n]));
-	for (const n of nodes) if (n.type === "frame") inferLayout(n, get);
+	for (const n of nodes) if (n.type === "frame") inferLayout(n, get, !!measurer);
 	shareIcons(frame, nodes);
 	return { nodes, assets };
 }
@@ -762,7 +771,7 @@ type Box = { x: number; y: number; width: number; height: number };
 const TOL = 0.75;
 
 /** A rectangle followed by layers it encloses becomes a frame that holds them. */
-function nestInBackgrounds(root: DNode, nodes: DNode[], abs: Map<string, { x: number; y: number }>): void {
+function nestInBackgrounds(root: DNode, nodes: DNode[], abs: Map<string, { x: number; y: number }>, measured: boolean): void {
 	const get = new Map(nodes.map((n) => [n.id, n]));
 	const boxOf = (n: DNode): Box => {
 		if (n.type !== "group") return { ...abs.get(n.id)!, width: n.width, height: n.height };
@@ -773,8 +782,8 @@ function nestInBackgrounds(root: DNode, nodes: DNode[], abs: Map<string, { x: nu
 		const k = boxOf(n);
 		const yIn = k.y >= b.y - TOL && k.y + k.height <= b.y + b.height + TOL;
 		const xIn = (x: number) => x >= b.x - TOL && x <= b.x + b.width + TOL;
-		// Text widths are estimates: its start or middle inside is enough.
-		if (n.type === "text") return yIn && (xIn(k.x) || xIn(k.x + k.width / 2)) && xIn(Math.min(k.x + k.width, b.x + b.width));
+		// Estimated text widths can run over: its start or middle inside is enough.
+		if (n.type === "text" && !measured) return yIn && (xIn(k.x) || xIn(k.x + k.width / 2)) && xIn(Math.min(k.x + k.width, b.x + b.width));
 		return yIn && xIn(k.x) && xIn(k.x + k.width);
 	};
 	const remove = (n: DNode) => {
@@ -839,7 +848,7 @@ function nestInBackgrounds(root: DNode, nodes: DNode[], abs: Map<string, { x: nu
 }
 
 /** Gives a frame auto layout when its children sit in one row or column with equal gaps and one alignment. */
-function inferLayout(f: DNode, get: Map<string, DNode>): void {
+function inferLayout(f: DNode, get: Map<string, DNode>, measured: boolean): void {
 	const kids = f.children.map((id) => get.get(id)!);
 	if (kids.length < 2 || f.layout || kids.some((k) => k.rotation || k.type === "group")) return;
 	for (const direction of ["vertical", "horizontal"] as const) {
@@ -848,8 +857,9 @@ function inferLayout(f: DNode, get: Map<string, DNode>): void {
 		const len = (k: DNode) => (v ? k.height : k.width);
 		const cpos = (k: DNode) => (v ? k.x : k.y);
 		const clen = (k: DNode) => (v ? k.width : k.height);
-		// Text widths are estimates, so text can't be placed along a row.
-		if (!v && kids.some((k) => k.type === "text")) continue;
+		// Estimated text widths can't place text along a row; measured ones can.
+		const guessed = !measured && kids.some((k) => k.type === "text");
+		if (!v && guessed) continue;
 		const sorted = [...kids].sort((a, b) => pos(a) - pos(b));
 		const gaps = sorted.slice(1).map((k, i) => pos(k) - (pos(sorted[i]) + len(sorted[i])));
 		if (gaps.some((g) => g < -TOL || Math.abs(g - gaps[0]) > 1)) continue;
@@ -864,18 +874,21 @@ function inferLayout(f: DNode, get: Map<string, DNode>): void {
 		let align: LayoutAlign;
 		let a: number, b: number;
 		if (same(cpos)) [align, a, b] = ["start", lo, Math.max(0, cross - hi)];
-		else if (same((k) => cpos(k) + clen(k)) && !kids.some((k) => k.type === "text")) [align, a, b] = ["end", Math.max(0, lo), cross - hi];
+		else if (same((k) => cpos(k) + clen(k)) && !guessed) [align, a, b] = ["end", Math.max(0, lo), cross - hi];
 		else if (same((k) => cpos(k) + clen(k) / 2)) {
 			const c = cpos(kids[0]) + clen(kids[0]) / 2;
 			[align, a, b] = ["center", Math.max(0, 2 * c - cross), Math.max(0, cross - 2 * c)];
 		} else continue;
 		if (b < -TOL) continue;
 		const gap = round(gaps.reduce((s, g) => s + g, 0) / gaps.length);
+		// Ends held near both sides with far more space between, like a label and its chevron:
+		// spread them out, so the row still reads right when the frame is resized.
+		const spread = !v && gap > 2 * Math.max(startPad, endPad, 4);
 		f.layout = {
 			direction,
-			gap,
+			gap: spread ? 0 : gap,
 			padding: v ? { top: round(startPad), bottom: round(Math.max(0, endPad)), left: round(a), right: round(b) } : { left: round(startPad), right: round(Math.max(0, endPad)), top: round(a), bottom: round(b) },
-			justify: "start",
+			justify: spread ? "space-between" : "start",
 			align,
 		};
 		f.children = sorted.map((k) => k.id);

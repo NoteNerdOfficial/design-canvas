@@ -301,7 +301,7 @@ export class DesignView extends TextFileView {
 		if (this.viewer) return;
 		let result: ReturnType<typeof importSvg>;
 		try {
-			result = importSvg(source, name);
+			result = importSvg(source, name, this.measurer);
 		} catch (err) {
 			new Notice(err instanceof Error ? err.message : String(err));
 			return;

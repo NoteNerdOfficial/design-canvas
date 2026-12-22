@@ -220,4 +220,4 @@ Or open [Design Canvas in the community plugin directory](https://community.obsi
 
 The first time it runs, Design Canvas offers a welcome design: a page each for layout, components and tokens, effects, shader fills, shadows and blurs, agents and your vault, with sticky notes of things to try. It is only added to your vault if you open it, at the top as `Welcome to Design Canvas.design`. Open it later with the **Open welcome design** command or from the plugin's settings.
 
-Create a design of your own with the **Create new design** command or the ribbon icon.
+Create a design of your own with the **Create new design** command, or from the pen icon at the bottom of the ribbon. Its menu also starts a design from a template, captures a website, and reopens your five most recent designs.

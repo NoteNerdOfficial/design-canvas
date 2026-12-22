@@ -165,3 +165,38 @@ describe("SVG import: structure", () => {
 		expect(nodes.filter((n) => n.instanceOf === main.id).length).toBe(1);
 	});
 });
+
+describe("SVG import: measured text", () => {
+	// Every character 8 px wide, and the baseline 5 px below the middle of a line.
+	const measurer = { measure: (t: string) => t.length * 8, baseline: () => 5 };
+
+	it("gives text its measured width and sets it on the drawing's baseline", () => {
+		const { nodes } = importSvg(`<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text x="10" y="50" font-size="16">Hello</text></svg>`, "T", measurer);
+		const t = nodes.find((n) => n.type === "text")!;
+		expect(t.width).toBe(40);
+		// Line height 19.2: its middle is 5 px above the baseline at 50.
+		expect(t.y + t.height / 2).toBeCloseTo(45, 0);
+	});
+
+	it("lays out a row of a label and an icon, spread to both ends", () => {
+		const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="48">
+			<rect width="300" height="48" fill="#ffffff"/>
+			<text x="16" y="29.2" font-size="16">Notifications</text>
+			<path d="M272 16 L280 24 L272 32" stroke="#999" fill="none"/>
+		</svg>`;
+		const { nodes } = importSvg(svg, "Row", measurer);
+		const row = nodes.find((n) => n.layout?.direction === "horizontal")!;
+		expect(row).toBeTruthy();
+		expect(row.layout).toMatchObject({ justify: "space-between", align: "center", padding: { left: 16, right: 20 } });
+	});
+
+	it("leaves rows with text alone when widths are only estimated", () => {
+		const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="48">
+			<rect width="300" height="48" fill="#ffffff"/>
+			<text x="16" y="29.2" font-size="16">Notifications</text>
+			<path d="M272 16 L280 24 L272 32" stroke="#999" fill="none"/>
+		</svg>`;
+		const { nodes } = importSvg(svg, "Row");
+		expect(nodes.some((n) => n.layout?.direction === "horizontal")).toBe(false);
+	});
+});
