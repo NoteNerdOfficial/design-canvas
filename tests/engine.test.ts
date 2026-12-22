@@ -366,3 +366,47 @@ describe("auto layout", () => {
 		void a;
 	});
 });
+
+describe("constraints", () => {
+	const setup = () => {
+		const ed = new Editor(emptyFile(), measurer);
+		const frame = ed.createNode("frame", { x: 0, y: 0, width: 200, height: 100 });
+		const kid = ed.createNode("rect", { x: 150, y: 10, width: 40, height: 20 }, {}, frame.id);
+		return { ed, frame, kid };
+	};
+
+	it("keeps left and top children in place by default", () => {
+		const { ed, frame, kid } = setup();
+		ed.select([frame.id]);
+		ed.resizeTo([frame.id], 300, null);
+		expect(ed.doc.must(kid.id).x).toBe(150);
+	});
+
+	it("pins right, stretches, centres and scales", () => {
+		const { ed, frame, kid } = setup();
+		ed.select([frame.id]);
+		ed.updateNodes([kid.id], (n) => (n.constraints = { h: "right", v: "top-bottom" }));
+		ed.select([frame.id]);
+		ed.resizeTo([frame.id], 300, 150);
+		expect(ed.doc.must(kid.id).x).toBe(250);
+		expect(ed.doc.must(kid.id).height).toBe(70);
+		ed.updateNodes([kid.id], (n) => (n.constraints = { h: "scale", v: "center" }));
+		ed.select([frame.id]);
+		ed.resizeTo([frame.id], 150, 100);
+		expect(ed.doc.must(kid.id).x).toBe(125);
+		expect(ed.doc.must(kid.id).width).toBe(20);
+		expect(ed.doc.must(kid.id).y).toBe(10 - 25);
+	});
+
+	it("gives the same result however often a drag updates", () => {
+		const { ed, frame, kid } = setup();
+		ed.updateNodes([kid.id], (n) => (n.constraints = { h: "left-right", v: "top" }));
+		ed.select([frame.id]);
+		ed.begin("Resize");
+		for (const w of [210, 240, 260]) ed.transact("Resize", (tx) => tx.update(frame.id, { width: w }));
+		ed.commit();
+		expect(ed.doc.must(kid.id).width).toBe(100);
+		ed.undo();
+		expect(ed.doc.must(kid.id).width).toBe(40);
+	});
+});

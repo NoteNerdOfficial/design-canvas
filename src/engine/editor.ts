@@ -13,6 +13,7 @@ import {
 	unionRects,
 } from "./geometry";
 import { Guide, Measure } from "./snap";
+import { applyConstraints } from "./constraints";
 import { ImageSource } from "./images";
 import { LayoutSlot, defaultLayout, hasLayout, settleLayout, sizingOf } from "./layout";
 import { TextMeasurer, fittedTextSize } from "./text";
@@ -209,7 +210,11 @@ export class Editor {
 
 	/** Brings auto layout up to date with the edits in a transaction. */
 	private settle(tx: Transaction): void {
+		const pinned = new Set(this.selection);
+		applyConstraints(tx, pinned);
 		settleLayout(tx, this.measurer, this.floating, this.slot);
+		// Frames that auto layout resized pass the change on to their children.
+		applyConstraints(tx, pinned);
 	}
 
 	undo(): void {

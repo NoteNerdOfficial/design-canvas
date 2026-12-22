@@ -51,7 +51,7 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 
 ### Phase 2: Auto layout and components (weeks 5 to 8)
 - [x] Auto layout: direction, gap, padding, alignment, hug, fill and fixed sizing (built-in layout engine)
-- [ ] Resizing constraints for children of normal frames
+- [x] Resizing constraints for children of normal frames
 - [ ] Components, instances, overrides, variants
 - [ ] Variables and tokens with light and dark modes
 

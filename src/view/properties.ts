@@ -2,7 +2,7 @@ import { Menu, setIcon } from "obsidian";
 import { Editor } from "../engine/editor";
 import { hasLayout, sizingOf } from "../engine/layout";
 import { apply } from "../engine/geometry";
-import { AutoLayout, DNode, DropShadow, Effect, ImagePaint, ImageScaleMode, LayerBlur, LayoutAlign, LayoutDirection, SizingMode, TextResize, TextStyle } from "../engine/types";
+import { AutoLayout, DNode, DropShadow, Effect, HConstraint, VConstraint, ImagePaint, ImageScaleMode, LayerBlur, LayoutAlign, LayoutDirection, SizingMode, TextResize, TextStyle } from "../engine/types";
 import { Field, colorField, iconButton, numberField, segmented } from "./fields";
 
 export interface PropertiesHost {
@@ -151,6 +151,7 @@ export class PropertiesPanel {
 
 		this.renderLayout(nodes);
 		if (nodes.every((n) => n.type === "frame")) this.renderAutoLayout(nodes);
+		if (nodes.every((n) => { const p = ed.doc.get(n.parent); return p?.type === "frame" && !p.layout; })) this.renderConstraints();
 		this.renderLayer(nodes);
 		if (nodes.every((n) => n.type === "text")) this.renderText(nodes);
 		if (nodes.every((n) => n.type !== "group" && n.type !== "line")) this.renderFills(nodes);
@@ -362,6 +363,29 @@ export class PropertiesPanel {
 		side("right", "R", "Right padding");
 		side("bottom", "B", "Bottom padding");
 		side("left", "L", "Left padding");
+	}
+
+	/** How children of a normal frame follow when it is resized. */
+	private renderConstraints(): void {
+		const body = this.section("Constraints");
+		const grid = body.createDiv({ cls: "dc-grid2 dc-sizing" });
+		const pick = <T extends string>(label: string, tip: string, options: [T, string][], get: (n: DNode) => T, set: (n: DNode, v: T) => void) => {
+			const wrap = grid.createDiv({ cls: "dc-sizing-field" });
+			wrap.createSpan({ cls: "dc-sizing-label", text: label });
+			const sel = wrap.createEl("select", { cls: "dropdown", attr: { title: tip } });
+			for (const [v, text] of options) sel.createEl("option", { value: v, text });
+			const mixed = sel.createEl("option", { value: "", text: "Mixed" });
+			mixed.disabled = true;
+			sel.addEventListener("change", () => {
+				if (sel.value) this.edit((n) => set(n, sel.value as T), `cons-${label}`);
+			});
+			const f: Field = { el: wrap, update: () => (sel.value = common(this.nodes(), get) ?? "") };
+			f.update();
+			this.add(f);
+		};
+		const cons = (n: DNode) => n.constraints ?? { h: "left" as HConstraint, v: "top" as VConstraint };
+		pick<HConstraint>("↔", "Horizontal constraint", [["left", "Left"], ["right", "Right"], ["left-right", "Left & right"], ["center", "Centre"], ["scale", "Scale"]], (n) => cons(n).h, (n, v) => (n.constraints = { ...cons(n), h: v }));
+		pick<VConstraint>("↕", "Vertical constraint", [["top", "Top"], ["bottom", "Bottom"], ["top-bottom", "Top & bottom"], ["center", "Centre"], ["scale", "Scale"]], (n) => cons(n).v, (n, v) => (n.constraints = { ...cons(n), v: v }));
 	}
 
 	private renderLayer(nodes: DNode[]): void {
