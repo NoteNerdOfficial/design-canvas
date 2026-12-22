@@ -534,6 +534,10 @@ export class DesignView extends TextFileView {
 			openLink: (link, split) => this.openLink(link, split),
 			textFromNote: (from) => this.noteText.textFor(from),
 			chooseCopy: (current, done) => chooseCopy(this.app, this.file?.path ?? "", current, done),
+			showNotes: () => {
+				if (!this.plugin.settings.panels.left) this.showPanels(true);
+				this.showTab("notes");
+			},
 			linkResolves: (link) => /^[a-z][a-z0-9+.-]*:\/\//i.test(link) || !!this.app.metadataCache.getFirstLinkpathDest(splitLink(link).path, this.file?.path ?? ""),
 			imageUrl: (path) => {
 				const file = this.app.vault.getAbstractFileByPath(path);

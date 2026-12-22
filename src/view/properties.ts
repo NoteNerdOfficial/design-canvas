@@ -35,6 +35,8 @@ export interface PropertiesHost {
 	textFromNote(from: TextFrom): Promise<string | null>;
 	/** Lets the user choose a note and the part of it a text layer takes its words from. */
 	chooseCopy(current: TextFrom | undefined, done: (from: TextFrom) => void): void;
+	/** Shows the Notes tab in the left panel. */
+	showNotes(): void;
 	togglePanels(): void;
 	openDesignSystems(): void;
 	viewOptions(): ViewOptions;
@@ -1379,13 +1381,18 @@ export class PropertiesPanel {
 					input.placeholder = link === null ? "Mixed" : "Search your notes…";
 				}
 				const has = !!link;
-				hint.setText(
-					link === null
-						? "These layers link to different notes."
-						: has
-							? "Agents read this note before they design. It's in the Notes tab too."
-							: "Add context: link a brief, research or spec. Agents read it before they design.",
-				);
+				hint.empty();
+				if (link === null) hint.setText("These layers link to different notes.");
+				else if (!has) hint.setText("Add context: link a brief, research or spec. Agents read it before they design.");
+				else {
+					hint.appendText("Agents read this note before they design. It's in the ");
+					const a = hint.createEl("a", { cls: "dc-context-hint-link", text: "Notes tab", href: "#" });
+					a.addEventListener("click", (e) => {
+						e.preventDefault();
+						this.host.showNotes();
+					});
+					hint.appendText(" too.");
+				}
 				open.toggleClass("is-hidden", !has);
 				clear.toggleClass("is-hidden", !has && link !== null);
 				input.toggleClass("is-unresolved", has && !this.host.linkResolves(link));

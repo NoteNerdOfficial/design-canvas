@@ -4103,3 +4103,12 @@ button.dc-dropdown.dc-team-lean {
 	line-height: 1.4;
 	color: var(--text-faint);
 }
+
+.dc-context-hint-link {
+	color: var(--text-accent);
+	text-decoration: none;
+}
+
+.dc-context-hint-link:hover {
+	text-decoration: underline;
+}
