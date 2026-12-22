@@ -210,6 +210,12 @@ export type VConstraint = "top" | "bottom" | "top-bottom" | "center" | "scale";
  * One layer. Position is relative to the parent; the local transform is
  * translate(x, y) then rotate(rotation) around the layer's own origin.
  */
+/** Where a text layer's words come from: link text such as "Copy#Hero" or "Copy#^tagline", or a property of the note. */
+export interface TextFrom {
+	link: string;
+	property?: string;
+}
+
 export interface DNode {
 	id: string;
 	type: NodeType;
@@ -265,6 +271,8 @@ export interface DNode {
 	modes?: Record<string, string>;
 	/** A link to a note or other file, as link text such as "Folder/Note" or "Note#Heading". */
 	link?: string;
+	/** Text layers: their words come from a note (a section, a block or a property) and follow it as it changes. */
+	textFrom?: TextFrom;
 	/** Polygons and stars: how many corners (or star points). */
 	pointCount?: number;
 	/** Stars: the inner corners' distance from the centre, from 0 to 1; 0 or none is a plain polygon. */

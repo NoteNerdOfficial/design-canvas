@@ -6,7 +6,7 @@ Design interfaces on an infinite canvas inside Obsidian. Frames, shapes, text, a
 
 ## Why design in your vault
 
-**Your context stays with the design.** The brief, the research, the meeting notes and the decisions already live in your vault. Designs sit beside them: embed a frame in the note that explains it, link a layer to the spec it answers, and turn a note into a design to start from. Agents working in your vault read the same notes, so they design from what you wrote, not from a one-line prompt.
+**Your context stays with the design.** The brief, the research, the meeting notes and the decisions already live in your vault. Designs sit beside them: embed a frame in the note that explains it, link a layer to the spec it answers, and turn a note into a design to start from. Agents read those same notes before they design, so they work from what you wrote, not from a one-line prompt.
 
 **Version history with Git.** A design is a plain `.design` file of formatted JSON. Commit it next to your notes or code and Git shows what changed line by line: a renamed layer, a new colour, a moved frame. Branch it, review it and roll it back with tools you already use.
 
@@ -117,6 +117,16 @@ Programs get the layer's size, the time, a seed, your colours and helpers for no
 
 ## In your vault
 
+### The notes behind every design
+
+The **Notes** tab in the left panel shows what a design, or the selected frame, is connected to: the decisions about it, the notes that embed or link it, and the notes its layers point to. Click one to open it.
+
+![The Notes tab for a Cart frame: one decision, a sprint review note that embeds the frame, and three notes linked from its layers, beside the Cart frame on the canvas with a decision mark next to its name](docs/media/notes-tab.png)
+
+- **Decisions.** Choose **New decision for this frame** to start a note beside the design, linked to the frame, with room for what you decided, why, and what you considered. Frames with decisions show a small mark next to their name.
+- **Text from notes.** Under **Text from note**, point a text layer at a note: a section (`Copy deck#Hero`), a block (`Copy deck#^tagline`) or a property. Write and edit the copy in the note, and every design that uses it follows.
+- **Agents read them too.** Before designing, agents get the same notes: the brief, the copy and the decisions.
+
 ### Embed designs in notes
 
 Put `![[Showcase.design#Agent scene]]` in a note and the frame shows there, effects and all. Change the design and the note follows.
@@ -151,7 +161,7 @@ Design Canvas doesn't open other apps' own file formats, but most design apps ca
 
 ## Working with agents
 
-Design Canvas runs a small agent server so coding agents that speak MCP can design with you. Agents can read the layer tree, edit layers in batches, take screenshots, export code, check shader programs and read built-in design guides.
+Design Canvas runs a small agent server so coding agents that speak MCP can design with you. Agents can read the layer tree, edit layers in batches, take screenshots, export code, check shader programs and read built-in design guides. They also read the notes behind a design: what its layers link to, the notes that embed it and the decisions about it, and they can follow links from there.
 
 A pixel character walks to whatever an agent is working on and says what it is doing, so you can watch the design come together. Click it to hide it from its menu, or press `⇧ ⌘ \`.
 
@@ -165,7 +175,11 @@ A pixel character walks to whatever an agent is working on and says what it is d
 
 ### With Terminus
 
-With the [Terminus](https://community.obsidian.md/plugins/terminus) plugin, one design can have a team of agents. Right-click a frame, or several, and choose **Send to agents in Terminus…** (also the command **Send selected frames to agents in Terminus**).
+With the [Terminus](https://community.obsidian.md/plugins/terminus) plugin, a note can become a design, and one design can have a team of agents.
+
+**Design a note.** Right-click a note and choose **Design this in Terminus…** (also the command **Design this note in Terminus**). A new design is made beside the note and embedded at its end, and an agent reads the note and the notes it links to, then designs it in the note's own words. You watch it fill in, in the note.
+
+**Send frames to agents.** Right-click a frame, or several, and choose **Send to agents in Terminus…** (also the command **Send selected frames to agents in Terminus**).
 
 <p>
 <img src="docs/media/terminus-menu.png" width="330" alt="The canvas menu for a selected frame, with Send to agents in Terminus near the bottom">

@@ -69,3 +69,20 @@ export function modelArgs(model: string | undefined): string[] {
 	const m = (model ?? "").trim();
 	return m && /^[\w.:[\]-]+$/.test(m) ? ["--model", m] : [];
 }
+
+/** The first message for an agent designing from a note: the note is the brief. */
+export function noteBrief(o: { note: string; file: string; links: string[]; extra?: string }): string {
+	const lines = [
+		`Design what the note ${o.note} describes, in the new design ${o.file} in Obsidian, through the design-canvas tools. The note is your brief.`,
+		"",
+		`1. Read the note with read_note ("${o.note}")${o.links.length ? `, then the notes it links to that matter for the design: ${o.links.slice(0, 12).map((l) => `"${l}"`).join(", ")}` : ""}. get_context on the design also lists the notes behind it as the work goes on.`,
+		`2. Read the guide tool, then the guide topics for what you're making (mobile, web or dashboard) and "principles".`,
+		`3. Design it in ${o.file}: pass file: "${o.file}" to every tool. Use the note's own words for headings, labels and copy, not placeholder text. Give each screen or part its own top-level frame, named as the note names it.`,
+		"4. Look at your work with screenshot as you go, and read the guide topic \"review\" before you finish.",
+		"",
+		"The note already embeds the design, so the user sees it fill in there as you work.",
+	];
+	if (o.extra?.trim()) lines.push("", `The user adds: ${o.extra.trim()}`);
+	lines.push("", "When you're done, say in a few lines what you designed and what in the note you left open.");
+	return lines.join("\n");
+}

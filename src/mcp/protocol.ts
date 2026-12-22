@@ -31,7 +31,7 @@ export interface AgentIdentity {
 	color: string;
 	/** The design it works on, as a vault path. */
 	file: string;
-	/** The frames it may change; everything inside them too. */
+	/** The frames it may change, and everything inside them; empty for the whole design. */
 	frames: string[];
 }
 

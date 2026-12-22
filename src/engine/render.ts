@@ -735,6 +735,8 @@ export function selectionHandles(box: SelectionBox): Handle[] {
 export class Renderer {
 	readonly ctx: CanvasRenderingContext2D;
 	theme: Theme = DEFAULT_THEME;
+	/** Top-level frames with decision notes, and how many: a small mark after the frame's name. */
+	frameBadges = new Map<string, number>();
 	private dpr = 1;
 	private frame = 0;
 	readonly cache = new FrameCache();
@@ -994,6 +996,43 @@ export class Renderer {
 		return rectCorners({ x: 0, y: 0, width: n.width, height: n.height }).map((p) => editor.worldToScreen(apply(m, p)));
 	}
 
+	/** A small balance-scale mark with the number of decisions, centred vertically on y. */
+	private drawDecisionMark(x: number, y: number, count: number, color: string): void {
+		const { ctx } = this;
+		ctx.save();
+		ctx.font = `600 10px system-ui, -apple-system, sans-serif`;
+		const label = String(count);
+		const w = 14 + ctx.measureText(label).width + 6;
+		ctx.fillStyle = color;
+		ctx.globalAlpha = 0.16;
+		ctx.beginPath();
+		ctx.roundRect(x, y - 7, w, 14, 7);
+		ctx.fill();
+		ctx.globalAlpha = 1;
+		ctx.strokeStyle = color;
+		ctx.fillStyle = color;
+		ctx.lineWidth = 1.1;
+		ctx.lineCap = "round";
+		// Beam, post and two pans.
+		const cx = x + 8;
+		ctx.beginPath();
+		ctx.moveTo(cx - 4, y - 3);
+		ctx.lineTo(cx + 4, y - 3);
+		ctx.moveTo(cx, y - 4.5);
+		ctx.lineTo(cx, y + 4);
+		ctx.moveTo(cx - 2.5, y + 4);
+		ctx.lineTo(cx + 2.5, y + 4);
+		ctx.stroke();
+		for (const px of [cx - 4, cx + 4]) {
+			ctx.beginPath();
+			ctx.arc(px, y - 1, 1.8, 0, Math.PI);
+			ctx.stroke();
+		}
+		ctx.textBaseline = "middle";
+		ctx.fillText(label, x + 14, y + 0.5);
+		ctx.restore();
+	}
+
 	private drawOverlay(): void {
 		const { ctx, editor, theme } = this;
 		ctx.save();
@@ -1018,6 +1057,8 @@ export class Renderer {
 			ctx.clip();
 			ctx.fillText(n.name, r.x, r.y + 12);
 			ctx.restore();
+			const count = this.frameBadges.get(id);
+			if (count) this.drawDecisionMark(r.x + r.width + 4, r.y + 8, count, theme.label);
 		}
 
 		// Hover outline.

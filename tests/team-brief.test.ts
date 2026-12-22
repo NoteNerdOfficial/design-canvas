@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TEAM_MODELS, modelArgs, teamBrief, type TeamMember } from "../src/mcp/team-brief";
+import { TEAM_MODELS, modelArgs, noteBrief, teamBrief, type TeamMember } from "../src/mcp/team-brief";
 
 const members: TeamMember[] = [
 	{ name: "Variation 1", frameId: "f1", frameName: "Home · Variation 1" },
@@ -43,5 +43,16 @@ describe("agent model", () => {
 
 	it("offers the default first", () => {
 		expect(TEAM_MODELS[0].value).toBe("");
+	});
+});
+
+describe("noteBrief", () => {
+	it("points the agent at the note, its links and the new design", () => {
+		const t = noteBrief({ note: "Projects/Checkout.md", file: "Projects/Checkout.design", links: ["Research/Interviews", "Brand"], extra: "Mobile first." });
+		expect(t).toContain('read_note ("Projects/Checkout.md")');
+		expect(t).toContain('"Research/Interviews", "Brand"');
+		expect(t).toContain('file: "Projects/Checkout.design"');
+		expect(t).toContain("The user adds: Mobile first.");
+		expect(noteBrief({ note: "A.md", file: "A.design", links: [] })).not.toContain("notes it links to");
 	});
 });

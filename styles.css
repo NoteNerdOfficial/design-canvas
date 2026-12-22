@@ -3734,3 +3734,168 @@ button.dc-dropdown.dc-team-lean {
 .dc-team-head.dc-team-model {
 	margin-bottom: 0;
 }
+
+/* Notes tab: the notes behind the design or the selected frame. */
+.dc-notes {
+	display: flex;
+	flex-direction: column;
+	padding: 10px 8px 12px;
+	gap: 12px;
+}
+
+.dc-notes-head {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 0 4px;
+}
+
+.dc-notes-scope {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-weight: var(--font-semibold);
+	color: var(--text-normal);
+	min-width: 0;
+}
+
+.dc-notes-scope-icon,
+.dc-notes-row-icon,
+.dc-notes-decide span:first-child {
+	display: flex;
+	flex: none;
+	color: var(--text-muted);
+}
+
+.dc-notes-scope-icon svg,
+.dc-notes-row-icon svg,
+.dc-notes-decide svg {
+	width: 14px;
+	height: 14px;
+}
+
+.dc-notes-scope-name,
+.dc-notes-row-title,
+.dc-notes-row-sub {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.dc-notes-hint,
+.dc-notes-row-sub {
+	font-size: var(--font-ui-smaller);
+	color: var(--text-faint);
+}
+
+.dc-notes-decide {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	margin-top: 2px;
+	height: 28px;
+	font-size: var(--font-ui-small);
+}
+
+.dc-notes-group {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+}
+
+.dc-notes-group-title {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 0 6px 4px;
+	font-size: var(--font-ui-smaller);
+	font-weight: var(--font-semibold);
+	color: var(--text-muted);
+}
+
+.dc-notes-count {
+	color: var(--text-faint);
+	font-variant-numeric: tabular-nums;
+}
+
+.dc-notes-row {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	padding: 6px;
+	border-radius: var(--radius-s);
+	cursor: var(--cursor);
+}
+
+.dc-notes-row-icon {
+	margin-top: 1px;
+}
+
+.dc-notes-row:hover,
+.dc-notes-row:focus-visible {
+	background: var(--background-modifier-hover);
+}
+
+.dc-notes-row-text {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	font-size: var(--font-ui-small);
+	color: var(--text-normal);
+}
+
+.dc-notes-empty {
+	margin: 0 4px;
+	padding: 12px;
+	border-radius: var(--radius-m);
+	background: var(--background-modifier-hover);
+	font-size: var(--font-ui-small);
+	color: var(--text-muted);
+}
+
+.dc-notes-empty-title {
+	font-weight: var(--font-semibold);
+	color: var(--text-normal);
+	margin-bottom: 6px;
+}
+
+.dc-notes-empty ul {
+	margin: 0;
+	padding-inline-start: 16px;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.dc-notes-empty-foot {
+	margin-top: 8px;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+}
+
+/* Text from note, in the properties panel. */
+.dc-text-from-prop {
+	margin-top: 6px;
+}
+
+.dc-text-from-prop.is-hidden {
+	display: none;
+}
+
+.dc-text-from-status {
+	margin-top: 6px;
+	font-size: var(--font-ui-smaller);
+	color: var(--text-faint);
+}
+
+.dc-text-from-status.is-unresolved {
+	color: var(--text-error);
+}
+
+.dc-team-note-steps {
+	margin: 4px 0 14px;
+	font-size: var(--font-ui-small);
+	color: var(--text-muted);
+	line-height: 1.45;
+}

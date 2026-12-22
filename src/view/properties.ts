@@ -7,7 +7,7 @@ import { instanceRootOf, parseVariant, variantProperties } from "../engine/compo
 import { collections, findVariable, getPath } from "../engine/variables";
 import { hasLayout, sizingOf } from "../engine/layout";
 import { apply } from "../engine/geometry";
-import { AutoLayout, BLEND_MODES, BlendMode, BooleanOp, VariableType, DNode, BackgroundBlur, DropShadow, Effect, InnerShadow, GradientPaint, HConstraint, VConstraint, ImagePaint, ImageScaleMode, LayerBlur, LayoutAlign, LayoutDirection, Paint, ShaderEffect, ShaderPaint, ShaderPlay, SizingMode, TextResize, TextStyle } from "../engine/types";
+import { AutoLayout, BLEND_MODES, BlendMode, BooleanOp, VariableType, DNode, BackgroundBlur, DropShadow, Effect, InnerShadow, GradientPaint, HConstraint, VConstraint, ImagePaint, ImageScaleMode, LayerBlur, LayoutAlign, LayoutDirection, Paint, ShaderEffect, ShaderPaint, ShaderPlay, SizingMode, TextFrom, TextResize, TextStyle } from "../engine/types";
 import { gradientCss, shaderFallbackCss, sortedStops } from "../engine/paint";
 import { BUILTIN_EFFECTS, BUILTIN_SHADERS, builtinEffect, builtinShader, defaultEffect, defaultShader, isShaderFile, shaderBody, shaderParams, shaderRunner } from "../engine/shader";
 import { Field, colorField, iconButton, numberField, segmented } from "./fields";
@@ -30,6 +30,8 @@ export interface PropertiesHost {
 	openLink(link: string, split: boolean): void;
 	/** True when link text points at a file that exists. */
 	linkResolves(link: string): boolean;
+	/** The words a note gives a text layer now, or null when the note or its part isn't there. */
+	textFromNote(from: TextFrom): Promise<string | null>;
 	togglePanels(): void;
 	openDesignSystems(): void;
 	viewOptions(): ViewOptions;
@@ -358,6 +360,7 @@ export class PropertiesPanel {
 		if (nodes.every((n) => n.type === "line")) this.renderLineEnds();
 		if (nodes.length === 1 && nodes[0].type === "path") this.renderPath(nodes[0]);
 		if (nodes.every((n) => n.type === "text")) this.renderText(nodes);
+		if (nodes.length === 1 && nodes[0].type === "text") this.renderTextFrom();
 		if (nodes.every((n) => n.type === "icon")) this.renderIcon(nodes);
 		if (nodes.every((n) => n.type === "group" && n.booleanOp)) this.renderBoolean();
 		if (nodes.every((n) => (n.type !== "group" || n.booleanOp) && n.type !== "line")) this.renderFills(nodes);
@@ -1362,6 +1365,74 @@ export class PropertiesPanel {
 				open.toggleClass("is-hidden", !has);
 				clear.toggleClass("is-hidden", !has && link !== null);
 				input.toggleClass("is-unresolved", has && !this.host.linkResolves(link));
+			},
+		}).update();
+	}
+
+	/** Where a text layer's words come from: a note's section or block, or one of its properties. */
+	private renderTextFrom(): void {
+		const ed = this.editor;
+		const body = this.section("Text from note");
+		const row = body.createDiv({ cls: "dc-link-row" });
+		const input = row.createEl("input", { type: "text", cls: "dc-link-input", placeholder: "Note#Heading, or a note" });
+		input.spellcheck = false;
+		const clear = iconButton(row, "x", "Stop following the note: keep the words as they are", () => ed.updateNodes(this.ids(), (n) => delete n.textFrom, "text-from"));
+		const propRow = body.createDiv({ cls: "dc-link-row dc-text-from-prop" });
+		const prop = propRow.createEl("input", { type: "text", cls: "dc-link-input", placeholder: "Property (optional), such as tagline" });
+		prop.spellcheck = false;
+		const status = body.createDiv({ cls: "dc-text-from-status" });
+		const current = () => this.nodes()[0]?.textFrom;
+		const commit = () => {
+			const link = input.value.trim().replace(/^!?\[\[|\]\]$/g, "").split("|")[0];
+			const property = prop.value.trim();
+			const was = current();
+			if (!link) {
+				if (was) ed.updateNodes(this.ids(), (n) => delete n.textFrom, "text-from");
+				return;
+			}
+			if (was?.link === link && (was.property ?? "") === property) return;
+			ed.updateNodes(this.ids(), (n) => (n.textFrom = { link, ...(property ? { property } : {}) }), "text-from");
+		};
+		for (const el of [input, prop]) {
+			el.addEventListener("keydown", (e) => {
+				if (e.key === "Enter") {
+					e.preventDefault();
+					el.blur();
+				} else if (e.key === "Escape") {
+					input.value = current()?.link ?? "";
+					prop.value = current()?.property ?? "";
+					el.blur();
+				}
+				e.stopPropagation();
+			});
+			el.addEventListener("blur", commit);
+		}
+		this.host.attachLinkSuggest(input, (link) => {
+			input.value = link;
+			commit();
+		});
+		let asked = "";
+		this.add({
+			el: row,
+			update: () => {
+				const from = current();
+				if (activeDocument.activeElement !== input) input.value = from?.link ?? "";
+				if (activeDocument.activeElement !== prop) prop.value = from?.property ?? "";
+				clear.toggleClass("is-hidden", !from);
+				propRow.toggleClass("is-hidden", !from && activeDocument.activeElement !== input);
+				const key = JSON.stringify(from ?? null);
+				if (key === asked) return;
+				asked = key;
+				status.empty();
+				if (!from) {
+					status.setText("Write the copy in a note and this text follows it.");
+					return;
+				}
+				void this.host.textFromNote(from).then((t) => {
+					if (asked !== key) return;
+					status.toggleClass("is-unresolved", t === null);
+					status.setText(t === null ? (from.property ? `No “${from.property}” property in that note.` : "That note, heading or block isn't in the vault.") : "Follows the note: edit the words there.");
+				});
 			},
 		}).update();
 	}

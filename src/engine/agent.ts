@@ -180,6 +180,18 @@ function applyProps(n: DNode, props: AgentProps, where: string): void {
 				n.textStyle = { ...base, ...(value as Partial<TextStyle>) };
 				continue;
 			}
+			case "textFrom": {
+				if (n.type !== "text") throw new OpError(`${at}: only text layers take their words from a note`);
+				if (value === null) {
+					delete n.textFrom;
+					continue;
+				}
+				const v = typeof value === "string" ? { link: value } : (value as { link?: unknown; property?: unknown });
+				if (!v || typeof v.link !== "string" || !v.link.trim()) throw new OpError(`${at}: expected link text such as "Copy#Hero", or {"link":"Copy","property":"tagline"}, or null`);
+				if (v.property !== undefined && (typeof v.property !== "string" || !v.property.trim())) throw new OpError(`${at}.property: expected a property name`);
+				n.textFrom = { link: v.link.trim().replace(/^\[\[|\]\]$/g, ""), ...(typeof v.property === "string" ? { property: v.property.trim() } : {}) };
+				continue;
+			}
 			case "layout": {
 				if (n.type !== "frame") throw new OpError(`${at}: only frames have auto layout`);
 				if (value === null) {
@@ -445,9 +457,11 @@ export function summarize(ed: Editor, id: string, depth: number): Record<string,
 		if (n.effects.length) out.effects = n.effects.map((e) => (e.type === "shader" ? `shader:${e.shader}${e.play === "once" ? " (once)" : ""}` : e.type));
 		if (n.type === "text") {
 			out.text = n.text;
+			if (n.textFrom) out.textFrom = n.textFrom;
 			const s = n.textStyle;
 			if (s) out.font = `${s.fontWeight} ${s.fontSize}px ${s.fontFamily}${s.align !== "left" ? ` ${s.align}` : ""}`;
 		}
+		if (n.link) out.link = n.link;
 		if (n.layout) out.layout = n.layout;
 		if (n.sizing && (n.sizing.h !== "fixed" || n.sizing.v !== "fixed")) out.sizing = n.sizing;
 		if (n.constraints) out.constraints = n.constraints;

@@ -1,6 +1,6 @@
 import { Keymap, Menu, Notice, Platform, Plugin, TAbstractFile, WorkspaceLeaf, TFile, TFolder, normalizePath } from "obsidian";
 import { setIconProvider } from "./engine/icons";
-import { AGENT_LIFETIME_MS, TeamModal, terminusApi } from "./team";
+import { AGENT_LIFETIME_MS, NoteDesignModal, TeamModal, type TeamHost, terminusApi } from "./team";
 import type { AgentIdentity } from "./mcp/protocol";
 import { IconSetsModal, iconSvg, importIcons, inIconFolder, loadImportedIcons } from "./view/icon-library";
 import { emptyFile } from "./engine/document";
@@ -175,6 +175,7 @@ export default class DesignCanvasPlugin extends Plugin {
 			this.app.workspace.on("file-menu", (menu, file) => {
 				if (file instanceof TFile && file.extension === "md") {
 					menu.addItem((item) => item.setTitle("Turn into design").setIcon("pen-tool").onClick(() => void noteToDesign(this, file)));
+					if (Platform.isDesktopApp) menu.addItem((item) => item.setTitle("Design this in Terminus…").setIcon("square-terminal").onClick(() => this.designNote(file)));
 					return;
 				}
 				if (!(file instanceof TFolder)) return;
@@ -187,6 +188,17 @@ export default class DesignCanvasPlugin extends Plugin {
 				menu.addItem((item) => item.setTitle("New design from template").setIcon("layout-template").onClick(() => newDesignFromTemplate(this, file)));
 			}),
 		);
+		if (Platform.isDesktopApp)
+			this.addCommand({
+				id: "design-note-in-terminus",
+				name: "Design this note in Terminus",
+				checkCallback: (checking) => {
+					const f = this.app.workspace.getActiveFile();
+					if (!f || f.extension !== "md") return false;
+					if (!checking) this.designNote(f);
+					return true;
+				},
+			});
 		this.addCommand({
 			id: "edit-variables",
 			name: "Edit variables",
@@ -340,35 +352,42 @@ export default class DesignCanvasPlugin extends Plugin {
 		if (!shown) new Notice("That agent's terminal is closed.");
 	}
 
+	/** What the agent dialogs need from the plugin. */
+	private teamHost(): TeamHost {
+		return {
+			app: this.app,
+			manifestDir: this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`,
+			serverUrl: () => `http://127.0.0.1:${this.settings.mcpPort}/mcp`,
+			ensureServer: async () => {
+				if (!this.settings.mcpEnabled) {
+					this.settings.mcpEnabled = true;
+					await this.saveSettings();
+					await this.restartMcp();
+				}
+				return !!this.mcp?.running;
+			},
+			addAgents: async (agents) => {
+				this.settings.agents.push(...agents);
+				await this.saveSettings();
+			},
+			model: this.settings.teamModel,
+			setModel: async (model) => {
+				this.settings.teamModel = model;
+				await this.saveSettings();
+			},
+			createDesign: (path) => this.createDesign(undefined, path, false),
+		};
+	}
+
 	/** Asks for a job for several agents, on the selected frames of the open design. */
 	openTeam(view: DesignView): void {
 		if (!view.file) return;
-		new TeamModal(
-			{
-				app: this.app,
-				manifestDir: this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`,
-				serverUrl: () => `http://127.0.0.1:${this.settings.mcpPort}/mcp`,
-				ensureServer: async () => {
-					if (!this.settings.mcpEnabled) {
-						this.settings.mcpEnabled = true;
-						await this.saveSettings();
-						await this.restartMcp();
-					}
-					return !!this.mcp?.running;
-				},
-				addAgents: async (agents) => {
-					this.settings.agents.push(...agents);
-					await this.saveSettings();
-				},
-				model: this.settings.teamModel,
-				setModel: async (model) => {
-					this.settings.teamModel = model;
-					await this.saveSettings();
-				},
-			},
-			view.editor,
-			view.file,
-		).open();
+		new TeamModal(this.teamHost(), view.editor, view.file).open();
+	}
+
+	/** Asks how to design a note, then starts an agent on it in Terminus. */
+	designNote(note: TFile): void {
+		new NoteDesignModal(this.teamHost(), note).open();
 	}
 
 	/** Folder of design templates: the plugin setting, else the core Templates folder, else "Templates". */

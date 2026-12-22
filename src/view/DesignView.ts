@@ -43,6 +43,9 @@ import { VaultShaders } from "./shaders";
 import { STARTER_SHADER, isShaderFile, replayShaders } from "../engine/shader";
 import type { BooleanOp } from "../engine/types";
 import { LayersPanel } from "./layers";
+import { NotesPanel } from "./notes-panel";
+import { NoteTextSync } from "./note-sync";
+import { decisionCounts } from "../notes-context";
 import { VariablesModal } from "./variables-modal";
 import { PropertiesPanel } from "./properties";
 
@@ -113,6 +116,9 @@ export class DesignView extends TextFileView {
 	private shapeButton: { el: HTMLElement; show: (tool: Tool) => void } | null = null;
 	private findBox: FindBox | null = null;
 	private assets: AssetsPanel | null = null;
+	private notes: NotesPanel | null = null;
+	/** Keeps text layers that take their words from notes in step with them. */
+	readonly noteText: NoteTextSync;
 	private zoomLabel: HTMLElement | null = null;
 	private panelEls: {
 		left: HTMLElement;
@@ -148,6 +154,7 @@ export class DesignView extends TextFileView {
 	constructor(leaf: WorkspaceLeaf, private readonly plugin: DesignCanvasPlugin) {
 		super(leaf);
 		this.editor = new Editor(emptyFile(), this.measurer);
+		this.noteText = new NoteTextSync(this.app, this.editor, () => this.file);
 		this.editor.setViewOptions(plugin.settings.view);
 		this.images = new VaultImages(this.app, () => {
 			// Cached frames drawn before the image arrived show a placeholder.
@@ -501,6 +508,7 @@ export class DesignView extends TextFileView {
 			},
 			attachLinkSuggest: (input, onChoose) => new LinkSuggest(this.app, input, () => this.file?.path ?? "", onChoose),
 			openLink: (link, split) => this.openLink(link, split),
+			textFromNote: (from) => this.noteText.textFor(from),
 			linkResolves: (link) => /^[a-z][a-z0-9+.-]*:\/\//i.test(link) || !!this.app.metadataCache.getFirstLinkpathDest(splitLink(link).path, this.file?.path ?? ""),
 			imageUrl: (path) => {
 				const file = this.app.vault.getAbstractFileByPath(path);
@@ -570,6 +578,22 @@ export class DesignView extends TextFileView {
 		this.resizeObserver = new ResizeObserver(() => this.resize());
 		this.resizeObserver.observe(stage);
 		this.registerEvent(this.app.workspace.on("css-change", () => this.applyTheme()));
+		// Notes change: text that comes from them follows, and the Notes tab and decision markers catch up.
+		this.registerEvent(
+			this.app.metadataCache.on("changed", (file) => {
+				if (this.noteText.uses(file)) this.noteText.schedule();
+			}),
+		);
+		this.registerEvent(
+			this.app.metadataCache.on("resolved", () => {
+				this.notes?.refresh();
+				this.updateDecisions();
+			}),
+		);
+		this.register(this.editor.on("doc", (info) => {
+			if (info?.live) return;
+			if ([...this.editor.doc.nodes.values()].some((n) => n.textFrom)) this.noteText.schedule();
+		}));
 		this.registerEvent(
 			this.app.vault.on("modify", (file) => {
 				if (file instanceof TFile && isImageFile(file) && this.images.get(file.path)) {
@@ -734,6 +758,8 @@ export class DesignView extends TextFileView {
 			this.editor.load(file);
 			this.lastSaved = data;
 			this.loaded = true;
+			if (!this.viewer) this.noteText.schedule();
+			this.updateDecisions();
 		} catch (err) {
 			this.loadError = err instanceof Error ? err.message : String(err);
 			this.contentEl.addClass("is-load-error");
@@ -750,6 +776,16 @@ export class DesignView extends TextFileView {
 
 	clear(): void {
 		this.editor.load(emptyFile());
+	}
+
+	/** Marks frames that have decision notes, beside their names on the canvas. */
+	private updateDecisions(): void {
+		if (!this.file || !this.renderer) return;
+		const counts = decisionCounts(this.app, this.file, this.editor.doc);
+		const sig = JSON.stringify([...counts]);
+		if (sig === JSON.stringify([...this.renderer.frameBadges])) return;
+		this.renderer.frameBadges = counts;
+		this.renderer.schedule();
 	}
 
 	private onDocChanged(): void {
@@ -912,6 +948,11 @@ export class DesignView extends TextFileView {
 		const assetsEl = left.createDiv({ cls: "dc-float-body is-hidden" });
 		this.assets = new AssetsPanel(assetsEl, this.editor, { measurer: this.measurer, images: this.images, openVariables: () => this.openVariables(), openDesignSystems: () => this.openDesignSystems() });
 		this.addPanelTab("assets", "Assets", "shapes", assetsEl);
+		const notesEl = left.createDiv({ cls: "dc-float-body is-hidden" });
+		this.notes = new NotesPanel(notesEl, this.app, this.editor, () => this.file, this);
+		this.addPanelTab("notes", "Notes", "notebook-text", notesEl);
+		this.register(this.editor.on("selection", () => this.notes?.refresh()));
+		this.register(this.editor.on("doc", (info) => !info?.live && this.notes?.refresh()));
 		this.register(this.editor.on("page", () => this.updatePanelTitle()));
 		this.register(this.editor.on("doc", () => this.updatePanelTitle()));
 		const collapse = head.createEl("button", { cls: "dc-float-collapse clickable-icon" });
@@ -984,6 +1025,7 @@ export class DesignView extends TextFileView {
 		if (!p.bodies.has(id)) id = "layers";
 		for (const [k, el] of p.bodies) el.toggleClass("is-hidden", k !== id);
 		this.assets?.setVisible(id === "assets");
+		this.notes?.setVisible(id === "notes");
 		PagePopover.open?.hide();
 		this.currentTab = id;
 		this.updatePanelTitle();

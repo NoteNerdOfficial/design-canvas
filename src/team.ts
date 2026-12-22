@@ -1,7 +1,8 @@
 import { App, FileSystemAdapter, Modal, Notice, TFile, normalizePath, setIcon } from "obsidian";
 import { dropdown } from "./view/popover";
 import type { AgentIdentity } from "./mcp/protocol";
-import { MAX_TEAM, TEAM_COLORS, TEAM_MODELS, type TeamMember, type TeamMode, VARIATION_LEANS, modelArgs, teamBrief } from "./mcp/team-brief";
+import { MAX_TEAM, TEAM_COLORS, TEAM_MODELS, type TeamMember, type TeamMode, VARIATION_LEANS, modelArgs, noteBrief, teamBrief } from "./mcp/team-brief";
+import { availablePath } from "./view/notes";
 import type { Editor } from "./engine/editor";
 
 /**
@@ -47,6 +48,8 @@ export interface TeamHost {
 	/** The model picked last time, as a Claude Code alias; empty for Claude Code's default. */
 	readonly model: string;
 	setModel(model: string): Promise<void>;
+	/** Creates an empty design at a vault path, without opening it. */
+	createDesign(path: string): Promise<TFile>;
 }
 
 function randomId(): string {
@@ -84,6 +87,36 @@ function makeVariationFrames(ed: Editor, frameId: string, count: number): string
 	return copies;
 }
 
+/**
+ * Starts agents in Terminus on one design, each with its own token kept to
+ * its frames (or, with no frames, to the whole design), its colour and a
+ * configuration file only it is started with.
+ */
+async function launchAgents(host: TeamHost, file: TFile, group: string, specs: { name: string; frames: string[]; prompt: string }[], model?: string): Promise<{ terminals: { name: string; id: string }[] }> {
+	const api = terminusApi(host.app);
+	if (!api) throw new Error("Terminus isn't installed, turned on, or new enough.");
+	const adapter = host.app.vault.adapter;
+	if (!(adapter instanceof FileSystemAdapter)) throw new Error("Starting agents needs the desktop app.");
+	const dir = normalizePath(`${host.manifestDir}/agents`);
+	if (!(await adapter.exists(dir))) await adapter.mkdir(dir);
+	const agents: StoredAgent[] = [];
+	const launches = [];
+	for (const [i, sp] of specs.entries()) {
+		const color = TEAM_COLORS[i % TEAM_COLORS.length];
+		const agent: StoredAgent = { id: randomId(), name: sp.name, color: color.value, file: file.path, frames: sp.frames, token: randomToken(), terminal: null, created: Date.now() };
+		const config = { mcpServers: { "design-canvas": { type: "http", url: host.serverUrl(), headers: { Authorization: `Bearer ${agent.token}` } } } };
+		const rel = `${dir}/${agent.id}.json`;
+		await adapter.write(rel, JSON.stringify(config, null, 2));
+		agents.push(agent);
+		launches.push({ name: sp.name, color: color.name, prompt: sp.prompt, args: [...modelArgs(model), "--mcp-config", adapter.getFullPath(rel), "--allowedTools", "mcp__design-canvas"] });
+	}
+	await host.addAgents(agents);
+	const res = await api.startAgents({ group: { name: group, note: file.path }, agents: launches });
+	for (const [i, t] of res.terminals.entries()) if (agents[i]) agents[i].terminal = t.id;
+	await host.addAgents([]);
+	return res;
+}
+
 export async function startTeam(host: TeamHost, ed: Editor, file: TFile, o: { mode: TeamMode; count: number; brief: string; frames: string[]; leans?: number[]; model?: string }): Promise<void> {
 	const api = terminusApi(host.app);
 	if (!api) throw new Error("Terminus isn't installed, turned on, or new enough.");
@@ -97,30 +130,18 @@ export async function startTeam(host: TeamHost, ed: Editor, file: TFile, o: { mo
 		frameId: id,
 		frameName: ed.doc.must(id).name,
 	}));
-	const dir = normalizePath(`${host.manifestDir}/agents`);
-	if (!(await adapter.exists(dir))) await adapter.mkdir(dir);
-	const agents: StoredAgent[] = [];
-	const launches = [];
-	for (const [i, m] of members.entries()) {
-		const color = TEAM_COLORS[i % TEAM_COLORS.length];
-		const agent: StoredAgent = { id: randomId(), name: m.name, color: color.value, file: file.path, frames: [m.frameId], token: randomToken(), terminal: null, created: Date.now() };
-		// Each agent connects with its own token, from a configuration file only it is started with.
-		const config = { mcpServers: { "design-canvas": { type: "http", url: host.serverUrl(), headers: { Authorization: `Bearer ${agent.token}` } } } };
-		const rel = `${dir}/${agent.id}.json`;
-		await adapter.write(rel, JSON.stringify(config, null, 2));
-		agents.push(agent);
-		launches.push({
-			name: m.name,
-			color: color.name,
-			prompt: teamBrief({ mode: o.mode, file: file.path, brief: o.brief, member: m, index: i, members, lean: o.mode === "variations" ? o.leans?.[i] : undefined }),
-			args: [...modelArgs(o.model), "--mcp-config", adapter.getFullPath(rel), "--allowedTools", "mcp__design-canvas"],
-		});
-	}
-	await host.addAgents(agents);
 	const what = o.mode === "variations" ? "variations" : "split";
-	const res = await api.startAgents({ group: { name: `${file.basename} ${what}`, note: file.path }, agents: launches });
-	for (const [i, t] of res.terminals.entries()) if (agents[i]) agents[i].terminal = t.id;
-	await host.addAgents([]);
+	const res = await launchAgents(
+		host,
+		file,
+		`${file.basename} ${what}`,
+		members.map((m, i) => ({
+			name: m.name,
+			frames: [m.frameId],
+			prompt: teamBrief({ mode: o.mode, file: file.path, brief: o.brief, member: m, index: i, members, lean: o.mode === "variations" ? o.leans?.[i] : undefined }),
+		})),
+		o.model,
+	);
 	new Notice(`Started ${res.terminals.length} agent${res.terminals.length === 1 ? "" : "s"} in Terminus.`);
 }
 
@@ -297,6 +318,131 @@ export class TeamModal extends Modal {
 		const foot = this.modalEl.createDiv({ cls: "dc-team-foot" });
 		foot.createDiv({ cls: "dc-team-where" });
 		foot.createDiv({ cls: "dc-team-buttons" }).createEl("button", { text: "Close" }).addEventListener("click", () => this.close());
+	}
+
+	onClose(): void {
+		this.contentEl.empty();
+	}
+}
+
+/** The notes a note links to, as link text, for the agent to read next. */
+function linksOf(app: App, note: TFile): string[] {
+	const cache = app.metadataCache.getFileCache(note);
+	const out: string[] = [];
+	for (const l of [...(cache?.links ?? []), ...(cache?.embeds ?? [])]) {
+		const f = app.metadataCache.getFirstLinkpathDest(l.link.split("#")[0], note.path);
+		if (f?.extension === "md" && f.path !== note.path && !out.includes(f.path)) out.push(f.path);
+	}
+	return out;
+}
+
+/**
+ * Designs a note: makes a design beside it, embeds the design at the end of
+ * the note, and starts an agent in Terminus whose brief is the note.
+ */
+export async function startNoteDesign(host: TeamHost, note: TFile, o: { extra: string; model?: string }): Promise<TFile> {
+	if (!terminusApi(host.app)) throw new Error("Terminus isn't installed, turned on, or new enough.");
+	if (!(await host.ensureServer())) throw new Error("The agent server couldn't start. Check its port in settings.");
+	const design = await host.createDesign(availablePath(host.app, note.parent?.path ?? "", note.basename));
+	await host.app.vault.process(note, (text) => `${text.replace(/\s*$/, "")}\n\n![[${design.path}]]\n`);
+	await launchAgents(host, design, `Design ${note.basename}`, [{ name: note.basename, frames: [], prompt: noteBrief({ note: note.path, file: design.path, links: linksOf(host.app, note), extra: o.extra }) }], o.model);
+	// The design beside the note, so both fill in as the agent works.
+	await host.app.workspace.getLeaf("split", "vertical").openFile(design, { active: false });
+	new Notice(`Started an agent in Terminus to design ${note.basename}.`);
+	return design;
+}
+
+/** Asks how to design a note: the model, and anything to add to the note's brief. */
+export class NoteDesignModal extends Modal {
+	private extra = "";
+	private model: string;
+	private starting = false;
+
+	constructor(
+		private readonly host: TeamHost,
+		private readonly note: TFile,
+	) {
+		super(host.app);
+		this.model = TEAM_MODELS.some((m) => m.value === host.model) ? host.model : "";
+	}
+
+	onOpen(): void {
+		this.modalEl.addClass("dc-team-modal");
+		this.setTitle("Design this note");
+		this.render();
+	}
+
+	private render(): void {
+		const { contentEl } = this;
+		contentEl.empty();
+		contentEl.addClass("dc-team");
+		if (!terminusApi(this.app)) {
+			const box = contentEl.createDiv({ cls: "dc-team-blocked" });
+			setIcon(box.createDiv({ cls: "dc-team-blocked-icon" }), "terminal-square");
+			box.createDiv({ cls: "dc-team-blocked-title", text: "Terminus is needed" });
+			box.createDiv({ cls: "dc-team-blocked-text", text: "The agent runs as a Claude Code session in Terminus. Install or update it from Community plugins, turn it on, then try again." });
+			return;
+		}
+		const links = linksOf(this.app, this.note);
+		const chips = contentEl.createDiv({ cls: "dc-team-frames" });
+		const chip = chips.createDiv({ cls: "dc-team-frame" });
+		setIcon(chip.createSpan({ cls: "dc-team-frame-icon" }), "file-text");
+		chip.createSpan({ cls: "dc-team-frame-name", text: this.note.basename });
+		chip.createSpan({ cls: "dc-team-frame-size", text: links.length ? `+ ${links.length} linked note${links.length === 1 ? "" : "s"}` : "the brief" });
+
+		contentEl.createDiv({
+			cls: "dc-team-note-steps",
+			text: `A new design, ${availablePath(this.app, this.note.parent?.path ?? "", this.note.basename).split("/").pop()}, is made beside the note and embedded at its end. An agent reads the note${links.length ? " and the notes it links to" : ""}, then designs it, using the note's own words.`,
+		});
+
+		const modelRow = contentEl.createDiv({ cls: "dc-team-head dc-team-model" });
+		modelRow.createSpan({ cls: "dc-team-label", text: "Model" });
+		dropdown<string>(
+			modelRow,
+			TEAM_MODELS,
+			(v) => {
+				this.model = v;
+				void this.host.setModel(v);
+			},
+			{ title: "Model for the agent. Default uses the model Claude Code is set to.", cls: "dc-team-lean" },
+		).set(this.model);
+
+		contentEl.createEl("label", { cls: "dc-team-label", text: "Anything to add", attr: { for: "dc-note-extra" } });
+		const extra = contentEl.createEl("textarea", { cls: "dc-team-brief", attr: { id: "dc-note-extra", rows: "2", placeholder: "Optional. For example: mobile first, in the Cream Editorial style." } });
+		extra.value = this.extra;
+		extra.addEventListener("input", () => (this.extra = extra.value));
+
+		const foot = this.modalEl.querySelector(".dc-team-foot") ?? this.modalEl.createDiv({ cls: "dc-team-foot" });
+		foot.empty();
+		const where = foot.createDiv({ cls: "dc-team-where" });
+		where.createSpan({ cls: "dc-team-ready" });
+		const on = TEAM_MODELS.find((m) => m.value === this.model && m.value);
+		where.createSpan({ text: `One Claude Code session${on ? ` on ${on.label}` : ""} in Terminus. Design tools and reading notes run without asking; anything else asks in the agent inbox.` });
+		const buttons = foot.createDiv({ cls: "dc-team-buttons" });
+		buttons.createEl("button", { text: "Cancel" }).addEventListener("click", () => this.close());
+		const go = buttons.createEl("button", { cls: "mod-cta", text: "Start designing" });
+		const start = async () => {
+			if (this.starting) return;
+			this.starting = true;
+			go.disabled = true;
+			go.setText("Starting…");
+			try {
+				await startNoteDesign(this.host, this.note, { extra: this.extra, model: this.model });
+				this.close();
+			} catch (err) {
+				new Notice(`Couldn't start the agent: ${err instanceof Error ? err.message : String(err)}`);
+				this.starting = false;
+				this.render();
+			}
+		};
+		go.addEventListener("click", () => void start());
+		extra.addEventListener("keydown", (e) => {
+			if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+				e.preventDefault();
+				void start();
+			}
+		});
+		window.setTimeout(() => extra.focus(), 0);
 	}
 
 	onClose(): void {

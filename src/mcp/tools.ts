@@ -8,12 +8,16 @@ import { GUIDE_TOPICS, topicList, topicText } from "./guides";
 import { DESIGN_EXTENSION, DesignView, VIEW_TYPE_DESIGN } from "../view/DesignView";
 import { CallContext, ToolDef, ToolResult } from "./protocol";
 import { scopeRefusal } from "../engine/agent-scope";
+import { contextForAgent, readNotePart } from "../notes-context";
+import { clip } from "../engine/note-text";
 
 export const AGENT_GUIDE = `Design Canvas keeps designs in .design files in the user's Obsidian vault. Each design is a tree of layers on a page.
 
 Layers: frame (a box that holds layers and can use auto layout), group, rect, ellipse, polygon (pointCount corners; innerRadius from 0 to 1 makes a star), line (lineStart and lineEnd "none" or "arrow"), path (points: [{"x":0,"y":0,"in":{"x":-10,"y":0},"out":{"x":10,"y":0}}, ...] where in and out are optional curve handles as offsets from the point, and closed true or false; the points are stretched to the layer's width and height, so draw them at any scale), text, icon (icon: a Lucide name such as "heart", "search" or "chevron-right"; drawn in its fill colour; iconStroke sets the stroke weight, 2 by default; use icons rather than drawing symbols with paths). Positions (x, y) are relative to the parent layer; sizes are width and height in pixels.
 
 Before designing anything new, read guide with topic "principles", then the topic for what you are making (mobile, web, dashboard), "components" for reuse and tokens, and "review" before you finish.
+
+Context: the design lives in the user's Obsidian vault next to their notes. Before designing, call get_context: it returns the notes behind the design or a frame (the brief, the copy, research and recorded decisions). Follow links in them with read_note. Use the words from the notes rather than placeholder text, and keep to the decisions.
 
 Workflow: call get_tree to see the design (or get_selection to work on what the user selected), make changes with edit, then check the result with screenshot. Each edit call is one undo step for the user, and nothing changes if any operation in it fails.
 
@@ -47,6 +51,7 @@ textResize ("width" grows, "height" wraps at the width, "fixed"),
 layout on frames: {"direction":"vertical"|"horizontal","gap":8,"padding":16,"justify":"start"|"center"|"end"|"space-between"|"space-around","align":"start"|"center"|"end"} (null removes it; new auto-layout frames hug their content); a grid is {"direction":"grid","columns":3,"gap":16,"rowGap":16}: children fill rows of equal columns in order, justify and align place each child in its cell (start, center, end), and children with sizing fill take the whole cell (a grid of fixed height shares it between rows),
 sizing: {"h":"fixed"|"hug"|"fill","v":...} (fill takes the space left in an auto-layout parent), absolute (ignore parent auto layout),
 link: a note in the vault as link text ("Folder/Note", "Note#Heading"), or null to remove it,
+textFrom (text layers): the words come from a note and follow it when it changes: link text such as "Copy#Hero" (the section under that heading) or "Copy#^tagline" (a block), or {"link":"Copy","property":"tagline"} for a property; null to stop. Use it when the copy is written in a note,
 constraints for children of normal frames: {"h":"left"|"right"|"left-right"|"center"|"scale","v":"top"|"bottom"|"top-bottom"|"center"|"scale"}.
 
 Notes can show a design or one top-level frame with an embed such as ![[Designs/App.design#Sign in]] (the frame's name after #), and the picture updates as the design changes.
@@ -124,8 +129,8 @@ function act(ctx: CallContext, view: DesignView, a: Parameters<DesignView["agent
 }
 
 /** Refuses a whole-design action to an agent kept to a frame. */
-function onlyUnlimited(ctx: CallContext, what: string): void {
-	if (ctx.agent) throw new Error(`You're working on ${ctx.agent.frames.length === 1 ? "one frame" : "some frames"} while other agents work on the rest, so you can't ${what}. Build inside your frame with the edit tool.`);
+function onlyUnlimited(ctx: CallContext, what: string, anyAgent = false): void {
+	if (ctx.agent && (anyAgent || ctx.agent.frames.length)) throw new Error(`You're working on ${ctx.agent.frames.length === 1 ? "one frame" : "some frames"} while other agents work on the rest, so you can't ${what}. Build inside your frame with the edit tool.`);
 }
 
 /** The design an agent kept to a frame works on; others name one or use the open design. */
@@ -200,9 +205,48 @@ export function createTools(host: ToolHost): ToolDef[] {
 			description: "Creates an empty design file and opens it. Returns its path.",
 			inputSchema: { type: "object", properties: { path: { type: "string", description: "Vault path for the new file, such as Designs/Onboarding.design. Omit for an untitled design." } } },
 			run: async (args, ctx) => {
-				onlyUnlimited(ctx, "create designs");
+				if (ctx.agent) throw new Error(`You're working on ${ctx.agent.file}: design there rather than in a new file.`);
 				const f = await host.createDesign(str(args, "path"));
 				return text({ path: f.path });
+			},
+		},
+		{
+			name: "get_context",
+			title: "Read the notes behind a design",
+			description: "Returns the notes behind the design, or behind one layer: notes its layers link to or take their text from, notes that embed or link it, and decision notes about it, each with its text. Read it before designing: it is the brief.",
+			inputSchema: { type: "object", properties: { file: FILE, id: { type: "string", description: "A layer, usually a top-level frame, to keep to the notes about it. Omit for the whole design." } } },
+			annotations: { readOnlyHint: true },
+			run: async (args, ctx) => {
+				const view = await designViewFor(host.app, fileFor(ctx, str(args, "file")));
+				const id = str(args, "id") ?? (ctx.agent?.frames.length === 1 ? ctx.agent.frames[0] : null);
+				if (id && !view.editor.doc.get(id)) throw new Error(`No layer ${id}`);
+				if (!view.file) throw new Error("The design has no file.");
+				act(ctx, view, { doing: "Reading the notes behind", target: id ? quote(view.editor.doc.must(id).name) : quote(view.file.basename), ids: id ? [id] : [], mood: "reading" });
+				return text(await contextForAgent(host.app, view.file, view.editor.doc, id));
+			},
+		},
+		{
+			name: "read_note",
+			title: "Read a note",
+			description: "Returns a note from the vault as markdown, or one part of it. Takes link text as written in a note: \"Folder/Note\", \"Note#Heading\" or \"Note#^block\". Read-only.",
+			inputSchema: { type: "object", properties: { link: { type: "string", description: "The note, as link text or a vault path." } }, required: ["link"] },
+			annotations: { readOnlyHint: true },
+			run: async (args, ctx) => {
+				const link = str(args, "link");
+				if (!link) throw new Error("link is required");
+				const clean = link.replace(/^!?\[\[|\]\]$/g, "").split("|")[0];
+				const hash = clean.indexOf("#");
+				const path = hash < 0 ? clean : clean.slice(0, hash);
+				const subpath = hash < 0 ? "" : clean.slice(hash + 1);
+				const from = ctx.agent?.file ?? host.app.workspace.getActiveFile()?.path ?? "";
+				const file = host.app.metadataCache.getFirstLinkpathDest(path, from) ?? host.app.vault.getFileByPath(normalizePath(path.endsWith(".md") ? path : `${path}.md`));
+				if (!file || file.extension !== "md") throw new Error(`No note "${path}" in the vault.`);
+				if (file.path.startsWith(`${host.app.vault.configDir}/`)) throw new Error("That file is Obsidian's own settings, not a note.");
+				const body = await readNotePart(host.app, file.path, subpath);
+				if (body === null) throw new Error(`"${subpath}" isn't in ${file.path}.`);
+				const view = designViews(host.app).find((v) => v.file?.path === (ctx.agent?.file ?? host.app.workspace.getActiveViewOfType(DesignView)?.file?.path));
+				if (view) act(ctx, view, { doing: "Reading", target: quote(file.basename), ids: [], mood: "reading" });
+				return text(`# ${file.path}${subpath ? `#${subpath}` : ""}\n\n${clip(body, 40000)}`);
 			},
 		},
 		{
@@ -283,7 +327,7 @@ export function createTools(host: ToolHost): ToolDef[] {
 				const view = await designViewFor(host.app, fileFor(ctx, str(args, "file")));
 				if (!Array.isArray(args.operations) || !args.operations.length) throw new Error("operations must be a non-empty list");
 				const ops = args.operations as AgentOp[];
-				if (ctx.agent) {
+				if (ctx.agent?.frames.length) {
 					const refusal = scopeRefusal(view.editor.doc, ops, ctx.agent.frames);
 					if (refusal) {
 						act(ctx, view, { doing: "Not mine:", target: "that's outside my frame", expression: "cross" });
