@@ -141,6 +141,10 @@ The **Notes** tab in the left panel shows what a design, or the selected frame, 
   - **Drag and drop.** Drag a heading from the Outline, or a `[[Note#Heading]]` link, onto a text layer.
 - **Agents use them too.** Before designing, agents read the same notes: the brief, the copy and the decisions. They can write new notes, point text layers at them, and record decisions the way you would.
 
+### Version history
+
+Every design keeps its past versions on this device: one each time it opens, and one at most every ten minutes while you work. Choose **Version history** from the tab's menu, the command palette or a design's right-click menu in **All designs**. Pick a version to see it beside how the design is now, with what changed marked: added layers in green, removed in red and changed in amber. **Save this version…** keeps one under a name. **Restore this version** brings it back; how the design was is saved first, as **Before restoring**. If your vault is a Git repository, its commits of the design are listed too.
+
 ### Embed designs in notes
 
 Put `![[Showcase.design#Agent scene]]` in a note and the frame shows there, effects and all. Change the design and the note follows. When the frame is part of a prototype, it plays right in the note: its buttons move between frames, and a small bar goes back, restarts, plays full screen or opens the design.
@@ -235,6 +239,7 @@ Your designs are plain files in your vault, and nothing is sent anywhere unless 
 - **Agent server:** off until you turn it on. It listens only on `127.0.0.1` and needs a token you can change at any time.
 - **Website capture:** loads the address you enter and saves that page's images into your vault.
 - **Icon sets:** downloaded from the jsDelivr CDN only when you choose a set in **Download icon sets**.
+- **Version history:** kept in the plugin's folder on this device. When the vault is a Git repository, the plugin runs `git log` and `git show` locally to list past commits; it never fetches or pushes.
 
 There is no telemetry.
 

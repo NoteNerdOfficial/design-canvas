@@ -1,4 +1,4 @@
-import { Notice, Platform, Scope, TFile, TextFileView, WorkspaceLeaf, normalizePath, setIcon, setTooltip } from "obsidian";
+import { Menu, Notice, Platform, Scope, TFile, TextFileView, WorkspaceLeaf, normalizePath, setIcon, setTooltip } from "obsidian";
 import { emptyFile } from "../engine/document";
 import { Camera, Editor, Tool } from "../engine/editor";
 import { exportPng, exportSvg, svgImageData } from "../engine/export";
@@ -50,6 +50,7 @@ import { PlayModal, openPrototypeLink } from "./player";
 import { RenameLayersModal } from "./rename-modal";
 import { Minimap } from "./minimap";
 import { CommentsLayer } from "./comments-layer";
+import { HistoryModal } from "./history-modal";
 import { MATCH_LABELS, matchOptions, matchingLayers } from "../engine/matching";
 import { flowFrames, topFrameOf } from "../engine/prototype";
 import { NoteTextSync } from "./note-sync";
@@ -251,6 +252,17 @@ export class DesignView extends TextFileView {
 	};
 
 	private variablesModal: VariablesModal | null = null;
+
+	onPaneMenu(menu: Menu, source: string): void {
+		menu.addItem((i) => i.setTitle("Version history").setIcon("history").setSection("view").onClick(() => this.showHistory()));
+		super.onPaneMenu(menu, source);
+	}
+
+	/** Past versions of this design beside how it is now. */
+	showHistory(): void {
+		if (!this.file) return;
+		new HistoryModal(this.app, this.file, this.plugin.history, () => JSON.stringify(this.editor.doc.toFile(), null, "\t") + "\n", this.editor.pageId).open();
+	}
 
 	/** Opens a note in the tab already showing it, or a new tab, keeping the design open. */
 	async openNotePath(path: string): Promise<void> {
@@ -861,6 +873,8 @@ export class DesignView extends TextFileView {
 			if (!this.viewer) this.noteText.schedule();
 			this.updateDecisions();
 			this.comments?.refresh();
+			// How the design was when it opened, kept in its history.
+			if (clear && this.file && !this.viewer) void this.plugin.history.save(this.file.path, data);
 		} catch (err) {
 			this.loadError = err instanceof Error ? err.message : String(err);
 			this.contentEl.addClass("is-load-error");

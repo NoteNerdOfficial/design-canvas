@@ -5091,3 +5091,205 @@ button.dc-inspect-row:hover {
 .dc-notes-comment.is-resolved .dc-notes-row-title {
 	color: var(--text-muted);
 }
+
+/* Version history: versions on the left, then that version beside now. */
+.modal.dc-history {
+	width: min(1200px, 94vw);
+	height: min(780px, 88vh);
+	max-width: none;
+	max-height: none;
+	display: flex;
+	flex-direction: column;
+}
+
+.dc-history .modal-content {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+}
+
+.dc-history-body {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	gap: 16px;
+}
+
+.dc-history-side {
+	width: 240px;
+	flex-shrink: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-height: 0;
+}
+
+.dc-history-save {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+}
+
+.dc-history-save-icon {
+	display: flex;
+}
+
+.dc-history-save-icon svg {
+	width: 16px;
+	height: 16px;
+}
+
+.dc-history-list {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	outline: none;
+}
+
+.dc-history-day {
+	padding: 10px 8px 4px;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+	font-weight: var(--font-semibold);
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+}
+
+.dc-history-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 8px;
+	border-radius: var(--radius-s);
+	cursor: pointer;
+}
+
+.dc-history-row:hover {
+	background: var(--background-modifier-hover);
+}
+
+.dc-history-row.is-selected {
+	background: var(--background-modifier-active-hover);
+}
+
+.dc-history-row-icon {
+	display: flex;
+	color: var(--text-muted);
+}
+
+.dc-history-row-icon svg {
+	width: 16px;
+	height: 16px;
+}
+
+.dc-history-row-text {
+	min-width: 0;
+}
+
+.dc-history-row-title {
+	font-size: var(--font-ui-small);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.dc-history-row-sub {
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
+.dc-history-main {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.dc-history-bar,
+.dc-history-foot {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+}
+
+.dc-history-summary {
+	flex: 1;
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 12px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+
+.dc-history-count,
+.dc-history-key {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--text-normal);
+}
+
+.dc-history-since {
+	color: var(--text-muted);
+}
+
+.dc-history-swatch {
+	width: 10px;
+	height: 10px;
+	border-radius: 3px;
+}
+
+.dc-history-page.is-hidden {
+	display: none;
+}
+
+.dc-history-toggle {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-size: var(--font-ui-small);
+	color: var(--text-muted);
+}
+
+.dc-history-panes {
+	flex: 1;
+	min-height: 0;
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 12px;
+}
+
+.dc-history-pane {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	min-height: 0;
+}
+
+.dc-history-pane-label {
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-semibold);
+}
+
+.dc-history-canvas {
+	flex: 1;
+	min-height: 0;
+	overflow: hidden;
+	border-radius: var(--radius-m);
+	background: var(--background-secondary);
+	border: 1px solid var(--background-modifier-border);
+}
+
+.dc-history-canvas canvas {
+	display: block;
+}
+
+.dc-history-legend {
+	flex: 1;
+	display: flex;
+	gap: 14px;
+	font-size: var(--font-ui-smaller);
+}

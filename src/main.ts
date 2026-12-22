@@ -1,3 +1,5 @@
+import { HistoryModal } from "./view/history-modal";
+import { VersionStore } from "./history-store";
 import { Keymap, Menu, Notice, Platform, Plugin, TAbstractFile, WorkspaceLeaf, TFile, TFolder, normalizePath } from "obsidian";
 import { setIconProvider } from "./engine/icons";
 import { NewDesignModal } from "./view/new-design-modal";
@@ -23,14 +25,35 @@ export default class DesignCanvasPlugin extends Plugin {
 	/** Last camera per file path, kept for the session. */
 	readonly cameras = new Map<string, Camera>();
 	settings: DesignCanvasSettings = { ...DEFAULT_SETTINGS };
+	/** Past versions of designs, kept on this device. */
+	history!: VersionStore;
 	private mcp: McpHttpServer | null = null;
 	private mcpError = "";
 	/** The design used most recently, the default target for captures. */
 	lastDesignPath: string | null = null;
 
+	/** Shows a design's past versions beside how it is now. */
+	showHistory(file: TFile): void {
+		let view: DesignView | null = null;
+		this.app.workspace.iterateAllLeaves((l) => {
+			if (!view && l.view instanceof DesignView && l.view.file?.path === file.path) view = l.view;
+		});
+		const open: DesignView | null = view;
+		if (open) return (open as DesignView).showHistory();
+		void this.app.vault.read(file).then((content) => new HistoryModal(this.app, file, this.history, () => content).open());
+	}
+
 	async onload(): Promise<void> {
 		// Icon layers draw from the app's icon library.
 		setIconProvider(iconSvg);
+		this.history = new VersionStore(this.app, this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`);
+		// A version every ten minutes while a design is being changed, and its history follows it when it moves.
+		this.registerEvent(
+			this.app.vault.on("modify", (f) => {
+				if (f instanceof TFile && f.extension === DESIGN_EXTENSION && this.history.due(f.path)) void this.app.vault.cachedRead(f).then((c) => this.history.save(f.path, c));
+			}),
+		);
+		this.registerEvent(this.app.vault.on("rename", (f, old) => f instanceof TFile && f.extension === DESIGN_EXTENSION && void this.history.rename(old, f.path)));
 		const saved = (await this.loadData()) as Partial<DesignCanvasSettings> | null;
 		this.settings = {
 			...DEFAULT_SETTINGS,
@@ -120,6 +143,7 @@ export default class DesignCanvasPlugin extends Plugin {
 			callback: () => void this.createDesign(),
 		});
 		this.addCommand({ id: "paste-replace", name: "Paste to replace selected layers", checkCallback: (checking) => this.withView(checking, (v) => void v.pasteReplace()) });
+		this.addCommand({ id: "version-history", name: "Show version history", checkCallback: (checking) => this.withView(checking, (v) => v.showHistory()) });
 		this.addCommand({ id: "rename-layers", name: "Rename selected layers", checkCallback: (checking) => this.withView(checking, (v) => v.renameLayers()) });
 		this.addCommand({
 			id: "select-matching",

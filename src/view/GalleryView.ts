@@ -174,6 +174,7 @@ export class GalleryView extends ItemView {
 		item("Open in new window", "picture-in-picture-2", () => this.openDesign(path, "window"));
 		menu.addSeparator();
 		item("Copy link", "link", () => void navigator.clipboard.writeText(this.app.fileManager.generateMarkdownLink(file, "")));
+		item("Version history", "history", () => this.plugin.showHistory(file));
 		menu.addSeparator();
 		const at = { x: e.clientX, y: e.clientY };
 		item("More file actions…", "more-horizontal", () => {

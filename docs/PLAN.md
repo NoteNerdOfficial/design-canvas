@@ -115,7 +115,7 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Inspect for developers: read-only facts with tokens, own CSS, hover distances
 - [x] Image crop, paste to replace, page map
 - [x] Comments as notes
-- [ ] Visual history and compare
+- [x] Visual history and compare
 
 ## How we work
 
