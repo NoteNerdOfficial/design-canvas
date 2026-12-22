@@ -139,16 +139,24 @@ export function numberField(parent: HTMLElement, editor: Editor, o: NumberFieldO
 			o.set(clamp(v / scale));
 			input.value = formatNumber(clamp(v / scale) * scale, o.precision ?? 2);
 		};
+		let ended = false;
+		// Ends the scrub once, whether the button comes up or the pointer is lost (a window switch, a cancelled touch).
 		const up = (ev: PointerEvent) => {
-			label.releasePointerCapture(ev.pointerId);
+			if (ended) return;
+			ended = true;
+			if (label.hasPointerCapture(ev.pointerId)) label.releasePointerCapture(ev.pointerId);
 			label.removeEventListener("pointermove", move);
 			label.removeEventListener("pointerup", up);
+			label.removeEventListener("pointercancel", up);
+			label.removeEventListener("lostpointercapture", up);
 			document.body.removeClass("dc-scrubbing");
 			if (moved) editor.commit();
-			else input.focus();
+			else if (ev.type === "pointerup") input.focus();
 		};
 		label.addEventListener("pointermove", move);
 		label.addEventListener("pointerup", up);
+		label.addEventListener("pointercancel", up);
+		label.addEventListener("lostpointercapture", up);
 	});
 
 	update();

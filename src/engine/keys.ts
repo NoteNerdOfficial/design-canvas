@@ -56,7 +56,10 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 
 	if (mod) {
 		// Undo and redo act on whole paths, so a path in progress is finished first.
-		if (key === "z" || key === "y") interaction.pen.finish();
+		if (key === "z" || key === "y") {
+			interaction.pen.finish();
+			interaction.releaseDrag();
+		}
 		if (key === "z" && !e.shiftKey) return run(() => editor.undo());
 		if ((key === "z" && e.shiftKey) || key === "y") return run(() => editor.redo());
 		if (key === "c" && !e.shiftKey && !e.altKey) {

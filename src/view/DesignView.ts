@@ -119,6 +119,8 @@ export class DesignView extends TextFileView {
 	private stageEl: HTMLElement | null = null;
 	private companion: AgentCompanion | null = null;
 	private systemsModal: DesignSystemsModal | null = null;
+	/** Each panel text field's value when it was last applied or focused, to tell typing apart from applied values. */
+	private readonly fieldValues = new WeakMap<HTMLInputElement, string>();
 	/** Where in the design the companion stands, so it can follow the view. */
 	private companionWorld: { x: number; y: number } | null = null;
 	private currentTab = "layers";
@@ -150,8 +152,30 @@ export class DesignView extends TextFileView {
 		this.scope.register(null, null, (evt) => {
 			if (!this.interaction || this.loadError) return undefined;
 			if (!this.containerEl.contains(document.activeElement) && document.activeElement !== document.body) return undefined;
+			if (this.panelFieldUndo(evt)) return false;
 			return handleKeyDown(evt, this.editor, this.interaction, this.keyHost) ? false : undefined;
 		});
+	}
+
+	/**
+	 * Undo and redo from a panel's text field (a number, a name, a colour):
+	 * once the field's value is applied, ⌘Z belongs to the design, not to the
+	 * field's own text history. A field with typing not yet applied keeps it.
+	 */
+	private panelFieldUndo(evt: KeyboardEvent): boolean {
+		const el = evt.target as HTMLElement | null;
+		if (!(evt.metaKey || evt.ctrlKey) || evt.altKey) return false;
+		const key = evt.key.toLowerCase();
+		if (key !== "z" && key !== "y") return false;
+		if (!(el instanceof HTMLInputElement) || !el.closest(".dc-float")) return false;
+		if (el.value !== (this.fieldValues.get(el) ?? el.value)) return false;
+		// Leave the field so the panel shows the restored values.
+		el.blur();
+		this.canvasEl?.focus();
+		if (key === "z" && !evt.shiftKey) this.editor.undo();
+		else this.editor.redo();
+		evt.preventDefault();
+		return true;
 	}
 
 	getViewType(): string {
@@ -399,6 +423,17 @@ export class DesignView extends TextFileView {
 		}
 		const stage = root.createDiv({ cls: "dc-stage" });
 		const { layersEl, propsEl } = this.buildPanels(root, stage);
+		const remember = (e: Event) => {
+			const t = e.target;
+			if (t instanceof HTMLInputElement) this.fieldValues.set(t, t.value);
+		};
+		// Focus, and a value being applied (Enter, blur, arrow keys), mark the field's value as the design's own.
+		this.registerDomEvent(root, "focusin", remember);
+		this.registerDomEvent(root, "change", remember);
+		this.register(this.editor.on("doc", () => {
+			const t = activeDocument.activeElement;
+			if (t instanceof HTMLInputElement && root.contains(t)) this.fieldValues.set(t, t.value);
+		}));
 
 		const canvas = stage.createEl("canvas", { cls: "dc-canvas" });
 		canvas.tabIndex = 0;

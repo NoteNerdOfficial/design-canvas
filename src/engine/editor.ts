@@ -282,7 +282,9 @@ export class Editor {
 	}
 
 	undo(): void {
-		if (this.gesture || this.editingTextId) return;
+		if (this.editingTextId) return;
+		// An edit still open (a drag whose release never arrived) is closed first, so undo takes it back instead of doing nothing.
+		if (this.gesture) this.commit();
 		const c = this.history.undo(this.doc);
 		if (!c) return;
 		this.selection = c.selectionBefore.filter((id) => this.doc.nodes.has(id));
@@ -292,7 +294,8 @@ export class Editor {
 	}
 
 	redo(): void {
-		if (this.gesture || this.editingTextId) return;
+		if (this.editingTextId) return;
+		if (this.gesture) this.commit();
 		const c = this.history.redo(this.doc);
 		if (!c) return;
 		this.selection = c.selectionAfter.filter((id) => this.doc.nodes.has(id));

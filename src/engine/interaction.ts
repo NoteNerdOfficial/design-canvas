@@ -103,6 +103,10 @@ export class Interaction {
 		on("pointermove", (e) => this.onMove(e));
 		on("pointerup", (e) => this.onUp(e));
 		on("pointercancel", () => this.cancelDrag());
+		// The pointer can be lost without a release (another window takes it): end the drag as if released.
+		on("lostpointercapture", (e) => {
+			if (this.drag && e.buttons === 0) this.onUp(e);
+		});
 		on("pointerleave", () => {
 			if (!this.drag && (this.editor.hover || this.editor.hoverLabel)) {
 				this.editor.hover = null;
@@ -861,7 +865,16 @@ export class Interaction {
 		this.editor.emit("overlay");
 	}
 
-	/** Escape during a drag puts everything back. */
+	/** Forgets a drag in progress without undoing it, so undo can take its change back as one step. */
+	releaseDrag(): void {
+		if (!this.drag) return;
+		this.drag = null;
+		this.editor.activeDrag = null;
+		this.editor.marquee = null;
+		this.editor.emit("overlay");
+	}
+
+		/** Escape during a drag puts everything back. */
 	abortDrag(): boolean {
 		if (!this.drag) return false;
 		this.cancelDrag();
