@@ -134,7 +134,7 @@ export class NotesPanel {
 			});
 			row.addEventListener("contextmenu", (e) => {
 				e.preventDefault();
-				this.menu(r).showAtMouseEvent(e);
+				this.menu(r, e);
 			});
 			row.addEventListener("mouseover", (e) => this.app.workspace.trigger("hover-link", { event: e, source: "design-canvas", hoverParent: this.hoverParent, targetEl: row, linktext: r.path }));
 			// Shows the layer the note is linked from.
@@ -165,22 +165,31 @@ export class NotesPanel {
 		this.app.workspace.setActiveLeaf(l, { focus: true });
 	}
 
-	private menu(r: NoteRef): Menu {
-		const menu = new Menu();
-		const item = (section: string, title: string, icon: string, run: () => void) => menu.addItem((i) => i.setSection(section).setTitle(title).setIcon(icon).onClick(run));
-		item("open", "Open", "file-text", () => void this.open(r, null));
-		item("open", "Open in new tab", "file-plus", () => void this.open(r, "tab"));
-		item("open", "Open to the right", "separator-vertical", () => void this.open(r, "split"));
-		item("open", "Open below", "separator-horizontal", () => void this.open(r, "below"));
+	/** The plugin's own menu for a note row; Obsidian's full file menu, with other plugins' items, is one step away. */
+	private menu(r: NoteRef, e: MouseEvent): void {
+		const menu = new PopMenu();
+		const item = (title: string, icon: string, run: () => void) => menu.addItem((i) => i.setTitle(title).setIcon(icon).onClick(run));
+		item("Open", "file-text", () => void this.open(r, null));
+		item("Open in new tab", "file-plus", () => void this.open(r, "tab"));
+		item("Open to the right", "separator-vertical", () => void this.open(r, "split"));
+		item("Open below", "separator-horizontal", () => void this.open(r, "below"));
+		item("Open in new window", "picture-in-picture-2", () => void this.open(r, "window"));
+		menu.addSeparator();
 		const file = this.app.vault.getFileByPath(r.path);
 		const layer = r.layerId;
-		if (layer && this.editor.doc.get(layer)) item("action", `Select “${r.layerName}”`, "mouse-pointer-2", () => this.editor.select([layer]));
+		if (layer && this.editor.doc.get(layer)) item(`Select “${r.layerName}”`, "mouse-pointer-2", () => this.editor.select([layer]));
 		if (file) {
-			item("action", "Copy link", "link", () => void navigator.clipboard.writeText(this.app.fileManager.generateMarkdownLink(file, this.file()?.path ?? "", r.subpath ? `#${r.subpath}` : "")));
-			// Obsidian's own file items (new window, reveal, move, bookmark) and other plugins' join in, as in the file explorer.
-			this.app.workspace.trigger("file-menu", menu, file, "design-canvas-notes");
+			item("Copy link", "link", () => void navigator.clipboard.writeText(this.app.fileManager.generateMarkdownLink(file, this.file()?.path ?? "", r.subpath ? `#${r.subpath}` : "")));
+			menu.addSeparator();
+			// Obsidian's own file items (reveal, move, bookmark) and other plugins' items live in its file menu.
+			const at = { x: e.clientX, y: e.clientY };
+			item("More file actions…", "more-horizontal", () => {
+				const more = new Menu();
+				this.app.workspace.trigger("file-menu", more, file, "design-canvas-notes");
+				more.showAtPosition(at);
+			});
 		}
-		return menu;
+		menu.showAtMouseEvent(e);
 	}
 
 	private describe(r: NoteRef): string {
