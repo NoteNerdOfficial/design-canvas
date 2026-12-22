@@ -52,6 +52,7 @@ export function arrowHead(n: Pick<DNode, "width" | "strokes">, end: "start" | "e
 /** The SVG path data of a layer drawn as a path: polygons, stars and lines with arrowheads. */
 export function pathData(n: DNode): string | null {
 	const f = (v: number) => `${Math.round(v * 100) / 100}`;
+	if (isArc(n)) return arcPathData(n);
 	if (n.type === "polygon") {
 		const pts = polygonPoints(n);
 		return `M${pts.map((p) => `${f(p.x)} ${f(p.y)}`).join(" L")} Z`;
@@ -170,4 +171,135 @@ export function distanceToPolyline(p: Pt, pts: Pt[]): number {
 		best = Math.min(best, Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy)));
 	}
 	return pts.length === 1 ? Math.hypot(p.x - pts[0].x, p.y - pts[0].y) : best;
+}
+
+// --------------------------------------------------------- corners and arcs
+
+/** Corner radii as top-left, top-right, bottom-right, bottom-left, each fitted to the box. */
+export function radiiOf(n: Pick<DNode, "cornerRadius" | "cornerRadii" | "width" | "height">): [number, number, number, number] {
+	const max = Math.max(0, Math.min(n.width / 2, n.height / 2));
+	const r = n.cornerRadii ?? [n.cornerRadius, n.cornerRadius, n.cornerRadius, n.cornerRadius];
+	return r.map((v) => Math.max(0, Math.min(v || 0, max))) as [number, number, number, number];
+}
+
+/** True when the corners differ, so a single radius can't describe them. */
+export function mixedRadii(n: Pick<DNode, "cornerRadius" | "cornerRadii" | "width" | "height">): boolean {
+	const r = radiiOf(n);
+	return r.some((v) => v !== r[0]);
+}
+
+/** SVG path data for a rectangle with its own radius at each corner. */
+export function roundRectPath(w: number, h: number, [tl, tr, br, bl]: [number, number, number, number]): string {
+	const f = (v: number) => `${Math.round(v * 100) / 100}`;
+	return [
+		`M${f(tl)} 0`,
+		`L${f(w - tr)} 0`,
+		tr ? `A${f(tr)} ${f(tr)} 0 0 1 ${f(w)} ${f(tr)}` : "",
+		`L${f(w)} ${f(h - br)}`,
+		br ? `A${f(br)} ${f(br)} 0 0 1 ${f(w - br)} ${f(h)}` : "",
+		`L${f(bl)} ${f(h)}`,
+		bl ? `A${f(bl)} ${f(bl)} 0 0 1 0 ${f(h - bl)}` : "",
+		`L0 ${f(tl)}`,
+		tl ? `A${f(tl)} ${f(tl)} 0 0 1 ${f(tl)} 0` : "",
+		"Z",
+	]
+		.filter(Boolean)
+		.join(" ");
+}
+
+/** An ellipse that is only part of a ring or a pie slice. */
+export function isArc(n: Pick<DNode, "type" | "arcStart" | "arcSweep" | "arcInner">): boolean {
+	return n.type === "ellipse" && ((n.arcSweep ?? 360) < 360 || (n.arcInner ?? 0) > 0);
+}
+
+interface ArcPathLike {
+	moveTo(x: number, y: number): void;
+	lineTo(x: number, y: number): void;
+	ellipse(x: number, y: number, rx: number, ry: number, rotation: number, start: number, end: number, ccw?: boolean): void;
+	closePath(): void;
+}
+
+/** Draws an ellipse arc: the outer edge from start through the sweep, then back along the hole (or to the centre). */
+export function traceArc(ctx: ArcPathLike, n: Pick<DNode, "width" | "height" | "arcStart" | "arcSweep" | "arcInner">): void {
+	const cx = n.width / 2;
+	const cy = n.height / 2;
+	const rx = Math.max(0, cx);
+	const ry = Math.max(0, cy);
+	const sweep = Math.max(0, Math.min(360, n.arcSweep ?? 360));
+	const inner = Math.max(0, Math.min(0.999, n.arcInner ?? 0));
+	const a0 = ((n.arcStart ?? 0) * Math.PI) / 180;
+	const a1 = a0 + (sweep * Math.PI) / 180;
+	if (sweep >= 360) {
+		ctx.moveTo(cx + rx * Math.cos(a0), cy + ry * Math.sin(a0));
+		ctx.ellipse(cx, cy, rx, ry, 0, a0, a0 + Math.PI * 2);
+		ctx.closePath();
+		if (inner > 0) {
+			// The hole runs the other way, so it stays empty under the non-zero fill rule.
+			ctx.moveTo(cx + rx * inner * Math.cos(a0), cy + ry * inner * Math.sin(a0));
+			ctx.ellipse(cx, cy, rx * inner, ry * inner, 0, a0, a0 - Math.PI * 2, true);
+			ctx.closePath();
+		}
+		return;
+	}
+	ctx.moveTo(cx + rx * Math.cos(a0), cy + ry * Math.sin(a0));
+	ctx.ellipse(cx, cy, rx, ry, 0, a0, a1);
+	if (inner > 0) {
+		ctx.lineTo(cx + rx * inner * Math.cos(a1), cy + ry * inner * Math.sin(a1));
+		ctx.ellipse(cx, cy, rx * inner, ry * inner, 0, a1, a0, true);
+	} else {
+		ctx.lineTo(cx, cy);
+	}
+	ctx.closePath();
+}
+
+/** The same arc as SVG path data. */
+export function arcPathData(n: Pick<DNode, "width" | "height" | "arcStart" | "arcSweep" | "arcInner">): string {
+	const f = (v: number) => `${Math.round(v * 100) / 100}`;
+	let d = "";
+	const at = (x: number, y: number) => `${f(x)} ${f(y)}`;
+	let cur = { x: 0, y: 0 };
+	traceArc(
+		{
+			moveTo: (x, y) => {
+				d += `${d ? " " : ""}M${at(x, y)}`;
+				cur = { x, y };
+			},
+			lineTo: (x, y) => {
+				d += ` L${at(x, y)}`;
+				cur = { x, y };
+			},
+			ellipse: (cx, cy, rx, ry, _rot, s, e, ccw) => {
+				// SVG arcs can't draw a whole ellipse in one go, so they go in halves.
+				const total = ccw ? s - e : e - s;
+				const steps = Math.max(1, Math.ceil(Math.abs(total) / Math.PI - 1e-9));
+				for (let k = 1; k <= steps; k++) {
+					const a = s + ((ccw ? -1 : 1) * total * k) / steps;
+					const x = cx + rx * Math.cos(a);
+					const y = cy + ry * Math.sin(a);
+					const large = Math.abs(total / steps) > Math.PI ? 1 : 0;
+					d += ` A${f(rx)} ${f(ry)} 0 ${large} ${ccw ? 0 : 1} ${at(x, y)}`;
+					cur = { x, y };
+				}
+			},
+			closePath: () => (d += " Z"),
+		},
+		n,
+	);
+	void cur;
+	return d;
+}
+
+/** Whether a point in the layer's space is on an arc's filled part. */
+export function pointInArc(p: Point, n: Pick<DNode, "width" | "height" | "arcStart" | "arcSweep" | "arcInner">): boolean {
+	const rx = n.width / 2;
+	const ry = n.height / 2;
+	if (rx <= 0 || ry <= 0) return false;
+	const dx = (p.x - rx) / rx;
+	const dy = (p.y - ry) / ry;
+	const r = Math.hypot(dx, dy);
+	if (r > 1 || r < Math.max(0, n.arcInner ?? 0)) return false;
+	const sweep = n.arcSweep ?? 360;
+	if (sweep >= 360) return true;
+	const angle = (((Math.atan2(dy, dx) * 180) / Math.PI - (n.arcStart ?? 0)) % 360 + 360) % 360;
+	return angle <= sweep;
 }

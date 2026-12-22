@@ -21,8 +21,14 @@ import { ImageSource } from "./images";
 import { LayoutSlot, defaultLayout, hasLayout, settleLayout, sizingOf } from "./layout";
 import { TextMeasurer, fittedTextSize } from "./text";
 import type { PenOverlay } from "./pen";
-import { distanceToPolyline, fittedPoints, flattenPath, pointInPolygon, polygonPoints } from "./shapes";
-import { DesignFile, DNode, NodeType, isContainer, VariableCollection, VariableType } from "./types";
+
+/** An angle in (-180, 180]. */
+function normalizeDeg(d: number): number {
+	const v = (((d % 360) + 540) % 360) - 180;
+	return Math.round((v === -180 ? 180 : v) * 100) / 100;
+}
+import { distanceToPolyline, fittedPoints, flattenPath, isArc, pointInArc, pointInPolygon, polygonPoints } from "./shapes";
+import { DesignFile, DNode, NodeType, isContainer, VariableCollection, VariableType, PathPoint } from "./types";
 
 export type Tool = "move" | "hand" | "frame" | "rect" | "ellipse" | "polygon" | "star" | "line" | "arrow" | "text" | "note" | "pen";
 
@@ -540,6 +546,7 @@ export class Editor {
 			case "line":
 				return x >= -t && x <= n.width + t && Math.abs(y) <= Math.max(t, (n.strokes[0]?.width ?? 1) / 2 + t);
 			case "ellipse": {
+				if (isArc(n)) return pointInArc(local, n);
 				const rx = n.width / 2 + t;
 				const ry = n.height / 2 + t;
 				const dx = x - n.width / 2;
@@ -1541,6 +1548,115 @@ export class Editor {
 			},
 			coalesceKey,
 		);
+	}
+
+	/** Turns the selection by a number of degrees about the selection's centre. */
+	rotateSelectionBy(delta: number): void {
+		const ids = this.topSelection().filter((id) => !this.doc.must(id).locked);
+		if (!ids.length) return;
+		const b = unionRects(ids.map((id) => this.doc.worldBounds(id)));
+		if (!b) return;
+		const c = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+		this.transact("Rotate", (tx) => {
+			for (const id of ids) this.rotateAround(tx, id, c, delta, this.doc.worldMatrix(id));
+			this.refitGroups(tx, ids);
+		});
+	}
+
+	/**
+	 * Mirrors the selection left to right ("x") or top to bottom ("y") about
+	 * its centre. Contents are mirrored too: paths' points, children's places,
+	 * arrow ends, text alignment and auto layout order. Text and images keep
+	 * reading the right way round.
+	 */
+	flipSelection(axis: "x" | "y"): void {
+		const ids = this.topSelection().filter((id) => !this.doc.must(id).locked);
+		if (!ids.length) return;
+		const b = unionRects(ids.map((id) => this.doc.worldBounds(id)));
+		if (!b) return;
+		const mid = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+		this.transact(axis === "x" ? "Flip horizontal" : "Flip vertical", (tx) => {
+			for (const id of ids) {
+				const n = this.doc.must(id);
+				const center = apply(this.doc.worldMatrix(id), { x: n.width / 2, y: n.height / 2 });
+				const target = axis === "x" ? { x: 2 * mid.x - center.x, y: center.y } : { x: center.x, y: 2 * mid.y - center.y };
+				// The layer's own angle in the world, so the mirror works inside rotated parents too.
+				const world = this.doc.worldMatrix(id);
+				const parentAngle = (Math.atan2(world[1], world[0]) * 180) / Math.PI - n.rotation;
+				const worldAngle = n.rotation + parentAngle;
+				// Flipping top to bottom is flipping left to right and turning half way round.
+				const newWorldAngle = axis === "x" ? -worldAngle : 180 - worldAngle;
+				this.mirrorContents(tx, id);
+				tx.update(id, { rotation: normalizeDeg(newWorldAngle - parentAngle) });
+				const now = apply(this.doc.worldMatrix(id), { x: n.width / 2, y: n.height / 2 });
+				this.moveBy(tx, [id], { x: target.x - now.x, y: target.y - now.y });
+			}
+			this.refitGroups(tx, ids);
+		});
+	}
+
+	/** Mirrors what's inside a layer left to right, in its own space. */
+	private mirrorContents(tx: Transaction, id: string): void {
+		const n = this.doc.must(id);
+		const W = n.width;
+		switch (n.type) {
+			case "path":
+				tx.update(id, {
+					// Points are refitted to the box when drawn, so negating x is enough.
+					points: (n.points ?? []).map((p) => {
+						const q: PathPoint = { x: -p.x, y: p.y };
+						if (p.in) q.in = { x: -p.in.x, y: p.in.y };
+						if (p.out) q.out = { x: -p.out.x, y: p.out.y };
+						return q;
+					}),
+				});
+				break;
+			case "line":
+				tx.update(id, { lineStart: n.lineEnd, lineEnd: n.lineStart });
+				break;
+			case "ellipse":
+				if (isArc(n)) tx.update(id, { arcStart: normalizeDeg(180 - (n.arcStart ?? 0) - (n.arcSweep ?? 360)) });
+				break;
+			case "text": {
+				const align = n.textStyle?.align;
+				if (n.textStyle && (align === "left" || align === "right")) tx.mutate(id, (m) => m.textStyle && (m.textStyle.align = align === "left" ? "right" : "left"));
+				break;
+			}
+		}
+		if (n.cornerRadii) {
+			const [tl, tr, br, bl] = n.cornerRadii;
+			tx.update(id, { cornerRadii: [tr, tl, bl, br] });
+		}
+		if (!n.children.length) return;
+		if (hasLayout(n) && n.layout) {
+			const l = n.layout;
+			const swap = <T extends string>(v: T): T => (v === "start" ? "end" : v === "end" ? "start" : v) as T;
+			tx.mutate(id, (m) => {
+				if (!m.layout) return;
+				if (l.direction === "horizontal") m.children = [...m.children].reverse();
+				else m.layout.align = swap(m.layout.align);
+				const p = m.layout.padding;
+				m.layout.padding = { ...p, left: p.right, right: p.left };
+			});
+		}
+		for (const cid of n.children) {
+			const c = this.doc.must(cid);
+			if (!hasLayout(n) || c.absolute) {
+				const r = (c.rotation * Math.PI) / 180;
+				const half = { x: (Math.cos(r) * c.width - Math.sin(r) * c.height) / 2, y: (Math.sin(r) * c.width + Math.cos(r) * c.height) / 2 };
+				const cx = c.x + half.x;
+				const cy = c.y + half.y;
+				const rot = normalizeDeg(-c.rotation);
+				const r2 = (rot * Math.PI) / 180;
+				const half2 = { x: (Math.cos(r2) * c.width - Math.sin(r2) * c.height) / 2, y: (Math.sin(r2) * c.width + Math.cos(r2) * c.height) / 2 };
+				const cons = c.constraints;
+				const hc = cons?.h === "left" ? "right" : cons?.h === "right" ? "left" : cons?.h;
+				tx.update(cid, { rotation: rot, x: W - cx - half2.x, y: cy - half2.y, ...(cons && hc ? { constraints: { ...cons, h: hc } } : {}) });
+			} else if (c.rotation) {
+				tx.update(cid, { rotation: normalizeDeg(-c.rotation) });
+			}
+			this.mirrorContents(tx, cid);
+		}
 	}
 
 	/** Rotates a node from a starting world matrix by delta degrees about a world point. */

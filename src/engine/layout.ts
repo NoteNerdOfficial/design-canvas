@@ -95,7 +95,7 @@ export class LayoutEngine {
 			const { layout: l } = n;
 			const kids = this.items(n);
 			const horizontal = l.direction === "horizontal";
-			const gaps = l.justify === "space-between" ? 0 : l.gap * Math.max(0, kids.length - 1);
+			const gaps = l.justify === "space-between" || l.justify === "space-around" ? 0 : l.gap * Math.max(0, kids.length - 1);
 			const main = kids.reduce((s, k) => s + (horizontal ? k.w : k.h), 0) + gaps;
 			const cross = kids.reduce((m, k) => Math.max(m, horizontal ? k.h : k.w), 0);
 			const hugW = (horizontal ? main : cross) + l.padding.left + l.padding.right;
@@ -126,7 +126,8 @@ export class LayoutEngine {
 			return { c: k.node, fillMain: (horizontal ? s.h : s.v) === "fill", fillCross: (horizontal ? s.v : s.h) === "fill", main: horizontal ? k.w : k.h, cross: horizontal ? k.h : k.w };
 		});
 		const spaceBetween = l.justify === "space-between" && kids.length > 1;
-		const gapTotal = spaceBetween ? 0 : l.gap * Math.max(0, kids.length - 1);
+		const spaceAround = l.justify === "space-around" && kids.length > 0;
+		const gapTotal = spaceBetween || spaceAround ? 0 : l.gap * Math.max(0, kids.length - 1);
 		const fixedMain = info.filter((i) => !i.fillMain).reduce((s, i) => s + i.main, 0);
 		const fills = info.filter((i) => i.fillMain).length;
 		const share = fills ? Math.max(1, (innerMain - gapTotal - fixedMain) / fills) : 0;
@@ -135,9 +136,11 @@ export class LayoutEngine {
 			if (i.fillCross) i.cross = Math.max(1, innerCross);
 		}
 		const used = info.reduce((s, i) => s + i.main, 0);
-		const gap = spaceBetween ? Math.max(0, (innerMain - used) / (kids.length - 1)) : l.gap;
+		// Space around: equal space on both sides of each item, so half a gap at the ends.
+		const around = spaceAround ? Math.max(0, (innerMain - used) / kids.length) : 0;
+		const gap = spaceBetween ? Math.max(0, (innerMain - used) / (kids.length - 1)) : spaceAround ? around : l.gap;
 		const free = innerMain - used - gapTotal;
-		let cursor = spaceBetween || l.justify === "start" ? 0 : l.justify === "center" ? free / 2 : free;
+		let cursor = spaceAround ? around / 2 : spaceBetween || l.justify === "start" ? 0 : l.justify === "center" ? free / 2 : free;
 		for (const i of info) {
 			const crossOffset = l.align === "start" ? 0 : l.align === "center" ? (innerCross - i.cross) / 2 : innerCross - i.cross;
 			const x = horizontal ? pad.left + cursor : pad.left + crossOffset;

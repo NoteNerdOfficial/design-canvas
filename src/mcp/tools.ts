@@ -32,12 +32,13 @@ To start from an existing web page, call capture_website: it adds the page as fr
 
 To build the design in code, get_code returns HTML or JSX with CSS for a frame.
 
-props: name, x, y, width, height, rotation, opacity (0-1), visible, cornerRadius, clipsContent,
+props: name, x, y, width, height, rotation, opacity (0-1), visible, cornerRadius, cornerRadii ([top-left, top-right, bottom-right, bottom-left] or null), clipsContent,
+ellipse arcs: arcStart (degrees from 3 o'clock, clockwise), arcSweep (360 is a whole ellipse), arcInner (0-1, the hole's size: rings and donut charts),
 fill ("#rrggbb" shorthand) or fills ([{"type":"solid","color":"#rrggbb","opacity":1}]), stroke ({"color":"#rrggbb","width":1}) or strokes,
 effects ([{"type":"drop-shadow","color":"#000000","opacity":0.2,"x":0,"y":4,"blur":12,"visible":true}]),
 text, textStyle ({"fontFamily":"Inter","fontSize":16,"fontWeight":400,"lineHeight":null,"letterSpacing":0,"align":"left"}),
 textResize ("width" grows, "height" wraps at the width, "fixed"),
-layout on frames: {"direction":"vertical"|"horizontal","gap":8,"padding":16,"justify":"start"|"center"|"end"|"space-between","align":"start"|"center"|"end"} (null removes it; new auto-layout frames hug their content),
+layout on frames: {"direction":"vertical"|"horizontal","gap":8,"padding":16,"justify":"start"|"center"|"end"|"space-between"|"space-around","align":"start"|"center"|"end"} (null removes it; new auto-layout frames hug their content),
 sizing: {"h":"fixed"|"hug"|"fill","v":...} (fill takes the space left in an auto-layout parent), absolute (ignore parent auto layout),
 link: a note in the vault as link text ("Folder/Note", "Note#Heading"), or null to remove it,
 constraints for children of normal frames: {"h":"left"|"right"|"left-right"|"center"|"scale","v":"top"|"bottom"|"top-bottom"|"center"|"scale"}.

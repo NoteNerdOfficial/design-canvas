@@ -43,7 +43,7 @@ export interface AgentResult {
 
 const ALLOWED = new Set([
 	"name", "x", "y", "width", "height", "rotation", "visible", "locked", "opacity", "fills", "strokes", "effects", "cornerRadius",
-	"clipsContent", "text", "textResize", "sizing", "absolute", "constraints", "bindings", "link", "pointCount", "innerRadius", "lineStart", "lineEnd", "points", "closed",
+	"clipsContent", "text", "textResize", "sizing", "absolute", "constraints", "bindings", "link", "pointCount", "innerRadius", "lineStart", "lineEnd", "points", "closed", "cornerRadii", "arcStart", "arcSweep", "arcInner",
 ]);
 function checkPoints(value: unknown, at: string): void {
 	const isXY = (v: unknown): boolean => !!v && typeof v === "object" && Number.isFinite((v as { x: unknown }).x) && Number.isFinite((v as { y: unknown }).y);
@@ -126,10 +126,15 @@ function applyProps(n: DNode, props: AgentProps, where: string): void {
 			}
 			default:
 				if (!ALLOWED.has(key)) throw new OpError(`${at}: unknown property`);
-				if (["x", "y", "width", "height", "rotation", "opacity", "cornerRadius", "pointCount", "innerRadius"].includes(key)) num(value, at);
+				if (["x", "y", "width", "height", "rotation", "opacity", "cornerRadius", "pointCount", "innerRadius", "arcStart", "arcSweep", "arcInner"].includes(key)) num(value, at);
+				if (key === "cornerRadii" && value !== null && !(Array.isArray(value) && value.length === 4 && (value as unknown[]).every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0))) throw new OpError(`${at}: expected four radii [top-left, top-right, bottom-right, bottom-left], or null`);
 				if ((key === "lineStart" || key === "lineEnd") && value !== "none" && value !== "arrow") throw new OpError(`${at}: expected "none" or "arrow"`);
 				if (key === "closed" && typeof value !== "boolean") throw new OpError(`${at}: expected true or false`);
 				if (key === "points") checkPoints(value, at);
+				if (key === "cornerRadii" && value === null) {
+					delete n.cornerRadii;
+					continue;
+				}
 				(n as unknown as Record<string, unknown>)[key] = value;
 		}
 	}

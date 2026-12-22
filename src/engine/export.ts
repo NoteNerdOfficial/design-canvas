@@ -4,7 +4,7 @@ import { ImageSource, imagePathsIn, imageRect } from "./images";
 import { drawNode } from "./render";
 import { TextMeasurer, layoutNodeText, lineHeightOf } from "./text";
 import { DNode } from "./types";
-import { pathData } from "./shapes";
+import { arcPathData, isArc, mixedRadii, pathData, radiiOf, roundRectPath } from "./shapes";
 
 function esc(s: string): string {
 	return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -88,6 +88,7 @@ export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, image
 	const shape = (n: DNode, attrs: string): string => {
 		switch (n.type) {
 			case "ellipse":
+				if (isArc(n)) return `<path d="${arcPathData(n)}" ${attrs}/>`;
 				return `<ellipse cx="${num(n.width / 2)}" cy="${num(n.height / 2)}" rx="${num(n.width / 2)}" ry="${num(n.height / 2)}" ${attrs}/>`;
 			case "line":
 				if (n.lineStart === "arrow" || n.lineEnd === "arrow") return `<path d="${pathData(n)}" fill="none" stroke-linejoin="round" stroke-linecap="round" ${attrs}/>`;
@@ -97,7 +98,8 @@ export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, image
 			case "path":
 				return `<path d="${pathData(n) ?? ""}" stroke-linejoin="round" stroke-linecap="round" ${attrs}/>`;
 			default: {
-				const r = Math.min(n.cornerRadius, n.width / 2, n.height / 2);
+				if (mixedRadii(n)) return `<path d="${roundRectPath(n.width, n.height, radiiOf(n))}" ${attrs}/>`;
+				const r = radiiOf(n)[0];
 				return `<rect width="${num(n.width)}" height="${num(n.height)}"${r > 0 ? ` rx="${num(r)}"` : ""} ${attrs}/>`;
 			}
 		}

@@ -2,7 +2,7 @@ import { Doc } from "./document";
 import { hasLayout, sizingOf } from "./layout";
 import { DNode, Paint, VariableCollection } from "./types";
 import { collections, findVariable } from "./variables";
-import { pathData } from "./shapes";
+import { isArc, mixedRadii, pathData, radiiOf } from "./shapes";
 
 export type CodeFormat = "html" | "jsx";
 
@@ -52,7 +52,7 @@ function escapeJsx(s: string): string {
 	return escapeHtml(s).replace(/[{}]/g, (c) => `{"${c}"}`);
 }
 
-const JUSTIFY = { start: "flex-start", center: "center", end: "flex-end", "space-between": "space-between" } as const;
+const JUSTIFY = { start: "flex-start", center: "center", end: "flex-end", "space-between": "space-between", "space-around": "space-around" } as const;
 const ALIGN = { start: "flex-start", center: "center", end: "flex-end" } as const;
 
 class Writer {
@@ -176,11 +176,11 @@ class Writer {
 
 	/** Polygons, stars and lines with arrowheads are drawn as inline SVG. */
 	private isSvg(n: DNode): boolean {
-		return n.type === "polygon" || n.type === "path" || (n.type === "line" && (n.lineStart === "arrow" || n.lineEnd === "arrow"));
+		return n.type === "polygon" || n.type === "path" || isArc(n) || (n.type === "line" && (n.lineStart === "arrow" || n.lineEnd === "arrow"));
 	}
 
 	private svgMarkup(n: DNode, attr: string, pad: string): string {
-		const fill = n.type === "polygon" || n.type === "path" ? n.fills.find((f) => f.visible && f.type === "solid") : undefined;
+		const fill = n.type === "polygon" || n.type === "path" || isArc(n) ? n.fills.find((f) => f.visible && f.type === "solid") : undefined;
 		const stroke = n.strokes.find((s) => s.visible && s.width > 0);
 		const sw = stroke?.width ?? 0;
 		// Lines have no height, so the box grows by the arrowhead's reach.
@@ -226,6 +226,7 @@ class Writer {
 		} else {
 			css.push(...this.paintCss(n, n.fills));
 			if (n.type === "ellipse") css.push("border-radius: 50%;");
+			else if (mixedRadii(n)) css.push(`border-radius: ${radiiOf(n).map(px).join(" ")};`);
 			else if (n.cornerRadius > 0) css.push(`border-radius: ${n.bindings?.cornerRadius ? this.bound(n, "cornerRadius", px(n.cornerRadius)) : px(n.cornerRadius)};`);
 			// Strokes sit inside the shape and do not change the layout.
 			const inner = strokes.map((s, i) => `inset 0 0 0 ${px(s.width)} ${this.bound(n, `strokes.${i}.color`, color(s.color, s.opacity))}`);
@@ -242,7 +243,7 @@ class Writer {
 				css.push("display: flex;", `flex-direction: ${l.direction === "horizontal" ? "row" : "column"};`);
 				if (l.justify !== "start") css.push(`justify-content: ${JUSTIFY[l.justify]};`);
 				css.push(`align-items: ${ALIGN[l.align]};`);
-				if (l.gap && l.justify !== "space-between") css.push(`gap: ${n.bindings?.["layout.gap"] ? this.bound(n, "layout.gap", px(l.gap)) : px(l.gap)};`);
+				if (l.gap && l.justify !== "space-between" && l.justify !== "space-around") css.push(`gap: ${n.bindings?.["layout.gap"] ? this.bound(n, "layout.gap", px(l.gap)) : px(l.gap)};`);
 				const p = l.padding;
 				if (p.top || p.right || p.bottom || p.left) css.push(`padding: ${[p.top, p.right, p.bottom, p.left].map(px).join(" ")};`);
 				css.push("box-sizing: border-box;");

@@ -171,7 +171,7 @@ function place(b: Built, parentAx: number, parentAy: number): void {
 	if (b.node.type === "frame" && b.style.display?.includes("flex")) tryAutoLayout(b);
 }
 
-const JUSTIFY: Record<string, LayoutJustify> = { normal: "start", "flex-start": "start", start: "start", left: "start", center: "center", "flex-end": "end", end: "end", right: "end", "space-between": "space-between" };
+const JUSTIFY: Record<string, LayoutJustify> = { normal: "start", "flex-start": "start", start: "start", left: "start", center: "center", "flex-end": "end", end: "end", right: "end", "space-between": "space-between", "space-around": "space-around" };
 const ALIGN: Record<string, LayoutAlign> = { normal: "start", stretch: "start", "flex-start": "start", start: "start", baseline: "start", center: "center", "flex-end": "end", end: "end" };
 
 /** Where children would sit under a layout, with their sizes fixed. */
@@ -183,9 +183,10 @@ export function stackPositions(w: number, h: number, layout: AutoLayout, sizes: 
 	const mains = sizes.map((s) => (horizontal ? s.w : s.h));
 	const used = mains.reduce((a, b) => a + b, 0);
 	const between = layout.justify === "space-between" && sizes.length > 1;
-	const gap = between ? (innerMain - used) / (sizes.length - 1) : layout.gap;
-	const free = innerMain - used - (between ? 0 : layout.gap * Math.max(0, sizes.length - 1));
-	let cursor = between || layout.justify === "start" ? 0 : layout.justify === "center" ? free / 2 : free;
+	const around = layout.justify === "space-around" && sizes.length > 0 ? Math.max(0, (innerMain - used) / sizes.length) : null;
+	const gap = between ? (innerMain - used) / (sizes.length - 1) : around ?? layout.gap;
+	const free = innerMain - used - (between || around !== null ? 0 : layout.gap * Math.max(0, sizes.length - 1));
+	let cursor = around !== null ? around / 2 : between || layout.justify === "start" ? 0 : layout.justify === "center" ? free / 2 : free;
 	return sizes.map((s, i) => {
 		const cross = horizontal ? s.h : s.w;
 		const off = layout.align === "start" ? 0 : layout.align === "center" ? (innerCross - cross) / 2 : innerCross - cross;

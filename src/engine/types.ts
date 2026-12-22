@@ -80,7 +80,7 @@ export interface PathPoint {
 
 export type LayoutDirection = "horizontal" | "vertical";
 export type LayoutAlign = "start" | "center" | "end";
-export type LayoutJustify = LayoutAlign | "space-between";
+export type LayoutJustify = LayoutAlign | "space-between" | "space-around";
 
 /** Stacks a frame's children in a row or column. */
 export interface AutoLayout {
@@ -159,6 +159,12 @@ export interface DNode {
 	/** Lines: an arrowhead at either end. */
 	lineStart?: LineCap;
 	lineEnd?: LineCap;
+	/** Rectangles and frames: top-left, top-right, bottom-right, bottom-left radii; when set, used instead of cornerRadius. */
+	cornerRadii?: [number, number, number, number];
+	/** Ellipses: where the arc starts (degrees, clockwise from 3 o'clock), how far it goes (360 is whole), and the hole's size (0 to 1). */
+	arcStart?: number;
+	arcSweep?: number;
+	arcInner?: number;
 	/** Paths: their points, stretched to the layer's size, and whether the last joins the first. */
 	points?: PathPoint[];
 	closed?: boolean;

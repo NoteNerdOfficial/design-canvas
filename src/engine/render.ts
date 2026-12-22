@@ -6,7 +6,7 @@ import { TextMeasurer, fontString, layoutNodeText } from "./text";
 import { ImageSource, imageRect } from "./images";
 import { Measure } from "./snap";
 import { DNode, ImagePaint, PathPoint } from "./types";
-import { arrowHead, fittedPoints, polygonPoints, tracePath } from "./shapes";
+import { arrowHead, fittedPoints, isArc, mixedRadii, polygonPoints, radiiOf, traceArc, tracePath } from "./shapes";
 import type { PenOverlay } from "./pen";
 
 /** Marks main components, component sets and instances. */
@@ -79,6 +79,10 @@ function shapePath(ctx: CanvasRenderingContext2D, n: DNode): boolean {
 	ctx.beginPath();
 	switch (n.type) {
 		case "ellipse":
+			if (isArc(n)) {
+				traceArc(ctx, n);
+				return true;
+			}
 			ctx.ellipse(n.width / 2, n.height / 2, Math.max(0, n.width / 2), Math.max(0, n.height / 2), 0, 0, Math.PI * 2);
 			return true;
 		case "line":
@@ -105,7 +109,11 @@ function shapePath(ctx: CanvasRenderingContext2D, n: DNode): boolean {
 		}
 		case "rect":
 		case "frame": {
-			const r = Math.max(0, Math.min(n.cornerRadius, n.width / 2, n.height / 2));
+			if (mixedRadii(n)) {
+				ctx.roundRect(0, 0, n.width, n.height, radiiOf(n));
+				return true;
+			}
+			const r = radiiOf(n)[0];
 			if (r > 0) ctx.roundRect(0, 0, n.width, n.height, r);
 			else ctx.rect(0, 0, n.width, n.height);
 			return true;
