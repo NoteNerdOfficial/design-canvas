@@ -1,0 +1,81 @@
+# Design Canvas plan
+
+An agent-first design canvas inside Obsidian. Frames, auto layout and components, website capture into editable layers, and an MCP server so coding agents can read and edit designs. It is an original tool with its own look. It does not copy any other product's code, assets or visual design.
+
+## Principles
+
+- **Open files.** Designs are plain JSON (`.design`) in the vault, readable in git diffs and linkable from notes.
+- **Engine first.** `src/engine/` has no Obsidian imports. The document model, commands, rendering, hit testing and snapping can be tested on their own.
+- **Every change is a command.** The UI, keyboard, MCP server and future scripting all go through the same editor API, with undo and redo.
+- **Feel is the product.** Drags, snapping, cursors and selection rules get as much attention as features.
+- **Obsidian-native.** Colours come from the theme, plus embeds, links and templates.
+
+## Architecture
+
+| Layer | Choice |
+|---|---|
+| Document model | Flat map of typed nodes (page, frame, group, rect, ellipse, line, text; later image, component, instance), transactions with undo and redo |
+| Rendering | Own Canvas2D renderer with a camera (pan and zoom), HiDPI, overlays in screen space; WebGL later if needed |
+| Layout | `yoga-layout` (MIT, WASM) for auto layout in Phase 2 |
+| Text | Canvas measurement with wrapping; a shaping library later |
+| UI | Obsidian `TextFileView`: canvas, layers panel, properties panel, floating toolbar |
+| Website capture | Desktop only: Electron `<webview>`, injected DOM walker (rects, computed styles, text runs, images, SVG), turned into nodes |
+| Agent control | Local MCP server (HTTP on localhost) started by the plugin |
+| Export | SVG, PNG, PDF; HTML/CSS and React from frames |
+
+Obsidian rule: load Node and Electron modules with `require()`, never `import()`, and gate them behind `Platform.isDesktop`.
+
+## Phases
+
+### Phase 0: Spike
+- [x] Plugin scaffold (esbuild, TypeScript, eslint with the obsidianmd config)
+- [x] `.design` file type with its own view, saved to the vault
+- [x] Canvas with pan and zoom; select and move shapes
+
+### Phase 1: Core editor (weeks 2 to 5)
+- [x] Tools: move, frame, rectangle, ellipse, line, text, hand
+- [x] Layer tree: frames clip content, groups, nesting, z-order
+- [x] Selection rules: click selects a top-level layer, double-click drills in, Cmd-click selects deep, shift adds, marquee
+- [x] Transforms: move, resize (8 handles, Shift keeps the ratio, Alt resizes from the centre), rotate (Shift snaps to 15°)
+- [x] Smart guides: snap edges and centres to siblings and parent; pixel grid rounding
+- [x] Properties panel: position, size, rotation, opacity, radius, fills, strokes, effects (drop shadow, layer blur), text style
+- [x] Number fields you can scrub by dragging their label
+- [x] Layers panel: tree, rename, hide, lock, drag to reorder or reparent
+- [x] Undo and redo, copy, cut, paste (and paste plain text as a text layer), duplicate, Alt-drag duplicate
+- [x] Keyboard shortcuts: tools, nudge, group, ungroup, frame selection, z-order, zoom to fit or selection
+- [x] Align and distribute
+- [x] Export the selection as PNG (2x) or SVG
+- [x] Canvas background follows the theme or a per-design colour; text placed on the canvas defaults to a readable colour
+- [ ] Images (drop or paste from the vault)
+- [ ] Equal-spacing guides and Alt-hover distance measurements
+
+### Phase 2: Auto layout and components (weeks 5 to 8)
+- Auto layout with Yoga: direction, gap, padding, alignment, hug, fill and fixed sizing
+- Resizing constraints for children of normal frames
+- Components, instances, overrides, variants
+- Variables and tokens with light and dark modes
+
+### Phase 3: MCP and agent workflow (weeks 6 to 9, alongside Phase 2)
+- Local MCP server with tools: read tree, batch edit, screenshot a node, get styles and variables
+- Agents design from a prompt; the same commands as the UI
+
+### Phase 4: Website capture (weeks 8 to 11)
+- URL bar view with viewport presets
+- Webview loads the page, the injected walker records boxes, styles, text, images and SVG
+- Conversion: drop wrappers that draw nothing, flex containers become auto layout, repeated subtrees become candidate components
+- Capture at several widths, one frame each
+
+### Phase 5: Obsidian-native features (weeks 10 to 12)
+- Embed frames in notes (`![[file.design#Frame]]`) with live previews
+- Links from layers to notes
+- Templates; turn a note into a design
+
+### Phase 6: Feel and polish (ongoing)
+- Smooth drags, snapping thresholds, cursor states, 60 fps on large files
+- Code export
+- Read-only viewer on mobile
+
+## How we work
+
+- One `SPEC` note per phase; build, then verify in the Demo vault with the `obsidian-verify` skill.
+- `npm test` runs the engine tests; `npm run build` type-checks and bundles.

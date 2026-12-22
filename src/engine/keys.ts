@@ -1,0 +1,159 @@
+import { Editor, Tool } from "./editor";
+import { Interaction } from "./interaction";
+
+export interface KeyHost {
+	copy(text: string): void;
+	/** Reads the clipboard; resolves to "" when empty or unreadable. */
+	readClipboard(): Promise<string>;
+	exportSelection?(format: "png" | "svg"): void;
+}
+
+const TOOL_KEYS: Record<string, Tool> = {
+	v: "move",
+	h: "hand",
+	f: "frame",
+	a: "frame",
+	r: "rect",
+	o: "ellipse",
+	l: "line",
+	t: "text",
+};
+
+function isTyping(target: EventTarget | null): boolean {
+	const el = target as HTMLElement | null;
+	if (!el || !el.tagName) return false;
+	return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable;
+}
+
+/**
+ * Canvas keyboard shortcuts. Returns true when the key was used, so the
+ * caller can stop it reaching the rest of the app.
+ */
+export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Interaction, host: KeyHost): boolean {
+	// A missed space release would leave every click panning; any other key ends it.
+	if (editor.spacePan && e.key !== " ") {
+		editor.spacePan = false;
+		interaction.updateCursor();
+	}
+	if (isTyping(e.target) || editor.editingTextId) return false;
+	const mod = e.metaKey || e.ctrlKey;
+	const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+	const code = e.code;
+
+	if (key === " " && !mod) {
+		if (!editor.spacePan) {
+			editor.spacePan = true;
+			interaction.updateCursor();
+		}
+		return true;
+	}
+
+	if (mod) {
+		if (key === "z" && !e.shiftKey) return run(() => editor.undo());
+		if ((key === "z" && e.shiftKey) || key === "y") return run(() => editor.redo());
+		if (key === "c" && !e.shiftKey && !e.altKey) {
+			const text = editor.copySelection();
+			if (text) host.copy(text);
+			return true;
+		}
+		if (key === "x") {
+			const text = editor.copySelection();
+			if (text) {
+				host.copy(text);
+				editor.deleteSelection();
+			}
+			return true;
+		}
+		if (key === "v") {
+			void host.readClipboard().then((text) => {
+				if (!text) return;
+				if (Editor.isClipboardData(text)) editor.paste(text);
+				else editor.pasteText(text);
+			});
+			return true;
+		}
+		if (key === "d") return run(() => editor.duplicateSelection());
+		if (key === "a") return run(() => editor.selectAll());
+		if (code === "KeyG" && e.altKey) return run(() => editor.frameSelection());
+		if (code === "KeyG" && e.shiftKey) return run(() => editor.ungroupSelection());
+		if (code === "KeyG") return run(() => editor.groupSelection());
+		if (code === "BracketRight") return run(() => editor.reorder(e.altKey ? "front" : "forward"));
+		if (code === "BracketLeft") return run(() => editor.reorder(e.altKey ? "back" : "backward"));
+		if (key === "=" || key === "+") return run(() => editor.zoomStep(1));
+		if (key === "-") return run(() => editor.zoomStep(-1));
+		if (key === "0") return run(() => editor.zoomAt({ x: editor.viewport.width / 2, y: editor.viewport.height / 2 }, 1));
+		if (code === "KeyH" && e.shiftKey) {
+			const nodes = editor.selectedNodes();
+			return run(() => editor.setVisible(editor.selection, !nodes.every((n) => n.visible)));
+		}
+		if (code === "KeyL" && e.shiftKey) {
+			const nodes = editor.selectedNodes();
+			return run(() => editor.setLocked(editor.selection, !nodes.every((n) => n.locked)));
+		}
+		if (code === "KeyE" && e.shiftKey && host.exportSelection) return run(() => host.exportSelection?.("png"));
+		return false;
+	}
+
+	if (e.altKey) {
+		const align: Record<string, Parameters<Editor["align"]>[0]> = {
+			KeyA: "left",
+			KeyD: "right",
+			KeyW: "top",
+			KeyS: "bottom",
+			KeyH: "hcenter",
+			KeyV: "vcenter",
+		};
+		if (align[code]) return run(() => editor.align(align[code]));
+		return false;
+	}
+
+	if (e.shiftKey) {
+		if (code === "Digit1") return run(() => editor.zoomToFit());
+		if (code === "Digit2") return run(() => editor.zoomToSelection());
+		if (code === "Digit0") return run(() => editor.zoomAt({ x: editor.viewport.width / 2, y: editor.viewport.height / 2 }, 1));
+	}
+
+	switch (key) {
+		case "Escape":
+			if (interaction.abortDrag()) return true;
+			if (editor.tool !== "move") return run(() => editor.setTool("move"));
+			if (editor.selection.some((id) => editor.doc.get(id)?.parent !== editor.pageId)) return run(() => editor.selectParent());
+			if (editor.selection.length) return run(() => editor.select([]));
+			return false;
+		case "Enter": {
+			const nodes = editor.selectedNodes();
+			if (nodes.length === 1 && nodes[0].type === "text") return run(() => interaction.text.start(nodes[0].id));
+			return run(() => editor.selectChildren());
+		}
+		case "Delete":
+		case "Backspace":
+			return run(() => editor.deleteSelection());
+		case "Tab":
+			return run(() => editor.selectSibling(e.shiftKey ? -1 : 1));
+		case "ArrowLeft":
+			return run(() => editor.nudge(e.shiftKey ? -10 : -1, 0));
+		case "ArrowRight":
+			return run(() => editor.nudge(e.shiftKey ? 10 : 1, 0));
+		case "ArrowUp":
+			return run(() => editor.nudge(0, e.shiftKey ? -10 : -1));
+		case "ArrowDown":
+			return run(() => editor.nudge(0, e.shiftKey ? 10 : 1));
+	}
+
+	if (!e.shiftKey && TOOL_KEYS[key]) return run(() => editor.setTool(TOOL_KEYS[key]));
+	return false;
+}
+
+export function handleKeyUp(e: KeyboardEvent, editor: Editor, interaction: Interaction): boolean {
+	if (e.key === " " && editor.spacePan) {
+		editor.spacePan = false;
+		interaction.updateCursor();
+		return true;
+	}
+	return false;
+}
+
+function run(fn: () => void): true {
+	fn();
+	return true;
+}

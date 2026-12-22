@@ -1,0 +1,10 @@
+{
+  "id": "design-canvas",
+  "name": "Design Canvas",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.7",
+  "description": "Design interfaces on an infinite canvas: frames, shapes, text, smart guides and layers, saved as plain files in your vault.",
+  "author": "NoteNerd",
+  "fundingUrl": "https://buymeacoffee.com/notenerd",
+  "isDesktopOnly": true
+}

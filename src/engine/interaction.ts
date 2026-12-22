@@ -1,0 +1,759 @@
+import { makeNode } from "./document";
+import { Editor } from "./editor";
+import { Matrix, Point, Rect, apply, applyVector, invert, matrixRotation, rectFromPoints, unionRects } from "./geometry";
+import { Handle, Renderer, selectionBox, selectionHandles } from "./render";
+import { Edge, snapRect } from "./snap";
+import { TextEditOverlay } from "./text-edit";
+import { DNode, NodeType, TextResize } from "./types";
+
+interface Size {
+	x: number;
+	y: number;
+	w: number;
+	h: number;
+}
+
+type Drag =
+	| { kind: "pan"; startScreen: Point; cam: { x: number; y: number } }
+	| { kind: "marquee"; start: Point; parentId: string; base: string[] }
+	| {
+			kind: "move";
+			start: Point;
+			startScreen: Point;
+			ids: string[];
+			starts: Map<string, Point>;
+			bounds: Rect;
+			targets: Rect[];
+			active: boolean;
+			clickTarget: string | null;
+			wasSelected: boolean;
+	  }
+	| {
+			kind: "resize";
+			handle: Handle;
+			start: Point;
+			single: { id: string; s: Size; world: Matrix; aligned: boolean; textResize?: TextResize } | null;
+			multi: { box: Rect; items: { id: string; wb: Rect; s: Size; aligned: boolean }[] } | null;
+			starts: Map<string, Size>;
+			targets: Rect[];
+	  }
+	| { kind: "rotate"; center: Point; startAngle: number; items: { id: string; world: Matrix; rot: number }[] }
+	| { kind: "line-end"; id: string; fixed: Point; end: 0 | 1 }
+	| { kind: "create"; type: NodeType; start: Point; startScreen: Point; id: string | null };
+
+const ROTATE_CURSOR =
+	`url("data:image/svg+xml,${encodeURIComponent(
+		'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M6 15a7 7 0 1 1 3 4" fill="none" stroke="white" stroke-width="4" stroke-linecap="round"/><path d="M6 15a7 7 0 1 1 3 4" fill="none" stroke="black" stroke-width="1.6" stroke-linecap="round"/><path d="M3 12l3 4 3-4" fill="black" stroke="white" stroke-width="1"/></svg>',
+	)}") 12 12, crosshair`;
+
+const RESIZE_CURSORS = ["ew-resize", "nwse-resize", "ns-resize", "nesw-resize"];
+
+function pointInPolygon(p: Point, poly: Point[]): boolean {
+	let inside = false;
+	for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+		const a = poly[i];
+		const b = poly[j];
+		if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y + 1e-12) + a.x) inside = !inside;
+	}
+	return inside;
+}
+
+export interface InteractionHost {
+	/** Right-click on the canvas, after the selection was updated. */
+	contextMenu?(e: MouseEvent): void;
+	/** Double-click on a frame name label. */
+	renameLabel?(id: string): void;
+}
+
+/** Turns pointer and wheel input on the canvas into editor commands. */
+export class Interaction {
+	readonly text: TextEditOverlay;
+	private drag: Drag | null = null;
+	private lastScreen: Point = { x: 0, y: 0 };
+	private disposers: (() => void)[] = [];
+
+	constructor(
+		private readonly canvas: HTMLCanvasElement,
+		private readonly container: HTMLElement,
+		private readonly editor: Editor,
+		private readonly renderer: Renderer,
+		private readonly host: InteractionHost = {},
+	) {
+		this.text = new TextEditOverlay(container, editor);
+		const on = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void, opts?: AddEventListenerOptions) => {
+			canvas.addEventListener(type, fn as EventListener, opts);
+			this.disposers.push(() => canvas.removeEventListener(type, fn as EventListener, opts));
+		};
+		on("pointerdown", (e) => this.onDown(e));
+		on("pointermove", (e) => this.onMove(e));
+		on("pointerup", (e) => this.onUp(e));
+		on("pointercancel", () => this.cancelDrag());
+		on("pointerleave", () => {
+			if (!this.drag && (this.editor.hover || this.editor.hoverLabel)) {
+				this.editor.hover = null;
+				this.editor.hoverLabel = null;
+				this.editor.emit("overlay");
+			}
+		});
+		on("blur", () => {
+			if (this.editor.spacePan) {
+				this.editor.spacePan = false;
+				this.updateCursor();
+			}
+		});
+		on("wheel", (e) => this.onWheel(e), { passive: false });
+		on("dblclick", (e) => this.onDoubleClick(e));
+		on("contextmenu", (e) => this.onContextMenu(e));
+	}
+
+	dispose(): void {
+		this.text.finish();
+		this.disposers.forEach((d) => d());
+	}
+
+	get dragging(): boolean {
+		return this.drag !== null;
+	}
+
+	private screenPoint(e: MouseEvent): Point {
+		const r = this.canvas.getBoundingClientRect();
+		return { x: e.clientX - r.left, y: e.clientY - r.top };
+	}
+
+	private world(e: MouseEvent): Point {
+		return this.editor.screenToWorld(this.screenPoint(e));
+	}
+
+	private get threshold(): number {
+		return 5 / this.editor.camera.zoom;
+	}
+
+	// ------------------------------------------------------------ handles
+
+	private handleAt(screen: Point): { handle: Handle | null; rotate: boolean } {
+		const box = selectionBox(this.editor);
+		if (!box || this.editor.selectedNodes().some((n) => n.locked)) return { handle: null, rotate: false };
+		for (const h of selectionHandles(box)) {
+			if (Math.hypot(screen.x - h.p.x, screen.y - h.p.y) <= 6) return { handle: h, rotate: false };
+		}
+		if (!box.isLine && !pointInPolygon(screen, box.corners)) {
+			for (const c of box.corners) {
+				const d = Math.hypot(screen.x - c.x, screen.y - c.y);
+				if (d > 5 && d < 18) return { handle: null, rotate: true };
+			}
+		}
+		return { handle: null, rotate: false };
+	}
+
+	private resizeCursor(h: Handle): string {
+		const box = selectionBox(this.editor);
+		const deg = (Math.atan2(h.hy, h.hx) * 180) / Math.PI + (box?.rotation ?? 0);
+		const idx = ((Math.round(deg / 45) % 4) + 4) % 4;
+		return RESIZE_CURSORS[idx];
+	}
+
+	setCursor(cursor: string): void {
+		if (this.canvas.style.cursor !== cursor) this.canvas.style.cursor = cursor;
+	}
+
+	updateCursor(screen: Point = this.lastScreen): void {
+		const ed = this.editor;
+		if (this.drag?.kind === "pan") return this.setCursor("grabbing");
+		if (ed.spacePan || ed.tool === "hand") return this.setCursor("grab");
+		if (ed.tool !== "move") return this.setCursor(ed.tool === "text" ? "text" : "crosshair");
+		const { handle, rotate } = this.handleAt(screen);
+		if (handle) return this.setCursor(handle.kind.startsWith("end") ? "crosshair" : this.resizeCursor(handle));
+		if (rotate) return this.setCursor(ROTATE_CURSOR);
+		this.setCursor("default");
+	}
+
+	// ------------------------------------------------------------ snapping
+
+	/** Boxes the moving layers can line up with: siblings and their parent. */
+	private snapTargets(ids: string[]): Rect[] {
+		const doc = this.editor.doc;
+		const moving = new Set(ids);
+		const out: Rect[] = [];
+		const parents = new Set(ids.map((id) => doc.must(id).parent as string));
+		for (const pid of parents) {
+			const p = doc.must(pid);
+			if (p.type !== "page") out.push(doc.worldBounds(pid));
+			for (const c of p.children) {
+				const n = doc.must(c);
+				if (!moving.has(c) && n.visible) out.push(doc.worldBounds(c));
+			}
+		}
+		return out;
+	}
+
+	private snap(r: Rect, targets: Rect[], e: MouseEvent, x: Edge[] = ["min", "mid", "max"], y: Edge[] = ["min", "mid", "max"]) {
+		// Holding Ctrl turns snapping off for fine placement.
+		if (e.ctrlKey && !e.metaKey) return { dx: 0, dy: 0, guides: [] };
+		return snapRect(r, targets, this.threshold, { x, y });
+	}
+
+	// ------------------------------------------------------------ pointer
+
+	private onDown(e: PointerEvent): void {
+		const ed = this.editor;
+		const screen = this.screenPoint(e);
+		this.lastScreen = screen;
+		if (this.text.active) this.text.finish();
+		this.canvas.focus({ preventScroll: true });
+		if (e.button === 2) return;
+
+		const world = ed.screenToWorld(screen);
+		const pan = e.button === 1 || ed.spacePan || ed.tool === "hand";
+		if (e.button !== 0 && !pan) return;
+		this.canvas.setPointerCapture(e.pointerId);
+
+		if (pan) {
+			this.drag = { kind: "pan", startScreen: screen, cam: { x: ed.camera.x, y: ed.camera.y } };
+			this.updateCursor(screen);
+			return;
+		}
+
+		if (ed.tool !== "move") {
+			this.drag = { kind: "create", type: ed.tool as NodeType, start: world, startScreen: screen, id: null };
+			return;
+		}
+
+		const { handle, rotate } = this.handleAt(screen);
+		if (handle) return this.startResize(handle, world);
+		if (rotate) return this.startRotate(world);
+
+		const label = ed.labelAt(screen);
+		const deep = e.metaKey || (e.ctrlKey && !e.altKey);
+		const path = ed.hitPath(world);
+		const target = label ? ed.doc.must(label) : ed.resolveTarget(path, deep);
+
+		if (target) {
+			const wasSelected = ed.selection.includes(target.id);
+			if (e.shiftKey) ed.toggleSelect(target.id);
+			else if (!wasSelected) ed.select([target.id]);
+			if (!ed.selection.length) return;
+			this.startMove(world, screen, target.id, wasSelected);
+			return;
+		}
+
+		// Dragging inside a multiple selection's box moves it.
+		const box = selectionBox(ed);
+		if (box && ed.selection.length > 1 && pointInPolygon(screen, box.corners) && !e.shiftKey) {
+			this.startMove(world, screen, null, true);
+			return;
+		}
+
+		const top = path[0];
+		const parentId = top && top.type === "frame" && top.children.length > 0 ? top.id : ed.pageId;
+		if (!e.shiftKey) ed.select([]);
+		this.drag = { kind: "marquee", start: world, parentId, base: e.shiftKey ? [...ed.selection] : [] };
+	}
+
+	private startMove(world: Point, screen: Point, clickTarget: string | null, wasSelected: boolean): void {
+		const ed = this.editor;
+		const ids = ed.topSelection().filter((id) => !ed.doc.must(id).locked);
+		if (!ids.length) return;
+		this.drag = {
+			kind: "move",
+			start: world,
+			startScreen: screen,
+			ids,
+			starts: new Map(ids.map((id) => [id, { x: ed.doc.must(id).x, y: ed.doc.must(id).y }])),
+			bounds: unionRects(ids.map((id) => ed.doc.worldBounds(id))) as Rect,
+			targets: [],
+			active: false,
+			clickTarget,
+			wasSelected,
+		};
+	}
+
+	private startResize(handle: Handle, world: Point): void {
+		const ed = this.editor;
+		const ids = ed.topSelection();
+		ed.begin("Resize");
+		ed.activeDrag = "resize";
+		const starts = new Map<string, Size>();
+		const remember = (id: string) => {
+			const n = ed.doc.must(id);
+			starts.set(id, { x: n.x, y: n.y, w: n.width, h: n.height });
+			if (n.type === "group") n.children.forEach(remember);
+		};
+		ids.forEach(remember);
+		if (handle.kind === "end0" || handle.kind === "end1") {
+			const n = ed.doc.must(ids[0]);
+			const m = ed.doc.worldMatrix(n.id);
+			const fixed = apply(m, handle.kind === "end1" ? { x: 0, y: 0 } : { x: n.width, y: 0 });
+			this.drag = { kind: "line-end", id: n.id, fixed, end: handle.kind === "end1" ? 1 : 0 };
+			return;
+		}
+		if (ids.length === 1) {
+			const n = ed.doc.must(ids[0]);
+			this.drag = {
+				kind: "resize",
+				handle,
+				start: world,
+				single: { id: n.id, s: starts.get(n.id) as Size, world: ed.doc.worldMatrix(n.id), aligned: ed.isAxisAligned(n.id), textResize: n.textResize },
+				multi: null,
+				starts,
+				targets: this.snapTargets(ids),
+			};
+			return;
+		}
+		this.drag = {
+			kind: "resize",
+			handle,
+			start: world,
+			single: null,
+			multi: {
+				box: ed.selectionBounds() as Rect,
+				items: ids.map((id) => ({ id, wb: ed.doc.worldBounds(id), s: starts.get(id) as Size, aligned: ed.isAxisAligned(id) })),
+			},
+			starts,
+			targets: this.snapTargets(ids),
+		};
+	}
+
+	private startRotate(world: Point): void {
+		const ed = this.editor;
+		const box = selectionBox(ed);
+		if (!box) return;
+		const ids = ed.topSelection();
+		const cs = box.corners.map((p) => ed.screenToWorld(p));
+		const center = { x: (cs[0].x + cs[2].x) / 2, y: (cs[0].y + cs[2].y) / 2 };
+		ed.begin("Rotate");
+		ed.activeDrag = "rotate";
+		this.drag = {
+			kind: "rotate",
+			center,
+			startAngle: (Math.atan2(world.y - center.y, world.x - center.x) * 180) / Math.PI,
+			items: ids.map((id) => ({ id, world: ed.doc.worldMatrix(id), rot: matrixRotation(ed.doc.worldMatrix(id)) })),
+		};
+	}
+
+	private onMove(e: PointerEvent): void {
+		const ed = this.editor;
+		const screen = this.screenPoint(e);
+		this.lastScreen = screen;
+		const world = ed.screenToWorld(screen);
+		const d = this.drag;
+		if (!d) return this.updateHover(screen, world, e);
+
+		switch (d.kind) {
+			case "pan":
+				ed.setCamera({ zoom: ed.camera.zoom, x: d.cam.x + screen.x - d.startScreen.x, y: d.cam.y + screen.y - d.startScreen.y });
+				break;
+			case "marquee": {
+				const r = rectFromPoints(d.start, world);
+				ed.marquee = r;
+				const hits = ed.nodesInRect(r, d.parentId);
+				ed.select([...d.base, ...hits.filter((h) => !d.base.includes(h))]);
+				ed.emit("overlay");
+				break;
+			}
+			case "move":
+				this.dragMove(d, world, screen, e);
+				break;
+			case "resize":
+				this.dragResize(d, world, e);
+				break;
+			case "rotate":
+				this.dragRotate(d, world, e);
+				break;
+			case "line-end":
+				this.dragLineEnd(d, world, e);
+				break;
+			case "create":
+				this.dragCreate(d, world, screen, e);
+				break;
+		}
+	}
+
+	private updateHover(screen: Point, world: Point, e: PointerEvent): void {
+		const ed = this.editor;
+		let hover: string | null = null;
+		let label: string | null = null;
+		if (ed.tool === "move" && !ed.spacePan) {
+			label = ed.labelAt(screen);
+			if (!label && !this.handleAt(screen).handle) {
+				hover = ed.resolveTarget(ed.hitPath(world), e.metaKey || e.ctrlKey)?.id ?? null;
+			}
+		}
+		if (hover !== ed.hover || label !== ed.hoverLabel) {
+			ed.hover = hover;
+			ed.hoverLabel = label;
+			ed.emit("overlay");
+		}
+		this.updateCursor(screen);
+	}
+
+	private dragMove(d: Extract<Drag, { kind: "move" }>, world: Point, screen: Point, e: PointerEvent): void {
+		const ed = this.editor;
+		if (!d.active) {
+			if (Math.hypot(screen.x - d.startScreen.x, screen.y - d.startScreen.y) < 3) return;
+			d.active = true;
+			const tx = ed.begin("Move");
+			ed.activeDrag = "move";
+			if (e.altKey) {
+				// Alt-drag leaves the originals and moves copies.
+				const copies = ed.duplicate(tx, d.ids);
+				ed.selection = copies;
+				d.ids = copies;
+				d.starts = new Map(copies.map((id) => [id, { x: ed.doc.must(id).x, y: ed.doc.must(id).y }]));
+				ed.emit("selection");
+			}
+			d.targets = this.snapTargets(d.ids);
+		}
+		const delta = { x: world.x - d.start.x, y: world.y - d.start.y };
+		if (e.shiftKey) {
+			if (Math.abs(delta.x) > Math.abs(delta.y)) delta.y = 0;
+			else delta.x = 0;
+		}
+		if (ed.snapToPixels) {
+			delta.x = Math.round(d.bounds.x + delta.x) - d.bounds.x;
+			delta.y = Math.round(d.bounds.y + delta.y) - d.bounds.y;
+		}
+		const moved = { ...d.bounds, x: d.bounds.x + delta.x, y: d.bounds.y + delta.y };
+		const snap = this.snap(moved, d.targets, e, e.shiftKey && delta.x === 0 ? [] : undefined, e.shiftKey && delta.y === 0 ? [] : undefined);
+		delta.x += snap.dx;
+		delta.y += snap.dy;
+		ed.guides = snap.guides;
+		ed.transact("Move", (t) => ed.moveBy(t, d.ids, delta, d.starts));
+	}
+
+	private dragResize(d: Extract<Drag, { kind: "resize" }>, world: Point, e: PointerEvent): void {
+		const ed = this.editor;
+		const { hx, hy } = d.handle;
+		const alt = e.altKey;
+		const shift = e.shiftKey;
+		const fit = (w0: number, h0: number, dl: Point) => {
+			let W = hx !== 0 ? w0 + hx * dl.x * (alt ? 2 : 1) : w0;
+			let H = hy !== 0 ? h0 + hy * dl.y * (alt ? 2 : 1) : h0;
+			if (shift && w0 > 0 && h0 > 0) {
+				if (hx !== 0 && hy !== 0) {
+					const s = Math.max(W / w0, H / h0);
+					W = w0 * s;
+					H = h0 * s;
+				} else if (hx !== 0) H = (h0 * W) / w0;
+				else if (hy !== 0) W = (w0 * H) / h0;
+			}
+			return { W: Math.max(1, W), H: Math.max(1, H) };
+		};
+		const anchor = (size0: number, size: number, h: number) => (alt || h === 0 ? (size0 - size) / 2 : h < 0 ? size0 - size : 0);
+
+		ed.transact("Resize", (tx) => {
+			if (d.single) {
+				const { id, s, world: m, aligned } = d.single;
+				const dl = applyVector(invert(m), { x: world.x - d.start.x, y: world.y - d.start.y });
+				let { W, H } = fit(s.w, s.h, dl);
+				if (aligned && ed.snapToPixels) {
+					W = Math.max(1, Math.round(W));
+					H = Math.max(1, Math.round(H));
+				}
+				let left = anchor(s.w, W, hx);
+				let top = anchor(s.h, H, hy);
+				if (aligned && !shift && !alt) {
+					const r = { x: m[4] + left, y: m[5] + top, width: W, height: H };
+					const snap = this.snap(r, d.targets, e, hx < 0 ? ["min"] : hx > 0 ? ["max"] : [], hy < 0 ? ["min"] : hy > 0 ? ["max"] : []);
+					if (hx > 0) W += snap.dx;
+					if (hx < 0) W -= snap.dx;
+					if (hy > 0) H += snap.dy;
+					if (hy < 0) H -= snap.dy;
+					W = Math.max(1, W);
+					H = Math.max(1, H);
+					left = anchor(s.w, W, hx);
+					top = anchor(s.h, H, hy);
+					ed.guides = snap.guides;
+				}
+				const n = ed.doc.must(id);
+				const origin = applyVector(ed.doc.localMatrix({ ...n, x: 0, y: 0 }), { x: left, y: top });
+				const patch: Partial<DNode> = { x: s.x + origin.x, y: s.y + origin.y, width: W, height: H };
+				if (n.type === "text") patch.textResize = hy !== 0 ? "fixed" : d.single.textResize === "fixed" ? "fixed" : "height";
+				tx.update(id, patch);
+				if (n.type === "group") this.scaleChildren(tx, id, W / s.w, H / s.h, d.starts);
+				ed.fitText(tx, id);
+				ed.refitGroups(tx, [id]);
+			} else if (d.multi) {
+				const { box, items } = d.multi;
+				const dl = { x: world.x - d.start.x, y: world.y - d.start.y };
+				const { W, H } = fit(box.width, box.height, dl);
+				const nb = { x: box.x + anchor(box.width, W, hx), y: box.y + anchor(box.height, H, hy), width: W, height: H };
+				const sx = W / box.width;
+				const sy = H / box.height;
+				for (const it of items) {
+					const n = ed.doc.must(it.id);
+					if (it.aligned) {
+						tx.update(it.id, { width: Math.max(1, it.s.w * sx), height: n.type === "line" ? 0 : Math.max(1, it.s.h * sy), x: it.s.x, y: it.s.y });
+						if (n.type === "text") tx.update(it.id, { textResize: hy !== 0 ? "fixed" : "height" });
+						if (n.type === "group") this.scaleChildren(tx, it.id, sx, sy, d.starts);
+						ed.fitText(tx, it.id);
+						ed.placeAt(tx, it.id, { x: nb.x + (it.wb.x - box.x) * sx, y: nb.y + (it.wb.y - box.y) * sy });
+					} else {
+						const c0 = { x: it.wb.x + it.wb.width / 2, y: it.wb.y + it.wb.height / 2 };
+						const c1 = { x: nb.x + (c0.x - box.x) * sx, y: nb.y + (c0.y - box.y) * sy };
+						ed.moveBy(tx, [it.id], { x: c1.x - c0.x, y: c1.y - c0.y }, new Map([[it.id, { x: it.s.x, y: it.s.y }]]));
+					}
+				}
+				ed.refitGroups(tx, items.map((i) => i.id));
+			}
+		});
+	}
+
+	/** Scales a group's contents with it, through nested groups. */
+	private scaleChildren(tx: Parameters<Editor["moveBy"]>[0], groupId: string, sx: number, sy: number, starts: Map<string, Size>): void {
+		const g = this.editor.doc.must(groupId);
+		for (const c of g.children) {
+			const s = starts.get(c);
+			if (!s) continue;
+			const n = this.editor.doc.must(c);
+			tx.update(c, { x: s.x * sx, y: s.y * sy, width: Math.max(1, s.w * sx), height: n.type === "line" ? 0 : Math.max(1, s.h * sy) });
+			if (n.type === "text" && n.textResize === "width") tx.update(c, { textResize: "height" });
+			if (n.type === "group") this.scaleChildren(tx, c, sx, sy, starts);
+		}
+	}
+
+	private dragRotate(d: Extract<Drag, { kind: "rotate" }>, world: Point, e: PointerEvent): void {
+		const ed = this.editor;
+		const angle = (Math.atan2(world.y - d.center.y, world.x - d.center.x) * 180) / Math.PI;
+		let delta = angle - d.startAngle;
+		if (e.shiftKey) {
+			const base = d.items[0]?.rot ?? 0;
+			delta = Math.round((base + delta) / 15) * 15 - base;
+		}
+		ed.transact("Rotate", (tx) => {
+			for (const it of d.items) ed.rotateAround(tx, it.id, d.center, delta, it.world);
+			ed.refitGroups(tx, d.items.map((i) => i.id));
+		});
+	}
+
+	/** Puts a line between two world points. */
+	private placeLine(id: string, a: Point, b: Point): void {
+		const ed = this.editor;
+		ed.transact("Line", (tx) => {
+			const n = ed.doc.must(id);
+			const pm = ed.doc.worldMatrix(n.parent as string);
+			const origin = apply(invert(pm), a);
+			const deg = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI - matrixRotation(pm);
+			tx.update(id, { x: origin.x, y: origin.y, width: Math.hypot(b.x - a.x, b.y - a.y), height: 0, rotation: Math.round(deg * 100) / 100 });
+			ed.refitGroups(tx, [id]);
+		});
+	}
+
+	private constrainLine(from: Point, to: Point, e: MouseEvent): Point {
+		let p = to;
+		if (e.shiftKey) {
+			const len = Math.hypot(to.x - from.x, to.y - from.y);
+			const step = Math.PI / 4;
+			const a = Math.round(Math.atan2(to.y - from.y, to.x - from.x) / step) * step;
+			p = { x: from.x + Math.cos(a) * len, y: from.y + Math.sin(a) * len };
+		}
+		if (this.editor.snapToPixels) p = { x: Math.round(p.x), y: Math.round(p.y) };
+		return p;
+	}
+
+	private dragLineEnd(d: Extract<Drag, { kind: "line-end" }>, world: Point, e: PointerEvent): void {
+		const p = this.constrainLine(d.fixed, world, e);
+		if (d.end === 1) this.placeLine(d.id, d.fixed, p);
+		else this.placeLine(d.id, p, d.fixed);
+	}
+
+	private dragCreate(d: Extract<Drag, { kind: "create" }>, world: Point, screen: Point, e: PointerEvent): void {
+		const ed = this.editor;
+		if (!d.id) {
+			if (Math.hypot(screen.x - d.startScreen.x, screen.y - d.startScreen.y) < 3) return;
+			d.id = this.insertNew(d.type, d.start, { x: 1, y: 1 });
+			ed.activeDrag = "create";
+		}
+		const id = d.id;
+		if (d.type === "line") {
+			const start = ed.snapToPixels ? { x: Math.round(d.start.x), y: Math.round(d.start.y) } : d.start;
+			this.placeLine(id, start, this.constrainLine(start, world, e));
+			return;
+		}
+		let a = d.start;
+		let b = world;
+		if (e.shiftKey) {
+			const s = Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+			b = { x: a.x + Math.sign(b.x - a.x || 1) * s, y: a.y + Math.sign(b.y - a.y || 1) * s };
+		}
+		if (e.altKey) a = { x: 2 * a.x - b.x, y: 2 * a.y - b.y };
+		let r = rectFromPoints(a, b);
+		if (ed.snapToPixels) {
+			const x = Math.round(r.x);
+			const y = Math.round(r.y);
+			r = { x, y, width: Math.max(1, Math.round(r.x + r.width) - x), height: Math.max(1, Math.round(r.y + r.height) - y) };
+		}
+		ed.transact("Create", (tx) => {
+			const patch: Partial<DNode> = { width: Math.max(1, r.width), height: Math.max(1, r.height) };
+			if (d.type === "text") patch.textResize = "height";
+			tx.update(id, patch);
+			ed.placeAt(tx, id, { x: r.x, y: r.y });
+			ed.fitText(tx, id);
+		});
+	}
+
+	/** Starts a gesture and adds a new layer at a world point. */
+	private insertNew(type: NodeType, at: Point, size: Point): string {
+		const ed = this.editor;
+		const tx = ed.begin(`Create ${type}`);
+		const parent = ed.frameAt(at) ?? ed.page;
+		const node = makeNode(type, { width: size.x, height: size.y });
+		if (type === "text") node.fills = [{ type: "solid", color: ed.textColorFor(parent.id), opacity: 1, visible: true }];
+		if (type === "frame" && parent.type === "page") node.name = ed.nextName("Frame");
+		tx.insert(node, parent.id);
+		const p = ed.snapToPixels ? { x: Math.round(at.x), y: Math.round(at.y) } : at;
+		ed.placeAt(tx, node.id, p);
+		ed.selection = [node.id];
+		ed.emit("selection");
+		return node.id;
+	}
+
+	private onUp(e: PointerEvent): void {
+		const ed = this.editor;
+		const d = this.drag;
+		this.drag = null;
+		ed.activeDrag = null;
+		if (this.canvas.hasPointerCapture(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId);
+		if (!d) return;
+		const world = this.world(e);
+
+		switch (d.kind) {
+			case "pan":
+				break;
+			case "marquee":
+				ed.marquee = null;
+				ed.emit("overlay");
+				break;
+			case "move":
+				if (d.active) {
+					ed.transact("Move", (tx) => {
+						const exclude = new Set(d.ids);
+						const drop = ed.frameAt(world, exclude);
+						const oldParents: string[] = [];
+						for (const id of d.ids) {
+							const n = ed.doc.must(id);
+							const parent = ed.doc.must(n.parent as string);
+							if (parent.type === "group") continue;
+							const target = drop?.id ?? ed.pageId;
+							if (target !== n.parent && !ed.doc.isAncestor(id, target)) {
+								oldParents.push(n.parent as string);
+								tx.reparent(id, target);
+							}
+						}
+						ed.refitGroups(tx, [...d.ids, ...oldParents]);
+					});
+					ed.commit();
+				} else if (d.clickTarget && d.wasSelected && ed.selection.length > 1 && !e.shiftKey) {
+					ed.select([d.clickTarget]);
+				}
+				break;
+			case "resize":
+			case "rotate":
+			case "line-end":
+				ed.commit();
+				break;
+			case "create": {
+				let id = d.id;
+				if (!id) {
+					// A click without a drag makes a default-sized layer.
+					const size = d.type === "text" ? { x: 1, y: 1 } : d.type === "line" ? { x: 100, y: 0 } : { x: 100, y: 100 };
+					id = this.insertNew(d.type, d.start, size);
+					if (d.type === "text") ed.transact("Create", (tx) => ed.fitText(tx, id as string));
+				}
+				ed.setTool("move");
+				if (d.type === "text") {
+					this.text.start(id, true);
+				} else {
+					ed.commit();
+				}
+				break;
+			}
+		}
+		ed.guides = [];
+		this.updateCursor();
+		ed.emit("overlay");
+	}
+
+	private cancelDrag(): void {
+		const d = this.drag;
+		this.drag = null;
+		this.editor.activeDrag = null;
+		this.editor.marquee = null;
+		if (d && d.kind !== "pan" && d.kind !== "marquee") this.editor.cancel();
+		this.editor.emit("overlay");
+	}
+
+	/** Escape during a drag puts everything back. */
+	abortDrag(): boolean {
+		if (!this.drag) return false;
+		this.cancelDrag();
+		return true;
+	}
+
+	// ------------------------------------------------------------ other input
+
+	private onWheel(e: WheelEvent): void {
+		e.preventDefault();
+		const ed = this.editor;
+		const screen = this.screenPoint(e);
+		let dx = e.deltaX;
+		let dy = e.deltaY;
+		if (e.deltaMode === 1) {
+			dx *= 16;
+			dy *= 16;
+		}
+		if (e.ctrlKey || e.metaKey) {
+			// Pinch gestures arrive as ctrl+wheel with small deltas.
+			const factor = Math.exp(-Math.max(-50, Math.min(50, dy)) * 0.01);
+			ed.zoomAt(screen, ed.camera.zoom * factor);
+		} else {
+			if (e.shiftKey && dx === 0) {
+				dx = dy;
+				dy = 0;
+			}
+			ed.setCamera({ zoom: ed.camera.zoom, x: ed.camera.x - dx, y: ed.camera.y - dy });
+		}
+		if (!this.drag) this.updateHover(screen, ed.screenToWorld(screen), e as unknown as PointerEvent);
+	}
+
+	private onDoubleClick(e: MouseEvent): void {
+		const ed = this.editor;
+		if (ed.tool !== "move") return;
+		const screen = this.screenPoint(e);
+		const label = ed.labelAt(screen);
+		if (label) {
+			this.host.renameLabel?.(label);
+			return;
+		}
+		const path = ed.hitPath(ed.screenToWorld(screen));
+		const single = ed.selectedNodes().length === 1 ? ed.selectedNodes()[0] : null;
+		if (single?.type === "text" && path.some((n) => n.id === single.id)) {
+			this.text.start(single.id, false, false);
+			return;
+		}
+		const drill = ed.drillTarget(path);
+		if (drill) {
+			ed.select([drill.id]);
+			if (drill.type === "text" && path[path.length - 1].id === drill.id) this.text.start(drill.id, false, false);
+			return;
+		}
+		const target = ed.resolveTarget(path, false);
+		if (target?.type === "text") this.text.start(target.id, false, false);
+	}
+
+	private onContextMenu(e: MouseEvent): void {
+		e.preventDefault();
+		const ed = this.editor;
+		const screen = this.screenPoint(e);
+		const label = ed.labelAt(screen);
+		const target = label ? ed.doc.must(label) : ed.resolveTarget(ed.hitPath(ed.screenToWorld(screen)), e.metaKey);
+		if (target && !ed.selection.includes(target.id)) ed.select([target.id]);
+		if (!target && !ed.selection.length) ed.select([]);
+		this.host.contextMenu?.(e);
+	}
+
+	/** Redraws after zoom or theme changes. */
+	refresh(): void {
+		this.renderer.schedule();
+		this.text.layout();
+	}
+}

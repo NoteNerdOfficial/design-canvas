@@ -1,0 +1,26 @@
+{
+  "name": "design-canvas",
+  "version": "0.1.0",
+  "description": "An agent-first design canvas for Obsidian",
+  "main": "main.js",
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
+    "lint": "eslint src/",
+    "test": "vitest run"
+  },
+  "keywords": [],
+  "author": "NoteNerd",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "esbuild": "^0.17.19",
+    "eslint": "^9.39.5",
+    "eslint-plugin-obsidianmd": "^0.4.2",
+    "obsidian": "^1.16.0",
+    "tslib": "^2.4.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.77.0",
+    "vitest": "^2.1.9"
+  }
+}

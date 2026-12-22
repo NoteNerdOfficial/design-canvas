@@ -1,0 +1,93 @@
+export type NodeType = "page" | "frame" | "group" | "rect" | "ellipse" | "line" | "text";
+
+export interface SolidPaint {
+	type: "solid";
+	/** #rrggbb */
+	color: string;
+	/** 0..1 */
+	opacity: number;
+	visible: boolean;
+}
+
+export type Paint = SolidPaint;
+
+export interface Stroke {
+	color: string;
+	opacity: number;
+	width: number;
+	visible: boolean;
+}
+
+export interface DropShadow {
+	type: "drop-shadow";
+	color: string;
+	opacity: number;
+	x: number;
+	y: number;
+	blur: number;
+	visible: boolean;
+}
+
+export interface LayerBlur {
+	type: "layer-blur";
+	radius: number;
+	visible: boolean;
+}
+
+export type Effect = DropShadow | LayerBlur;
+
+export type TextAlign = "left" | "center" | "right";
+/** width: grows horizontally; height: fixed width, grows vertically; fixed: both fixed. */
+export type TextResize = "width" | "height" | "fixed";
+
+export interface TextStyle {
+	fontFamily: string;
+	fontSize: number;
+	fontWeight: number;
+	/** Line height in px; null means automatic (1.2 × size). */
+	lineHeight: number | null;
+	letterSpacing: number;
+	align: TextAlign;
+}
+
+/**
+ * One layer. Position is relative to the parent; the local transform is
+ * translate(x, y) then rotate(rotation) around the layer's own origin.
+ */
+export interface DNode {
+	id: string;
+	type: NodeType;
+	name: string;
+	parent: string | null;
+	children: string[];
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+	/** Degrees, clockwise. */
+	rotation: number;
+	visible: boolean;
+	locked: boolean;
+	opacity: number;
+	fills: Paint[];
+	strokes: Stroke[];
+	effects: Effect[];
+	cornerRadius: number;
+	clipsContent?: boolean;
+	text?: string;
+	textStyle?: TextStyle;
+	textResize?: TextResize;
+}
+
+export interface DesignFile {
+	format: "design-canvas";
+	version: 1;
+	pages: string[];
+	nodes: Record<string, DNode>;
+}
+
+export const CONTAINER_TYPES: ReadonlySet<NodeType> = new Set<NodeType>(["page", "frame", "group"]);
+
+export function isContainer(node: DNode): boolean {
+	return CONTAINER_TYPES.has(node.type);
+}

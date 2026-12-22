@@ -1,0 +1,494 @@
+import { Doc } from "./document";
+import { Editor } from "./editor";
+import { Point, Rect, apply, rectCorners } from "./geometry";
+import { TextMeasurer, fontString, layoutNodeText } from "./text";
+import { DNode } from "./types";
+
+export interface Theme {
+	canvas: string;
+	accent: string;
+	onAccent: string;
+	guide: string;
+	label: string;
+	handleFill: string;
+}
+
+export const DEFAULT_THEME: Theme = {
+	canvas: "#f0f0f0",
+	accent: "#7c5cff",
+	onAccent: "#ffffff",
+	guide: "#ff3d71",
+	label: "#777777",
+	handleFill: "#ffffff",
+};
+
+export function rgba(hex: string, alpha: number): string {
+	const h = hex.replace("#", "");
+	const full = h.length === 3 ? h.split("").map((c) => c + c).join("") : h.padEnd(6, "0").slice(0, 6);
+	const n = parseInt(full, 16);
+	const r = (n >> 16) & 255;
+	const g = (n >> 8) & 255;
+	const b = n & 255;
+	return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha))})`;
+}
+
+export interface DrawOptions {
+	measurer: TextMeasurer;
+	/** Device pixels per world unit; shadows and blur are not scaled by the canvas transform. */
+	scale: number;
+	/** Skip the text of a node being edited in place. */
+	skipTextId?: string | null;
+	/** Visible world rect, to skip offscreen layers. */
+	cull?: Rect | null;
+}
+
+function shapePath(ctx: CanvasRenderingContext2D, n: DNode): boolean {
+	ctx.beginPath();
+	switch (n.type) {
+		case "ellipse":
+			ctx.ellipse(n.width / 2, n.height / 2, Math.max(0, n.width / 2), Math.max(0, n.height / 2), 0, 0, Math.PI * 2);
+			return true;
+		case "line":
+			ctx.moveTo(0, 0);
+			ctx.lineTo(n.width, 0);
+			return true;
+		case "rect":
+		case "frame": {
+			const r = Math.max(0, Math.min(n.cornerRadius, n.width / 2, n.height / 2));
+			if (r > 0) ctx.roundRect(0, 0, n.width, n.height, r);
+			else ctx.rect(0, 0, n.width, n.height);
+			return true;
+		}
+		default:
+			return false;
+	}
+}
+
+function drawText(ctx: CanvasRenderingContext2D, n: DNode, measurer: TextMeasurer, color: string): void {
+	const layout = layoutNodeText(n, measurer);
+	const style = n.textStyle;
+	if (!layout || !style) return;
+	ctx.font = fontString(style);
+	ctx.letterSpacing = `${style.letterSpacing}px`;
+	ctx.textBaseline = "middle";
+	ctx.fillStyle = color;
+	const boxWidth = n.textResize === "width" ? layout.width : n.width;
+	ctx.textAlign = style.align;
+	const x = style.align === "left" ? 0 : style.align === "center" ? boxWidth / 2 : boxWidth;
+	layout.lines.forEach((line, i) => {
+		ctx.fillText(line.text, x, i * layout.lineHeight + layout.lineHeight / 2);
+	});
+}
+
+function paintShape(ctx: CanvasRenderingContext2D, n: DNode, opts: DrawOptions): void {
+	const isText = n.type === "text";
+	const hasPath = !isText && shapePath(ctx, n);
+	const shadows = n.effects.filter((e) => e.visible && e.type === "drop-shadow");
+	const fills = n.fills.filter((f) => f.visible);
+	const strokes = n.strokes.filter((s) => s.visible && s.width > 0);
+
+	for (const s of shadows) {
+		if (s.type !== "drop-shadow") continue;
+		ctx.save();
+		ctx.shadowColor = rgba(s.color, s.opacity);
+		ctx.shadowBlur = s.blur * opts.scale;
+		ctx.shadowOffsetX = s.x * opts.scale;
+		ctx.shadowOffsetY = s.y * opts.scale;
+		const solid = rgba(s.color, s.opacity);
+		if (isText) {
+			if (n.id !== opts.skipTextId) drawText(ctx, n, opts.measurer, solid);
+		} else if (hasPath) {
+			if (fills.length || n.type !== "line") {
+				ctx.fillStyle = solid;
+				if (n.type !== "line") ctx.fill();
+			}
+			if (strokes.length) {
+				ctx.strokeStyle = solid;
+				ctx.lineWidth = strokes[0].width;
+				ctx.stroke();
+			}
+		}
+		ctx.restore();
+	}
+
+	if (isText) {
+		if (n.id === opts.skipTextId) return;
+		for (const f of fills) drawText(ctx, n, opts.measurer, rgba(f.color, f.opacity));
+		return;
+	}
+	if (!hasPath) return;
+	if (n.type !== "line") {
+		for (const f of fills) {
+			ctx.fillStyle = rgba(f.color, f.opacity);
+			ctx.fill();
+		}
+	}
+}
+
+function strokeShape(ctx: CanvasRenderingContext2D, n: DNode): void {
+	const strokes = n.strokes.filter((s) => s.visible && s.width > 0);
+	if (!strokes.length || n.type === "text" || n.type === "group") return;
+	if (!shapePath(ctx, n)) return;
+	for (const s of strokes) {
+		ctx.strokeStyle = rgba(s.color, s.opacity);
+		ctx.lineWidth = s.width;
+		ctx.stroke();
+	}
+}
+
+/** Draws a node and its children with the canvas already in the parent's space. */
+export function drawNode(ctx: CanvasRenderingContext2D, doc: Doc, id: string, opts: DrawOptions): void {
+	const n = doc.get(id);
+	if (!n || !n.visible) return;
+	if (opts.cull && n.type !== "page" && n.parent === doc.pageOf(id)?.id) {
+		const b = doc.visualBounds(id);
+		const c = opts.cull;
+		if (b.x > c.x + c.width || b.y > c.y + c.height || b.x + b.width < c.x || b.y + b.height < c.y) return;
+	}
+	ctx.save();
+	if (n.type !== "page") {
+		const m = doc.localMatrix(n);
+		ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
+	}
+	if (n.opacity < 1) ctx.globalAlpha *= Math.max(0, n.opacity);
+	const blur = n.effects.find((e) => e.visible && e.type === "layer-blur");
+	if (blur && blur.type === "layer-blur" && blur.radius > 0) ctx.filter = `blur(${blur.radius * opts.scale}px)`;
+
+	paintShape(ctx, n, opts);
+
+	if (n.children.length) {
+		ctx.save();
+		if (n.type === "frame" && n.clipsContent) {
+			shapePath(ctx, n);
+			ctx.clip();
+		}
+		for (const c of n.children) drawNode(ctx, doc, c, opts);
+		ctx.restore();
+	}
+	strokeShape(ctx, n);
+	ctx.restore();
+}
+
+export type HandleKind = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w" | "end0" | "end1";
+
+export interface Handle {
+	kind: HandleKind;
+	/** Screen position. */
+	p: Point;
+	/** Direction in the box's own axes: -1, 0 or 1. */
+	hx: number;
+	hy: number;
+}
+
+/** The selection box in screen space: a rotated box for one node, else the union. */
+export interface SelectionBox {
+	corners: Point[];
+	/** World rotation in degrees. */
+	rotation: number;
+	single: DNode | null;
+	isLine: boolean;
+}
+
+export function selectionBox(editor: Editor): SelectionBox | null {
+	const ids = editor.topSelection();
+	if (!ids.length) return null;
+	if (ids.length === 1) {
+		const n = editor.doc.must(ids[0]);
+		const m = editor.doc.worldMatrix(n.id);
+		if (n.type === "line") {
+			const a = editor.worldToScreen(apply(m, { x: 0, y: 0 }));
+			const b = editor.worldToScreen(apply(m, { x: n.width, y: 0 }));
+			return { corners: [a, b, b, a], rotation: (Math.atan2(m[1], m[0]) * 180) / Math.PI, single: n, isLine: true };
+		}
+		const corners = rectCorners({ x: 0, y: 0, width: n.width, height: n.height }).map((p) => editor.worldToScreen(apply(m, p)));
+		return { corners, rotation: (Math.atan2(m[1], m[0]) * 180) / Math.PI, single: n, isLine: false };
+	}
+	const b = editor.selectionBounds();
+	if (!b) return null;
+	return { corners: rectCorners(b).map((p) => editor.worldToScreen(p)), rotation: 0, single: null, isLine: false };
+}
+
+export function selectionHandles(box: SelectionBox): Handle[] {
+	const [tl, tr, br, bl] = box.corners;
+	if (box.isLine) {
+		return [
+			{ kind: "end0", p: tl, hx: -1, hy: 0 },
+			{ kind: "end1", p: tr, hx: 1, hy: 0 },
+		];
+	}
+	const mid = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+	const w = Math.hypot(tr.x - tl.x, tr.y - tl.y);
+	const h = Math.hypot(bl.x - tl.x, bl.y - tl.y);
+	const handles: Handle[] = [
+		{ kind: "nw", p: tl, hx: -1, hy: -1 },
+		{ kind: "ne", p: tr, hx: 1, hy: -1 },
+		{ kind: "se", p: br, hx: 1, hy: 1 },
+		{ kind: "sw", p: bl, hx: -1, hy: 1 },
+	];
+	// Edge handles crowd small boxes; their edges stay draggable anyway.
+	if (w > 24) handles.push({ kind: "n", p: mid(tl, tr), hx: 0, hy: -1 }, { kind: "s", p: mid(bl, br), hx: 0, hy: 1 });
+	if (h > 24) handles.push({ kind: "e", p: mid(tr, br), hx: 1, hy: 0 }, { kind: "w", p: mid(tl, bl), hx: -1, hy: 0 });
+	return handles;
+}
+
+export class Renderer {
+	readonly ctx: CanvasRenderingContext2D;
+	theme: Theme = DEFAULT_THEME;
+	private dpr = 1;
+	private frame = 0;
+
+	constructor(readonly canvas: HTMLCanvasElement, readonly editor: Editor) {
+		const ctx = canvas.getContext("2d");
+		if (!ctx) throw new Error("Canvas 2D is not available");
+		this.ctx = ctx;
+	}
+
+	resize(width: number, height: number, dpr: number): void {
+		this.dpr = dpr;
+		this.canvas.width = Math.max(1, Math.round(width * dpr));
+		this.canvas.height = Math.max(1, Math.round(height * dpr));
+		this.editor.viewport = { width, height };
+		this.draw();
+	}
+
+	/** Draws on the next animation frame, at most once per frame. */
+	schedule(): void {
+		if (this.frame) return;
+		this.frame = window.requestAnimationFrame(() => {
+			this.frame = 0;
+			this.draw();
+		});
+	}
+
+	dispose(): void {
+		if (this.frame) window.cancelAnimationFrame(this.frame);
+	}
+
+	draw(): void {
+		const { ctx, editor, dpr } = this;
+		const cam = editor.camera;
+		ctx.setTransform(1, 0, 0, 1, 0, 0);
+		ctx.fillStyle = editor.canvasColor();
+		ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+
+		ctx.setTransform(dpr * cam.zoom, 0, 0, dpr * cam.zoom, dpr * cam.x, dpr * cam.y);
+		const tl = editor.screenToWorld({ x: 0, y: 0 });
+		const cull = { x: tl.x, y: tl.y, width: editor.viewport.width / cam.zoom, height: editor.viewport.height / cam.zoom };
+		drawNode(ctx, editor.doc, editor.pageId, {
+			measurer: editor.measurer,
+			scale: dpr * cam.zoom,
+			skipTextId: editor.editingTextId,
+			cull,
+		});
+
+		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+		this.drawPixelGrid();
+		this.drawOverlay();
+	}
+
+	private drawPixelGrid(): void {
+		const { ctx, editor } = this;
+		const z = editor.camera.zoom;
+		if (z < 8) return;
+		const tl = editor.screenToWorld({ x: 0, y: 0 });
+		const br = editor.screenToWorld({ x: editor.viewport.width, y: editor.viewport.height });
+		ctx.save();
+		ctx.strokeStyle = "rgba(128, 128, 128, 0.18)";
+		ctx.lineWidth = 1;
+		ctx.beginPath();
+		for (let x = Math.floor(tl.x); x <= br.x; x++) {
+			const sx = Math.round(editor.worldToScreen({ x, y: 0 }).x) + 0.5;
+			ctx.moveTo(sx, 0);
+			ctx.lineTo(sx, editor.viewport.height);
+		}
+		for (let y = Math.floor(tl.y); y <= br.y; y++) {
+			const sy = Math.round(editor.worldToScreen({ x: 0, y }).y) + 0.5;
+			ctx.moveTo(0, sy);
+			ctx.lineTo(editor.viewport.width, sy);
+		}
+		ctx.stroke();
+		ctx.restore();
+	}
+
+	private polygon(points: Point[]): void {
+		const { ctx } = this;
+		ctx.beginPath();
+		points.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+		ctx.closePath();
+	}
+
+	private nodeOutline(id: string): Point[] {
+		const { editor } = this;
+		const n = editor.doc.must(id);
+		const m = editor.doc.worldMatrix(id);
+		if (n.type === "line") {
+			return [editor.worldToScreen(apply(m, { x: 0, y: 0 })), editor.worldToScreen(apply(m, { x: n.width, y: 0 }))];
+		}
+		return rectCorners({ x: 0, y: 0, width: n.width, height: n.height }).map((p) => editor.worldToScreen(apply(m, p)));
+	}
+
+	private drawOverlay(): void {
+		const { ctx, editor, theme } = this;
+		ctx.save();
+		ctx.lineJoin = "miter";
+
+		// Frame name labels above top-level frames.
+		ctx.font = `500 11px system-ui, -apple-system, sans-serif`;
+		ctx.letterSpacing = "0px";
+		ctx.textBaseline = "alphabetic";
+		ctx.textAlign = "left";
+		for (const id of editor.page.children) {
+			const r = editor.frameLabelRect(id);
+			if (!r) continue;
+			const n = editor.doc.must(id);
+			const selected = editor.selection.includes(id);
+			const hovered = editor.hover === id || editor.hoverLabel === id;
+			ctx.fillStyle = selected || hovered ? theme.accent : theme.label;
+			ctx.save();
+			ctx.beginPath();
+			ctx.rect(r.x, r.y - 2, r.width, r.height + 4);
+			ctx.clip();
+			ctx.fillText(n.name, r.x, r.y + 12);
+			ctx.restore();
+		}
+
+		// Hover outline.
+		const hover = editor.hover;
+		if (hover && !editor.selection.includes(hover) && editor.doc.nodes.has(hover) && !editor.marquee) {
+			ctx.strokeStyle = theme.accent;
+			ctx.lineWidth = 1.5;
+			const pts = this.nodeOutline(hover);
+			this.polygon(pts);
+			ctx.stroke();
+		}
+
+		// Outlines of each selected layer.
+		ctx.strokeStyle = theme.accent;
+		ctx.lineWidth = 1;
+		for (const id of editor.selection) {
+			if (!editor.doc.nodes.has(id)) continue;
+			this.polygon(this.nodeOutline(id));
+			ctx.stroke();
+		}
+
+		const box = selectionBox(editor);
+		if (box && !editor.editingTextId) {
+			if (!box.isLine) {
+				this.polygon(box.corners);
+				ctx.lineWidth = 1;
+				ctx.stroke();
+			}
+			const locked = editor.selectedNodes().some((n) => n.locked);
+			if (!locked && editor.activeDrag !== "move") {
+				for (const h of selectionHandles(box)) {
+					ctx.save();
+					ctx.translate(h.p.x, h.p.y);
+					ctx.rotate((box.rotation * Math.PI) / 180);
+					ctx.fillStyle = theme.handleFill;
+					ctx.strokeStyle = theme.accent;
+					ctx.lineWidth = 1;
+					if (h.kind === "end0" || h.kind === "end1") {
+						ctx.beginPath();
+						ctx.arc(0, 0, 4, 0, Math.PI * 2);
+					} else {
+						ctx.beginPath();
+						ctx.rect(-3.5, -3.5, 7, 7);
+					}
+					ctx.fill();
+					ctx.stroke();
+					ctx.restore();
+				}
+			}
+			this.drawSizeBadge(box);
+		}
+
+		// Smart guides.
+		if (editor.guides.length) {
+			ctx.strokeStyle = theme.guide;
+			ctx.fillStyle = theme.guide;
+			ctx.lineWidth = 1;
+			for (const g of editor.guides) {
+				ctx.beginPath();
+				if (g.axis === "x") {
+					const a = editor.worldToScreen({ x: g.pos, y: g.from });
+					const b = editor.worldToScreen({ x: g.pos, y: g.to });
+					const x = Math.round(a.x) + 0.5;
+					ctx.moveTo(x, a.y);
+					ctx.lineTo(x, b.y);
+					ctx.stroke();
+					this.cross(x, a.y);
+					this.cross(x, b.y);
+				} else {
+					const a = editor.worldToScreen({ x: g.from, y: g.pos });
+					const b = editor.worldToScreen({ x: g.to, y: g.pos });
+					const y = Math.round(a.y) + 0.5;
+					ctx.moveTo(a.x, y);
+					ctx.lineTo(b.x, y);
+					ctx.stroke();
+					this.cross(a.x, y);
+					this.cross(b.x, y);
+				}
+			}
+		}
+
+		// Marquee.
+		const mq = editor.marquee;
+		if (mq) {
+			const a = editor.worldToScreen({ x: mq.x, y: mq.y });
+			const b = editor.worldToScreen({ x: mq.x + mq.width, y: mq.y + mq.height });
+			// Theme colours can be any CSS colour, so tint with alpha instead of parsing them.
+			ctx.save();
+			ctx.globalAlpha = 0.08;
+			ctx.fillStyle = theme.accent;
+			ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+			ctx.restore();
+			ctx.strokeStyle = theme.accent;
+			ctx.lineWidth = 1;
+			ctx.strokeRect(Math.round(a.x) + 0.5, Math.round(a.y) + 0.5, Math.round(b.x - a.x), Math.round(b.y - a.y));
+		}
+		ctx.restore();
+	}
+
+	private cross(x: number, y: number): void {
+		const { ctx } = this;
+		ctx.beginPath();
+		ctx.moveTo(x - 3, y - 3);
+		ctx.lineTo(x + 3, y + 3);
+		ctx.moveTo(x + 3, y - 3);
+		ctx.lineTo(x - 3, y + 3);
+		ctx.stroke();
+	}
+
+	private drawSizeBadge(box: SelectionBox): void {
+		const { ctx, editor, theme } = this;
+		let w: number;
+		let h: number;
+		if (box.single) {
+			w = box.single.width;
+			h = box.single.height;
+		} else {
+			const b = editor.selectionBounds();
+			if (!b) return;
+			w = b.width;
+			h = b.height;
+		}
+		const fmt = (v: number) => (Math.abs(v - Math.round(v)) < 0.005 ? String(Math.round(v)) : v.toFixed(2).replace(/0+$/, "").replace(/\.$/, ""));
+		const label = box.isLine ? fmt(w) : `${fmt(w)} × ${fmt(h)}`;
+		const ys = box.corners.map((p) => p.y);
+		const xs = box.corners.map((p) => p.x);
+		const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+		const y = Math.max(...ys) + 8;
+		ctx.font = `500 11px system-ui, -apple-system, sans-serif`;
+		const tw = ctx.measureText(label).width;
+		const pw = tw + 10;
+		ctx.fillStyle = theme.accent;
+		ctx.beginPath();
+		ctx.roundRect(Math.round(cx - pw / 2), Math.round(y), Math.round(pw), 18, 3);
+		ctx.fill();
+		ctx.fillStyle = theme.onAccent;
+		ctx.textAlign = "center";
+		ctx.textBaseline = "middle";
+		ctx.fillText(label, cx, y + 9.5);
+	}
+}
+

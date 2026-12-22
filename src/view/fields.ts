@@ -1,0 +1,254 @@
+import { setIcon, setTooltip } from "obsidian";
+import { Editor } from "../engine/editor";
+
+/** Evaluates simple arithmetic such as "120/2+8"; null when it is not a number. */
+export function evalNumber(input: string): number | null {
+	const s = input.replace(/\s+/g, "").replace(/,/g, ".");
+	if (!s) return null;
+	let i = 0;
+	const peek = () => s[i];
+	const expr = (): number => {
+		let v = term();
+		while (peek() === "+" || peek() === "-") v = s[i++] === "+" ? v + term() : v - term();
+		return v;
+	};
+	const term = (): number => {
+		let v = factor();
+		while (peek() === "*" || peek() === "/") v = s[i++] === "*" ? v * factor() : v / factor();
+		return v;
+	};
+	const factor = (): number => {
+		if (peek() === "-") {
+			i++;
+			return -factor();
+		}
+		if (peek() === "(") {
+			i++;
+			const v = expr();
+			if (peek() !== ")") throw new Error("paren");
+			i++;
+			return v;
+		}
+		const m = /^\d*\.?\d+(?:e[+-]?\d+)?/i.exec(s.slice(i));
+		if (!m) throw new Error("number");
+		i += m[0].length;
+		return Number(m[0]);
+	};
+	try {
+		const v = expr();
+		return i === s.length && Number.isFinite(v) ? v : null;
+	} catch {
+		return null;
+	}
+}
+
+export function formatNumber(v: number, precision = 2): string {
+	const f = Math.pow(10, precision);
+	return String(Math.round(v * f) / f);
+}
+
+export interface NumberFieldOptions {
+	/** Short text label such as "X", or an icon name prefixed with "icon:". */
+	label: string;
+	tooltip?: string;
+	get: () => number | null;
+	set: (value: number) => void;
+	step?: number;
+	min?: number;
+	max?: number;
+	suffix?: string;
+	precision?: number;
+	/** Display multiplier, for example 100 to show 0..1 as a percentage. */
+	scale?: number;
+}
+
+export interface Field {
+	el: HTMLElement;
+	update(): void;
+}
+
+/**
+ * A compact number input. Drag its label left or right to scrub the value;
+ * arrow keys step it; it accepts arithmetic like "200/3".
+ */
+export function numberField(parent: HTMLElement, editor: Editor, o: NumberFieldOptions): Field {
+	const scale = o.scale ?? 1;
+	const step = o.step ?? 1;
+	const el = parent.createDiv({ cls: "dc-num" });
+	const label = el.createSpan({ cls: "dc-num-label" });
+	if (o.label.startsWith("icon:")) setIcon(label, o.label.slice(5));
+	else label.setText(o.label);
+	if (o.tooltip) setTooltip(label, o.tooltip);
+	const input = el.createEl("input", { type: "text", cls: "dc-num-input" });
+	input.spellcheck = false;
+	if (o.suffix) el.createSpan({ cls: "dc-num-suffix", text: o.suffix });
+
+	const clamp = (v: number) => Math.max(o.min ?? -Infinity, Math.min(o.max ?? Infinity, v));
+	const update = () => {
+		if (document.activeElement === input) return;
+		const v = o.get();
+		input.value = v === null ? "" : formatNumber(v * scale, o.precision ?? 2);
+		input.placeholder = v === null ? "Mixed" : "";
+	};
+	const commit = () => {
+		const v = evalNumber(input.value);
+		if (v !== null) o.set(clamp(v / scale));
+		input.blur();
+		update();
+	};
+	input.addEventListener("keydown", (e) => {
+		e.stopPropagation();
+		if (e.key === "Enter") commit();
+		else if (e.key === "Escape") {
+			input.blur();
+			update();
+		} else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+			e.preventDefault();
+			const cur = evalNumber(input.value) ?? (o.get() ?? 0) * scale;
+			const next = cur + (e.key === "ArrowUp" ? 1 : -1) * step * (e.shiftKey ? 10 : 1);
+			o.set(clamp(next / scale));
+			input.value = formatNumber(clamp(next / scale) * scale, o.precision ?? 2);
+		}
+	});
+	input.addEventListener("focus", () => input.select());
+	input.addEventListener("blur", () => {
+		if (input.value !== "" && evalNumber(input.value) !== null) {
+			const v = clamp((evalNumber(input.value) as number) / scale);
+			if (v !== o.get()) o.set(v);
+		}
+		update();
+	});
+
+	// Scrubbing on the label.
+	label.addEventListener("pointerdown", (e) => {
+		if (e.button !== 0) return;
+		e.preventDefault();
+		label.setPointerCapture(e.pointerId);
+		const startX = e.clientX;
+		const start = (o.get() ?? 0) * scale;
+		let moved = false;
+		const move = (ev: PointerEvent) => {
+			const dx = ev.clientX - startX;
+			if (!moved && Math.abs(dx) < 2) return;
+			if (!moved) {
+				moved = true;
+				editor.begin("Edit");
+				document.body.addClass("dc-scrubbing");
+			}
+			const v = start + Math.round(dx / 2) * step * (ev.shiftKey ? 10 : 1);
+			o.set(clamp(v / scale));
+			input.value = formatNumber(clamp(v / scale) * scale, o.precision ?? 2);
+		};
+		const up = (ev: PointerEvent) => {
+			label.releasePointerCapture(ev.pointerId);
+			label.removeEventListener("pointermove", move);
+			label.removeEventListener("pointerup", up);
+			document.body.removeClass("dc-scrubbing");
+			if (moved) editor.commit();
+			else input.focus();
+		};
+		label.addEventListener("pointermove", move);
+		label.addEventListener("pointerup", up);
+	});
+
+	update();
+	return { el, update };
+}
+
+/** Normalises user colour input such as "f00" or "#FF0000" to #rrggbb. */
+export function parseHex(input: string): string | null {
+	let h = input.trim().replace(/^#/, "").toLowerCase();
+	if (/^[0-9a-f]{3}$/.test(h)) h = h.split("").map((c) => c + c).join("");
+	if (/^[0-9a-f]{1,2}$/.test(h)) h = h.padStart(2, h).repeat(3).slice(0, 6);
+	return /^[0-9a-f]{6}$/.test(h) ? `#${h}` : null;
+}
+
+export interface ColorFieldOptions {
+	get: () => string | null;
+	/** live is true while the picker is open; the final call has live false. */
+	set: (hex: string, live: boolean) => void;
+}
+
+/** A swatch that opens the system colour picker, plus a hex input. */
+export function colorField(parent: HTMLElement, o: ColorFieldOptions): Field {
+	const el = parent.createDiv({ cls: "dc-color" });
+	const swatch = el.createDiv({ cls: "dc-swatch" });
+	const picker = swatch.createEl("input", { type: "color", cls: "dc-swatch-input" });
+	const hex = el.createEl("input", { type: "text", cls: "dc-hex" });
+	hex.spellcheck = false;
+	const update = () => {
+		const c = o.get();
+		swatch.setCssProps({ "--dc-swatch": c ?? "transparent" });
+		swatch.toggleClass("is-mixed", c === null);
+		if (c) picker.value = c;
+		if (document.activeElement !== hex) {
+			hex.value = c ? c.replace("#", "").toUpperCase() : "";
+			hex.placeholder = c === null ? "Mixed" : "";
+		}
+	};
+	picker.addEventListener("input", () => {
+		o.set(picker.value, true);
+		update();
+	});
+	picker.addEventListener("change", () => {
+		o.set(picker.value, false);
+		update();
+	});
+	const commit = () => {
+		const c = parseHex(hex.value);
+		if (c) o.set(c, false);
+		hex.blur();
+		update();
+	};
+	hex.addEventListener("keydown", (e) => {
+		e.stopPropagation();
+		if (e.key === "Enter") commit();
+		if (e.key === "Escape") {
+			hex.blur();
+			update();
+		}
+	});
+	hex.addEventListener("focus", () => hex.select());
+	hex.addEventListener("blur", () => {
+		const c = parseHex(hex.value);
+		if (c && c !== o.get()) o.set(c, false);
+		update();
+	});
+	update();
+	return { el, update };
+}
+
+export function iconButton(parent: HTMLElement, icon: string, tooltip: string, onClick: (e: MouseEvent) => void, cls = ""): HTMLElement {
+	const b = parent.createEl("button", { cls: `dc-icon-btn clickable-icon ${cls}`.trim() });
+	setIcon(b, icon);
+	setTooltip(b, tooltip);
+	b.setAttr("aria-label", tooltip);
+	b.addEventListener("click", (e) => {
+		e.stopPropagation();
+		onClick(e);
+	});
+	return b;
+}
+
+/** A row of mutually exclusive icon buttons. */
+export function segmented<T extends string>(
+	parent: HTMLElement,
+	options: { value: T; icon: string; tooltip: string }[],
+	get: () => T | null,
+	set: (v: T) => void,
+): Field {
+	const el = parent.createDiv({ cls: "dc-segmented" });
+	const buttons = options.map((opt) => {
+		const b = iconButton(el, opt.icon, opt.tooltip, () => {
+			set(opt.value);
+			update();
+		});
+		return { b, opt };
+	});
+	const update = () => {
+		const v = get();
+		for (const { b, opt } of buttons) b.toggleClass("is-active", opt.value === v);
+	};
+	update();
+	return { el, update };
+}

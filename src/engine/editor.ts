@@ -1,0 +1,1030 @@
+import { Change, Doc, History, Transaction, clone, fitGroup, makeNode, newId } from "./document";
+import {
+	Matrix,
+	Point,
+	Rect,
+	apply,
+	applyVector,
+	invert,
+	isAxisAligned,
+	multiply,
+	rectContainsRect,
+	rectsIntersect,
+	unionRects,
+} from "./geometry";
+import { Guide } from "./snap";
+import { TextMeasurer, fittedTextSize } from "./text";
+import { DesignFile, DNode, NodeType, isContainer } from "./types";
+
+export type Tool = "move" | "hand" | "frame" | "rect" | "ellipse" | "line" | "text";
+
+/** screen = world × zoom + (x, y), in CSS pixels of the canvas. */
+export interface Camera {
+	x: number;
+	y: number;
+	zoom: number;
+}
+
+export type EditorEvent = "doc" | "selection" | "camera" | "tool" | "overlay";
+
+export type AlignKind = "left" | "hcenter" | "right" | "top" | "vcenter" | "bottom";
+
+export const MIN_ZOOM = 0.02;
+export const MAX_ZOOM = 256;
+
+const CLIP_MARKER = "design-canvas/clipboard";
+
+interface ClipboardData {
+	type: typeof CLIP_MARKER;
+	version: 1;
+	roots: string[];
+	nodes: Record<string, DNode>;
+}
+
+export interface DocChangeInfo {
+	/** True while a drag is still running; false once the change is committed. */
+	live: boolean;
+}
+
+/**
+ * The editing session for one design file: document, selection, camera,
+ * tools and every command. The UI, keyboard and agents all call into this.
+ */
+export class Editor {
+	readonly doc: Doc;
+	readonly history = new History();
+	pageId: string;
+	selection: string[] = [];
+	hover: string | null = null;
+	hoverLabel: string | null = null;
+	camera: Camera = { x: 0, y: 0, zoom: 1 };
+	viewport = { width: 800, height: 600 };
+	tool: Tool = "move";
+	/** True while space is held for a temporary hand tool. */
+	spacePan = false;
+	guides: Guide[] = [];
+	marquee: Rect | null = null;
+	editingTextId: string | null = null;
+	snapToPixels = true;
+	/** The kind of pointer drag running, for overlays that change during it. */
+	activeDrag: string | null = null;
+	/** Canvas colour from the app theme, used when the page sets none. */
+	themeCanvas = "#f0f0f0";
+
+	private gesture: Transaction | null = null;
+	private gestureSelection: string[] = [];
+	private listeners = new Map<EditorEvent, Set<(info?: DocChangeInfo) => void>>();
+
+	constructor(file: DesignFile, readonly measurer: TextMeasurer) {
+		this.doc = new Doc(file);
+		this.pageId = this.doc.pages[0];
+	}
+
+	// ---------------------------------------------------------------- events
+
+	on(event: EditorEvent, fn: (info?: DocChangeInfo) => void): () => void {
+		let set = this.listeners.get(event);
+		if (!set) {
+			set = new Set();
+			this.listeners.set(event, set);
+		}
+		set.add(fn);
+		return () => set?.delete(fn);
+	}
+
+	emit(event: EditorEvent, info?: DocChangeInfo): void {
+		this.listeners.get(event)?.forEach((fn) => fn(info));
+	}
+
+	/** Replaces the document, for example when the file changed on disk. */
+	load(file: DesignFile): void {
+		this.cancel();
+		this.doc.load(file);
+		this.pageId = this.doc.pages[0];
+		this.history.clear();
+		this.selection = this.selection.filter((id) => this.doc.nodes.has(id));
+		this.hover = null;
+		this.emit("doc", { live: false });
+		this.emit("selection");
+	}
+
+	// ---------------------------------------------------------- transactions
+
+	get inGesture(): boolean {
+		return this.gesture !== null;
+	}
+
+	/** Runs one undoable edit. */
+	transact<T>(label: string, fn: (tx: Transaction) => T, coalesceKey?: string): T {
+		if (this.gesture) {
+			const result = fn(this.gesture);
+			this.emit("doc", { live: true });
+			return result;
+		}
+		const before = [...this.selection];
+		const tx = new Transaction(this.doc, label);
+		let result: T;
+		try {
+			result = fn(tx);
+		} catch (err) {
+			tx.rollback();
+			throw err;
+		}
+		this.selection = this.selection.filter((id) => this.doc.nodes.has(id));
+		const change = tx.finish(before, [...this.selection]);
+		if (change) {
+			this.history.push(change, coalesceKey);
+			this.emit("doc", { live: false });
+		}
+		this.emit("selection");
+		return result;
+	}
+
+	/** Starts an edit that spans many events, such as a drag. */
+	begin(label: string): Transaction {
+		if (this.gesture) this.commit();
+		this.gesture = new Transaction(this.doc, label);
+		this.gestureSelection = [...this.selection];
+		return this.gesture;
+	}
+
+	commit(): Change | null {
+		const tx = this.gesture;
+		if (!tx) return null;
+		this.gesture = null;
+		this.selection = this.selection.filter((id) => this.doc.nodes.has(id));
+		const change = tx.finish(this.gestureSelection, [...this.selection]);
+		if (change) this.history.push(change);
+		this.guides = [];
+		this.emit("doc", { live: false });
+		this.emit("selection");
+		return change;
+	}
+
+	cancel(): void {
+		const tx = this.gesture;
+		if (!tx) return;
+		this.gesture = null;
+		tx.rollback();
+		this.selection = this.gestureSelection.filter((id) => this.doc.nodes.has(id));
+		this.guides = [];
+		this.emit("doc", { live: false });
+		this.emit("selection");
+	}
+
+	/** Tells listeners about edits made inside the running gesture. */
+	changed(): void {
+		this.emit("doc", { live: true });
+	}
+
+	undo(): void {
+		if (this.gesture || this.editingTextId) return;
+		const c = this.history.undo(this.doc);
+		if (!c) return;
+		this.selection = c.selectionBefore.filter((id) => this.doc.nodes.has(id));
+		this.emit("doc", { live: false });
+		this.emit("selection");
+	}
+
+	redo(): void {
+		if (this.gesture || this.editingTextId) return;
+		const c = this.history.redo(this.doc);
+		if (!c) return;
+		this.selection = c.selectionAfter.filter((id) => this.doc.nodes.has(id));
+		this.emit("doc", { live: false });
+		this.emit("selection");
+	}
+
+	// -------------------------------------------------------------- queries
+
+	get page(): DNode {
+		return this.doc.must(this.pageId);
+	}
+
+	node(id: string): DNode | undefined {
+		return this.doc.get(id);
+	}
+
+	selectedNodes(): DNode[] {
+		return this.selection.map((id) => this.doc.get(id)).filter((n): n is DNode => !!n);
+	}
+
+	/** Selected nodes that have no selected ancestor. */
+	topSelection(ids: string[] = this.selection): string[] {
+		const set = new Set(ids);
+		return ids.filter((id) => this.doc.nodes.has(id) && !this.doc.ancestors(id).some((a) => set.has(a.id)));
+	}
+
+	selectionBounds(): Rect | null {
+		return unionRects(this.topSelection().map((id) => this.doc.worldBounds(id)));
+	}
+
+	/** Paint order from bottom to top: every visible node below the page. */
+	paintOrder(rootId = this.pageId): string[] {
+		const out: string[] = [];
+		const visit = (id: string) => {
+			const n = this.doc.get(id);
+			if (!n) return;
+			for (const c of n.children) {
+				out.push(c);
+				visit(c);
+			}
+		};
+		visit(rootId);
+		return out;
+	}
+
+	/** The colour behind the design: the page's own fill, or the theme's. */
+	canvasColor(): string {
+		const fill = this.page.fills.find((f) => f.visible);
+		return fill ? fill.color : this.themeCanvas;
+	}
+
+	/** Default text colour for a new layer: readable on the canvas, black inside frames. */
+	textColorFor(parentId: string): string {
+		if (parentId !== this.pageId) return "#000000";
+		return luminance(this.canvasColor()) < 0.45 ? "#ffffff" : "#000000";
+	}
+
+	// --------------------------------------------------------------- camera
+
+	screenToWorld(p: Point): Point {
+		return { x: (p.x - this.camera.x) / this.camera.zoom, y: (p.y - this.camera.y) / this.camera.zoom };
+	}
+
+	worldToScreen(p: Point): Point {
+		return { x: p.x * this.camera.zoom + this.camera.x, y: p.y * this.camera.zoom + this.camera.y };
+	}
+
+	setCamera(cam: Camera): void {
+		this.camera = { ...cam, zoom: Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, cam.zoom)) };
+		this.emit("camera");
+	}
+
+	/** Zooms around a screen point, keeping the world under it still. */
+	zoomAt(screen: Point, zoom: number): void {
+		const z = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
+		const world = this.screenToWorld(screen);
+		this.setCamera({ zoom: z, x: screen.x - world.x * z, y: screen.y - world.y * z });
+	}
+
+	zoomBy(factor: number): void {
+		this.zoomAt({ x: this.viewport.width / 2, y: this.viewport.height / 2 }, this.camera.zoom * factor);
+	}
+
+	/** Steps through rounded zoom levels, the way most canvases do. */
+	zoomStep(direction: 1 | -1): void {
+		const levels = [0.02, 0.05, 0.1, 0.125, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 32, 64, 128, 256];
+		const z = this.camera.zoom;
+		const next = direction > 0 ? levels.find((l) => l > z * 1.001) : [...levels].reverse().find((l) => l < z * 0.999);
+		if (next) this.zoomAt({ x: this.viewport.width / 2, y: this.viewport.height / 2 }, next);
+	}
+
+	zoomToRect(r: Rect, padding = 64, maxZoom = 1): void {
+		const vw = Math.max(1, this.viewport.width - padding * 2);
+		const vh = Math.max(1, this.viewport.height - padding * 2);
+		const zoom = Math.max(MIN_ZOOM, Math.min(maxZoom, vw / Math.max(1, r.width), vh / Math.max(1, r.height)));
+		this.setCamera({
+			zoom,
+			x: this.viewport.width / 2 - (r.x + r.width / 2) * zoom,
+			y: this.viewport.height / 2 - (r.y + r.height / 2) * zoom,
+		});
+	}
+
+	zoomToFit(): void {
+		const r = unionRects(this.page.children.map((id) => this.doc.visualBounds(id)));
+		if (r) this.zoomToRect(r);
+		else this.setCamera({ x: this.viewport.width / 2, y: this.viewport.height / 2, zoom: 1 });
+	}
+
+	zoomToSelection(): void {
+		const r = this.selectionBounds();
+		if (r) this.zoomToRect(r, 64, 8);
+		else this.zoomToFit();
+	}
+
+	// ---------------------------------------------------------- hit testing
+
+	/** Whether a world point falls on a node's own shape. */
+	private hitsShape(n: DNode, world: Point, tolerance: number): boolean {
+		const local = apply(invert(this.doc.worldMatrix(n.id)), world);
+		const { x, y } = local;
+		const t = tolerance;
+		switch (n.type) {
+			case "line":
+				return x >= -t && x <= n.width + t && Math.abs(y) <= Math.max(t, (n.strokes[0]?.width ?? 1) / 2 + t);
+			case "ellipse": {
+				const rx = n.width / 2 + t;
+				const ry = n.height / 2 + t;
+				const dx = x - n.width / 2;
+				const dy = y - n.height / 2;
+				return (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry) <= 1;
+			}
+			case "group":
+			case "page":
+				return false;
+			default:
+				return x >= -t && x <= n.width + t && y >= -t && y <= n.height + t;
+		}
+	}
+
+	private insideBox(n: DNode, world: Point): boolean {
+		const local = apply(invert(this.doc.worldMatrix(n.id)), world);
+		return local.x >= 0 && local.y >= 0 && local.x <= n.width && local.y <= n.height;
+	}
+
+	/** Path from a page child down to the topmost node under the point. */
+	hitPath(world: Point): DNode[] {
+		const tol = 3 / this.camera.zoom;
+		const visit = (id: string, path: DNode[]): DNode[] | null => {
+			const n = this.doc.get(id);
+			if (!n || !n.visible || n.locked) return null;
+			const here = [...path, n];
+			const clips = n.type === "frame" && n.clipsContent;
+			if (!clips || this.insideBox(n, world)) {
+				for (let i = n.children.length - 1; i >= 0; i--) {
+					const hit = visit(n.children[i], here);
+					if (hit) return hit;
+				}
+			}
+			return this.hitsShape(n, world, n.type === "frame" ? 0 : tol) ? here : null;
+		};
+		const page = this.page;
+		for (let i = page.children.length - 1; i >= 0; i--) {
+			const hit = visit(page.children[i], []);
+			if (hit) return hit;
+		}
+		return [];
+	}
+
+	/**
+	 * Which node a click selects. Clicks pick the layer at the level of the
+	 * current selection, or a top-level layer; deep picks the innermost.
+	 */
+	resolveTarget(path: DNode[], deep: boolean): DNode | null {
+		if (path.length === 0) return null;
+		if (deep) {
+			// Groups are never the deepest pick; their children are.
+			return path[path.length - 1];
+		}
+		const first = this.doc.get(this.selection[0]);
+		if (first && first.parent !== this.pageId) {
+			const sameLevel = path.find((n) => n.parent === first.parent);
+			if (sameLevel) return sameLevel;
+			const parentAt = path.findIndex((n) => n.id === first.parent);
+			if (parentAt >= 0) return path[parentAt + 1] ?? path[parentAt];
+		}
+		const top = path[0];
+		if (top.type === "frame" && top.children.length > 0) {
+			// A top-level frame with content behaves like a board: clicks reach its layers.
+			return path[1] ?? null;
+		}
+		return top;
+	}
+
+	/** The node a double-click on the canvas should move into. */
+	drillTarget(path: DNode[]): DNode | null {
+		for (const id of this.selection) {
+			const i = path.findIndex((n) => n.id === id);
+			if (i >= 0 && path[i + 1]) return path[i + 1];
+		}
+		return null;
+	}
+
+	/** Innermost visible frame whose box holds the point, skipping some ids. */
+	frameAt(world: Point, exclude: Set<string> = new Set()): DNode | null {
+		const visit = (id: string): DNode | null => {
+			const n = this.doc.get(id);
+			if (!n || !n.visible || exclude.has(id)) return null;
+			if (n.type === "frame" && !this.insideBox(n, world)) return null;
+			if (n.type !== "frame" && n.type !== "group" && n.type !== "page") return null;
+			for (let i = n.children.length - 1; i >= 0; i--) {
+				const hit = visit(n.children[i]);
+				if (hit) return hit;
+			}
+			return n.type === "frame" ? n : null;
+		};
+		const page = this.page;
+		for (let i = page.children.length - 1; i >= 0; i--) {
+			const hit = visit(page.children[i]);
+			if (hit) return hit;
+		}
+		return null;
+	}
+
+	/** Nodes a marquee drawn inside the given parent selects. */
+	nodesInRect(r: Rect, parentId: string): string[] {
+		const parent = this.doc.get(parentId);
+		if (!parent) return [];
+		return parent.children.filter((id) => {
+			const n = this.doc.must(id);
+			if (!n.visible || n.locked) return false;
+			const b = this.doc.worldBounds(id);
+			// Frames at page level must be fully covered so dragging across them selects their content instead.
+			if (n.type === "frame" && parentId === this.pageId && n.children.length > 0) return rectContainsRect(r, b);
+			return rectsIntersect(r, b);
+		});
+	}
+
+	/** Bounds of the name labels drawn above top-level frames, in screen space. */
+	frameLabelRect(id: string): Rect | null {
+		const n = this.doc.get(id);
+		if (!n || n.type !== "frame" || n.parent !== this.pageId || !n.visible) return null;
+		const tl = this.worldToScreen(apply(this.doc.worldMatrix(id), { x: 0, y: 0 }));
+		const style = { fontFamily: "system-ui", fontSize: 11, fontWeight: 500, lineHeight: null, letterSpacing: 0, align: "left" as const };
+		const width = Math.min(this.measurer.measure(n.name, style) + 2, Math.max(20, n.width * this.camera.zoom));
+		return { x: tl.x, y: tl.y - 18, width, height: 16 };
+	}
+
+	labelAt(screen: Point): string | null {
+		const page = this.page;
+		for (let i = page.children.length - 1; i >= 0; i--) {
+			const r = this.frameLabelRect(page.children[i]);
+			if (r && screen.x >= r.x && screen.x <= r.x + r.width && screen.y >= r.y && screen.y <= r.y + r.height) {
+				if (!this.doc.must(page.children[i]).locked) return page.children[i];
+			}
+		}
+		return null;
+	}
+
+	// ------------------------------------------------------------ selection
+
+	select(ids: string[]): void {
+		const next = ids.filter((id) => this.doc.nodes.has(id) && id !== this.pageId);
+		if (next.length === this.selection.length && next.every((id, i) => id === this.selection[i])) return;
+		this.selection = next;
+		this.emit("selection");
+	}
+
+	toggleSelect(id: string): void {
+		if (this.selection.includes(id)) this.select(this.selection.filter((s) => s !== id));
+		else {
+			// Mixing levels is confusing: drop selected ancestors and descendants.
+			const keep = this.selection.filter((s) => !this.doc.isAncestor(s, id) && !this.doc.isAncestor(id, s));
+			this.select([...keep, id]);
+		}
+	}
+
+	selectAll(): void {
+		const first = this.doc.get(this.selection[0]);
+		const parent = first?.parent ? this.doc.must(first.parent) : this.page;
+		this.select(parent.children.filter((id) => !this.doc.must(id).locked && this.doc.must(id).visible));
+	}
+
+	selectParent(): void {
+		const parents = new Set<string>();
+		for (const n of this.selectedNodes()) if (n.parent && n.parent !== this.pageId) parents.add(n.parent);
+		this.select([...parents]);
+	}
+
+	selectChildren(): void {
+		const kids: string[] = [];
+		for (const n of this.selectedNodes()) if (isContainer(n)) kids.push(...n.children);
+		if (kids.length) this.select(kids);
+	}
+
+	selectSibling(direction: 1 | -1): void {
+		const n = this.doc.get(this.selection[this.selection.length - 1]);
+		if (!n || !n.parent) {
+			const kids = this.page.children;
+			if (kids.length) this.select([kids[direction > 0 ? kids.length - 1 : 0]]);
+			return;
+		}
+		const sibs = this.doc.must(n.parent).children;
+		// Tab follows the layers panel order, which lists the top of the stack first.
+		const i = sibs.indexOf(n.id) - direction;
+		this.select([sibs[(i + sibs.length) % sibs.length]]);
+	}
+
+	setTool(tool: Tool): void {
+		if (this.tool === tool) return;
+		this.tool = tool;
+		this.emit("tool");
+	}
+
+	// ---------------------------------------------------------- edit helpers
+
+	/** Refits auto-sized text after a text or style change. */
+	fitText(tx: Transaction, id: string): void {
+		const n = this.doc.get(id);
+		if (!n || n.type !== "text") return;
+		const size = fittedTextSize(n, this.measurer);
+		if (size && (size.width !== n.width || size.height !== n.height)) tx.update(id, size);
+	}
+
+	/** Refits the groups holding or being these nodes, innermost first. */
+	refitGroups(tx: Transaction, ids: Iterable<string>): void {
+		const groups = new Set<string>();
+		for (const id of ids) {
+			const n = this.doc.get(id);
+			if (!n) continue;
+			if (n.type === "group") groups.add(id);
+			for (const a of this.doc.ancestors(id)) if (a.type === "group") groups.add(a.id);
+		}
+		[...groups]
+			.sort((a, b) => this.doc.depth(b) - this.doc.depth(a))
+			.forEach((g) => fitGroup(tx, g));
+	}
+
+	/** Moves nodes by a world-space vector. */
+	moveBy(tx: Transaction, ids: string[], delta: Point, starts?: Map<string, Point>): void {
+		for (const id of ids) {
+			const n = this.doc.must(id);
+			const local = applyVector(invert(this.doc.parentMatrix(id)), delta);
+			const start = starts?.get(id) ?? { x: n.x, y: n.y };
+			tx.update(id, { x: start.x + local.x, y: start.y + local.y });
+		}
+	}
+
+	/** Puts a node's top-left corner at a world position (rotation unchanged). */
+	placeAt(tx: Transaction, id: string, world: Point): void {
+		const n = this.doc.must(id);
+		const p = n.parent ? this.doc.toLocal(n.parent, world) : world;
+		tx.update(id, { x: p.x, y: p.y });
+	}
+
+	// ---------------------------------------------------------------- commands
+
+	/** Creates a layer in the innermost frame under its top-left corner. */
+	createNode(type: NodeType, world: Rect, props: Partial<DNode> = {}, parentId?: string): DNode {
+		return this.transact(`Create ${type}`, (tx) => {
+			const parent = parentId ? this.doc.must(parentId) : this.frameAt({ x: world.x + world.width / 2, y: world.y + world.height / 2 }) ?? this.page;
+			const local = parent.type === "page" ? { x: world.x, y: world.y } : this.doc.toLocal(parent.id, world);
+			const node = makeNode(type, { x: local.x, y: local.y, width: world.width, height: world.height, ...props });
+			if (type === "frame" && parent.type === "page") node.name = this.nextName("Frame");
+			tx.insert(node, parent.id);
+			this.fitText(tx, node.id);
+			this.selection = [node.id];
+			return node;
+		});
+	}
+
+	nextName(base: string): string {
+		let max = 0;
+		for (const n of this.doc.nodes.values()) {
+			const m = new RegExp(`^${base} (\\d+)$`).exec(n.name);
+			if (m) max = Math.max(max, Number(m[1]));
+		}
+		return `${base} ${max + 1}`;
+	}
+
+	deleteSelection(): void {
+		const ids = this.topSelection();
+		if (!ids.length) return;
+		this.transact("Delete", (tx) => {
+			const parents = new Set(ids.map((id) => this.doc.must(id).parent).filter((p): p is string => !!p));
+			ids.forEach((id) => tx.remove(id));
+			this.selection = [];
+			this.refitGroups(tx, parents);
+		});
+	}
+
+	/** Copies a subtree with new ids; returns the copy's nodes, root first. */
+	private cloneTree(id: string, source: (id: string) => DNode | undefined = (i) => this.doc.get(i)): DNode[] {
+		const out: DNode[] = [];
+		const visit = (nid: string, parent: string | null) => {
+			const n = source(nid);
+			if (!n) return;
+			const copy = clone(n);
+			copy.id = newId();
+			copy.parent = parent;
+			copy.children = [];
+			out.push(copy);
+			for (const c of n.children) {
+				const before = out.length;
+				visit(c, copy.id);
+				if (out.length > before) copy.children.push(out[before].id);
+			}
+		};
+		visit(id, null);
+		return out;
+	}
+
+	/** Inserts cloned nodes: the root at an index, the rest under their parents. */
+	private insertTree(tx: Transaction, nodes: DNode[], parentId: string, index?: number): DNode {
+		const [root, ...rest] = nodes;
+		root.children = [];
+		tx.insert(root, parentId, index);
+		for (const n of rest) {
+			n.children = [];
+			tx.insert(n, n.parent as string);
+		}
+		// insert() rebuilt children in visiting order, which matches the source order.
+		return root;
+	}
+
+	duplicate(tx: Transaction, ids: string[], offset: Point = { x: 0, y: 0 }): string[] {
+		const out: string[] = [];
+		const ordered = this.inPaintOrder(ids);
+		for (const id of ordered) {
+			const n = this.doc.must(id);
+			const parent = this.doc.must(n.parent as string);
+			const nodes = this.cloneTree(id);
+			const root = this.insertTree(tx, nodes, parent.id, parent.children.indexOf(id) + 1);
+			if (offset.x || offset.y) this.moveBy(tx, [root.id], offset);
+			out.push(root.id);
+		}
+		return out;
+	}
+
+	duplicateSelection(): void {
+		const ids = this.topSelection();
+		if (!ids.length) return;
+		this.transact("Duplicate", (tx) => {
+			const copies = this.duplicate(tx, ids, { x: 10, y: 10 });
+			this.selection = copies;
+			this.refitGroups(tx, copies);
+		});
+	}
+
+	/** Sorts ids bottom to top, as they are painted. */
+	inPaintOrder(ids: string[]): string[] {
+		const order = this.paintOrder();
+		const rank = new Map(order.map((id, i) => [id, i]));
+		return [...ids].sort((a, b) => (rank.get(a) ?? 0) - (rank.get(b) ?? 0));
+	}
+
+	private wrap(type: "group" | "frame"): void {
+		const ids = this.inPaintOrder(this.topSelection());
+		if (!ids.length) return;
+		this.transact(type === "group" ? "Group" : "Frame selection", (tx) => {
+			const topmost = this.doc.must(ids[ids.length - 1]);
+			const parentId = topmost.parent as string;
+			const parent = this.doc.must(parentId);
+			const index = parent.children.indexOf(topmost.id) + 1;
+			const pm = this.doc.worldMatrix(parentId);
+			const bounds = unionRects(
+				ids.map((id) => {
+					const corners = this.doc.worldCorners(id).map((p) => apply(invert(pm), p));
+					return unionRects(corners.map((p) => ({ x: p.x, y: p.y, width: 0, height: 0 }))) as Rect;
+				}),
+			) as Rect;
+			const wrapper = makeNode(type, {
+				x: bounds.x,
+				y: bounds.y,
+				width: bounds.width,
+				height: bounds.height,
+				name: type === "frame" && parent.type === "page" ? this.nextName("Frame") : undefined,
+			});
+			if (type === "frame") wrapper.clipsContent = false;
+			tx.insert(wrapper, parentId, index);
+			for (const id of ids) tx.reparent(id, wrapper.id);
+			if (type === "group") fitGroup(tx, wrapper.id);
+			this.refitGroups(tx, [parentId]);
+			this.selection = [wrapper.id];
+		});
+	}
+
+	groupSelection(): void {
+		this.wrap("group");
+	}
+
+	frameSelection(): void {
+		this.wrap("frame");
+	}
+
+	ungroupSelection(): void {
+		const ids = this.topSelection().filter((id) => {
+			const t = this.doc.must(id).type;
+			return t === "group" || t === "frame";
+		});
+		if (!ids.length) return;
+		this.transact("Ungroup", (tx) => {
+			const released: string[] = [];
+			for (const id of ids) {
+				const g = this.doc.must(id);
+				const parentId = g.parent as string;
+				let index = this.doc.must(parentId).children.indexOf(id);
+				for (const c of [...g.children]) {
+					tx.reparent(c, parentId, index + 1);
+					index++;
+					released.push(c);
+				}
+				tx.remove(id);
+				this.refitGroups(tx, [parentId]);
+			}
+			this.selection = released;
+		});
+	}
+
+	/** Changes stacking within each parent. */
+	reorder(mode: "forward" | "backward" | "front" | "back"): void {
+		const ids = this.topSelection();
+		if (!ids.length) return;
+		this.transact("Reorder", (tx) => {
+			const byParent = new Map<string, string[]>();
+			for (const id of ids) {
+				const p = this.doc.must(id).parent as string;
+				byParent.set(p, [...(byParent.get(p) ?? []), id]);
+			}
+			for (const [pid, moving] of byParent) {
+				tx.mutate(pid, (parent) => {
+					const kids = parent.children;
+					const set = new Set(moving);
+					if (mode === "front") parent.children = [...kids.filter((k) => !set.has(k)), ...kids.filter((k) => set.has(k))];
+					else if (mode === "back") parent.children = [...kids.filter((k) => set.has(k)), ...kids.filter((k) => !set.has(k))];
+					else if (mode === "forward") {
+						for (let i = kids.length - 2; i >= 0; i--) {
+							if (set.has(kids[i]) && !set.has(kids[i + 1])) [kids[i], kids[i + 1]] = [kids[i + 1], kids[i]];
+						}
+					} else {
+						for (let i = 1; i < kids.length; i++) {
+							if (set.has(kids[i]) && !set.has(kids[i - 1])) [kids[i], kids[i - 1]] = [kids[i - 1], kids[i]];
+						}
+					}
+				});
+			}
+		});
+	}
+
+	/** Moves a node in the tree, as the layers panel does when you drop it. */
+	moveInTree(ids: string[], parentId: string, index: number): void {
+		const parent = this.doc.get(parentId);
+		if (!parent || !isContainer(parent)) return;
+		const moving = this.inPaintOrder(this.topSelection(ids)).filter((id) => id !== parentId && !this.doc.isAncestor(id, parentId));
+		if (!moving.length) return;
+		this.transact("Move layer", (tx) => {
+			const oldParents = moving.map((id) => this.doc.must(id).parent as string);
+			let i = index;
+			for (const id of moving) {
+				tx.reparent(id, parentId, i);
+				i = this.doc.must(parentId).children.indexOf(id) + 1;
+			}
+			this.refitGroups(tx, [...oldParents, ...moving]);
+		});
+	}
+
+	align(kind: AlignKind): void {
+		const ids = this.topSelection();
+		if (!ids.length) return;
+		let ref: Rect | null;
+		if (ids.length > 1) ref = this.selectionBounds();
+		else {
+			const parent = this.doc.get(this.doc.must(ids[0]).parent);
+			ref = parent && parent.type !== "page" ? this.doc.worldBounds(parent.id) : null;
+		}
+		if (!ref) return;
+		const r = ref;
+		this.transact("Align", (tx) => {
+			for (const id of ids) {
+				const b = this.doc.worldBounds(id);
+				const d = { x: 0, y: 0 };
+				if (kind === "left") d.x = r.x - b.x;
+				if (kind === "hcenter") d.x = r.x + r.width / 2 - (b.x + b.width / 2);
+				if (kind === "right") d.x = r.x + r.width - (b.x + b.width);
+				if (kind === "top") d.y = r.y - b.y;
+				if (kind === "vcenter") d.y = r.y + r.height / 2 - (b.y + b.height / 2);
+				if (kind === "bottom") d.y = r.y + r.height - (b.y + b.height);
+				this.moveBy(tx, [id], d);
+			}
+			this.refitGroups(tx, ids);
+		});
+	}
+
+	/** Spaces three or more layers evenly between the outermost two. */
+	distribute(axis: "x" | "y"): void {
+		const ids = this.topSelection();
+		if (ids.length < 3) return;
+		this.transact("Distribute", (tx) => {
+			const items = ids.map((id) => ({ id, b: this.doc.worldBounds(id) }));
+			const pos = (r: Rect) => (axis === "x" ? r.x : r.y);
+			const size = (r: Rect) => (axis === "x" ? r.width : r.height);
+			items.sort((a, b) => pos(a.b) - pos(b.b));
+			const first = items[0].b;
+			const last = items[items.length - 1].b;
+			const total = pos(last) + size(last) - pos(first);
+			const used = items.reduce((s, it) => s + size(it.b), 0);
+			const gap = (total - used) / (items.length - 1);
+			let cursor = pos(first);
+			for (const it of items) {
+				const delta = cursor - pos(it.b);
+				this.moveBy(tx, [it.id], axis === "x" ? { x: delta, y: 0 } : { x: 0, y: delta });
+				cursor += size(it.b) + gap;
+			}
+			this.refitGroups(tx, ids);
+		});
+	}
+
+	nudge(dx: number, dy: number): void {
+		const ids = this.topSelection().filter((id) => !this.doc.must(id).locked);
+		if (!ids.length) return;
+		this.transact(
+			"Nudge",
+			(tx) => {
+				this.moveBy(tx, ids, { x: dx, y: dy });
+				this.refitGroups(tx, ids);
+			},
+			"nudge",
+		);
+	}
+
+	/**
+	 * Edits node properties. Edits with the same coalesce key within a second
+	 * merge into one undo step, so scrubbing a field is one step.
+	 */
+	updateNodes(ids: string[], fn: (node: DNode, tx: Transaction) => void, coalesceKey?: string, label = "Edit"): void {
+		if (!ids.length) return;
+		this.transact(
+			label,
+			(tx) => {
+				for (const id of ids) {
+					if (!this.doc.nodes.has(id)) continue;
+					tx.mutate(id, (n) => fn(n, tx));
+					this.fitText(tx, id);
+				}
+				this.refitGroups(tx, ids);
+			},
+			coalesceKey,
+		);
+	}
+
+	setVisible(ids: string[], visible: boolean): void {
+		this.updateNodes(ids, (n) => (n.visible = visible), undefined, visible ? "Show" : "Hide");
+	}
+
+	setLocked(ids: string[], locked: boolean): void {
+		this.updateNodes(ids, (n) => (n.locked = locked), undefined, locked ? "Lock" : "Unlock");
+		if (locked) this.select(this.selection.filter((id) => !ids.includes(id)));
+	}
+
+	rename(id: string, name: string): void {
+		const trimmed = name.trim();
+		if (!trimmed) return;
+		this.updateNodes([id], (n) => (n.name = trimmed), undefined, "Rename");
+	}
+
+	/** Sets the size of a node from the properties panel, keeping text modes sensible. */
+	resizeTo(ids: string[], width: number | null, height: number | null, coalesceKey?: string): void {
+		this.updateNodes(
+			ids,
+			(n) => {
+				if (width !== null) n.width = Math.max(n.type === "line" ? 0 : 1, width);
+				if (height !== null && n.type !== "line") n.height = Math.max(1, height);
+				if (n.type === "text") {
+					if (height !== null) n.textResize = "fixed";
+					else if (width !== null && n.textResize === "width") n.textResize = "height";
+				}
+			},
+			coalesceKey,
+			"Resize",
+		);
+	}
+
+	/** Sets world-space position of the selection's top-left from the panel. */
+	setWorldPosition(ids: string[], x: number | null, y: number | null, coalesceKey?: string): void {
+		this.transact(
+			"Move",
+			(tx) => {
+				for (const id of ids) {
+					const n = this.doc.must(id);
+					// The panel shows positions relative to the parent frame, as most tools do.
+					const parent = this.doc.get(n.parent);
+					const rel = parent && parent.type !== "page" ? apply(this.doc.worldMatrix(parent.id), { x: 0, y: 0 }) : { x: 0, y: 0 };
+					const b = this.doc.worldBounds(id);
+					const d = { x: x === null ? 0 : x + rel.x - b.x, y: y === null ? 0 : y + rel.y - b.y };
+					this.moveBy(tx, [id], d);
+				}
+				this.refitGroups(tx, ids);
+			},
+			coalesceKey,
+		);
+	}
+
+	/** Rotates each node around its own centre to an absolute angle. */
+	setRotation(ids: string[], deg: number, coalesceKey?: string): void {
+		this.transact(
+			"Rotate",
+			(tx) => {
+				for (const id of ids) {
+					const n = this.doc.must(id);
+					const c = apply(this.doc.worldMatrix(id), { x: n.width / 2, y: n.height / 2 });
+					const delta = deg - n.rotation;
+					this.rotateAround(tx, id, c, delta, this.doc.worldMatrix(id));
+				}
+				this.refitGroups(tx, ids);
+			},
+			coalesceKey,
+		);
+	}
+
+	/** Rotates a node from a starting world matrix by delta degrees about a world point. */
+	rotateAround(tx: Transaction, id: string, center: Point, delta: number, startWorld: Matrix): void {
+		const r = (delta * Math.PI) / 180;
+		const cos = Math.cos(r);
+		const sin = Math.sin(r);
+		const rot: Matrix = [cos, sin, -sin, cos, center.x - cos * center.x + sin * center.y, center.y - sin * center.x - cos * center.y];
+		const world = multiply(rot, startWorld);
+		const local = multiply(invert(this.doc.parentMatrix(id)), world);
+		let deg = (Math.atan2(local[1], local[0]) * 180) / Math.PI;
+		deg = Math.round(deg * 100) / 100;
+		if (Math.abs(deg) < 1e-6 || Math.abs(Math.abs(deg) - 360) < 1e-6) deg = 0;
+		tx.update(id, { x: local[4], y: local[5], rotation: deg === -180 ? 180 : deg });
+	}
+
+	/** Whether all of a node's ancestors and itself are unrotated. */
+	isAxisAligned(id: string): boolean {
+		return isAxisAligned(this.doc.worldMatrix(id));
+	}
+
+	// ---------------------------------------------------------------- clipboard
+
+	copySelection(): string | null {
+		const ids = this.inPaintOrder(this.topSelection());
+		if (!ids.length) return null;
+		const nodes: Record<string, DNode> = {};
+		for (const id of ids) {
+			const root = clone(this.doc.must(id));
+			// Store roots in world space so they paste where they were.
+			const w = this.doc.worldMatrix(id);
+			root.x = w[4];
+			root.y = w[5];
+			root.rotation = Math.round(((Math.atan2(w[1], w[0]) * 180) / Math.PI) * 100) / 100;
+			root.parent = null;
+			nodes[id] = root;
+			for (const d of this.doc.descendants(id)) nodes[d.id] = clone(d);
+		}
+		const data: ClipboardData = { type: CLIP_MARKER, version: 1, roots: ids, nodes };
+		return JSON.stringify(data);
+	}
+
+	static isClipboardData(text: string): boolean {
+		return text.startsWith(`{"type":"${CLIP_MARKER}"`);
+	}
+
+	/** Pastes copied layers into the selected frame, or the page. */
+	paste(text: string): void {
+		let data: ClipboardData;
+		try {
+			data = JSON.parse(text) as ClipboardData;
+		} catch {
+			return;
+		}
+		if (data.type !== CLIP_MARKER) return;
+		const target = this.selectedNodes().find((n) => n.type === "frame" && this.selection.length === 1);
+		const parentId = target?.id ?? this.page.id;
+		this.transact("Paste", (tx) => {
+			const pm = this.doc.worldMatrix(parentId);
+			const out: string[] = [];
+			for (const rootId of data.roots) {
+				const nodes = this.cloneTree(rootId, (id) => data.nodes[id]);
+				if (!nodes.length) continue;
+				const root = nodes[0];
+				const world: Matrix = multiply([1, 0, 0, 1, root.x, root.y], rotationMatrix(root.rotation));
+				let local = multiply(invert(pm), world);
+				if (target) {
+					// Paste into the frame at the same place relative to it if it fits, or else at its centre.
+					const b = { x: local[4], y: local[5], width: root.width, height: root.height };
+					if (!rectContainsRect({ x: 0, y: 0, width: target.width, height: target.height }, b)) {
+						local = [local[0], local[1], local[2], local[3], (target.width - root.width) / 2, (target.height - root.height) / 2];
+					}
+				}
+				root.x = local[4];
+				root.y = local[5];
+				root.rotation = Math.round(((Math.atan2(local[1], local[0]) * 180) / Math.PI) * 100) / 100;
+				const inserted = this.insertTree(tx, nodes, parentId);
+				out.push(inserted.id);
+			}
+			this.selection = out;
+			this.refitGroups(tx, out);
+		});
+	}
+
+	/** Pastes plain text as a new text layer in the middle of the view. */
+	pasteText(text: string): void {
+		const c = this.screenToWorld({ x: this.viewport.width / 2, y: this.viewport.height / 2 });
+		this.transact("Paste text", (tx) => {
+			const parent = this.frameAt(c) ?? this.page;
+			const node = makeNode("text", { text, name: text.slice(0, 40).split("\n")[0] || "Text" });
+			node.fills = [{ type: "solid", color: this.textColorFor(parent.id), opacity: 1, visible: true }];
+			tx.insert(node, parent.id);
+			this.fitText(tx, node.id);
+			this.placeAt(tx, node.id, { x: Math.round(c.x - node.width / 2), y: Math.round(c.y - node.height / 2) });
+			this.selection = [node.id];
+		});
+	}
+}
+
+export function rotationMatrix(deg: number): Matrix {
+	const r = (deg * Math.PI) / 180;
+	return [Math.cos(r), Math.sin(r), -Math.sin(r), Math.cos(r), 0, 0];
+}
+
+/** Relative luminance (0..1) of a #rrggbb or rgb()/rgba() colour; 1 when it cannot be read. */
+export function luminance(color: string): number {
+	let r: number, g: number, b: number;
+	const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim());
+	const rgb = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(color.trim());
+	if (hex) {
+		const h = hex[1].length === 3 ? hex[1].split("").map((c) => c + c).join("") : hex[1];
+		r = parseInt(h.slice(0, 2), 16);
+		g = parseInt(h.slice(2, 4), 16);
+		b = parseInt(h.slice(4, 6), 16);
+	} else if (rgb) {
+		[r, g, b] = [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+	} else return 1;
+	const lin = (v: number) => {
+		const c = v / 255;
+		return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+	};
+	return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}

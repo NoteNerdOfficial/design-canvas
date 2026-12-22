@@ -1,0 +1,474 @@
+import { Menu, setIcon } from "obsidian";
+import { Editor } from "../engine/editor";
+import { apply } from "../engine/geometry";
+import { DNode, DropShadow, Effect, LayerBlur, TextResize, TextStyle } from "../engine/types";
+import { Field, colorField, iconButton, numberField, segmented } from "./fields";
+
+export interface PropertiesHost {
+	exportSelection(format: "png" | "svg"): void;
+}
+
+const FONT_SUGGESTIONS = ["Inter", "system-ui", "Helvetica Neue", "Arial", "Georgia", "Times New Roman", "Menlo", "SF Pro Display", "Roboto", "Segoe UI"];
+const WEIGHTS: [number, string][] = [
+	[100, "Thin"],
+	[200, "Extra light"],
+	[300, "Light"],
+	[400, "Regular"],
+	[500, "Medium"],
+	[600, "Semibold"],
+	[700, "Bold"],
+	[800, "Extra bold"],
+	[900, "Black"],
+];
+
+/** Converts rgb()/rgba() from computed styles to #rrggbb for the colour field. */
+function toHex(color: string): string {
+	const m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(color);
+	if (!m) return color.startsWith("#") ? color : "#f0f0f0";
+	return "#" + [m[1], m[2], m[3]].map((v) => Math.round(Number(v)).toString(16).padStart(2, "0")).join("");
+}
+
+/** Common value of a property across nodes, or null when they differ. */
+function common<T>(nodes: DNode[], get: (n: DNode) => T): T | null {
+	if (!nodes.length) return null;
+	const first = get(nodes[0]);
+	return nodes.every((n) => JSON.stringify(get(n)) === JSON.stringify(first)) ? first : null;
+}
+
+const TYPE_LABELS: Record<string, string> = {
+	frame: "Frame",
+	group: "Group",
+	rect: "Rectangle",
+	ellipse: "Ellipse",
+	line: "Line",
+	text: "Text",
+};
+
+/** The right-hand panel: properties of the selection. */
+export class PropertiesPanel {
+	private fields: Field[] = [];
+	private signature = "";
+	private frame = 0;
+
+	constructor(private readonly el: HTMLElement, private readonly editor: Editor, private readonly host: PropertiesHost) {
+		el.addClass("dc-props");
+		editor.on("selection", () => this.schedule());
+		editor.on("doc", () => this.schedule());
+		this.render();
+	}
+
+	private schedule(): void {
+		if (this.frame) return;
+		this.frame = window.requestAnimationFrame(() => {
+			this.frame = 0;
+			this.refresh();
+		});
+	}
+
+	dispose(): void {
+		if (this.frame) window.cancelAnimationFrame(this.frame);
+	}
+
+	private nodes(): DNode[] {
+		return this.editor.selectedNodes();
+	}
+
+	/** Rebuilds when the shape of the panel changes, otherwise just updates values. */
+	refresh(): void {
+		const nodes = this.nodes();
+		const sig = JSON.stringify(nodes.map((n) => [n.id, n.type, n.fills.length, n.strokes.length, n.effects.map((e) => e.type), n.parent]));
+		if (sig !== this.signature) this.render();
+		else this.fields.forEach((f) => f.update());
+	}
+
+	private ids(): string[] {
+		return [...this.editor.selection];
+	}
+
+	private edit(fn: (n: DNode) => void, key: string): void {
+		this.editor.updateNodes(this.ids(), fn, key);
+	}
+
+	private section(title: string, actions?: (header: HTMLElement) => void): HTMLElement {
+		const sec = this.el.createDiv({ cls: "dc-section" });
+		const header = sec.createDiv({ cls: "dc-section-header" });
+		header.createSpan({ cls: "dc-section-title", text: title });
+		if (actions) actions(header.createDiv({ cls: "dc-section-actions" }));
+		return sec.createDiv({ cls: "dc-section-body" });
+	}
+
+	private add(f: Field): Field {
+		this.fields.push(f);
+		return f;
+	}
+
+	render(): void {
+		const nodes = this.nodes();
+		this.signature = JSON.stringify(nodes.map((n) => [n.id, n.type, n.fills.length, n.strokes.length, n.effects.map((e) => e.type), n.parent]));
+		this.fields = [];
+		this.el.empty();
+		if (!nodes.length) return this.renderEmpty();
+
+		const ed = this.editor;
+		const head = this.el.createDiv({ cls: "dc-props-head" });
+		const types = new Set(nodes.map((n) => n.type));
+		head.createSpan({
+			cls: "dc-props-kind",
+			text: nodes.length === 1 ? TYPE_LABELS[nodes[0].type] ?? "Layer" : types.size === 1 ? `${nodes.length} × ${TYPE_LABELS[nodes[0].type]}` : `${nodes.length} layers`,
+		});
+
+		// Alignment.
+		const align = this.el.createDiv({ cls: "dc-align-row" });
+		const canAlign = ed.topSelection().length > 1 || nodes.some((n) => ed.doc.get(n.parent)?.type !== "page");
+		const alignButtons: [Parameters<Editor["align"]>[0], string, string][] = [
+			["left", "align-start-vertical", "Align left (⌥A)"],
+			["hcenter", "align-center-vertical", "Align horizontal centres (⌥H)"],
+			["right", "align-end-vertical", "Align right (⌥D)"],
+			["top", "align-start-horizontal", "Align top (⌥W)"],
+			["vcenter", "align-center-horizontal", "Align vertical centres (⌥V)"],
+			["bottom", "align-end-horizontal", "Align bottom (⌥S)"],
+		];
+		for (const [kind, icon, tip] of alignButtons) {
+			const b = iconButton(align, icon, tip, () => ed.align(kind));
+			if (!canAlign) b.addClass("is-disabled");
+		}
+		if (ed.topSelection().length >= 3) {
+			iconButton(align, "align-horizontal-distribute-center", "Distribute horizontally", () => ed.distribute("x"));
+			iconButton(align, "align-vertical-distribute-center", "Distribute vertically", () => ed.distribute("y"));
+		}
+
+		this.renderLayout(nodes);
+		this.renderLayer(nodes);
+		if (nodes.every((n) => n.type === "text")) this.renderText(nodes);
+		if (nodes.every((n) => n.type !== "group" && n.type !== "line")) this.renderFills(nodes);
+		if (nodes.every((n) => n.type !== "group")) this.renderStrokes(nodes);
+		this.renderEffects(nodes);
+
+		const exp = this.section("Export");
+		const row = exp.createDiv({ cls: "dc-row" });
+		const png = row.createEl("button", { text: "PNG 2x", cls: "dc-btn" });
+		png.addEventListener("click", () => this.host.exportSelection("png"));
+		const svg = row.createEl("button", { text: "SVG", cls: "dc-btn" });
+		svg.addEventListener("click", () => this.host.exportSelection("svg"));
+	}
+
+	private renderEmpty(): void {
+		const ed = this.editor;
+		const body = this.section("Canvas");
+		body.createDiv({ cls: "dc-hint", text: "Select a layer to edit it, or pick a tool from the toolbar to draw." });
+		const bg = body.createDiv({ cls: "dc-paint-row" });
+		bg.createSpan({ cls: "dc-grow", text: "Background" });
+		const page = () => ed.page;
+		const pageFill = () => page().fills.find((f) => f.visible)?.color ?? null;
+		const field = colorField(bg, {
+			get: () => pageFill() ?? toHex(ed.themeCanvas),
+			set: (hex) => ed.updateNodes([ed.pageId], (n) => (n.fills = [{ type: "solid", color: hex, opacity: 1, visible: true }]), "canvas-color", "Canvas colour"),
+		});
+		this.add(field);
+		const reset = iconButton(bg, "rotate-ccw", "Follow the theme", () => ed.updateNodes([ed.pageId], (n) => (n.fills = []), undefined, "Canvas colour"));
+		const resetField: Field = { el: reset, update: () => reset.toggleClass("is-disabled", pageFill() === null) };
+		resetField.update();
+		this.add(resetField);
+		const row = body.createDiv({ cls: "dc-row dc-check-row" });
+		const cb = row.createEl("input", { type: "checkbox" });
+		cb.checked = ed.snapToPixels;
+		cb.id = "dc-snap-pixels";
+		row.createEl("label", { text: "Snap to pixel grid", attr: { for: "dc-snap-pixels" } });
+		cb.addEventListener("change", () => (ed.snapToPixels = cb.checked));
+		const keys = this.section("Shortcuts");
+		const list: [string, string][] = [
+			["V / H", "Move / hand"],
+			["F R O L T", "Frame, rectangle, ellipse, line, text"],
+			["Space + drag", "Pan"],
+			["⌘ scroll / pinch", "Zoom"],
+			["⇧1 / ⇧2", "Zoom to fit / selection"],
+			["⌘G / ⌘⇧G", "Group / ungroup"],
+			["⌘⌥G", "Frame selection"],
+			["⌘D / ⌥ drag", "Duplicate"],
+			["⌘ click", "Select inside groups"],
+			["Enter / Esc", "Select children / parent"],
+		];
+		for (const [k, v] of list) {
+			const r = keys.createDiv({ cls: "dc-key-row" });
+			r.createSpan({ cls: "dc-kbd", text: k });
+			r.createSpan({ text: v });
+		}
+	}
+
+	private renderLayout(nodes: DNode[]): void {
+		const ed = this.editor;
+		const body = this.section("Layout");
+		const ids = () => this.ids();
+		const rel = (n: DNode) => {
+			const parent = ed.doc.get(n.parent);
+			const origin = parent && parent.type !== "page" ? apply(ed.doc.worldMatrix(parent.id), { x: 0, y: 0 }) : { x: 0, y: 0 };
+			const b = ed.doc.worldBounds(n.id);
+			return { x: b.x - origin.x, y: b.y - origin.y };
+		};
+		const grid = body.createDiv({ cls: "dc-grid2" });
+		this.add(numberField(grid, ed, { label: "X", get: () => common(this.nodes(), (n) => Math.round(rel(n).x * 100) / 100), set: (v) => ed.setWorldPosition(ids(), v, null, "x") }));
+		this.add(numberField(grid, ed, { label: "Y", get: () => common(this.nodes(), (n) => Math.round(rel(n).y * 100) / 100), set: (v) => ed.setWorldPosition(ids(), null, v, "y") }));
+		this.add(numberField(grid, ed, { label: "W", min: 0, get: () => common(this.nodes(), (n) => n.width), set: (v) => ed.resizeTo(ids(), v, null, "w") }));
+		if (!nodes.every((n) => n.type === "line")) {
+			this.add(numberField(grid, ed, { label: "H", min: 1, get: () => common(this.nodes(), (n) => n.height), set: (v) => ed.resizeTo(ids(), null, v, "h") }));
+		}
+		this.add(numberField(grid, ed, { label: "icon:rotate-cw", tooltip: "Rotation", suffix: "°", precision: 1, get: () => common(this.nodes(), (n) => n.rotation), set: (v) => ed.setRotation(ids(), v, "rot") }));
+		if (nodes.every((n) => n.type === "rect" || n.type === "frame")) {
+			this.add(numberField(grid, ed, { label: "icon:square-dashed", tooltip: "Corner radius", min: 0, get: () => common(this.nodes(), (n) => n.cornerRadius), set: (v) => this.edit((n) => (n.cornerRadius = v), "radius") }));
+		}
+		if (nodes.every((n) => n.type === "frame")) {
+			const row = body.createDiv({ cls: "dc-row dc-check-row" });
+			const cb = row.createEl("input", { type: "checkbox" });
+			cb.id = "dc-clip";
+			row.createEl("label", { text: "Clip content", attr: { for: "dc-clip" } });
+			const f: Field = { el: row, update: () => (cb.checked = common(this.nodes(), (n) => !!n.clipsContent) ?? false) };
+			cb.addEventListener("change", () => this.edit((n) => (n.clipsContent = cb.checked), "clip"));
+			f.update();
+			this.add(f);
+		}
+	}
+
+	private renderLayer(nodes: DNode[]): void {
+		const ed = this.editor;
+		const body = this.section("Layer");
+		const grid = body.createDiv({ cls: "dc-grid2" });
+		this.add(numberField(grid, ed, { label: "icon:blend", tooltip: "Opacity", suffix: "%", scale: 100, min: 0, max: 1, precision: 0, get: () => common(this.nodes(), (n) => n.opacity), set: (v) => this.edit((n) => (n.opacity = v), "opacity") }));
+		void nodes;
+	}
+
+	private renderText(nodes: DNode[]): void {
+		const ed = this.editor;
+		const body = this.section("Text");
+		const style = <K extends keyof TextStyle>(k: K) => common(this.nodes(), (n) => (n.textStyle as TextStyle)[k]);
+		const setStyle = <K extends keyof TextStyle>(k: K, v: TextStyle[K], key: string) =>
+			this.edit((n) => {
+				if (n.textStyle) n.textStyle = { ...n.textStyle, [k]: v };
+			}, key);
+
+		// Font family with suggestions.
+		const famRow = body.createDiv({ cls: "dc-row" });
+		const fam = famRow.createEl("input", { type: "text", cls: "dc-text-input dc-grow" });
+		const listId = `dc-fonts-${Math.random().toString(36).slice(2)}`;
+		fam.setAttr("list", listId);
+		const dl = famRow.createEl("datalist");
+		dl.id = listId;
+		for (const f of FONT_SUGGESTIONS) dl.createEl("option", { value: f });
+		const famField: Field = {
+			el: famRow,
+			update: () => {
+				if (document.activeElement === fam) return;
+				const v = style("fontFamily");
+				fam.value = v ?? "";
+				fam.placeholder = v === null ? "Mixed" : "Font";
+			},
+		};
+		fam.addEventListener("keydown", (e) => {
+			e.stopPropagation();
+			if (e.key === "Enter") fam.blur();
+		});
+		fam.addEventListener("change", () => fam.value.trim() && setStyle("fontFamily", fam.value.trim(), "font"));
+		famField.update();
+		this.add(famField);
+
+		const row2 = body.createDiv({ cls: "dc-grid2" });
+		const weight = row2.createEl("select", { cls: "dropdown" });
+		for (const [w, label] of WEIGHTS) weight.createEl("option", { value: String(w), text: label });
+		const weightField: Field = {
+			el: weight,
+			update: () => {
+				const v = style("fontWeight");
+				weight.value = v === null ? "" : String(v);
+			},
+		};
+		weight.addEventListener("change", () => setStyle("fontWeight", Number(weight.value), "weight"));
+		weightField.update();
+		this.add(weightField);
+		this.add(numberField(row2, ed, { label: "icon:a-large-small", tooltip: "Font size", min: 1, get: () => style("fontSize"), set: (v) => setStyle("fontSize", v, "size") }));
+
+		const grid = body.createDiv({ cls: "dc-grid2" });
+		const lh = numberField(grid, ed, {
+			label: "icon:baseline",
+			tooltip: "Line height (empty for auto)",
+			min: 0,
+			get: () => {
+				const v = style("lineHeight");
+				return v === null ? null : v;
+			},
+			set: (v) => setStyle("lineHeight", v, "lh"),
+		});
+		const lhInput = lh.el.querySelector("input");
+		const baseUpdate = lh.update.bind(lh);
+		lh.update = () => {
+			baseUpdate();
+			if (lhInput && document.activeElement !== lhInput && common(this.nodes(), (n) => n.textStyle?.lineHeight ?? null) === null) {
+				lhInput.placeholder = "Auto";
+			}
+		};
+		lhInput?.addEventListener("keydown", (e) => {
+			if (e.key === "Enter" && lhInput.value.trim() === "") setStyle("lineHeight", null, "lh");
+		});
+		lh.update();
+		this.add(lh);
+		this.add(numberField(grid, ed, { label: "icon:space", tooltip: "Letter spacing", get: () => style("letterSpacing"), set: (v) => setStyle("letterSpacing", v, "ls"), step: 0.1 }));
+
+		const row3 = body.createDiv({ cls: "dc-row dc-row-split" });
+		this.add(
+			segmented(
+				row3,
+				[
+					{ value: "left", icon: "align-left", tooltip: "Align left" },
+					{ value: "center", icon: "align-center", tooltip: "Align centre" },
+					{ value: "right", icon: "align-right", tooltip: "Align right" },
+				],
+				() => style("align"),
+				(v) => setStyle("align", v, "talign"),
+			),
+		);
+		this.add(
+			segmented<TextResize>(
+				row3,
+				[
+					{ value: "width", icon: "move-horizontal", tooltip: "Auto width" },
+					{ value: "height", icon: "move-vertical", tooltip: "Auto height" },
+					{ value: "fixed", icon: "maximize", tooltip: "Fixed size" },
+				],
+				() => common(this.nodes(), (n) => n.textResize ?? "width"),
+				(v) => this.edit((n) => (n.textResize = v), "resize-mode"),
+			),
+		);
+		void nodes;
+	}
+
+	/** Shows paints shared by every node; edits apply at the same index on each. */
+	private renderFills(nodes: DNode[]): void {
+		const ed = this.editor;
+		const count = common(nodes, (n) => n.fills.length);
+		const body = this.section("Fill", (actions) => {
+			iconButton(actions, "plus", "Add fill", () =>
+				this.edit((n) => n.fills.push({ type: "solid", color: n.type === "text" ? "#000000" : n.fills.length ? "#000000" : "#d9d9d9", opacity: n.fills.length ? 0.2 : 1, visible: true }), "add-fill"),
+			);
+		});
+		if (count === null) {
+			body.createDiv({ cls: "dc-hint", text: "Layers have different fills." });
+			return;
+		}
+		// Top paint first, as it is drawn last.
+		for (let i = count - 1; i >= 0; i--) {
+			const row = body.createDiv({ cls: "dc-paint-row" });
+			this.add(
+				colorField(row, {
+					get: () => common(this.nodes(), (n) => n.fills[i]?.color ?? null),
+					set: (hex, live) => this.edit((n) => n.fills[i] && (n.fills[i].color = hex), live ? `fill-color-${i}` : `fill-color-${i}`),
+				}),
+			);
+			this.add(numberField(row, ed, { label: "", suffix: "%", scale: 100, min: 0, max: 1, precision: 0, get: () => common(this.nodes(), (n) => n.fills[i]?.opacity ?? null), set: (v) => this.edit((n) => n.fills[i] && (n.fills[i].opacity = v), `fill-op-${i}`) }));
+			this.visibilityToggle(row, () => common(this.nodes(), (n) => n.fills[i]?.visible ?? true), (v) => this.edit((n) => n.fills[i] && (n.fills[i].visible = v), `fill-vis-${i}`));
+			iconButton(row, "minus", "Remove fill", () => this.edit((n) => n.fills.splice(i, 1), "remove-fill"));
+		}
+	}
+
+	private renderStrokes(nodes: DNode[]): void {
+		const ed = this.editor;
+		const count = common(nodes, (n) => n.strokes.length);
+		const body = this.section("Stroke", (actions) => {
+			iconButton(actions, "plus", "Add stroke", () => this.edit((n) => n.strokes.push({ color: "#000000", opacity: 1, width: 1, visible: true }), "add-stroke"));
+		});
+		if (count === null) {
+			body.createDiv({ cls: "dc-hint", text: "Layers have different strokes." });
+			return;
+		}
+		for (let i = count - 1; i >= 0; i--) {
+			const row = body.createDiv({ cls: "dc-paint-row" });
+			this.add(colorField(row, { get: () => common(this.nodes(), (n) => n.strokes[i]?.color ?? null), set: (hex) => this.edit((n) => n.strokes[i] && (n.strokes[i].color = hex), `stroke-color-${i}`) }));
+			this.add(numberField(row, ed, { label: "", suffix: "%", scale: 100, min: 0, max: 1, precision: 0, get: () => common(this.nodes(), (n) => n.strokes[i]?.opacity ?? null), set: (v) => this.edit((n) => n.strokes[i] && (n.strokes[i].opacity = v), `stroke-op-${i}`) }));
+			this.visibilityToggle(row, () => common(this.nodes(), (n) => n.strokes[i]?.visible ?? true), (v) => this.edit((n) => n.strokes[i] && (n.strokes[i].visible = v), `stroke-vis-${i}`));
+			iconButton(row, "minus", "Remove stroke", () => this.edit((n) => n.strokes.splice(i, 1), "remove-stroke"));
+			const row2 = body.createDiv({ cls: "dc-grid2" });
+			this.add(numberField(row2, ed, { label: "icon:minus", tooltip: "Stroke width", min: 0, get: () => common(this.nodes(), (n) => n.strokes[i]?.width ?? null), set: (v) => this.edit((n) => n.strokes[i] && (n.strokes[i].width = v), `stroke-w-${i}`) }));
+		}
+	}
+
+	private renderEffects(nodes: DNode[]): void {
+		const ed = this.editor;
+		const sig = common(nodes, (n) => n.effects.map((e) => e.type));
+		const body = this.section("Effects", (actions) => {
+			iconButton(actions, "plus", "Add effect", (e) => {
+				const menu = new Menu();
+				menu.addItem((i) =>
+					i.setTitle("Drop shadow").setIcon("copy").onClick(() =>
+						this.edit((n) => n.effects.push({ type: "drop-shadow", color: "#000000", opacity: 0.25, x: 0, y: 4, blur: 8, visible: true }), "add-effect"),
+					),
+				);
+				menu.addItem((i) =>
+					i.setTitle("Layer blur").setIcon("droplet").onClick(() => this.edit((n) => n.effects.push({ type: "layer-blur", radius: 4, visible: true }), "add-effect")),
+				);
+				menu.showAtMouseEvent(e);
+			});
+		});
+		if (sig === null) {
+			body.createDiv({ cls: "dc-hint", text: "Layers have different effects." });
+			return;
+		}
+		const eff = <T extends Effect>(i: number) => (n: DNode) => n.effects[i] as T | undefined;
+		sig.forEach((type, i) => {
+			const head = body.createDiv({ cls: "dc-paint-row" });
+			const label = head.createSpan({ cls: "dc-effect-label dc-grow" });
+			setIcon(label.createSpan(), type === "drop-shadow" ? "copy" : "droplet");
+			label.createSpan({ text: type === "drop-shadow" ? "Drop shadow" : "Layer blur" });
+			this.visibilityToggle(head, () => common(this.nodes(), (n) => n.effects[i]?.visible ?? true), (v) => this.edit((n) => n.effects[i] && (n.effects[i].visible = v), `fx-vis-${i}`));
+			iconButton(head, "minus", "Remove effect", () => this.edit((n) => n.effects.splice(i, 1), "remove-effect"));
+			const grid = body.createDiv({ cls: "dc-grid2" });
+			if (type === "drop-shadow") {
+				const get = (k: keyof DropShadow) => () => common(this.nodes(), (n) => (eff<DropShadow>(i)(n)?.[k] as number | undefined) ?? null);
+				const set = (k: "x" | "y" | "blur" | "opacity") => (v: number) =>
+					this.edit((n) => {
+						const e = eff<DropShadow>(i)(n);
+						if (e) e[k] = v;
+					}, `fx-${k}-${i}`);
+				this.add(numberField(grid, ed, { label: "X", get: get("x"), set: set("x") }));
+				this.add(numberField(grid, ed, { label: "Y", get: get("y"), set: set("y") }));
+				this.add(numberField(grid, ed, { label: "icon:droplet", tooltip: "Blur", min: 0, get: get("blur"), set: set("blur") }));
+				this.add(numberField(grid, ed, { label: "icon:blend", tooltip: "Opacity", suffix: "%", scale: 100, min: 0, max: 1, precision: 0, get: get("opacity"), set: set("opacity") }));
+				const crow = body.createDiv({ cls: "dc-paint-row" });
+				this.add(
+					colorField(crow, {
+						get: () => common(this.nodes(), (n) => eff<DropShadow>(i)(n)?.color ?? null),
+						set: (hex) =>
+							this.edit((n) => {
+								const e = eff<DropShadow>(i)(n);
+								if (e) e.color = hex;
+							}, `fx-color-${i}`),
+					}),
+				);
+			} else {
+				this.add(
+					numberField(grid, ed, {
+						label: "icon:droplet",
+						tooltip: "Blur radius",
+						min: 0,
+						get: () => common(this.nodes(), (n) => eff<LayerBlur>(i)(n)?.radius ?? null),
+						set: (v) =>
+							this.edit((n) => {
+								const e = eff<LayerBlur>(i)(n);
+								if (e) e.radius = v;
+							}, `fx-r-${i}`),
+					}),
+				);
+			}
+		});
+	}
+
+	private visibilityToggle(parent: HTMLElement, get: () => boolean | null, set: (v: boolean) => void): void {
+		const b = iconButton(parent, "eye", "Show or hide", () => set(!(get() ?? true)));
+		const f: Field = {
+			el: b,
+			update: () => {
+				const v = get() ?? true;
+				setIcon(b, v ? "eye" : "eye-off");
+				b.toggleClass("is-off", !v);
+			},
+		};
+		f.update();
+		this.add(f);
+	}
+}
