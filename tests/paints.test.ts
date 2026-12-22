@@ -247,6 +247,16 @@ describe("shadows and blurs", () => {
 		expect(css).toContain("backdrop-filter: blur(12px)");
 	});
 
+	it("can keep a drop shadow from showing through see-through fills", () => {
+		const { ed, id } = card([{ type: "drop-shadow", showBehind: false }, { type: "drop-shadow", showBehind: true }, { type: "inner-shadow", showBehind: false }]);
+		const [hidden, shown, inner] = ed.doc.must(id).effects;
+		expect(hidden).toMatchObject({ showBehind: false });
+		expect(shown).not.toHaveProperty("showBehind");
+		expect(inner).not.toHaveProperty("showBehind");
+		const svg = exportSvg(ed.doc, [id], measurer);
+		expect(svg.match(/operator="out"/g)).toHaveLength(1);
+	});
+
 	it("exports them to SVG filters in order", () => {
 		const { ed, id } = card([{ type: "drop-shadow", spread: 3 }, { type: "inner-shadow" }]);
 		const svg = exportSvg(ed.doc, [id], measurer);

@@ -106,6 +106,8 @@ export interface DropShadow {
 	blur: number;
 	/** Grows (or, below 0, shrinks) the shadow's shape before blurring. Default 0. */
 	spread?: number;
+	/** false cuts the shadow away under the layer, so it doesn't show through see-through fills. Default true. */
+	showBehind?: boolean;
 	visible: boolean;
 }
 

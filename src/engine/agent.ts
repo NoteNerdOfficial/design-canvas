@@ -110,6 +110,7 @@ function parseEffects(value: unknown, at: string): Effect[] {
 				y: num(e.y ?? (inner ? 2 : 4), `${where}.y`),
 				blur: num(e.blur ?? (inner ? 4 : 8), `${where}.blur`),
 				...(spread ? { spread } : {}),
+				...(!inner && e.showBehind === false ? { showBehind: false } : {}),
 				visible: e.visible !== false,
 			};
 		}

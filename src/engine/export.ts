@@ -234,6 +234,8 @@ export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, image
 						`<feOffset dx="${num(e.x)}" dy="${num(e.y)}" result="${next}s"/>`,
 						`<feFlood flood-color="${e.color}" flood-opacity="${num(e.opacity)}"/>`,
 						`<feComposite operator="in" in2="${next}s"/>`,
+						// Cut away under the shape when the shadow shouldn't show through see-through fills.
+						...(e.showBehind === false ? [`<feComposite operator="out" in2="SourceAlpha"/>`] : []),
 						`<feMerge result="${next}"><feMergeNode/><feMergeNode in="${prev}"/></feMerge>`,
 					);
 				} else if (e.type === "inner-shadow") {

@@ -1914,6 +1914,24 @@ export class PropertiesPanel {
 					}),
 				);
 				this.add(numberField(crow, ed, { label: "", tooltip: "Opacity", suffix: "%", scale: 100, min: 0, max: 1, precision: 0, get: get("opacity"), set: set("opacity") }));
+				if (type === "drop-shadow") {
+					const row = body.createDiv({ cls: "dc-row dc-check-row" });
+					const cb = row.createEl("input", { type: "checkbox" });
+					cb.id = `dc-fx-behind-${i}`;
+					const lbl = row.createEl("label", { text: "Show behind see-through fills", attr: { for: cb.id } });
+					setTooltip(lbl, "Off: the shadow is cut away under the layer, so a see-through fill shows what is behind it, not the shadow");
+					const f: Field = { el: row, update: () => (cb.checked = common(this.nodes(), (n) => eff<DropShadow>(i)(n)?.showBehind !== false) ?? true) };
+					cb.addEventListener("change", () =>
+						this.edit((n) => {
+							const e = eff<DropShadow>(i)(n);
+							if (!e) return;
+							if (cb.checked) delete e.showBehind;
+							else e.showBehind = false;
+						}, `fx-behind-${i}`),
+					);
+					f.update();
+					this.add(f);
+				}
 			} else {
 				type Blur = LayerBlur | BackgroundBlur;
 				this.add(

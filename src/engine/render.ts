@@ -283,40 +283,48 @@ function paintShape(ctx: CanvasRenderingContext2D, doc: Doc, n: DNode, opts: Dra
 	for (const s of shadows) {
 		if (s.type !== "drop-shadow") continue;
 		ctx.save();
+		const spread = s.spread ?? 0;
+		if (s.showBehind === false && hasPath && n.type !== "line") {
+			// Keep the shadow outside the shape: clip to everything but it.
+			const far = Math.max(n.width, n.height) * 4 + s.blur * 4 + Math.abs(s.x) + Math.abs(s.y) + Math.abs(spread) + 1000;
+			outline(ctx, doc, n);
+			ctx.rect(-far, -far, n.width + far * 2, n.height + far * 2);
+			ctx.clip("evenodd");
+		}
+		// The shape casting the shadow is drawn far off the canvas and its shadow moved back, so only
+		// the shadow lands here: never the shape itself, which would show through see-through fills.
+		const m = ctx.getTransform();
+		const unit = Math.hypot(m.a, m.b) || 1;
+		const away = (Math.max(ctx.canvas.width, ctx.canvas.height) * 2 + s.blur * opts.scale * 4 + 1000) / unit;
 		ctx.shadowColor = rgba(s.color, s.opacity);
 		ctx.shadowBlur = s.blur * opts.scale;
-		ctx.shadowOffsetX = s.x * opts.scale;
-		ctx.shadowOffsetY = s.y * opts.scale;
+		ctx.shadowOffsetX = s.x * opts.scale + away * m.a;
+		ctx.shadowOffsetY = s.y * opts.scale + away * m.b;
+		ctx.translate(-away, 0);
 		const solid = rgba(s.color, s.opacity);
 		if (isText) {
 			if (n.id !== opts.skipTextId) drawText(ctx, n, opts.measurer, solid, opts.scale);
 		} else if (hasPath) {
-			const spread = s.spread ?? 0;
-			if (spread < 0 && n.type !== "line") {
-				// A negative spread shrinks the shape about its centre.
-				scaleAbout(ctx, n, spread);
-				outline(ctx, doc, n);
-			}
-			if (fills.length || n.type !== "line") {
-				ctx.fillStyle = solid;
-				if (n.type !== "line") ctx.fill(rule);
-			}
+			if (spread < 0 && n.type !== "line") scaleAbout(ctx, n, spread); // A negative spread shrinks the shape about its centre.
+			outline(ctx, doc, n);
+			ctx.fillStyle = solid;
+			ctx.strokeStyle = solid;
+			if (n.type !== "line") ctx.fill(rule);
 			if (spread > 0 && n.type !== "line") {
 				// A positive spread grows it by stroking the outline.
-				ctx.strokeStyle = solid;
 				ctx.lineJoin = "round";
 				ctx.lineWidth = spread * 2;
 				ctx.stroke();
 			}
 			if (strokes.length) {
-				ctx.strokeStyle = solid;
 				ctx.lineWidth = strokes[0].width + Math.max(0, spread) * 2;
 				ctx.stroke();
 			}
-			if (spread < 0) outline(ctx, doc, n);
 		}
 		ctx.restore();
 	}
+	// The path isn't part of the saved state: trace the shape again for the fills.
+	if (shadows.length && hasPath) outline(ctx, doc, n);
 
 	if (isText) {
 		if (n.id === opts.skipTextId) return;
