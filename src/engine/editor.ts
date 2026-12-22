@@ -13,6 +13,7 @@ import {
 	unionRects,
 } from "./geometry";
 import { Guide, Measure } from "./snap";
+import { createInstance, detachInstance, findVariant, instanceRootOf, parseVariant, resetInstance, settleComponents, swapInstance, syncInstance, variantName } from "./components";
 import { applyConstraints } from "./constraints";
 import { ImageSource } from "./images";
 import { LayoutSlot, defaultLayout, hasLayout, settleLayout, sizingOf } from "./layout";
@@ -211,10 +212,15 @@ export class Editor {
 	/** Brings auto layout up to date with the edits in a transaction. */
 	private settle(tx: Transaction): void {
 		const pinned = new Set(this.selection);
+		if (this.editingTextId) pinned.add(this.editingTextId);
+		settleComponents(tx, pinned, this.measurer);
 		applyConstraints(tx, pinned);
 		settleLayout(tx, this.measurer, this.floating, this.slot);
 		// Frames that auto layout resized pass the change on to their children.
 		applyConstraints(tx, pinned);
+		// Layout can resize a main component; its instances follow, then lay out.
+		settleComponents(tx, new Set(), this.measurer);
+		settleLayout(tx, this.measurer, this.floating, this.slot);
 	}
 
 	undo(): void {
@@ -415,7 +421,7 @@ export class Editor {
 			if (parentAt >= 0) return path[parentAt + 1] ?? path[parentAt];
 		}
 		const top = path[0];
-		if (top.type === "frame" && top.children.length > 0) {
+		if (top.type === "frame" && top.children.length > 0 && !top.instanceOf) {
 			// A top-level frame with content behaves like a board: clicks reach its layers.
 			return path[1] ?? null;
 		}
@@ -591,7 +597,7 @@ export class Editor {
 			const parent = parentId ? this.doc.must(parentId) : this.frameAt({ x: world.x + world.width / 2, y: world.y + world.height / 2 }) ?? this.page;
 			const local = parent.type === "page" ? { x: world.x, y: world.y } : this.doc.toLocal(parent.id, world);
 			const node = makeNode(type, { x: local.x, y: local.y, width: world.width, height: world.height, ...props });
-			if (type === "frame" && parent.type === "page") node.name = this.nextName("Frame");
+			if (type === "frame" && parent.type === "page" && !props.name) node.name = this.nextName("Frame");
 			tx.insert(node, parent.id);
 			this.fitText(tx, node.id);
 			this.selection = [node.id];
@@ -661,6 +667,12 @@ export class Editor {
 			const parent = this.doc.must(n.parent as string);
 			const nodes = this.cloneTree(id);
 			const root = this.insertTree(tx, nodes, parent.id, parent.children.indexOf(id) + 1);
+			// A copy of a main component is an instance of it.
+			if (n.isComponent) {
+				for (const c of [...root.children]) tx.remove(c);
+				tx.update(root.id, { isComponent: undefined, instanceOf: n.id, sourceId: n.id, overrides: undefined, constraints: undefined });
+				syncInstance(tx, root.id);
+			}
 			if (offset.x || offset.y) this.moveBy(tx, [root.id], offset);
 			out.push(root.id);
 		}
@@ -805,6 +817,116 @@ export class Editor {
 				}
 			},
 		);
+	}
+
+	// ----------------------------------------------------------- components
+
+	/** Makes the selected frame a main component, wrapping other selections in one first. */
+	createComponent(): void {
+		const sel = this.topSelection();
+		if (!sel.length) return;
+		const only = sel.length === 1 ? this.doc.must(sel[0]) : null;
+		if (only && (only.isComponent || only.instanceOf || only.isComponentSet)) return;
+		if (only && only.type === "frame") {
+			this.transact("Create component", (tx) => tx.update(only.id, { isComponent: true }));
+			return;
+		}
+		this.wrap("frame");
+		const frame = this.selection[0];
+		if (!frame) return;
+		this.transact("Create component", (tx) => tx.update(frame, { isComponent: true, fills: [], name: this.nextName("Component") }));
+		this.history.mergeLast();
+	}
+
+	/** Places a new instance of a main component beside it, or at a point. */
+	createInstanceOf(mainId: string, at?: Point): DNode | null {
+		const main = this.doc.get(mainId);
+		if (!main?.isComponent) return null;
+		return this.transact("Create instance", (tx) => {
+			const b = this.doc.worldBounds(main.id);
+			const world = at ?? { x: b.x + b.width + 40, y: b.y };
+			const parent = this.frameAt(world) ?? this.page;
+			const local = parent.type === "page" ? world : this.doc.toLocal(parent.id, world);
+			const inst = createInstance(tx, main.id, parent.id, local);
+			this.selection = [inst.id];
+			return inst;
+		});
+	}
+
+	detachSelection(): void {
+		const roots = this.selection.map((id) => this.doc.get(id)).filter((n): n is DNode => !!n?.instanceOf);
+		if (!roots.length) return;
+		this.transact("Detach instance", (tx) => roots.forEach((r) => detachInstance(tx, r.id)));
+	}
+
+	resetSelection(): void {
+		const roots = [...new Set(this.selection.map((id) => instanceRootOf(this.doc, id)?.id).filter((id): id is string => !!id))];
+		if (!roots.length) return;
+		this.transact("Reset instance", (tx) => roots.forEach((r) => resetInstance(tx, r)));
+	}
+
+	/** Selects the main component of the selected instance and brings it into view. */
+	goToMain(): void {
+		const n = this.doc.get(this.selection[0]);
+		const mainId = n?.instanceOf ?? n?.sourceId;
+		if (!mainId || !this.doc.get(mainId)) return;
+		this.select([mainId]);
+		this.zoomToSelection();
+	}
+
+	/** Puts selected main components side by side in a component set, as variants. */
+	combineAsVariants(): void {
+		const comps = this.topSelection().map((id) => this.doc.must(id));
+		if (!comps.length || !comps.every((c) => c.isComponent) || new Set(comps.map((c) => c.parent)).size !== 1) return;
+		this.wrap("frame");
+		const set = this.selection[0];
+		if (!set) return;
+		this.transact("Combine as variants", (tx) => {
+			const kids = this.doc.must(set).children;
+			kids.forEach((id, i) => {
+				const c = this.doc.must(id);
+				if (!c.name.includes("=")) tx.update(id, { name: variantName({ Variant: c.name || `Variant ${i + 1}` }) });
+			});
+			tx.update(set, {
+				isComponentSet: true,
+				name: this.nextName("Component set"),
+				fills: [],
+				strokes: [{ color: "#8b5cf6", opacity: 1, width: 1, visible: true }],
+				cornerRadius: 8,
+				layout: { direction: "horizontal", gap: 24, padding: { top: 24, right: 24, bottom: 24, left: 24 }, justify: "start", align: "start" },
+				sizing: { h: "hug", v: "hug" },
+			});
+		});
+		this.history.mergeLast();
+	}
+
+	/** Adds a copy of a variant to its component set. */
+	addVariant(setId: string): void {
+		const set = this.doc.get(setId);
+		if (!set?.isComponentSet || !set.children.length) return;
+		this.transact("Add variant", (tx) => {
+			const last = set.children[set.children.length - 1];
+			const root = this.insertTree(tx, this.cloneTree(last), set.id);
+			const props = parseVariant(root.name);
+			const key = Object.keys(props)[0] ?? "Variant";
+			const existing = new Set(set.children.map((id) => parseVariant(this.doc.must(id).name)[key]));
+			let k = 2;
+			while (existing.has(`Variant ${k}`)) k++;
+			tx.update(root.id, { name: variantName({ ...props, [key]: `Variant ${k}` }) });
+			this.selection = [root.id];
+		});
+	}
+
+	/** Switches an instance to the variant with one property changed. */
+	setVariant(instanceId: string, prop: string, value: string): void {
+		const inst = this.doc.get(instanceId);
+		const main = inst ? this.doc.get(inst.instanceOf) : null;
+		const set = main ? this.doc.get(main.parent) : null;
+		if (!inst || !main || !set?.isComponentSet) return;
+		const wanted = { ...parseVariant(main.name), [prop]: value };
+		const target = findVariant(this.doc, set.id, wanted, prop);
+		if (!target || target.id === main.id) return;
+		this.transact("Change variant", (tx) => swapInstance(tx, inst.id, target.id));
 	}
 
 	groupSelection(): void {

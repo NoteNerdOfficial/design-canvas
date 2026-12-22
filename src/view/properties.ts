@@ -1,5 +1,6 @@
 import { Menu, setIcon } from "obsidian";
 import { Editor } from "../engine/editor";
+import { instanceRootOf, parseVariant, variantProperties } from "../engine/components";
 import { hasLayout, sizingOf } from "../engine/layout";
 import { apply } from "../engine/geometry";
 import { AutoLayout, DNode, DropShadow, Effect, HConstraint, VConstraint, ImagePaint, ImageScaleMode, LayerBlur, LayoutAlign, LayoutDirection, SizingMode, TextResize, TextStyle } from "../engine/types";
@@ -97,7 +98,7 @@ export class PropertiesPanel {
 	/** Changes that need the panel rebuilt rather than just refreshed. */
 	private signatureOf(nodes: DNode[]): string {
 		return JSON.stringify(
-			nodes.map((n) => [n.id, n.type, n.fills.map((f) => f.type), n.strokes.length, n.effects.map((e) => e.type), n.parent, !!n.layout, hasLayout(this.editor.doc.get(n.parent))]),
+			nodes.map((n) => [n.id, n.type, n.fills.map((f) => f.type), n.strokes.length, n.effects.map((e) => e.type), n.parent, !!n.layout, hasLayout(this.editor.doc.get(n.parent)), !!n.isComponent, !!n.isComponentSet, n.instanceOf, n.sourceId]),
 		);
 	}
 
@@ -126,7 +127,7 @@ export class PropertiesPanel {
 		const types = new Set(nodes.map((n) => n.type));
 		head.createSpan({
 			cls: "dc-props-kind",
-			text: nodes.length === 1 ? TYPE_LABELS[nodes[0].type] ?? "Layer" : types.size === 1 ? `${nodes.length} × ${TYPE_LABELS[nodes[0].type]}` : `${nodes.length} layers`,
+			text: nodes.length === 1 ? (nodes[0].isComponentSet ? "Component set" : nodes[0].isComponent ? "Component" : nodes[0].instanceOf ? "Instance" : TYPE_LABELS[nodes[0].type] ?? "Layer") : types.size === 1 ? `${nodes.length} × ${TYPE_LABELS[nodes[0].type]}` : `${nodes.length} layers`,
 		});
 
 		// Alignment.
@@ -149,6 +150,7 @@ export class PropertiesPanel {
 			iconButton(align, "align-vertical-distribute-center", "Distribute vertically", () => ed.distribute("y"));
 		}
 
+		this.renderComponent(nodes);
 		this.renderLayout(nodes);
 		if (nodes.every((n) => n.type === "frame")) this.renderAutoLayout(nodes);
 		if (nodes.every((n) => { const p = ed.doc.get(n.parent); return p?.type === "frame" && !p.layout; })) this.renderConstraints();
@@ -205,6 +207,7 @@ export class PropertiesPanel {
 			["⌘ click", "Select inside groups"],
 			["Enter / Esc", "Select children / parent"],
 			["⇧A", "Add auto layout"],
+			["⌥⌘K / ⌥⌘B", "Create component / detach"],
 			["⌥ hover", "Measure distances"],
 			["⇧⌘K", "Place image"],
 		];
@@ -363,6 +366,79 @@ export class PropertiesPanel {
 		side("right", "R", "Right padding");
 		side("bottom", "B", "Bottom padding");
 		side("left", "L", "Left padding");
+	}
+
+	/** Component, component set and instance controls. */
+	private renderComponent(nodes: DNode[]): void {
+		const ed = this.editor;
+		const doc = ed.doc;
+		const one = nodes.length === 1 ? nodes[0] : null;
+		const button = (row: HTMLElement, text: string, onClick: () => void, cls = "") => {
+			const b = row.createEl("button", { text, cls: `dc-btn ${cls}`.trim() });
+			b.addEventListener("click", onClick);
+			return b;
+		};
+		if (nodes.length > 1 && nodes.every((n) => n.isComponent)) {
+			const body = this.section("Components");
+			button(body.createDiv({ cls: "dc-row" }), "Combine as variants", () => ed.combineAsVariants());
+			return;
+		}
+		if (!one) return;
+		if (one.isComponentSet) {
+			const body = this.section("Component set", (a) => iconButton(a, "plus", "Add variant", () => ed.addVariant(one.id)));
+			const props = variantProperties(doc, one.id);
+			if (!props.size) body.createDiv({ cls: "dc-hint", text: "Name variants like Size=Small, State=Hover to give them properties." });
+			for (const [k, vals] of props) {
+				const row = body.createDiv({ cls: "dc-row dc-variant-row" });
+				row.createSpan({ cls: "dc-variant-key", text: k });
+				row.createSpan({ cls: "dc-variant-values", text: vals.join(", ") });
+			}
+			return;
+		}
+		if (one.isComponent) {
+			const inSet = doc.get(one.parent)?.isComponentSet;
+			const body = this.section(inSet ? "Variant" : "Main component");
+			const row = body.createDiv({ cls: "dc-row" });
+			button(row, "Create instance", () => ed.createInstanceOf(one.id));
+			const count = [...doc.nodes.values()].filter((n) => n.instanceOf === one.id).length;
+			body.createDiv({ cls: "dc-hint", text: count === 1 ? "1 instance" : `${count} instances` });
+			return;
+		}
+		const root = one.instanceOf ? one : one.sourceId ? instanceRootOf(doc, one.id) : null;
+		if (!root) {
+			if (one.type === "frame") {
+				const body = this.section("Component");
+				button(body.createDiv({ cls: "dc-row" }), "Create component", () => ed.createComponent());
+			}
+			return;
+		}
+		const main = doc.get(root.instanceOf);
+		const body = this.section(one === root ? "Instance" : "In instance");
+		const head = body.createDiv({ cls: "dc-row dc-instance-head" });
+		const link = head.createEl("button", { cls: "dc-btn dc-grow dc-instance-main", text: main ? main.name : "Main component missing" });
+		setIcon(link.createSpan({ cls: "dc-instance-icon" }), "component");
+		link.prepend(link.lastChild as Node);
+		link.title = "Go to main component";
+		if (main) link.addEventListener("click", () => ed.goToMain());
+		else link.addClass("is-disabled");
+		const set = main ? doc.get(main.parent) : null;
+		if (one === root && main && set?.isComponentSet) {
+			const current = parseVariant(main.name);
+			for (const [k, vals] of variantProperties(doc, set.id)) {
+				const row = body.createDiv({ cls: "dc-sizing-field dc-variant-pick" });
+				row.createSpan({ cls: "dc-variant-key", text: k });
+				const sel = row.createEl("select", { cls: "dropdown" });
+				for (const v of vals) sel.createEl("option", { value: v, text: v });
+				sel.value = current[k] ?? "";
+				sel.addEventListener("change", () => ed.setVariant(root.id, k, sel.value));
+			}
+		}
+		const hasOverrides = (id: string): boolean => !!doc.get(id)?.overrides?.length || (doc.get(id)?.children ?? []).some(hasOverrides);
+		const actions = body.createDiv({ cls: "dc-grid2" });
+		const reset = button(actions, "Reset", () => ed.resetSelection());
+		reset.title = "Drop overrides so the instance matches its main component";
+		if (!hasOverrides(root.id)) reset.addClass("is-disabled");
+		if (one === root) button(actions, "Detach", () => ed.detachSelection()).title = "Turn the instance into plain layers";
 	}
 
 	/** How children of a normal frame follow when it is resized. */

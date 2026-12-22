@@ -6,6 +6,9 @@ import { ImageSource, imageRect } from "./images";
 import { Measure } from "./snap";
 import { DNode, ImagePaint } from "./types";
 
+/** Marks main components, component sets and instances. */
+export const COMPONENT_COLOR = "#8b5cf6";
+
 export interface Theme {
 	canvas: string;
 	accent: string;
@@ -375,7 +378,8 @@ export class Renderer {
 			const n = editor.doc.must(id);
 			const selected = editor.selection.includes(id);
 			const hovered = editor.hover === id || editor.hoverLabel === id;
-			ctx.fillStyle = selected || hovered ? theme.accent : theme.label;
+			const isComponentish = n.isComponent || n.isComponentSet || !!n.instanceOf;
+			ctx.fillStyle = selected || hovered ? theme.accent : isComponentish ? COMPONENT_COLOR : theme.label;
 			ctx.save();
 			ctx.beginPath();
 			ctx.rect(r.x, r.y - 2, r.width, r.height + 4);

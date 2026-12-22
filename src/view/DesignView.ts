@@ -448,7 +448,16 @@ export class DesignView extends TextFileView {
 			menu.addSeparator();
 			menu.addItem((i) => i.setTitle("Group selection").setIcon("group").onClick(() => ed.groupSelection()));
 			menu.addItem((i) => i.setTitle("Frame selection").setIcon("frame").onClick(() => ed.frameSelection()));
-			if (nodes.every((n) => n.type === "frame" && n.layout)) menu.addItem((i) => i.setTitle("Remove auto layout").setIcon("layout-template").onClick(() => ed.removeAutoLayout()));
+			menu.addSeparator();
+			const one = nodes.length === 1 ? nodes[0] : null;
+			if (one?.isComponent) menu.addItem((i) => i.setTitle("Create instance").setIcon("diamond").onClick(() => ed.createInstanceOf(one.id)));
+			if (nodes.length > 1 && nodes.every((n) => n.isComponent)) menu.addItem((i) => i.setTitle("Combine as variants").setIcon("boxes").onClick(() => ed.combineAsVariants()));
+			if (one?.isComponentSet) menu.addItem((i) => i.setTitle("Add variant").setIcon("plus").onClick(() => ed.addVariant(one.id)));
+			if (one && (one.instanceOf || one.sourceId)) menu.addItem((i) => i.setTitle("Go to main component").setIcon("component").onClick(() => ed.goToMain()));
+			if (nodes.some((n) => n.instanceOf || n.sourceId)) menu.addItem((i) => i.setTitle("Reset instance").setIcon("rotate-ccw").onClick(() => ed.resetSelection()));
+			if (nodes.some((n) => n.instanceOf)) menu.addItem((i) => i.setTitle("Detach instance").setIcon("unlink").onClick(() => ed.detachSelection()));
+			if (!nodes.some((n) => n.isComponent || n.instanceOf || n.isComponentSet)) menu.addItem((i) => i.setTitle("Create component").setIcon("component").onClick(() => ed.createComponent()));
+						if (nodes.every((n) => n.type === "frame" && n.layout)) menu.addItem((i) => i.setTitle("Remove auto layout").setIcon("layout-template").onClick(() => ed.removeAutoLayout()));
 			else menu.addItem((i) => i.setTitle("Add auto layout").setIcon("layout-template").onClick(() => ed.addAutoLayout()));
 			if (nodes.some((n) => n.type === "group" || n.type === "frame")) {
 				menu.addItem((i) => i.setTitle("Ungroup").setIcon("ungroup").onClick(() => ed.ungroupSelection()));

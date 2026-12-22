@@ -121,6 +121,16 @@ export interface DNode {
 	absolute?: boolean;
 	/** How a child of a normal frame follows when the frame is resized. Default left and top. */
 	constraints?: { h: HConstraint; v: VConstraint };
+	/** Frames only: this frame is a main component that instances copy. */
+	isComponent?: boolean;
+	/** Frames only: holds variants of one component. */
+	isComponentSet?: boolean;
+	/** Instance roots: the main component they copy. */
+	instanceOf?: string;
+	/** Nodes in an instance: the node of the main component they mirror. */
+	sourceId?: string;
+	/** Nodes in an instance: properties changed here, which the main no longer updates. */
+	overrides?: string[];
 }
 
 export interface DesignFile {

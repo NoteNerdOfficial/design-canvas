@@ -645,3 +645,60 @@ body.dc-scrubbing * {
 	flex: 1;
 	min-width: 0;
 }
+
+/* -------------------------------------------------------- components */
+
+.dc-layer.is-component .dc-layer-icon,
+.dc-layer.is-component .dc-layer-name {
+	color: #8b5cf6;
+}
+
+.dc-layer.in-instance .dc-layer-icon {
+	color: #a78bfa;
+}
+
+.dc-instance-main {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	justify-content: flex-start;
+	color: #8b5cf6;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.dc-instance-icon {
+	display: flex;
+	flex: none;
+}
+
+.dc-instance-icon svg {
+	width: 14px;
+	height: 14px;
+}
+
+.dc-variant-row {
+	gap: 8px;
+	font-size: var(--font-ui-smaller);
+}
+
+.dc-variant-key {
+	flex: none;
+	min-width: 56px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
+.dc-variant-values {
+	color: var(--text-normal);
+}
+
+.dc-variant-pick {
+	margin-bottom: 6px;
+}
+
+.dc-btn.is-disabled {
+	opacity: 0.5;
+	pointer-events: none;
+}

@@ -38,7 +38,8 @@ export function applyConstraints(tx: Transaction, pinned: ReadonlySet<string>): 
 	};
 	const queue = [...tx.changes.keys()]
 		.map((id) => doc.get(id))
-		.filter((n): n is DNode => !!n && n.type === "frame" && !hasLayout(n) && resized(n))
+		// Instances take their layers' geometry from the main component instead.
+		.filter((n): n is DNode => !!n && n.type === "frame" && !hasLayout(n) && !n.instanceOf && !n.sourceId && resized(n))
 		.sort((a, b) => depth(a.id) - depth(b.id));
 	const done = new Set<string>();
 	while (queue.length) {

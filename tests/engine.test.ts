@@ -4,7 +4,7 @@ import { Editor, luminance } from "../src/engine/editor";
 import { apply, invert, multiply, translateRotate } from "../src/engine/geometry";
 import { measureBetween, snapRect } from "../src/engine/snap";
 import { TextMeasurer, layoutText } from "../src/engine/text";
-import { TextStyle } from "../src/engine/types";
+import { DNode, TextStyle } from "../src/engine/types";
 
 const measurer: TextMeasurer = { measure: (t: string, s: TextStyle) => t.length * s.fontSize * 0.5 };
 
@@ -408,5 +408,105 @@ describe("constraints", () => {
 		expect(ed.doc.must(kid.id).width).toBe(100);
 		ed.undo();
 		expect(ed.doc.must(kid.id).width).toBe(40);
+	});
+});
+
+describe("components", () => {
+	const setup = () => {
+		const ed = new Editor(emptyFile(), measurer);
+		const card = ed.createNode("frame", { x: 0, y: 0, width: 100, height: 60 });
+		const label = ed.createNode("text", { x: 10, y: 10, width: 40, height: 20 }, { text: "Hi" }, card.id);
+		const badge = ed.createNode("rect", { x: 80, y: 5, width: 15, height: 15 }, { constraints: { h: "right", v: "top" } }, card.id);
+		ed.select([card.id]);
+		ed.createComponent();
+		const inst = ed.createInstanceOf(card.id) as DNode;
+		return { ed, card, label, badge, inst };
+	};
+	const kids = (ed: Editor, id: string) => ed.doc.must(id).children.map((c) => ed.doc.must(c));
+
+	it("creates an instance that copies the main component", () => {
+		const { ed, card, inst } = setup();
+		expect(ed.doc.must(card.id).isComponent).toBe(true);
+		expect(inst.instanceOf).toBe(card.id);
+		expect(inst.x).toBe(140);
+		expect(kids(ed, inst.id).map((k) => k.text ?? k.type)).toEqual(["Hi", "rect"]);
+	});
+
+	it("follows changes to the main, except overridden properties", () => {
+		const { ed, card, label, inst } = setup();
+		const instLabel = kids(ed, inst.id)[0];
+		// Edit the instance's text: an override.
+		ed.select([instLabel.id]);
+		ed.updateNodes([instLabel.id], (n) => (n.text = "Hello"));
+		expect(ed.doc.must(instLabel.id).overrides).toEqual(["text"]);
+		// Edit the main: colour reaches the instance, text stays overridden.
+		ed.select([label.id]);
+		ed.updateNodes([label.id], (n) => {
+			n.text = "Hey";
+			n.fills = [{ type: "solid", color: "#ff0000", opacity: 1, visible: true }];
+		});
+		const after = ed.doc.must(instLabel.id);
+		expect(after.text).toBe("Hello");
+		expect(after.fills[0]).toMatchObject({ color: "#ff0000" });
+		// New layers in the main appear in instances.
+		ed.createNode("ellipse", { x: 5, y: 40, width: 10, height: 10 }, {}, card.id);
+		expect(kids(ed, inst.id).map((k) => k.type)).toEqual(["text", "rect", "ellipse"]);
+		// Reset brings the text back in line.
+		ed.select([inst.id]);
+		ed.resetSelection();
+		expect(ed.doc.must(instLabel.id).text).toBe("Hey");
+	});
+
+	it("applies constraints when an instance is resized", () => {
+		const { ed, inst } = setup();
+		ed.select([inst.id]);
+		ed.resizeTo([inst.id], 200, null);
+		const badge = kids(ed, inst.id)[1];
+		expect(badge.x).toBe(180);
+		expect(ed.doc.must(inst.id).overrides).toEqual(["width"]);
+	});
+
+	it("turns duplicates of a main into instances, and detaches", () => {
+		const { ed, card } = setup();
+		ed.select([card.id]);
+		ed.duplicateSelection();
+		const copy = ed.doc.must(ed.selection[0]);
+		expect(copy.instanceOf).toBe(card.id);
+		expect(copy.isComponent).toBeUndefined();
+		ed.detachSelection();
+		expect(ed.doc.must(copy.id).instanceOf).toBeUndefined();
+		expect(kids(ed, copy.id).every((k) => !k.sourceId)).toBe(true);
+	});
+
+	it("undoes instance creation in one step", () => {
+		const { ed, inst } = setup();
+		ed.undo();
+		expect(ed.doc.get(inst.id)).toBeUndefined();
+	});
+
+	it("switches variants, keeping overrides on matching layers", () => {
+		const ed = new Editor(emptyFile(), measurer);
+		const a = ed.createNode("frame", { x: 0, y: 0, width: 80, height: 30 }, { name: "Default" });
+		ed.createNode("text", { x: 5, y: 5, width: 30, height: 20 }, { text: "Go", name: "Label" }, a.id);
+		ed.select([a.id]);
+		ed.createComponent();
+		const b = ed.createNode("frame", { x: 200, y: 0, width: 80, height: 30 }, { name: "Hover", fills: [{ type: "solid", color: "#00ff00", opacity: 1, visible: true }] });
+		ed.createNode("text", { x: 5, y: 5, width: 30, height: 20 }, { text: "Go", name: "Label" }, b.id);
+		ed.select([b.id]);
+		ed.createComponent();
+		ed.select([a.id, b.id]);
+		ed.combineAsVariants();
+		const set = ed.doc.must(ed.selection[0]);
+		expect(set.isComponentSet).toBe(true);
+		expect(ed.doc.must(a.id).name).toBe("Variant=Default");
+		const inst = ed.createInstanceOf(a.id, { x: 0, y: 200 }) as DNode;
+		const label = kids(ed, inst.id)[0];
+		ed.select([label.id]);
+		ed.updateNodes([label.id], (n) => (n.text = "Buy"));
+		ed.setVariant(inst.id, "Variant", "Hover");
+		const swapped = ed.doc.must(inst.id);
+		expect(swapped.instanceOf).toBe(b.id);
+		expect(swapped.fills[0]).toMatchObject({ color: "#00ff00" });
+		expect(kids(ed, inst.id)[0].text).toBe("Buy");
 	});
 });

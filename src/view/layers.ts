@@ -145,7 +145,10 @@ export class LayersPanel {
 				this.render();
 			});
 		}
-		setIcon(row.createSpan({ cls: "dc-layer-icon" }), ICONS[n.type] ?? "square");
+		const icon = n.isComponentSet ? "boxes" : n.isComponent ? "component" : n.instanceOf ? "diamond" : (ICONS[n.type] ?? "square");
+		setIcon(row.createSpan({ cls: "dc-layer-icon" }), icon);
+		if (n.isComponent || n.isComponentSet || n.instanceOf) row.addClass("is-component");
+		else if (n.sourceId) row.addClass("in-instance");
 		const name = row.createSpan({ cls: "dc-layer-name", text: n.name });
 
 		const tools = row.createSpan({ cls: "dc-layer-tools" });
