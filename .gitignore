@@ -4,3 +4,4 @@ data.json
 .claude/
 CLAUDE.md
 *.map
+.DS_Store

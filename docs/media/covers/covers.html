@@ -1,0 +1,161 @@
+<!doctype html>
+<!--
+  Design Canvas cover shots, 1920x1200 (docs/media/cover-*.png). Render one at a time with
+  ?cover=effects|agents|vault
+  (served over http so the captures load), then screenshot the viewport.
+  The images beside it are captures of a 1600x942 area of an Obsidian window, cropped to it
+  (*-src.png, taken at 2x); crops and callout coordinates are in that window's CSS pixels.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920, initial-scale=1">
+<title>Design Canvas covers</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600;800&family=JetBrains+Mono:wght@500;700&display=block" rel="stylesheet">
+<style>
+  :root {
+    --ink: #0e0d13;
+    --text: #f5f3fb;
+    --muted: #a39eb6;
+    --faint: #7d7891;
+    --accent: #ff4f9e;
+    --rule: #2a2735;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1920px; height: 1200px; overflow: hidden; }
+  body {
+    background: var(--ink);
+    color: var(--text);
+    font-family: "Inter Tight", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    position: relative;
+  }
+  /* A faint pixel grid, like the canvas at high zoom, fading out to the right. */
+  body::before {
+    content: "";
+    position: absolute; inset: 0;
+    background-image: linear-gradient(rgba(255,255,255,0.045) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.045) 1px, transparent 1px);
+    background-size: 32px 32px;
+    mask-image: linear-gradient(to right, #000 0 30%, transparent 60%);
+    pointer-events: none;
+  }
+  .copy { position: absolute; left: 100px; top: 84px; width: 680px; z-index: 2; }
+  .kicker { display: flex; align-items: center; gap: 18px; font: 700 22px/1 "JetBrains Mono", monospace; letter-spacing: 0.16em; text-transform: uppercase; }
+  .tag { background: var(--accent); color: var(--ink); padding: 10px 12px 9px; border-radius: 3px; }
+  .ver { color: var(--muted); font-weight: 500; }
+  h1 { margin-top: 40px; margin-left: -6px; font: 800 140px/0.92 "Inter Tight", sans-serif; letter-spacing: -0.045em; }
+  /* The accent: a full stop in the accent colour. */
+  h1 i { font-style: normal; color: var(--accent); }
+  .lede { margin-top: 44px; font-weight: 600; font-size: 34px; line-height: 1.2; letter-spacing: -0.015em; color: #e4e0f1; text-wrap: pretty; }
+  .notes { position: absolute; left: 100px; bottom: 84px; width: 620px; z-index: 2; }
+  .notes-head { font: 700 18px/1 "JetBrains Mono", monospace; letter-spacing: 0.2em; text-transform: uppercase; color: var(--faint); padding-bottom: 18px; border-bottom: 2px solid var(--text); }
+  .note { display: grid; grid-template-columns: 58px 1fr; padding: 20px 0 19px; border-bottom: 1px solid var(--rule); }
+  .note b { font: 700 22px/1.4 "JetBrains Mono", monospace; color: var(--accent); }
+  .note div { font-weight: 600; font-size: 29px; line-height: 1.2; letter-spacing: -0.015em; }
+  .note span { display: block; margin-top: 6px; color: var(--muted); font-weight: 500; font-size: 20px; line-height: 1.35; letter-spacing: 0; }
+
+  /* The screenshot, bleeding off the right edge. */
+  .shot { position: absolute; z-index: 1; border-radius: 14px; overflow: hidden; background: #1e1e1e;
+    box-shadow: 0 40px 90px -20px rgba(0, 0, 0, 0.7), 0 14px 28px rgba(0, 0, 0, 0.4);
+    outline: 1px solid rgba(255, 255, 255, 0.14); }
+  .shot img { position: absolute; display: block; }
+  /* Behind the screenshot: a soft mesh of colour, like the shader fills. */
+  .slab { position: absolute; z-index: 0; border-radius: 28px 0 0 0;
+    background:
+      radial-gradient(60% 50% at 20% 20%, #ff4f9e 0%, transparent 70%),
+      radial-gradient(60% 60% at 80% 30%, #6d4aff 0%, transparent 70%),
+      radial-gradient(70% 60% at 40% 90%, #0ea5e9 0%, transparent 70%),
+      #3b1d8f; }
+  .pin {
+    position: absolute; z-index: 3; width: 48px; height: 48px; margin: -24px 0 0 -24px;
+    border-radius: 50%; background: var(--accent); color: var(--ink);
+    font: 700 22px/48px "JetBrains Mono", monospace; text-align: center;
+    box-shadow: 0 0 0 5px var(--ink), 0 10px 22px rgba(0,0,0,0.5);
+  }
+  .ring { position: absolute; z-index: 3; border: 3px solid var(--accent); border-radius: 10px; box-shadow: 0 0 0 3px rgba(14, 13, 19, 0.5), 0 0 24px rgba(255, 79, 158, 0.45); }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+const VER = "Design Canvas 0.1.0";
+const COVERS = {
+  effects: {
+    tag: "Effects", ver: VER,
+    title: "Effects<br>that move<i>.</i>",
+    lede: "Live shader effects for any layer or frame, from liquid glass to a single metal shine.",
+    notesHead: "In the properties panel",
+    notes: [
+      ["Glass that bends what's behind", "Glass, metal, holographic, glow and 17 more, live on the canvas."],
+      ["Settings for every effect", "Blur, refraction, colours and speed. Play in a loop, or once."],
+      ["Shadows and blurs too", "Inner shadows, spread, background blur, and shadows that skip see-through fills."],
+    ],
+    img: "effects-src.png",
+    crop: { x: 330, y: 70, w: 1270, h: 800 }, box: { left: 760, top: 250, width: 1160 },
+    slab: { left: 1600, top: 170, width: 420, height: 1100 },
+    pins: [ { n: 1, x: 366, y: 428 }, { n: 2, x: 1340, y: 316 }, { n: 3, x: 1340, y: 500 } ],
+    rings: [ { x: 366, y: 428, w: 462, h: 240 }, { x: 1340, y: 316, w: 240, h: 172 }, { x: 1340, y: 500, w: 240, h: 148 } ],
+  },
+  agents: {
+    tag: "Agents", ver: VER,
+    title: "Design with<br>your agent<i>.</i>", titleSize: 116,
+    lede: "Connect a coding agent and watch it build in your design, layer by layer.",
+    notesHead: "On the canvas",
+    notes: [
+      ["You see where it's working", "Its character walks to each layer and says what it is doing."],
+      ["Real layers, not a picture", "Everything it makes shows up in the layers panel, ready to edit."],
+      ["The same tools you use", "Auto layout, components, tokens and effects, over one MCP connection."],
+    ],
+    img: "agents-src.png",
+    crop: { x: 0, y: 70, w: 1300, h: 840 }, box: { left: 760, top: 250, width: 1160 },
+    slab: { left: 1600, top: 170, width: 420, height: 1100 },
+    pins: [ { n: 1, x: 1022, y: 280 }, { n: 2, x: 30, y: 140 }, { n: 3, x: 574, y: 682 } ],
+    rings: [ { x: 790, y: 280, w: 232, h: 46 }, { x: 30, y: 140, w: 206, h: 224 }, { x: 574, y: 682, w: 428, h: 78 } ],
+  },
+  vault: {
+    tag: "Embeds", ver: VER,
+    title: "Designs in<br>your notes<i>.</i>",
+    lede: "Designs are files in your vault. Embed a frame in any note and it stays up to date.",
+    notesHead: "In your vault",
+    notes: [
+      ["Embed a frame in a note", "![[App.design#Sign in]] shows it, effects and all."],
+      ["Edit it beside the note", "Change the design and the picture in the note follows."],
+      ["Just a file in your vault", "A .design file you can link, sync and back up like any note."],
+    ],
+    img: "vault-src.png",
+    crop: { x: 0, y: 0, w: 1600, h: 740 }, box: { left: 760, top: 250, width: 1160 },
+    slab: { left: 1600, top: 170, width: 420, height: 1100 },
+    pins: [ { n: 1, x: 32, y: 680 }, { n: 2, x: 990, y: 644 }, { n: 3, x: 974, y: 19 } ],
+    rings: [ { x: 32, y: 154, w: 656, h: 526 }, { x: 990, y: 644, w: 344, h: 60 }, { x: 794, y: 6, w: 142, h: 26 } ],
+  },
+};
+
+const key = new URLSearchParams(location.search).get("cover") || "effects";
+const c = COVERS[key];
+const scale = c.box.width / c.crop.w;            // cover px per window CSS px
+const boxH = Math.round(c.crop.h * scale);
+const at = (x, y) => ({ left: c.box.left + (x - c.crop.x) * scale, top: c.box.top + (y - c.crop.y) * scale });
+
+document.getElementById("root").innerHTML = `
+  <div class="copy">
+    <div class="kicker"><span class="tag">${c.tag}</span><span class="ver">${c.ver}</span></div>
+    <h1${c.titleSize ? ` style="font-size:${c.titleSize}px"` : ""}>${c.title}</h1>
+    <p class="lede">${c.lede}</p>
+  </div>
+  <div class="notes">
+    <div class="notes-head">${c.notesHead}</div>
+    ${c.notes.map(([h, s], i) => `<div class="note"><b>0${i + 1}</b><div>${h}<span>${s}</span></div></div>`).join("")}
+  </div>
+  <div class="slab" style="left:${c.slab.left}px;top:${c.slab.top}px;width:${c.slab.width}px;height:${c.slab.height}px"></div>
+  <div class="shot" style="left:${c.box.left}px;top:${c.box.top}px;width:${c.box.width}px;height:${boxH}px">
+    <img src="${c.img}" style="width:${1600 * scale}px;left:${-c.crop.x * scale}px;top:${-c.crop.y * scale}px">
+  </div>
+  ${c.rings.map((r) => { const p = at(r.x, r.y); return `<div class="ring" style="left:${p.left}px;top:${p.top}px;width:${r.w * scale}px;height:${r.h * scale}px"></div>`; }).join("")}
+  ${c.pins.map((p) => { const q = at(p.x, p.y); return `<div class="pin" style="left:${q.left}px;top:${q.top}px">${p.n}</div>`; }).join("")}
+`;
+document.fonts.ready.then(() => document.body.setAttribute("data-ready", "1"));
+</script>
+</body>
+</html>
