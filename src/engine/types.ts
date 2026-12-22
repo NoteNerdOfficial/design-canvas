@@ -216,6 +216,21 @@ export interface TextFrom {
 	property?: string;
 }
 
+/** How a prototype moves from one frame to the next. */
+export type Transition = "instant" | "dissolve" | "slide" | "push";
+
+/**
+ * What happens when the layer is clicked while the design plays: go to a
+ * frame on the same page, go back, or open a note or web address.
+ */
+export interface Interaction {
+	action: "navigate" | "back" | "open";
+	/** navigate: the frame's id. open: link text of a note, or a web address. */
+	target?: string;
+	/** navigate and back: how the frames change. Default dissolve. */
+	transition?: Transition;
+}
+
 export interface DNode {
 	id: string;
 	type: NodeType;
@@ -271,6 +286,8 @@ export interface DNode {
 	modes?: Record<string, string>;
 	/** A link to a note or other file, as link text such as "Folder/Note" or "Note#Heading". */
 	link?: string;
+	/** Prototypes: what clicking this layer does while the design plays. */
+	interaction?: Interaction;
 	/** Text layers: their words come from a note (a section, a block or a property) and follow it as it changes. */
 	textFrom?: TextFrom;
 	/** Polygons and stars: how many corners (or star points). */

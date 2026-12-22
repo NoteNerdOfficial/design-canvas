@@ -119,6 +119,7 @@ export default class DesignCanvasPlugin extends Plugin {
 			name: "Create new design",
 			callback: () => void this.createDesign(),
 		});
+		this.addCommand({ id: "play-prototype", name: "Play prototype", checkCallback: (checking) => this.withView(checking, (v) => v.play()) });
 		this.addCommand({ id: "open-gallery", name: "Open all designs", callback: () => void this.openGallery() });
 		this.addCommand({ id: "new-design-in", name: "Create new design in…", callback: () => new NewDesignModal(this).open() });
 		this.addCommand({

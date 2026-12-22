@@ -4578,3 +4578,157 @@ button.dc-gallery-card:focus-visible .dc-gallery-thumb {
 .dc-pop-heading:first-child {
 	padding-top: 2px;
 }
+
+/* Prototype section rows: a label and a control. */
+.dc-proto-row .dc-sizing-label {
+	flex: none;
+	width: 72px;
+}
+
+.dc-proto-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.dc-proto-hint {
+	padding: 0;
+	font-size: var(--font-ui-smaller);
+	color: var(--text-faint);
+}
+
+/* A prototype playing: frames drawn into a box, one over the other while they change. */
+.dc-player {
+	position: relative;
+	overflow: hidden;
+	width: 100%;
+	height: 100%;
+	cursor: default;
+}
+
+.dc-player.is-over-link {
+	cursor: pointer;
+}
+
+.dc-player-frame {
+	position: absolute;
+	inset: 0;
+}
+
+.dc-player-hot {
+	position: absolute;
+	border-radius: 4px;
+	background: color-mix(in srgb, var(--interactive-accent) 22%, transparent);
+	outline: 2px solid var(--interactive-accent);
+	pointer-events: none;
+	animation: dc-hot 700ms ease-out forwards;
+}
+
+@keyframes dc-hot {
+	0% { opacity: 0; }
+	20% { opacity: 1; }
+	100% { opacity: 0; }
+}
+
+/* Full screen. */
+.dc-play-modal .modal-bg {
+	background: #0c0c0d;
+	opacity: 1 !important;
+}
+
+.modal.dc-play {
+	width: 100vw;
+	height: 100vh;
+	max-width: none;
+	max-height: none;
+	padding: 0;
+	border: none;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
+	display: flex;
+	flex-direction: column;
+}
+
+.dc-play-stage {
+	flex: 1;
+	min-height: 0;
+	padding: 32px 32px 0;
+}
+
+.dc-play-bar {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	align-self: center;
+	margin: 14px 0 18px;
+	padding: 4px 6px;
+	border-radius: 10px;
+	background: rgba(255, 255, 255, 0.07);
+	color: rgba(255, 255, 255, 0.86);
+}
+
+.dc-play-bar .dc-play-btn {
+	color: rgba(255, 255, 255, 0.75);
+}
+
+.dc-play-bar .dc-play-btn:hover {
+	color: #fff;
+	background: rgba(255, 255, 255, 0.1);
+}
+
+.dc-play-bar .dc-play-btn.is-disabled {
+	opacity: 0.35;
+	pointer-events: none;
+}
+
+.dc-play-where {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	min-width: 160px;
+	justify-content: center;
+	padding: 0 8px;
+	font-size: var(--font-ui-small);
+}
+
+.dc-play-count {
+	color: rgba(255, 255, 255, 0.5);
+	font-size: var(--font-ui-smaller);
+	font-variant-numeric: tabular-nums;
+}
+
+/* An embedded prototype in a note: small back and full-screen buttons over it. */
+.dc-embed.is-prototype {
+	position: relative;
+}
+
+.dc-embed-proto {
+	position: relative;
+}
+
+.dc-embed-tools {
+	position: absolute;
+	top: 8px;
+	right: 8px;
+	display: flex;
+	gap: 2px;
+	padding: 2px;
+	border-radius: 8px;
+	background: var(--background-primary);
+	border: 1px solid var(--background-modifier-border);
+	box-shadow: var(--shadow-s);
+	opacity: 0;
+	transition: opacity 120ms ease-out;
+}
+
+.dc-embed:hover .dc-embed-tools,
+.dc-embed-tools:focus-within {
+	opacity: 1;
+}
+
+.dc-embed-tools .clickable-icon.is-disabled {
+	opacity: 0.35;
+	pointer-events: none;
+}

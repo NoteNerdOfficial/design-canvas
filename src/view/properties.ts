@@ -8,7 +8,8 @@ import { collections, findVariable, getPath } from "../engine/variables";
 import { hasLayout, sizingOf } from "../engine/layout";
 import { apply } from "../engine/geometry";
 import { describeFrom } from "./copy-link";
-import { AutoLayout, BLEND_MODES, BlendMode, BooleanOp, VariableType, DNode, BackgroundBlur, DropShadow, Effect, InnerShadow, GradientPaint, HConstraint, VConstraint, ImagePaint, ImageScaleMode, LayerBlur, LayoutAlign, LayoutDirection, Paint, ShaderEffect, ShaderPaint, ShaderPlay, SizingMode, TextFrom, TextResize, TextStyle } from "../engine/types";
+import { AutoLayout, BLEND_MODES, BlendMode, BooleanOp, VariableType, DNode, BackgroundBlur, DropShadow, Effect, InnerShadow, GradientPaint, HConstraint, VConstraint, ImagePaint, ImageScaleMode, LayerBlur, LayoutAlign, LayoutDirection, Paint, ShaderEffect, ShaderPaint, ShaderPlay, SizingMode, TextFrom, TextResize, TextStyle, Transition } from "../engine/types";
+import { TRANSITIONS, flowFrames, topFrameOf } from "../engine/prototype";
 import { gradientCss, shaderFallbackCss, sortedStops } from "../engine/paint";
 import { BUILTIN_EFFECTS, BUILTIN_SHADERS, builtinEffect, builtinShader, defaultEffect, defaultShader, isShaderFile, shaderBody, shaderParams, shaderRunner } from "../engine/shader";
 import { Field, colorField, iconButton, numberField, segmented } from "./fields";
@@ -44,6 +45,8 @@ export interface PropertiesHost {
 	readonly version: string;
 	/** Opens Design Canvas in Community plugins, to update it. */
 	openPluginPage(): void;
+	/** Plays the prototype, from this frame or the first one. */
+	play(from?: string): void;
 	togglePanels(): void;
 	openDesignSystems(): void;
 	viewOptions(): ViewOptions;
@@ -397,6 +400,7 @@ export class PropertiesPanel {
 		if (nodes.every((n) => (n.type !== "group" || n.booleanOp) && n.type !== "line")) this.renderFills(nodes);
 		if (nodes.every((n) => (n.type !== "group" || n.booleanOp) && n.type !== "icon")) this.renderStrokes(nodes);
 		this.renderEffects(nodes);
+		this.renderPrototype(nodes);
 		this.renderCode(nodes);
 		this.renderExport(nodes);
 	}
@@ -1335,6 +1339,80 @@ export class PropertiesPanel {
 		cb.addEventListener("change", () => this.edit((m) => (m.closed = cb.checked), "closed"));
 		const btn = body.createEl("button", { text: "Edit points", cls: "dc-wide-button" });
 		btn.addEventListener("click", () => this.host.editPath(n.id));
+	}
+
+	/** What clicking these layers does when the design plays. */
+	private renderPrototype(nodes: DNode[]): void {
+		const ed = this.editor;
+		const doc = ed.doc;
+		type Action = "none" | "navigate" | "back" | "open";
+		const body = this.section("Prototype", (h) => {
+			const top = topFrameOf(doc, nodes[0].id);
+			iconButton(h, "play", "Play from this frame", () => this.host.play(top ?? undefined));
+		});
+		const row = (label: string) => {
+			const wrap = body.createDiv({ cls: "dc-sizing-field dc-proto-row" });
+			wrap.createSpan({ cls: "dc-sizing-label", text: label });
+			return wrap;
+		};
+		const actionRow = row("On click");
+		const action = dropdown<Action>(
+			actionRow,
+			[
+				{ value: "none", label: "Nothing", icon: "minus" },
+				{ value: "navigate", label: "Go to frame", icon: "arrow-right" },
+				{ value: "back", label: "Go back", icon: "undo-2" },
+				{ value: "open", label: "Open note or link", icon: "external-link" },
+			],
+			(v) => {
+				const frames = flowFrames(doc, ed.pageId);
+				this.edit((n) => {
+					if (v === "none") return void delete n.interaction;
+					const was = n.interaction;
+					const own = topFrameOf(doc, n.id);
+					const next = frames[(frames.indexOf(own ?? "") + 1) % Math.max(1, frames.length)];
+					n.interaction = {
+						action: v,
+						...(v === "navigate" ? { target: was?.action === "navigate" ? was.target : next } : v === "open" ? { target: was?.action === "open" ? was.target : "" } : {}),
+						...(was?.transition ? { transition: was.transition } : {}),
+					};
+				}, "interaction");
+			},
+			{ cls: "dc-grow" },
+		);
+		const targetRow = row("Frame");
+		const target = dropdown<string>(targetRow, [], (id) => this.edit((n) => n.interaction?.action === "navigate" && (n.interaction.target = id), "interaction-target"), { cls: "dc-grow" });
+		const openRow = row("Open");
+		const open = openRow.createEl("input", { cls: "dc-grow dc-proto-open", type: "text", attr: { placeholder: "Note name or https://…", spellcheck: "false" } });
+		open.addEventListener("change", () => this.edit((n) => n.interaction?.action === "open" && (n.interaction.target = open.value.trim().replace(/^\[\[|\]\]$/g, "")), "interaction-open"));
+		const moveRow = row("Transition");
+		const move = dropdown<Transition>(
+			moveRow,
+			TRANSITIONS.map((t) => ({ value: t, label: t[0].toUpperCase() + t.slice(1) })),
+			(t) => this.edit((n) => n.interaction && (n.interaction.transition = t), "interaction-transition"),
+			{ cls: "dc-grow" },
+		);
+		const hint = body.createDiv({ cls: "dc-hint dc-proto-hint" });
+		const f: Field = {
+			el: body,
+			update: () => {
+				const now = this.nodes();
+				const kind = common(now, (n) => (n.interaction?.action ?? "none"));
+				action.set(kind);
+				const frames = flowFrames(doc, ed.pageId);
+				target.setOptions(frames.map((id) => ({ value: id, label: doc.must(id).name, icon: "frame" })));
+				target.set(common(now, (n) => (n.interaction?.action === "navigate" ? n.interaction.target ?? "" : "")));
+				if (document.activeElement !== open) open.value = common(now, (n) => (n.interaction?.action === "open" ? n.interaction.target ?? "" : "")) ?? "";
+				move.set(common(now, (n) => n.interaction?.transition ?? "dissolve"));
+				targetRow.toggle(kind === "navigate");
+				openRow.toggle(kind === "open");
+				moveRow.toggle(kind === "navigate" || kind === "back");
+				hint.setText(kind === "none" || kind === null ? "Make this a button: choose what a click does when the design plays." : kind === "navigate" ? "Arrows on the canvas show where it goes." : "");
+				hint.toggle(!!hint.textContent);
+			},
+		};
+		f.update();
+		this.add(f);
 	}
 
 	private renderLineEnds(): void {

@@ -47,6 +47,10 @@ Build a part once and reuse it: edit the main component and every instance follo
 - Boolean shapes (union, subtract, intersect, exclude) that stay editable
 - Masks, including gradient masks, and blend modes per layer
 
+### Prototypes
+
+Make a layer a button: under **Prototype** in the right panel, choose what a click does (go to a frame, go back, or open a note or web address) and how the frames change (instant, dissolve, slide or push). Arrows on the canvas show where each button goes. **Play** in the toolbar runs the design full screen: click through it, step with the arrow keys, and press Backspace to go back. Agents can link screens too.
+
 ## Effects
 
 Every layer can carry a stack of effects. The classics are here, and a set of live shader effects turns any layer, frame or group into glass, chrome, foil or light.
@@ -133,7 +137,7 @@ The **Notes** tab in the left panel shows what a design, or the selected frame, 
 
 ### Embed designs in notes
 
-Put `![[Showcase.design#Agent scene]]` in a note and the frame shows there, effects and all. Change the design and the note follows.
+Put `![[Showcase.design#Agent scene]]` in a note and the frame shows there, effects and all. Change the design and the note follows. When the frame is part of a prototype, it plays right in the note: its buttons move between frames, and a small bar goes back, restarts, plays full screen or opens the design.
 
 ![A note embedding a frame from a design: as the name, button colour and a shape change in the design, the picture in the note updates](docs/media/note-embed.gif)
 

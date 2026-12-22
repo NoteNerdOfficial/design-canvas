@@ -108,6 +108,15 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Blend modes per layer
 - [x] Grid layout: auto layout in rows of equal columns, with row and column gaps; CSS grid in code
 
+### Phase 9: Show, discuss and compare
+- [x] Prototypes: click actions (go to a frame, back, open a note or link) with transitions, arrows on the canvas, full-screen play, playable embeds in notes, agent support
+- [ ] Text and effect styles
+- [ ] Select matching layers and batch rename
+- [ ] Inspect for developers
+- [ ] Image crop, paste to replace, minimap
+- [ ] Comments as notes
+- [ ] Visual history and compare
+
 ## How we work
 
 - One `SPEC` note per phase; build, then verify in the Demo vault with the `obsidian-verify` skill.

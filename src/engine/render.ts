@@ -12,6 +12,7 @@ import { cachedBooleanArea, traceArea } from "./boolean";
 import { linearEnds, sortedStops } from "./paint";
 import { ShaderSource, effectReach, isBackdropProgram, shaderBody, shaderClock, shaderRunner } from "./shader";
 import { invert, multiply } from "./geometry";
+import { connections, topFrameOf } from "./prototype";
 import type { PenOverlay } from "./pen";
 
 /** Marks main components, component sets and instances. */
@@ -1026,6 +1027,50 @@ export class Renderer {
 		return { x, y: y - 7, width: w, height: 14 };
 	}
 
+	/**
+	 * Prototype links from the selection: an arrow from each linked layer to
+	 * the frame it goes to. Selecting a frame shows every link inside it.
+	 */
+	private drawFlows(): void {
+		const { ctx, editor, theme } = this;
+		const doc = editor.doc;
+		const picked = new Set(editor.selection);
+		const links = connections(doc, editor.pageId).filter((c) => picked.has(c.from) || picked.has(topFrameOf(doc, c.from) ?? "") || editor.selection.some((s) => doc.isAncestor(s, c.from)));
+		if (!links.length || editor.activeDrag === "move") return;
+		const box = (id: string) => {
+			const pts = rectCorners(doc.worldBounds(id)).map((p) => editor.worldToScreen(p));
+			return { l: Math.min(...pts.map((p) => p.x)), r: Math.max(...pts.map((p) => p.x)), t: Math.min(...pts.map((p) => p.y)), b: Math.max(...pts.map((p) => p.y)) };
+		};
+		ctx.save();
+		ctx.strokeStyle = theme.accent;
+		ctx.fillStyle = theme.accent;
+		ctx.lineWidth = 1.5;
+		for (const { from, to } of links) {
+			const a = box(from);
+			const b = box(to);
+			const forward = (b.l + b.r) / 2 >= (a.l + a.r) / 2;
+			const start = { x: forward ? a.r : a.l, y: (a.t + a.b) / 2 };
+			const end = { x: forward ? b.l : b.r, y: Math.min(Math.max(start.y, b.t + 16), b.b - 16) };
+			const bend = Math.max(40, Math.abs(end.x - start.x) / 2) * (forward ? 1 : -1);
+			ctx.beginPath();
+			ctx.moveTo(start.x, start.y);
+			ctx.bezierCurveTo(start.x + bend, start.y, end.x - bend, end.y, end.x - (forward ? 6 : -6), end.y);
+			ctx.stroke();
+			// A dot where the link starts and a head where it lands.
+			ctx.beginPath();
+			ctx.arc(start.x, start.y, 3.5, 0, Math.PI * 2);
+			ctx.fill();
+			const dir = forward ? 1 : -1;
+			ctx.beginPath();
+			ctx.moveTo(end.x, end.y);
+			ctx.lineTo(end.x - 8 * dir, end.y - 5);
+			ctx.lineTo(end.x - 8 * dir, end.y + 5);
+			ctx.closePath();
+			ctx.fill();
+		}
+		ctx.restore();
+	}
+
 	private drawOverlay(): void {
 		const { ctx, editor, theme } = this;
 		ctx.save();
@@ -1077,6 +1122,8 @@ export class Renderer {
 			this.polygon(pts);
 			ctx.stroke();
 		}
+
+		this.drawFlows();
 
 		// Outlines of each selected layer.
 		ctx.strokeStyle = theme.accent;

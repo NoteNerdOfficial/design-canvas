@@ -53,6 +53,7 @@ layout on frames: {"direction":"vertical"|"horizontal","gap":8,"padding":16,"jus
 sizing: {"h":"fixed"|"hug"|"fill","v":...} (fill takes the space left in an auto-layout parent), absolute (ignore parent auto layout),
 link: a note in the vault as link text ("Folder/Note", "Note#Heading"), or null to remove it,
 textFrom (text layers): the words come from a note and follow it when it changes: link text such as "Copy#Hero" (the section under that heading) or "Copy#^tagline" (a block), or {"link":"Copy","property":"tagline"} for a property; null to stop. Use it when the copy is written in a note,
+interaction (prototypes): what clicking the layer does when the design plays: {"action":"navigate","target":"<frame id, $ref or top-level frame name>","transition":"instant"|"dissolve"|"slide"|"push"}, {"action":"back"}, or {"action":"open","target":"<note link text or https address>"}; null to remove. Put it on the button or card itself. Playing starts from the selected frame, or the first frame in reading order.
 constraints for children of normal frames: {"h":"left"|"right"|"left-right"|"center"|"scale","v":"top"|"bottom"|"top-bottom"|"center"|"scale"}.
 
 Notes can show a design or one top-level frame with an embed such as ![[Designs/App.design#Sign in]] (the frame's name after #), and the picture updates as the design changes.

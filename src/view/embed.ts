@@ -7,6 +7,9 @@ import { drawNode } from "../engine/render";
 import { CanvasTextMeasurer } from "../engine/text";
 import { DESIGN_EXTENSION, parseFile } from "./DesignView";
 import { VaultImages } from "./images";
+import { Player, PlayModal, openPrototypeLink } from "./player";
+import { connections, topFrameOf } from "../engine/prototype";
+import { setIcon } from "obsidian";
 
 /** Finds what "#Frame name" means in a design: a top-level layer by name, then any layer by name or id. */
 export function findFrame(doc: Doc, subpath: string): string | null {
@@ -28,6 +31,9 @@ export class DesignEmbed extends Component {
 	private readonly message: HTMLElement;
 	private doc: Doc | null = null;
 	private ids: string[] = [];
+	/** Set when the embedded frame is part of a prototype: clicks on its buttons move between frames here. */
+	private player: Player | null = null;
+	private proto: HTMLElement | null = null;
 	private observer: ResizeObserver | null = null;
 	private readonly redraw = debounce(() => this.draw(), 60, true);
 
@@ -58,6 +64,8 @@ export class DesignEmbed extends Component {
 		);
 		this.registerDomEvent(this.el, "click", (e) => {
 			e.preventDefault();
+			// A playing prototype takes its own clicks; its bar opens the design.
+			if (this.player) return void e.stopPropagation();
 			e.stopPropagation();
 			void this.app.workspace.openLinkText(`${this.file.path}${this.subpath}`, this.sourcePath, Keymap.isModEvent(e));
 		});
@@ -90,9 +98,15 @@ export class DesignEmbed extends Component {
 				return;
 			}
 			this.ids = [id];
+			const page = doc.pageOf(id);
+			if (page && topFrameOf(doc, id) === id && connections(doc, page.id).length) {
+				await this.startPrototype(doc, id);
+				return;
+			}
 		} else {
 			this.ids = doc.must(doc.pages[0]).children.filter((id) => doc.must(id).visible);
 		}
+		this.stopPrototype();
 		if (!this.ids.length) {
 			this.show(`${this.file.basename} is empty.`);
 			return;
@@ -101,7 +115,57 @@ export class DesignEmbed extends Component {
 		this.draw();
 	}
 
+	private stopPrototype(): void {
+		this.player = null;
+		this.proto?.remove();
+		this.proto = null;
+		this.el.removeClass("is-prototype");
+	}
+
+	/** Plays the embedded frame as a prototype, with back, full screen and open buttons over it. */
+	private async startPrototype(doc: Doc, id: string): Promise<void> {
+		const start = this.player?.current ?? id;
+		this.proto?.remove();
+		this.canvas.hide();
+		this.message.hide();
+		this.el.addClass("is-prototype");
+		const proto = (this.proto = this.el.createDiv({ cls: "dc-embed-proto" }));
+		const open = (target: string) => openPrototypeLink(this.app, target, this.sourcePath);
+		const player = new Player(doc, doc.get(start) ? start : id, proto, this.images, { openLink: open, onChange: () => tools.update(), maxScale: 1 });
+		this.player = player;
+		const bar = proto.createDiv({ cls: "dc-embed-tools" });
+		const button = (icon: string, label: string, run: () => void) => {
+			const b = bar.createEl("button", { cls: "clickable-icon", attr: { "aria-label": label } });
+			setIcon(b, icon);
+			b.addEventListener("click", (e) => {
+				e.preventDefault();
+				e.stopPropagation();
+				run();
+			});
+			return b;
+		};
+		const back = button("undo-2", "Back", () => player.back());
+		button("rotate-ccw", "Restart", () => player.restart(id));
+		button("maximize-2", "Play full screen", () => new PlayModal(this.app, doc, player.current, this.images, open).open());
+		button("pen-tool", "Open design", () => void this.app.workspace.openLinkText(`${this.file.path}#${doc.must(player.current).name}`, this.sourcePath, "tab"));
+		const tools = { update: () => back.toggleClass("is-disabled", !player.flow.canGoBack) };
+		tools.update();
+		this.sizePrototype();
+		await player.load();
+	}
+
+	/** The embed takes the starting frame's shape, up to the note's width. */
+	private sizePrototype(): void {
+		if (!this.proto || !this.doc || !this.ids.length) return;
+		const b = exportBounds(this.doc, this.ids);
+		const asked = parseFloat(this.el.getAttr("width") ?? "");
+		const avail = this.el.clientWidth || this.el.parentElement?.clientWidth || b.width;
+		const w = Math.max(16, Math.min(Number.isFinite(asked) && asked > 0 ? asked : b.width, avail));
+		this.proto.setCssStyles({ width: `${w}px`, height: `${(b.height * w) / b.width}px` });
+	}
+
 	private show(msg: string): void {
+		this.stopPrototype();
 		this.doc = null;
 		this.canvas.hide();
 		this.message.show();
@@ -109,6 +173,10 @@ export class DesignEmbed extends Component {
 	}
 
 	private draw(): void {
+		if (this.player) {
+			this.sizePrototype();
+			return this.player.draw();
+		}
 		const doc = this.doc;
 		if (!doc || !this.ids.length) return;
 		this.message.hide();

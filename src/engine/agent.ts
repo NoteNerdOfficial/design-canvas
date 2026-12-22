@@ -3,7 +3,8 @@ import { createInstance } from "./components";
 import { Doc, makeNode, newId } from "./document";
 import { Editor } from "./editor";
 import { defaultLayout } from "./layout";
-import { AutoLayout, BLEND_MODES, DNode, Effect, NodeType, Paint, ShaderPaint, ShaderPlay, Stroke, TextStyle, Variable, VariableType } from "./types";
+import { TRANSITIONS } from "./prototype";
+import { AutoLayout, BLEND_MODES, DNode, Effect, Interaction, NodeType, Transition, Paint, ShaderPaint, ShaderPlay, Stroke, TextStyle, Variable, VariableType } from "./types";
 import { gradientCss, parseGradient } from "./paint";
 import { BUILTIN_EFFECTS, BUILTIN_SHADERS, builtinEffect, builtinShader, defaultEffect, defaultShader, isShaderFile } from "./shader";
 import { collections, defaultCollection, findVariable, variableHolder } from "./variables";
@@ -51,7 +52,7 @@ export interface AgentResult {
 const ALLOWED = new Set([
 	"name", "x", "y", "width", "height", "rotation", "visible", "locked", "opacity", "fills", "strokes", "effects", "cornerRadius",
 	"clipsContent", "text", "textResize", "sizing", "absolute", "constraints", "bindings", "link", "pointCount", "innerRadius", "lineStart", "lineEnd", "points", "closed", "cornerRadii", "arcStart", "arcSweep", "arcInner", "icon", "iconSet", "iconStroke",
-	"blendMode", "isMask", "booleanOp",
+	"blendMode", "isMask", "booleanOp", "interaction",
 ]);
 function checkPoints(value: unknown, at: string): void {
 	const isXY = (v: unknown): boolean => !!v && typeof v === "object" && Number.isFinite((v as { x: unknown }).x) && Number.isFinite((v as { y: unknown }).y);
@@ -137,7 +138,7 @@ function num(value: unknown, where: string): number {
 }
 
 /** Applies agent props to a node in place, checking types. */
-function applyProps(n: DNode, props: AgentProps, where: string): void {
+function applyProps(n: DNode, props: AgentProps, where: string, frameRef: (target: string) => string = (t) => t): void {
 	for (const [key, value] of Object.entries(props)) {
 		if (value === undefined) continue;
 		const at = `${where}.${key}`;
@@ -178,6 +179,23 @@ function applyProps(n: DNode, props: AgentProps, where: string): void {
 			case "textStyle": {
 				const base: TextStyle = n.textStyle ?? { fontFamily: "Inter", fontSize: 16, fontWeight: 400, lineHeight: null, letterSpacing: 0, align: "left" };
 				n.textStyle = { ...base, ...(value as Partial<TextStyle>) };
+				continue;
+			}
+			case "interaction": {
+				if (value === null) {
+					delete n.interaction;
+					continue;
+				}
+				const v = value as { action?: unknown; target?: unknown; transition?: unknown };
+				if (!v || !["navigate", "back", "open"].includes(v.action as string)) throw new OpError(`${at}: expected {"action":"navigate","target":"<frame id, $ref or name>"}, {"action":"back"}, {"action":"open","target":"<note or https address>"}, or null`);
+				if (v.transition !== undefined && !TRANSITIONS.includes(v.transition as Transition)) throw new OpError(`${at}.transition: one of ${TRANSITIONS.join(", ")}`);
+				const action = v.action as Interaction["action"];
+				if (action !== "back" && (typeof v.target !== "string" || !v.target.trim())) throw new OpError(`${at}.target: ${action === "navigate" ? "the frame to go to" : "a note or web address"}`);
+				n.interaction = {
+					action,
+					...(action === "navigate" ? { target: frameRef((v.target as string).trim()) } : action === "open" ? { target: (v.target as string).trim().replace(/^\[\[|\]\]$/g, "") } : {}),
+					...(v.transition ? { transition: v.transition as Transition } : {}),
+				};
 				continue;
 			}
 			case "textFrom": {
@@ -256,6 +274,14 @@ export function applyAgentOps(ed: Editor, ops: AgentOp[]): AgentResult {
 		if (!m) throw new OpError(`${where}: no mode ${name}; modes are ${c?.modes.map((x) => x.name).join(", ") ?? "none yet"}`);
 		return m.id;
 	};
+	// A frame to go to, by id, by $ref from this batch, or by its name.
+	const frameRef = (target: string): string => {
+		const id = target.startsWith("$") ? refs.get(target.slice(1)) : target;
+		if (id && doc.get(id)?.type === "frame") return id;
+		const named = [...doc.nodes.values()].find((n) => n.type === "frame" && n.name.trim().toLowerCase() === target.toLowerCase() && doc.get(n.parent)?.type === "page");
+		if (!named) throw new OpError(`no frame ${target} to go to`);
+		return named.id;
+	};
 	let showAfter: string | null = null;
 	ed.transact("Agent edit", (tx) => {
 		const holder = variableHolder(doc);
@@ -284,7 +310,7 @@ export function applyAgentOps(ed: Editor, ops: AgentOp[]): AgentResult {
 						// Text given a width wraps; otherwise it grows to fit.
 						n.textResize = op.props?.width !== undefined ? "height" : "width";
 					}
-					applyProps(n, op.props ?? {}, where);
+					applyProps(n, op.props ?? {}, where, frameRef);
 					if (op.type === "text" && !op.props?.name && n.text) n.name = n.text.slice(0, 40).split("\n")[0];
 					tx.insert(n, parent.id, op.index);
 					if (op.type === "text") ed.fitText(tx, n.id);
@@ -302,7 +328,7 @@ export function applyAgentOps(ed: Editor, ops: AgentOp[]): AgentResult {
 						tx.mutate(n.id, (m) => applyProps(m, typeof props.name === "string" ? { ...props, name: props.name.trim() } : props, where));
 						break;
 					}
-					tx.mutate(n.id, (m) => applyProps(m, op.props ?? {}, where));
+					tx.mutate(n.id, (m) => applyProps(m, op.props ?? {}, where, frameRef));
 					ed.markEdited(n.id);
 					if (n.type === "text" && (op.props.text !== undefined || op.props.textStyle || op.props.textResize)) ed.fitText(tx, n.id);
 					break;
@@ -332,7 +358,7 @@ export function applyAgentOps(ed: Editor, ops: AgentOp[]): AgentResult {
 					if (!main.isComponent) throw new OpError(`${where}: ${main.name} is not a component`);
 					const parent = op.parent ? node(op.parent, where) : ed.page;
 					const inst = createInstance(tx, main.id, parent.id, { x: op.x ?? 0, y: op.y ?? 0 });
-					if (op.props) tx.mutate(inst.id, (m) => applyProps(m, op.props ?? {}, where));
+					if (op.props) tx.mutate(inst.id, (m) => applyProps(m, op.props ?? {}, where, frameRef));
 					remember(op.ref, inst.id);
 					break;
 				}
@@ -462,6 +488,7 @@ export function summarize(ed: Editor, id: string, depth: number): Record<string,
 			if (s) out.font = `${s.fontWeight} ${s.fontSize}px ${s.fontFamily}${s.align !== "left" ? ` ${s.align}` : ""}`;
 		}
 		if (n.link) out.link = n.link;
+		if (n.interaction) out.interaction = n.interaction.action === "navigate" ? { ...n.interaction, targetName: doc.get(n.interaction.target)?.name ?? "(missing frame)" } : n.interaction;
 		if (n.layout) out.layout = n.layout;
 		if (n.sizing && (n.sizing.h !== "fixed" || n.sizing.v !== "fixed")) out.sizing = n.sizing;
 		if (n.constraints) out.constraints = n.constraints;

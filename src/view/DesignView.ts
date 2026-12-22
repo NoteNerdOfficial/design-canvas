@@ -46,6 +46,8 @@ import { LayersPanel } from "./layers";
 import { NotesPanel, startDecision } from "./notes-panel";
 import { chooseCopy, draggedCopyLink, linkFrameText } from "./copy-link";
 import { StartCard, type StartAction } from "./start-card";
+import { PlayModal, openPrototypeLink } from "./player";
+import { flowFrames, topFrameOf } from "../engine/prototype";
 import { NoteTextSync } from "./note-sync";
 import { decisionCounts } from "../notes-context";
 import { linkCounts } from "../engine/frame-links";
@@ -548,6 +550,7 @@ export class DesignView extends TextFileView {
 			},
 			version: this.plugin.manifest.version,
 			openPluginPage: () => this.plugin.openPluginPage(),
+			play: (from) => this.play(from),
 			showNotes: () => {
 				if (!this.plugin.settings.panels.left) this.showPanels(true);
 				this.showTab("notes");
@@ -963,7 +966,21 @@ export class DesignView extends TextFileView {
 			this.showTab("assets");
 		});
 		button("search", "Find (⌘F)", () => this.openFind());
+		sep();
+		button("play", "Play prototype", () => this.play());
 		this.updateToolbar();
+	}
+
+	/**
+	 * Plays the page as a prototype, full screen: from a frame, else the
+	 * selected layer's frame, else the first frame in reading order.
+	 */
+	play(from?: string): void {
+		const ed = this.editor;
+		const frames = flowFrames(ed.doc, ed.pageId);
+		const start = from ?? (ed.selection[0] ? topFrameOf(ed.doc, ed.selection[0]) : null) ?? frames[0];
+		if (!start) return void new Notice("Add a frame to play.");
+		new PlayModal(this.app, ed.doc, start, this.images, (target) => openPrototypeLink(this.app, target, this.file?.path ?? "")).open();
 	}
 
 	/** Opens the search box for layers and text. */
