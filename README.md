@@ -39,6 +39,7 @@ Build a part once and reuse it: edit the main component and every instance follo
 
 - Components, instances with overrides, and variants
 - Variables and tokens with light and dark modes, and dozens of starter design systems
+- **Select matching…** (right-click a layer, or the command) selects every layer on the page with the same fill, stroke, font, style, component, kind or name; **Rename layers…** renames a selection together with a pattern such as `Card $n`, or find and replace, with a preview
 - Shared text and effect styles: save a heading or a card shadow once, apply it from the Text or Effects menu or the Assets tab, and update every layer that uses it in one go
 - Icon sets you can download or import
 

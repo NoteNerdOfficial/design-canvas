@@ -119,6 +119,18 @@ export default class DesignCanvasPlugin extends Plugin {
 			name: "Create new design",
 			callback: () => void this.createDesign(),
 		});
+		this.addCommand({ id: "rename-layers", name: "Rename selected layers", checkCallback: (checking) => this.withView(checking, (v) => v.renameLayers()) });
+		this.addCommand({
+			id: "select-matching",
+			name: "Select matching layers",
+			checkCallback: (checking) =>
+				this.withView(checking, (v) => {
+					const id = v.editor.selection[0];
+					if (!id) return void new Notice("Select a layer first.");
+					const r = v.containerEl.getBoundingClientRect();
+					v.selectMatchingMenu(id, { x: r.left + r.width / 2 - 100, y: r.top + 120 });
+				}),
+		});
 		this.addCommand({ id: "play-prototype", name: "Play prototype", checkCallback: (checking) => this.withView(checking, (v) => v.play()) });
 		this.addCommand({ id: "open-gallery", name: "Open all designs", callback: () => void this.openGallery() });
 		this.addCommand({ id: "new-design-in", name: "Create new design in…", callback: () => new NewDesignModal(this).open() });

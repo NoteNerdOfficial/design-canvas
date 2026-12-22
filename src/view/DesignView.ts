@@ -47,6 +47,8 @@ import { NotesPanel, startDecision } from "./notes-panel";
 import { chooseCopy, draggedCopyLink, linkFrameText } from "./copy-link";
 import { StartCard, type StartAction } from "./start-card";
 import { PlayModal, openPrototypeLink } from "./player";
+import { RenameLayersModal } from "./rename-modal";
+import { MATCH_LABELS, matchOptions, matchingLayers } from "../engine/matching";
 import { flowFrames, topFrameOf } from "../engine/prototype";
 import { NoteTextSync } from "./note-sync";
 import { decisionCounts } from "../notes-context";
@@ -983,6 +985,35 @@ export class DesignView extends TextFileView {
 		new PlayModal(this.app, ed.doc, start, this.images, (target) => openPrototypeLink(this.app, target, this.file?.path ?? "")).open();
 	}
 
+	/** Asks what to match the layer on, then selects every layer on the page that matches. */
+	selectMatchingMenu(id: string, at: { x: number; y: number }): void {
+		const ed = this.editor;
+		const n = ed.doc.get(id);
+		if (!n) return;
+		const menu = new PopMenu();
+		menu.addHeading("Select layers with");
+		for (const by of matchOptions(n)) {
+			const ids = matchingLayers(ed.doc, ed.pageId, id, by);
+			menu.addItem((i) =>
+				i
+					.setTitle(MATCH_LABELS[by])
+					.setHint(String(ids.length))
+					.onClick(() => {
+						ed.select(ids);
+						new Notice(`Selected ${ids.length} layer${ids.length === 1 ? "" : "s"}.`);
+					}),
+			);
+		}
+		menu.showAtPosition(at);
+	}
+
+	/** Renames the selection together: a pattern with numbers, or find and replace. */
+	renameLayers(): void {
+		const ids = this.editor.selection.filter((id) => this.editor.doc.get(id));
+		if (ids.length === 1) return this.renameFrame(ids[0]);
+		if (ids.length) new RenameLayersModal(this.app, this.editor, ids).open();
+	}
+
 	/** Opens the search box for layers and text. */
 	openFind(): void {
 		const stage = this.canvasEl?.parentElement;
@@ -1411,6 +1442,11 @@ export class DesignView extends TextFileView {
 			const allLocked = nodes.every((n) => n.locked);
 			menu.addItem((i) => i.setTitle(allLocked ? "Unlock" : "Lock").setIcon(allLocked ? "lock-open" : "lock").onClick(() => ed.setLocked(ed.selection, !allLocked)));
 			if (nodes.length === 1) menu.addItem((i) => i.setTitle("Rename").setIcon("text-cursor-input").onClick(() => this.renameFrame(nodes[0].id)));
+			else menu.addItem((i) => i.setTitle(`Rename ${nodes.length} layers…`).setIcon("text-cursor-input").onClick(() => this.renameLayers()));
+			if (nodes.length === 1) {
+				const at = { x: e.clientX, y: e.clientY };
+				menu.addItem((i) => i.setTitle("Select matching…").setIcon("scan-search").onClick(() => this.selectMatchingMenu(nodes[0].id, at)));
+			}
 			menu.addSeparator();
 			if (one && this.file && (one.type === "frame" || one.type === "group" || one.type === "text")) {
 				const file = this.file;

@@ -4777,3 +4777,61 @@ button.dc-style-pick {
 	width: 100%;
 	margin-bottom: 12px;
 }
+
+/* Rename several layers. */
+.dc-rename-row {
+	display: grid;
+	grid-template-columns: 110px 1fr;
+	align-items: center;
+	gap: 4px 12px;
+	margin-bottom: 10px;
+}
+
+.dc-rename-row input {
+	width: 100%;
+}
+
+.dc-rename-hint {
+	grid-column: 2;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+}
+
+.dc-rename-preview {
+	margin: 14px 0 4px;
+	padding: 8px 10px;
+	border-radius: var(--radius-m);
+	background: var(--background-secondary);
+	font-size: var(--font-ui-small);
+}
+
+.dc-rename-item {
+	display: grid;
+	grid-template-columns: 1fr auto 1fr;
+	gap: 8px;
+	padding: 2px 0;
+}
+
+.dc-rename-old {
+	color: var(--text-muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.dc-rename-arrow {
+	color: var(--text-faint);
+}
+
+.dc-rename-new {
+	color: var(--text-normal);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.dc-rename-more {
+	margin-top: 4px;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+}
