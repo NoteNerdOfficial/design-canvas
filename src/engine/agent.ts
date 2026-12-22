@@ -280,6 +280,7 @@ export function applyAgentOps(ed: Editor, ops: AgentOp[]): AgentResult {
 					const n = node(op.id, where);
 					if (n.type === "page") throw new OpError(`${where}: pages cannot be edited this way`);
 					tx.mutate(n.id, (m) => applyProps(m, op.props ?? {}, where));
+					ed.markEdited(n.id);
 					if (n.type === "text" && (op.props.text !== undefined || op.props.textStyle || op.props.textResize)) ed.fitText(tx, n.id);
 					break;
 				}

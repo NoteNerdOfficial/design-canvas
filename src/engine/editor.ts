@@ -180,6 +180,8 @@ export class Editor {
 	pen: PenOverlay | null = null;
 	/** Layers being dragged out of an auto-layout flow; layout skips them. */
 	floating = new Set<string>();
+	/** Layers changed by name in the running edit (as by an agent), which keep their changes as instance overrides. */
+	private named = new Set<string>();
 	/** Space held open in an auto-layout frame for the layers being dragged. */
 	slot: LayoutSlot | null = null;
 	/** Where a drag will land inside an auto-layout frame, drawn as a line. */
@@ -253,6 +255,8 @@ export class Editor {
 		} catch (err) {
 			tx.rollback();
 			throw err;
+		} finally {
+			this.named.clear();
 		}
 		this.selection = this.selection.filter((id) => this.doc.nodes.has(id));
 		const change = tx.finish(before, [...this.selection]);
@@ -309,6 +313,11 @@ export class Editor {
 		this.emit("selection");
 	}
 
+	/** Marks a layer as changed on purpose in the running edit, so an instance keeps the change. */
+	markEdited(id: string): void {
+		this.named.add(id);
+	}
+
 	/** Tells listeners about edits made inside the running gesture. */
 	changed(): void {
 		if (this.gesture) this.settle(this.gesture);
@@ -320,7 +329,7 @@ export class Editor {
 		const pinned = new Set(this.selection);
 		if (this.editingTextId) pinned.add(this.editingTextId);
 		unbindEdited(tx, pinned);
-		settleComponents(tx, pinned, this.measurer);
+		settleComponents(tx, new Set([...pinned, ...this.named]), this.measurer);
 		applyVariables(tx);
 		applyConstraints(tx, pinned);
 		settleLayout(tx, this.measurer, this.floating, this.slot);
