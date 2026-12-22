@@ -1,5 +1,6 @@
 import { App, Notice, Platform, PluginSettingTab, Setting } from "obsidian";
 import type DesignCanvasPlugin from "./main";
+import { showConnectionCheck } from "./connection-check";
 import { DEFAULT_VIEW_OPTIONS, ViewOptions } from "./engine/editor";
 
 export interface DesignCanvasSettings {
@@ -148,10 +149,10 @@ export class DesignCanvasSettingTab extends PluginSettingTab {
 		const url = `http://127.0.0.1:${s.mcpPort}/mcp`;
 		new Setting(containerEl)
 			.setName("Connect an agent")
-			.setDesc(`Endpoint: ${url}. Copy a command or configuration that adds this server to an agent that supports MCP over HTTP.`)
+			.setDesc(`Endpoint: ${url}. Copy a command or configuration that adds this server to an agent that supports MCP over HTTP. The command adds it for every folder, so helper agents started anywhere can use it too.`)
 			.addButton((b) =>
 				b.setButtonText("Copy command").onClick(async () => {
-					await navigator.clipboard.writeText(`claude mcp add --transport http design-canvas ${url} --header "Authorization: Bearer ${s.mcpToken}"`);
+					await navigator.clipboard.writeText(`claude mcp add --scope user --transport http design-canvas ${url} --header "Authorization: Bearer ${s.mcpToken}"`);
 					new Notice("Command copied");
 				}),
 			)
@@ -162,5 +163,17 @@ export class DesignCanvasSettingTab extends PluginSettingTab {
 					new Notice("Configuration copied");
 				}),
 			);
+
+		new Setting(containerEl)
+			.setName("Test the connection")
+			.setDesc("Checks that the server answers, that your shell's proxy settings leave this computer out, and whether Claude Code sees the server. On a company network with a proxy, NO_PROXY should include 127.0.0.1 and localhost.")
+			.addButton((b) =>
+				b.setButtonText("Test connection").onClick(async () => {
+					b.setDisabled(true);
+					await showConnectionCheck(results, s.mcpPort, s.mcpToken);
+					b.setDisabled(false);
+				}),
+			);
+		const results = containerEl.createDiv({ cls: "dc-check-results" });
 	}
 }

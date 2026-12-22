@@ -3148,3 +3148,56 @@ button.dc-point-done:hover {
 	width: var(--icon-size, 18px);
 	height: var(--icon-size, 18px);
 }
+
+/* Connection test results */
+.dc-check-list {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.dc-check-line {
+	display: flex;
+	gap: 10px;
+	align-items: flex-start;
+}
+
+.dc-check-icon {
+	display: flex;
+	flex-shrink: 0;
+	padding-top: 2px;
+}
+
+.dc-check-line.is-ok .dc-check-icon { color: var(--color-green); }
+.dc-check-line.is-warn .dc-check-icon { color: var(--color-orange); }
+.dc-check-line.is-fail .dc-check-icon { color: var(--color-red); }
+.dc-check-line.is-info .dc-check-icon { color: var(--text-muted); }
+
+.dc-check-title {
+	font-weight: var(--font-medium);
+}
+
+.dc-check-detail {
+	margin-top: 2px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+
+.dc-check-copy {
+	display: flex;
+	gap: 8px;
+	align-items: center;
+	margin-top: 6px;
+}
+
+.dc-check-copy code {
+	flex: 1;
+	min-width: 0;
+	overflow-x: auto;
+	white-space: nowrap;
+	font-size: var(--font-ui-smaller);
+}
+
+.dc-check-results:not(:empty) {
+	padding: 12px 0 4px;
+}
