@@ -4,6 +4,7 @@ import { ImageSource, imagePathsIn, imageRect } from "./images";
 import { drawNode } from "./render";
 import { TextMeasurer, layoutNodeText, lineHeightOf } from "./text";
 import { DNode } from "./types";
+import { pathData } from "./shapes";
 
 function esc(s: string): string {
 	return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -89,7 +90,10 @@ export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, image
 			case "ellipse":
 				return `<ellipse cx="${num(n.width / 2)}" cy="${num(n.height / 2)}" rx="${num(n.width / 2)}" ry="${num(n.height / 2)}" ${attrs}/>`;
 			case "line":
+				if (n.lineStart === "arrow" || n.lineEnd === "arrow") return `<path d="${pathData(n)}" fill="none" stroke-linejoin="round" stroke-linecap="round" ${attrs}/>`;
 				return `<line x1="0" y1="0" x2="${num(n.width)}" y2="0" ${attrs}/>`;
+			case "polygon":
+				return `<path d="${pathData(n)}" stroke-linejoin="round" ${attrs}/>`;
 			default: {
 				const r = Math.min(n.cornerRadius, n.width / 2, n.height / 2);
 				return `<rect width="${num(n.width)}" height="${num(n.height)}"${r > 0 ? ` rx="${num(r)}"` : ""} ${attrs}/>`;

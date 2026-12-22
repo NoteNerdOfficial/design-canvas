@@ -1,5 +1,5 @@
 import { makeNode } from "./document";
-import { Editor } from "./editor";
+import { Editor, Tool, toolLayerType } from "./editor";
 import { Matrix, Point, Rect, apply, applyVector, invert, matrixRotation, rectFromPoints, unionRects } from "./geometry";
 import { Handle, Renderer, selectionBox, selectionHandles } from "./render";
 import { dropTarget, hasLayout, sizingOf } from "./layout";
@@ -44,7 +44,7 @@ type Drag =
 	  }
 	| { kind: "rotate"; center: Point; startAngle: number; items: { id: string; world: Matrix; rot: number }[] }
 	| { kind: "line-end"; id: string; fixed: Point; end: 0 | 1 }
-	| { kind: "create"; type: NodeType; start: Point; startScreen: Point; id: string | null };
+	| { kind: "create"; type: NodeType; tool: Tool; start: Point; startScreen: Point; id: string | null };
 
 const ROTATE_CURSOR =
 	`url("data:image/svg+xml,${encodeURIComponent(
@@ -260,8 +260,9 @@ export class Interaction {
 			return;
 		}
 
-		if (ed.tool !== "move") {
-			this.drag = { kind: "create", type: ed.tool as NodeType, start: world, startScreen: screen, id: null };
+		const type = toolLayerType(ed.tool);
+		if (type) {
+			this.drag = { kind: "create", type, tool: ed.tool, start: world, startScreen: screen, id: null };
 			return;
 		}
 
@@ -639,7 +640,7 @@ export class Interaction {
 		const ed = this.editor;
 		if (!d.id) {
 			if (Math.hypot(screen.x - d.startScreen.x, screen.y - d.startScreen.y) < 3) return;
-			d.id = this.insertNew(d.type, d.start, { x: 1, y: 1 });
+			d.id = this.insertNew(d.tool, d.start, { x: 1, y: 1 });
 			ed.activeDrag = "create";
 		}
 		const id = d.id;
@@ -670,15 +671,38 @@ export class Interaction {
 		});
 	}
 
-	/** Starts a gesture and adds a new layer at a world point. */
-	private insertNew(type: NodeType, at: Point, size: Point): string {
+	/** Starts a gesture and adds a new layer for a drawing tool at a world point. */
+	private insertNew(tool: Tool, at: Point, size: Point): string {
 		const ed = this.editor;
-		const tx = ed.begin(`Create ${type}`);
+		const type = toolLayerType(tool) ?? "rect";
+		const tx = ed.begin(`Create ${tool === "note" ? "note" : type}`);
 		const parent = ed.frameAt(at) ?? ed.page;
 		const node = makeNode(type, { width: size.x, height: size.y });
 		if (type === "text") node.fills = [{ type: "solid", color: ed.textColorFor(parent.id), opacity: 1, visible: true }];
-		if (type === "frame" && parent.type === "page") node.name = ed.nextName("Frame");
+		// Lines and arrows take the colour that stands out against what they are drawn on, as text does.
+		if (type === "line") node.strokes = [{ color: ed.textColorFor(parent.id), opacity: 1, width: 1, visible: true }];
+		if (tool === "frame" && parent.type === "page") node.name = ed.nextName("Frame");
+		if (tool === "star") Object.assign(node, { name: "Star", pointCount: 5, innerRadius: 0.4 });
+		if (tool === "arrow") Object.assign(node, { name: "Arrow", lineEnd: "arrow" });
+		if (tool === "note") {
+			// A sticky note: a warm card that grows with its text.
+			Object.assign(node, {
+				name: ed.nextName("Note"),
+				fills: [{ type: "solid", color: "#fde68a", opacity: 1, visible: true }],
+				cornerRadius: 6,
+				clipsContent: false,
+				layout: { direction: "vertical", gap: 8, padding: { top: 16, right: 16, bottom: 16, left: 16 }, justify: "start", align: "start" },
+				sizing: { h: "fixed", v: "hug" },
+				effects: [{ type: "drop-shadow", x: 0, y: 2, blur: 8, color: "#000000", opacity: 0.12, visible: true }],
+			});
+		}
 		tx.insert(node, parent.id);
+		if (tool === "note") {
+			const text = makeNode("text", { name: "Text", textResize: "height", sizing: { h: "fill", v: "hug" } });
+			text.fills = [{ type: "solid", color: "#3f3416", opacity: 1, visible: true }];
+			if (text.textStyle) text.textStyle = { ...text.textStyle, fontSize: 14, lineHeight: 20 };
+			tx.insert(text, node.id);
+		}
 		const p = ed.snapToPixels ? { x: Math.round(at.x), y: Math.round(at.y) } : at;
 		ed.placeAt(tx, node.id, p);
 		ed.selection = [node.id];
@@ -755,12 +779,17 @@ export class Interaction {
 				let id = d.id;
 				if (!id) {
 					// A click without a drag makes a default-sized layer.
-					const size = d.type === "text" ? { x: 1, y: 1 } : d.type === "line" ? { x: 100, y: 0 } : { x: 100, y: 100 };
-					id = this.insertNew(d.type, d.start, size);
+					const size = d.type === "text" ? { x: 1, y: 1 } : d.type === "line" ? { x: 100, y: 0 } : d.tool === "note" ? { x: 200, y: 120 } : { x: 100, y: 100 };
+					id = this.insertNew(d.tool, d.start, size);
 					if (d.type === "text") ed.transact("Create", (tx) => ed.fitText(tx, id as string));
 				}
 				ed.setTool("move");
-				if (d.type === "text") {
+				const note = d.tool === "note" ? ed.doc.get(id)?.children[0] : undefined;
+				if (note) {
+					// Type into a new note straight away; an empty one is taken back out.
+					ed.transact("Create", (tx) => ed.fitText(tx, note));
+					this.text.start(note, true);
+				} else if (d.type === "text") {
 					this.text.start(id, true);
 				} else {
 					ed.commit();

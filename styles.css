@@ -153,6 +153,15 @@ body.dc-scrubbing * {
 	width: 256px;
 }
 
+/* Narrow tabs: the panels stop above the toolbar. */
+.dc-root.is-narrow .dc-float-left {
+	height: calc(100% - 84px);
+}
+
+.dc-root.is-narrow .dc-float {
+	max-height: calc(100% - 84px);
+}
+
 .dc-float-body {
 	flex: 1;
 	min-height: 0;
@@ -1155,4 +1164,125 @@ body.dc-scrubbing * {
 .dc-viewer .dc-canvas {
 	touch-action: none;
 	-webkit-touch-callout: none;
+}
+
+/* Toolbar: shapes menu */
+
+.dc-tool-group {
+	display: flex;
+	align-items: center;
+}
+
+.dc-tool-more.clickable-icon {
+	width: 14px;
+	height: 32px;
+	padding: 0;
+	margin-left: -2px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 6px;
+	color: var(--text-faint);
+}
+
+.dc-tool-more svg {
+	width: 12px;
+	height: 12px;
+}
+
+/* Find */
+
+.dc-find {
+	position: absolute;
+	top: 12px;
+	left: calc(var(--dc-inset-left, 0px) + (100% - var(--dc-inset-left, 0px) - var(--dc-inset-right, 0px)) / 2);
+	transform: translateX(-50%);
+	z-index: 3;
+	width: min(420px, calc(100% - 32px));
+	background: var(--background-primary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 12px;
+	box-shadow: var(--shadow-l);
+	overflow: hidden;
+}
+
+.dc-find.is-hidden {
+	display: none;
+}
+
+.dc-find-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 10px;
+}
+
+.dc-find-icon {
+	display: flex;
+	color: var(--text-muted);
+}
+
+.dc-find-row input {
+	flex: 1;
+	border: none;
+	background: transparent;
+	box-shadow: none;
+	font-size: var(--font-ui-medium);
+}
+
+.dc-find-row input:focus {
+	box-shadow: none;
+}
+
+.dc-find-list {
+	max-height: 320px;
+	overflow-y: auto;
+	border-top: 1px solid var(--background-modifier-border);
+}
+
+.dc-find-list:empty {
+	display: none;
+}
+
+.dc-find-item {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 12px;
+	cursor: pointer;
+}
+
+.dc-find-item.is-active {
+	background: var(--background-modifier-hover);
+}
+
+.dc-find-item-icon {
+	display: flex;
+	color: var(--text-muted);
+}
+
+.dc-find-item-icon svg {
+	width: 14px;
+	height: 14px;
+}
+
+.dc-find-item-text {
+	min-width: 0;
+}
+
+.dc-find-item-name,
+.dc-find-item-path {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.dc-find-item-path {
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+}
+
+.dc-find-empty {
+	padding: 8px 12px;
+	color: var(--text-muted);
 }

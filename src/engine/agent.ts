@@ -41,9 +41,9 @@ export interface AgentResult {
 
 const ALLOWED = new Set([
 	"name", "x", "y", "width", "height", "rotation", "visible", "locked", "opacity", "fills", "strokes", "effects", "cornerRadius",
-	"clipsContent", "text", "textResize", "sizing", "absolute", "constraints", "bindings", "link",
+	"clipsContent", "text", "textResize", "sizing", "absolute", "constraints", "bindings", "link", "pointCount", "innerRadius", "lineStart", "lineEnd",
 ]);
-const TYPES: NodeType[] = ["frame", "group", "rect", "ellipse", "line", "text"];
+const TYPES: NodeType[] = ["frame", "group", "rect", "ellipse", "polygon", "line", "text"];
 const HEX = /^#[0-9a-f]{6}$/i;
 
 class OpError extends Error {}
@@ -112,7 +112,8 @@ function applyProps(n: DNode, props: AgentProps, where: string): void {
 			}
 			default:
 				if (!ALLOWED.has(key)) throw new OpError(`${at}: unknown property`);
-				if (["x", "y", "width", "height", "rotation", "opacity", "cornerRadius"].includes(key)) num(value, at);
+				if (["x", "y", "width", "height", "rotation", "opacity", "cornerRadius", "pointCount", "innerRadius"].includes(key)) num(value, at);
+				if ((key === "lineStart" || key === "lineEnd") && value !== "none" && value !== "arrow") throw new OpError(`${at}: expected "none" or "arrow"`);
 				(n as unknown as Record<string, unknown>)[key] = value;
 		}
 	}
@@ -290,6 +291,9 @@ export function summarize(ed: Editor, id: string, depth: number): Record<string,
 		const strokes = n.strokes.filter((s) => s.visible).map((s) => `${s.width}px ${s.color}`);
 		if (strokes.length) out.strokes = strokes;
 		if (n.cornerRadius) out.cornerRadius = n.cornerRadius;
+		if (n.type === "polygon") Object.assign(out, { pointCount: n.pointCount ?? 3, ...(n.innerRadius ? { innerRadius: n.innerRadius } : {}) });
+		if (n.lineStart === "arrow") out.lineStart = "arrow";
+		if (n.lineEnd === "arrow") out.lineEnd = "arrow";
 		if (n.effects.length) out.effects = n.effects.map((e) => e.type);
 		if (n.type === "text") {
 			out.text = n.text;

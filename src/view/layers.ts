@@ -7,6 +7,7 @@ const ICONS: Record<string, string> = {
 	group: "group",
 	rect: "square",
 	ellipse: "circle",
+	polygon: "triangle",
 	line: "minus",
 	text: "type",
 };
@@ -145,7 +146,7 @@ export class LayersPanel {
 				this.render();
 			});
 		}
-		const icon = n.isComponentSet ? "boxes" : n.isComponent ? "component" : n.instanceOf ? "diamond" : (ICONS[n.type] ?? "square");
+		const icon = n.isComponentSet ? "boxes" : n.isComponent ? "component" : n.instanceOf ? "diamond" : n.type === "polygon" && n.innerRadius ? "star" : (ICONS[n.type] ?? "square");
 		setIcon(row.createSpan({ cls: "dc-layer-icon" }), icon);
 		if (n.isComponent || n.isComponentSet || n.instanceOf) row.addClass("is-component");
 		else if (n.sourceId) row.addClass("in-instance");

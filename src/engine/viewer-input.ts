@@ -51,7 +51,7 @@ export class ViewerInput {
 	}
 
 	private stopCoast(): void {
-		if (this.coast) cancelAnimationFrame(this.coast);
+		if (this.coast) window.cancelAnimationFrame(this.coast);
 		this.coast = 0;
 	}
 
@@ -159,9 +159,9 @@ export class ViewerInput {
 			}
 			const cam = this.editor.camera;
 			this.editor.setCamera({ zoom: cam.zoom, x: cam.x + this.velocity.x * dt, y: cam.y + this.velocity.y * dt });
-			this.coast = requestAnimationFrame(step);
+			this.coast = window.requestAnimationFrame(step);
 		};
-		this.coast = requestAnimationFrame(step);
+		this.coast = window.requestAnimationFrame(step);
 	}
 
 	private tap(screen: Point, time: number): void {

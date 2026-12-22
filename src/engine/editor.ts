@@ -20,9 +20,27 @@ import { applyVariables, unbindEdited, collections, defaultCollection, findVaria
 import { ImageSource } from "./images";
 import { LayoutSlot, defaultLayout, hasLayout, settleLayout, sizingOf } from "./layout";
 import { TextMeasurer, fittedTextSize } from "./text";
+import { pointInPolygon, polygonPoints } from "./shapes";
 import { DesignFile, DNode, NodeType, isContainer, VariableCollection, VariableType } from "./types";
 
-export type Tool = "move" | "hand" | "frame" | "rect" | "ellipse" | "line" | "text";
+export type Tool = "move" | "hand" | "frame" | "rect" | "ellipse" | "polygon" | "star" | "line" | "arrow" | "text" | "note";
+
+/** The kind of layer a drawing tool makes. */
+export function toolLayerType(tool: Tool): NodeType | null {
+	switch (tool) {
+		case "move":
+		case "hand":
+			return null;
+		case "star":
+			return "polygon";
+		case "arrow":
+			return "line";
+		case "note":
+			return "frame";
+		default:
+			return tool;
+	}
+}
 
 /** screen = world × zoom + (x, y), in CSS pixels of the canvas. */
 export interface Camera {
@@ -391,6 +409,8 @@ export class Editor {
 				const dy = y - n.height / 2;
 				return (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry) <= 1;
 			}
+			case "polygon":
+				return pointInPolygon(local, polygonPoints(n));
 			case "group":
 			case "page":
 				return false;

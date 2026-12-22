@@ -13,6 +13,7 @@ import { DesignFile } from "../engine/types";
 import type DesignCanvasPlugin from "../main";
 import { findFrame } from "./embed";
 import { CodeModal } from "./code-modal";
+import { FindBox } from "./find";
 import { LinkSuggest } from "./link-suggest";
 import { VaultImages, isImageFile, naturalSize, pickImage, saveAttachment } from "./images";
 import { LayersPanel } from "./layers";
@@ -22,15 +23,29 @@ import { PropertiesPanel } from "./properties";
 export const VIEW_TYPE_DESIGN = "design-canvas-view";
 export const DESIGN_EXTENSION = "design";
 
-const TOOLS: { tool: Tool; icon: string; label: string; key: string }[] = [
+interface ToolDef {
+	tool: Tool;
+	icon: string;
+	label: string;
+	key?: string;
+}
+
+const NAV_TOOLS: ToolDef[] = [
 	{ tool: "move", icon: "mouse-pointer-2", label: "Move", key: "V" },
 	{ tool: "hand", icon: "hand", label: "Hand", key: "H" },
-	{ tool: "frame", icon: "frame", label: "Frame", key: "F" },
+];
+
+/** Shapes share one toolbar button; it shows the one used last. */
+const SHAPE_TOOLS: ToolDef[] = [
 	{ tool: "rect", icon: "square", label: "Rectangle", key: "R" },
 	{ tool: "ellipse", icon: "circle", label: "Ellipse", key: "O" },
+	{ tool: "polygon", icon: "triangle", label: "Polygon" },
+	{ tool: "star", icon: "star", label: "Star" },
 	{ tool: "line", icon: "minus", label: "Line", key: "L" },
-	{ tool: "text", icon: "type", label: "Text", key: "T" },
+	{ tool: "arrow", icon: "move-up-right", label: "Arrow", key: "⇧L" },
 ];
+
+const tip = (t: ToolDef) => (t.key ? `${t.label} (${t.key})` : t.label);
 
 interface DragManagerLike {
 	draggable?: { type?: string; file?: unknown; files?: unknown[] } | null;
@@ -59,6 +74,9 @@ export class DesignView extends TextFileView {
 	private props: PropertiesPanel | null = null;
 	private canvasEl: HTMLCanvasElement | null = null;
 	private toolButtons = new Map<Tool, HTMLElement>();
+	private shapeTool: Tool = "rect";
+	private shapeButton: { el: HTMLElement; show: (tool: Tool) => void } | null = null;
+	private findBox: FindBox | null = null;
 	private zoomLabel: HTMLElement | null = null;
 	private panelEls: { left: HTMLElement; right: HTMLElement; tabs: HTMLElement; bodies: Map<string, HTMLElement>; restore?: HTMLElement } | null = null;
 	private resizeObserver: ResizeObserver | null = null;
@@ -111,6 +129,7 @@ export class DesignView extends TextFileView {
 		exportSelection: (format: "png" | "svg") => void this.exportSelection(format),
 		placeImage: () => void this.placeImage(),
 		togglePanels: () => this.togglePanels(),
+		find: () => this.openFind(),
 	};
 
 	private variablesModal: VariablesModal | null = null;
@@ -468,28 +487,82 @@ export class DesignView extends TextFileView {
 
 	private buildToolbar(stage: HTMLElement): void {
 		const bar = stage.createDiv({ cls: "dc-toolbar" });
-		for (const t of TOOLS) {
-			const b = bar.createEl("button", { cls: "dc-tool clickable-icon" });
-			setIcon(b, t.icon);
-			setTooltip(b, `${t.label} (${t.key})`, { placement: "top" });
-			b.setAttr("aria-label", t.label);
-			b.addEventListener("click", () => {
-				this.editor.setTool(t.tool);
-				this.canvasEl?.focus();
-			});
-			this.toolButtons.set(t.tool, b);
-			if (t.tool === "hand") bar.createDiv({ cls: "dc-toolbar-sep" });
-		}
-		const img = bar.createEl("button", { cls: "dc-tool clickable-icon" });
-		setIcon(img, "image");
-		setTooltip(img, "Image (⇧⌘K)", { placement: "top" });
-		img.setAttr("aria-label", "Image");
-		img.addEventListener("click", () => void this.placeImage());
+		const button = (icon: string, label: string, onClick: (e: MouseEvent) => void, cls = "") => {
+			const b = bar.createEl("button", { cls: `dc-tool clickable-icon ${cls}`.trim() });
+			setIcon(b, icon);
+			setTooltip(b, label, { placement: "top" });
+			b.setAttr("aria-label", label.replace(/ \(.*\)$/, ""));
+			b.addEventListener("click", onClick);
+			return b;
+		};
+		const pick = (tool: Tool) => {
+			this.editor.setTool(tool);
+			this.canvasEl?.focus();
+		};
+		const sep = () => bar.createDiv({ cls: "dc-toolbar-sep" });
+		for (const t of NAV_TOOLS) this.toolButtons.set(t.tool, button(t.icon, tip(t), () => pick(t.tool)));
+		sep();
+		this.toolButtons.set("frame", button("frame", "Frame (F)", () => pick("frame")));
+
+		// Shapes: the button draws the last shape used; the arrow beside it lists them all.
+		const group = bar.createDiv({ cls: "dc-tool-group" });
+		const shape = group.createEl("button", { cls: "dc-tool clickable-icon" });
+		const more = group.createEl("button", { cls: "dc-tool-more clickable-icon" });
+		setIcon(more, "chevron-down");
+		setTooltip(more, "Shapes", { placement: "top" });
+		more.setAttr("aria-label", "Shapes");
+		const showShape = (t: ToolDef) => {
+			this.shapeTool = t.tool;
+			setIcon(shape, t.icon);
+			setTooltip(shape, tip(t), { placement: "top" });
+			shape.setAttr("aria-label", t.label);
+		};
+		showShape(SHAPE_TOOLS.find((t) => t.tool === this.shapeTool) ?? SHAPE_TOOLS[0]);
+		shape.addEventListener("click", () => pick(this.shapeTool));
+		more.addEventListener("click", () => {
+			const menu = new Menu();
+			for (const t of SHAPE_TOOLS) {
+				menu.addItem((i) =>
+					i
+						.setTitle(tip(t))
+						.setIcon(t.icon)
+						.setChecked(this.editor.tool === t.tool)
+						.onClick(() => {
+							showShape(t);
+							pick(t.tool);
+						}),
+				);
+			}
+			// Open upwards: the toolbar sits at the bottom, where a menu dropping down would be cut off.
+			const r = group.getBoundingClientRect();
+			menu.showAtPosition({ x: r.left, y: Math.max(0, r.top - SHAPE_TOOLS.length * 26 - 16) });
+		});
+		this.shapeButton = { el: shape, show: (tool) => showShape(SHAPE_TOOLS.find((t) => t.tool === tool) ?? SHAPE_TOOLS[0]) };
+
+		this.toolButtons.set("text", button("type", "Text (T)", () => pick("text")));
+		button("image", "Image (⇧⌘K)", () => void this.placeImage());
+		sep();
+		this.toolButtons.set("note", button("sticky-note", "Sticky note (N)", () => pick("note")));
+		if (Platform.isDesktopApp) button("globe", "Capture a website", () => void this.plugin.openCapture(this.file?.path));
+		button("search", "Find (⌘F)", () => this.openFind());
 		this.updateToolbar();
 	}
 
+	/** Opens the search box for layers and text. */
+	openFind(): void {
+		const stage = this.canvasEl?.parentElement;
+		if (!stage) return;
+		this.findBox ??= new FindBox(stage, this.editor, () => this.canvasEl?.focus());
+		this.findBox.open();
+	}
+
 	private updateToolbar(): void {
-		for (const [tool, b] of this.toolButtons) b.toggleClass("is-active", tool === this.editor.tool);
+		const tool = this.editor.tool;
+		for (const [t, b] of this.toolButtons) b.toggleClass("is-active", t === tool);
+		const isShape = SHAPE_TOOLS.some((t) => t.tool === tool);
+		// Choosing a shape by key shows it on the shapes button too.
+		if (isShape && tool !== this.shapeTool) this.shapeButton?.show(tool);
+		this.shapeButton?.el.toggleClass("is-active", isShape);
 	}
 
 	/** The left panel (tabs: Layers, and more to come) and the right one (properties), floating over the canvas. */
@@ -572,9 +645,12 @@ export class DesignView extends TextFileView {
 		const r = p.right.hasClass("is-hidden") ? null : p.right.getBoundingClientRect();
 		const left = l && l.width ? Math.max(0, l.right - s.left) : 0;
 		const right = r && r.width ? Math.max(0, s.right - r.left) : 0;
-		this.editor.insets = { left, right, top: 0, bottom: 0 };
-		stage.style.setProperty("--dc-inset-left", `${left}px`);
-		stage.style.setProperty("--dc-inset-right", `${right}px`);
+		// In a narrow tab the panels stop above the toolbar, and the toolbar uses the full width.
+		const narrow = s.width - left - right < 320;
+		p.left.parentElement?.toggleClass("is-narrow", narrow);
+		this.editor.insets = { left, right, top: 0, bottom: narrow ? 64 : 0 };
+		stage.style.setProperty("--dc-inset-left", narrow ? "0px" : `${left}px`);
+		stage.style.setProperty("--dc-inset-right", narrow ? "0px" : `${right}px`);
 	}
 
 	private buildZoomControl(stage: HTMLElement): void {

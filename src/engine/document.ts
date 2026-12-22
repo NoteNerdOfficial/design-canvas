@@ -17,6 +17,7 @@ const TYPE_NAMES: Record<NodeType, string> = {
 	group: "Group",
 	rect: "Rectangle",
 	ellipse: "Ellipse",
+	polygon: "Polygon",
 	line: "Line",
 	text: "Text",
 };
@@ -45,6 +46,10 @@ export function makeNode(type: NodeType, props: Partial<DNode> = {}): DNode {
 		case "frame":
 			base.fills = [{ type: "solid", color: "#ffffff", opacity: 1, visible: true }];
 			base.clipsContent = true;
+			break;
+		case "polygon":
+			base.pointCount = 3;
+			base.fills = [{ type: "solid", color: "#d9d9d9", opacity: 1, visible: true }];
 			break;
 		case "rect":
 		case "ellipse":

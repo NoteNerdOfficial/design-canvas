@@ -1,4 +1,4 @@
-import { Notice, Platform, Plugin, TFile, TFolder, normalizePath } from "obsidian";
+import { Notice, Platform, Plugin, WorkspaceLeaf, TFile, TFolder, normalizePath } from "obsidian";
 import { emptyFile } from "./engine/document";
 import { Camera } from "./engine/editor";
 import { McpHttpServer } from "./mcp/server";
@@ -133,12 +133,23 @@ export default class DesignCanvasPlugin extends Plugin {
 	}
 
 	/** Opens (or shows) the website capture tab. */
-	async openCapture(): Promise<CaptureView> {
-		const existing = this.app.workspace.getLeavesOfType(VIEW_TYPE_CAPTURE)[0];
-		const leaf = existing ?? this.app.workspace.getLeaf("tab");
+	/**
+	 * Opens (or shows) the website capture tab. From a design it opens beside
+	 * it, with that design chosen as where captures go.
+	 */
+	async openCapture(target?: string): Promise<CaptureView> {
+		let existing: WorkspaceLeaf | undefined = this.app.workspace.getLeavesOfType(VIEW_TYPE_CAPTURE)[0];
+		// From a design, a capture tab in the same tab group would hide the design; open one beside it instead.
+		const from = this.app.workspace.getActiveViewOfType(DesignView)?.leaf;
+		if (existing && target && from && existing.parent === from.parent) {
+			existing.detach();
+			existing = undefined;
+		}
+		const leaf = existing ?? (target ? this.app.workspace.getLeaf("split", "vertical") : this.app.workspace.getLeaf("tab"));
 		if (!existing) await leaf.setViewState({ type: VIEW_TYPE_CAPTURE, active: true });
 		this.app.workspace.setActiveLeaf(leaf, { focus: true });
 		if (!(leaf.view instanceof CaptureView)) throw new Error("Could not open the capture tab.");
+		if (target) leaf.view.setTarget(target);
 		return leaf.view;
 	}
 

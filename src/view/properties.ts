@@ -53,6 +53,7 @@ const TYPE_LABELS: Record<string, string> = {
 	group: "Group",
 	rect: "Rectangle",
 	ellipse: "Ellipse",
+	polygon: "Polygon",
 	line: "Line",
 	text: "Text",
 };
@@ -134,7 +135,7 @@ export class PropertiesPanel {
 		const types = new Set(nodes.map((n) => n.type));
 		head.createSpan({
 			cls: "dc-props-kind",
-			text: nodes.length === 1 ? (nodes[0].isComponentSet ? "Component set" : nodes[0].isComponent ? "Component" : nodes[0].instanceOf ? "Instance" : TYPE_LABELS[nodes[0].type] ?? "Layer") : types.size === 1 ? `${nodes.length} × ${TYPE_LABELS[nodes[0].type]}` : `${nodes.length} layers`,
+			text: nodes.length === 1 ? (nodes[0].isComponentSet ? "Component set" : nodes[0].isComponent ? "Component" : nodes[0].instanceOf ? "Instance" : nodes[0].type === "polygon" && nodes[0].innerRadius ? "Star" : TYPE_LABELS[nodes[0].type] ?? "Layer") : types.size === 1 ? `${nodes.length} × ${TYPE_LABELS[nodes[0].type]}` : `${nodes.length} layers`,
 		});
 
 		// Alignment.
@@ -162,6 +163,8 @@ export class PropertiesPanel {
 		if (nodes.every((n) => n.type === "frame")) this.renderAutoLayout(nodes);
 		if (nodes.every((n) => { const p = ed.doc.get(n.parent); return p?.type === "frame" && !p.layout; })) this.renderConstraints();
 		this.renderLayer(nodes);
+		if (nodes.every((n) => n.type === "polygon")) this.renderPolygon();
+		if (nodes.every((n) => n.type === "line")) this.renderLineEnds();
 		if (nodes.every((n) => n.type === "text")) this.renderText(nodes);
 		if (nodes.every((n) => n.type !== "group" && n.type !== "line")) this.renderFills(nodes);
 		if (nodes.every((n) => n.type !== "group")) this.renderStrokes(nodes);
@@ -215,6 +218,7 @@ export class PropertiesPanel {
 		const list: [string, string][] = [
 			["V / H", "Move / hand"],
 			["F R O L T", "Frame, rectangle, ellipse, line, text"],
+			["⇧L / N", "Arrow / sticky note"],
 			["Space + drag", "Pan"],
 			["⌘ scroll / pinch", "Zoom"],
 			["⇧1 / ⇧2", "Zoom to fit / selection"],
@@ -227,6 +231,8 @@ export class PropertiesPanel {
 			["⌥⌘K / ⌥⌘B", "Create component / detach"],
 			["⌥ hover", "Measure distances"],
 			["⇧⌘K", "Place image"],
+			["⌘F", "Find layers and text"],
+			["⌘\\", "Show or hide panels"],
 		];
 		for (const [k, v] of list) {
 			const r = keys.createDiv({ cls: "dc-key-row" });
@@ -559,6 +565,37 @@ export class PropertiesPanel {
 		const grid = body.createDiv({ cls: "dc-grid2" });
 		this.add(numberField(grid, ed, { label: "icon:blend", tooltip: "Opacity", suffix: "%", scale: 100, min: 0, max: 1, precision: 0, get: () => common(this.nodes(), (n) => n.opacity), set: (v) => this.edit((n) => (n.opacity = v), "opacity") }));
 		void nodes;
+	}
+
+	/** Corner count for polygons and stars, and how deep a star's points go. */
+	private renderPolygon(): void {
+		const ed = this.editor;
+		const body = this.section("Shape");
+		const grid = body.createDiv({ cls: "dc-grid2" });
+		this.add(numberField(grid, ed, { label: "icon:pentagon", tooltip: "Points", min: 3, max: 60, precision: 0, get: () => common(this.nodes(), (n) => n.pointCount ?? 3), set: (v) => this.edit((n) => (n.pointCount = Math.round(v)), "pointCount") }));
+		this.add(numberField(grid, ed, { label: "icon:star", tooltip: "Star inner radius (0 makes a polygon)", suffix: "%", scale: 100, min: 0, max: 1, precision: 0, get: () => common(this.nodes(), (n) => n.innerRadius ?? 0), set: (v) => this.edit((n) => (n.innerRadius = v), "innerRadius") }));
+	}
+
+	/** Arrowheads at either end of a line. */
+	private renderLineEnds(): void {
+		const ed = this.editor;
+		const body = this.section("Ends");
+		const grid = body.createDiv({ cls: "dc-grid2" });
+		for (const end of ["lineStart", "lineEnd"] as const) {
+			const wrap = grid.createDiv({ cls: "dc-sizing-field" });
+			wrap.createSpan({ cls: "dc-sizing-label", text: end === "lineStart" ? "Start" : "End" });
+			const sel = wrap.createEl("select", { cls: "dropdown" });
+			sel.createEl("option", { value: "none", text: "None" });
+			sel.createEl("option", { value: "arrow", text: "Arrow" });
+			sel.createEl("option", { value: "", text: "Mixed" }).disabled = true;
+			sel.addEventListener("change", () => {
+				if (sel.value) this.edit((n) => (n[end] = sel.value === "arrow" ? "arrow" : undefined), end);
+			});
+			const f: Field = { el: wrap, update: () => (sel.value = common(this.nodes(), (n) => n[end] ?? "none") ?? "") };
+			f.update();
+			this.add(f);
+		}
+		void ed;
 	}
 
 	private renderLink(): void {

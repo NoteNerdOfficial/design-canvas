@@ -1,4 +1,4 @@
-export type NodeType = "page" | "frame" | "group" | "rect" | "ellipse" | "line" | "text";
+export type NodeType = "page" | "frame" | "group" | "rect" | "ellipse" | "polygon" | "line" | "text";
 
 export interface SolidPaint {
 	type: "solid";
@@ -64,6 +64,8 @@ export interface TextStyle {
 	letterSpacing: number;
 	align: TextAlign;
 }
+
+export type LineCap = "none" | "arrow";
 
 export type LayoutDirection = "horizontal" | "vertical";
 export type LayoutAlign = "start" | "center" | "end";
@@ -139,6 +141,13 @@ export interface DNode {
 	modes?: Record<string, string>;
 	/** A link to a note or other file, as link text such as "Folder/Note" or "Note#Heading". */
 	link?: string;
+	/** Polygons and stars: how many corners (or star points). */
+	pointCount?: number;
+	/** Stars: the inner corners' distance from the centre, from 0 to 1; 0 or none is a plain polygon. */
+	innerRadius?: number;
+	/** Lines: an arrowhead at either end. */
+	lineStart?: LineCap;
+	lineEnd?: LineCap;
 }
 
 export interface VariableMode {

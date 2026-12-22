@@ -2,6 +2,7 @@ import { Doc } from "./document";
 import { hasLayout, sizingOf } from "./layout";
 import { DNode, Paint, VariableCollection } from "./types";
 import { collections, findVariable } from "./variables";
+import { pathData } from "./shapes";
 
 export type CodeFormat = "html" | "jsx";
 
@@ -173,8 +174,37 @@ class Writer {
 		return css;
 	}
 
+	/** Polygons, stars and lines with arrowheads are drawn as inline SVG. */
+	private isSvg(n: DNode): boolean {
+		return n.type === "polygon" || (n.type === "line" && (n.lineStart === "arrow" || n.lineEnd === "arrow"));
+	}
+
+	private svgMarkup(n: DNode, attr: string, pad: string): string {
+		const fill = n.type === "polygon" ? n.fills.find((f) => f.visible && f.type === "solid") : undefined;
+		const stroke = n.strokes.find((s) => s.visible && s.width > 0);
+		const sw = stroke?.width ?? 0;
+		// Lines have no height, so the box grows by the arrowhead's reach.
+		const reach = n.type === "line" ? Math.max(8, sw * 4) : sw / 2;
+		const attrs = [
+			`d="${pathData(n)}"`,
+			`fill="${fill && fill.type === "solid" ? this.bound(n, `fills.${n.fills.indexOf(fill)}.color`, color(fill.color, fill.opacity)) : "none"}"`,
+			...(stroke ? [`stroke="${this.bound(n, `strokes.${n.strokes.indexOf(stroke)}.color`, color(stroke.color, stroke.opacity))}"`, `stroke-width="${num(sw)}"`, `stroke-linejoin="round"`, `stroke-linecap="round"`] : []),
+		];
+		const vb = `${num(-reach)} ${num(-reach)} ${num(n.width + reach * 2)} ${num(n.height + reach * 2)}`;
+		return `${pad}<svg ${attr} viewBox="${vb}" aria-hidden="true"><path ${attrs.join(" ")} /></svg>`;
+	}
+
 	private ownCss(n: DNode): string[] {
 		const css: string[] = [];
+		if (this.isSvg(n)) {
+			const sw = n.strokes.find((s) => s.visible)?.width ?? 0;
+			const reach = n.type === "line" ? Math.max(8, sw * 4) : sw / 2;
+			// The drawing reaches past the layer's box by the stroke and arrowheads.
+			css.push(`margin: ${px(-reach)};`, `width: ${px(n.width + reach * 2)};`, `height: ${px(n.height + reach * 2)};`, "overflow: visible;");
+			if (n.opacity < 1) css.push(`opacity: ${num(n.opacity)};`);
+			if (n.rotation) css.push(`rotate: ${num(n.rotation)}deg;`);
+			return css;
+		}
 		const strokes = n.strokes.filter((s) => s.visible && s.width > 0);
 		if (n.type === "text") {
 			const ts = n.textStyle;
@@ -249,6 +279,7 @@ class Writer {
 		const linked = n.link && /^[a-z][a-z0-9+.-]*:\/\//i.test(n.link) ? n.link : null;
 		const tag = linked ? "a" : n.type === "text" ? "p" : "div";
 		const href = linked ? ` href="${escapeHtml(linked)}"` : "";
+		if (this.isSvg(n)) return this.svgMarkup(n, attr, pad);
 		if (n.type === "text") {
 			const text = n.text ?? "";
 			const body = jsx ? text.split("\n").map(escapeJsx).join("<br />") : escapeHtml(text).replace(/\n/g, "<br>");

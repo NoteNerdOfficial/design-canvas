@@ -112,6 +112,12 @@ export class CaptureView extends ItemView {
 		this.captureBtn.setText(n > 1 ? `Capture ${n} sizes` : "Capture");
 	}
 
+	/** Chooses the design that captures go into. */
+	setTarget(path: string): void {
+		this.fillTargets();
+		if (Array.from(this.targetSelect.options).some((o) => o.value === path)) this.targetSelect.value = path;
+	}
+
 	private fillTargets(): void {
 		const current = this.targetSelect.value;
 		this.targetSelect.empty();

@@ -8,6 +8,7 @@ export interface KeyHost {
 	exportSelection?(format: "png" | "svg"): void;
 	placeImage?(): void;
 	togglePanels?(): void;
+	find?(): void;
 }
 
 const TOOL_KEYS: Record<string, Tool> = {
@@ -19,6 +20,7 @@ const TOOL_KEYS: Record<string, Tool> = {
 	o: "ellipse",
 	l: "line",
 	t: "text",
+	n: "note",
 };
 
 function isTyping(target: EventTarget | null): boolean {
@@ -91,6 +93,7 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 			const nodes = editor.selectedNodes();
 			return run(() => editor.setLocked(editor.selection, !nodes.every((n) => n.locked)));
 		}
+		if (key === "f" && !e.shiftKey && host.find) return run(() => host.find?.());
 		if (code === "Backslash" && host.togglePanels) return run(() => host.togglePanels?.());
 		if (code === "KeyE" && e.shiftKey && host.exportSelection) return run(() => host.exportSelection?.("png"));
 		return false;
@@ -143,6 +146,7 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 	}
 
 	if (code === "KeyA" && e.shiftKey && !mod && !e.altKey) return run(() => editor.addAutoLayout());
+	if (code === "KeyL" && e.shiftKey && !mod && !e.altKey) return run(() => editor.setTool("arrow"));
 	if (!e.shiftKey && TOOL_KEYS[key]) return run(() => editor.setTool(TOOL_KEYS[key]));
 	return false;
 }

@@ -6,6 +6,7 @@ import { TextMeasurer, fontString, layoutNodeText } from "./text";
 import { ImageSource, imageRect } from "./images";
 import { Measure } from "./snap";
 import { DNode, ImagePaint } from "./types";
+import { arrowHead, polygonPoints } from "./shapes";
 
 /** Marks main components, component sets and instances. */
 export const COMPONENT_COLOR = "#8b5cf6";
@@ -82,7 +83,21 @@ function shapePath(ctx: CanvasRenderingContext2D, n: DNode): boolean {
 		case "line":
 			ctx.moveTo(0, 0);
 			ctx.lineTo(n.width, 0);
+			for (const end of ["start", "end"] as const) {
+				if ((end === "end" ? n.lineEnd : n.lineStart) !== "arrow") continue;
+				const [a, tip, b] = arrowHead(n, end);
+				ctx.moveTo(a.x, a.y);
+				ctx.lineTo(tip.x, tip.y);
+				ctx.lineTo(b.x, b.y);
+			}
 			return true;
+		case "polygon": {
+			const pts = polygonPoints(n);
+			ctx.moveTo(pts[0].x, pts[0].y);
+			for (const p of pts.slice(1)) ctx.lineTo(p.x, p.y);
+			ctx.closePath();
+			return true;
+		}
 		case "rect":
 		case "frame": {
 			const r = Math.max(0, Math.min(n.cornerRadius, n.width / 2, n.height / 2));
@@ -179,11 +194,18 @@ function strokeShape(ctx: CanvasRenderingContext2D, n: DNode): void {
 	const strokes = n.strokes.filter((s) => s.visible && s.width > 0);
 	if (!strokes.length || n.type === "text" || n.type === "group") return;
 	if (!shapePath(ctx, n)) return;
+	ctx.save();
+	if (n.type === "line" || n.type === "polygon") {
+		// Arrowheads and star points look right with rounded joins.
+		ctx.lineJoin = "round";
+		ctx.lineCap = n.lineStart === "arrow" || n.lineEnd === "arrow" ? "round" : "butt";
+	}
 	for (const s of strokes) {
 		ctx.strokeStyle = rgba(s.color, s.opacity);
 		ctx.lineWidth = s.width;
 		ctx.stroke();
 	}
+	ctx.restore();
 }
 
 /** Draws a node and its children with the canvas already in the parent's space. */
