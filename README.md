@@ -4,6 +4,14 @@ Design interfaces on an infinite canvas inside Obsidian. Frames, shapes, text, a
 
 ![The Design Canvas editor: layers on the left, a liquid glass card selected on the canvas, its effects in the properties panel](docs/media/editor.png)
 
+## Why design in your vault
+
+**Your context stays with the design.** The brief, the research, the meeting notes and the decisions already live in your vault. Designs sit beside them: embed a frame in the note that explains it, link a layer to the spec it answers, and turn a note into a design to start from. Agents working in your vault read the same notes, so they design from what you wrote, not from a one-line prompt.
+
+**Version history with Git.** A design is a plain `.design` file of formatted JSON. Commit it next to your notes or code and Git shows what changed line by line: a renamed layer, a new colour, a moved frame. Branch it, review it and roll it back with tools you already use.
+
+**Light, local and yours.** Design Canvas runs inside Obsidian: no separate app, no account and no cloud. Designs work offline, sync however your vault syncs, and open in any text editor. If you stop using the plugin, your files are still there and still readable.
+
 ## Design on the canvas
 
 An infinite canvas with pages, frames and the tools you would expect, laid out with smart guides and snapping. Everything is a real layer you can select, edit and take apart.
