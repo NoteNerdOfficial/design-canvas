@@ -21,3 +21,17 @@ describe("inspect", () => {
 		expect(css).toMatch(/width: 80px/);
 	});
 });
+
+import { imageRect } from "../src/engine/images";
+import { toCode } from "../src/engine/code";
+
+describe("image crop", () => {
+	it("places a cropped image by fractions and writes matching CSS", () => {
+		expect(imageRect(100, 100, 200, 100, "crop", { x: -0.5, y: 0, width: 2, height: 2 })).toEqual({ x: -100, y: 0, width: 400, height: 200 });
+		const ed = new Editor(emptyFile(), measurer);
+		const r = ed.createNode("rect", { x: 0, y: 0, width: 200, height: 100 }, { name: "Photo", fills: [{ type: "image", path: "a.png", mode: "crop", crop: { x: -0.5, y: 0, width: 2, height: 1 }, opacity: 1, visible: true }] });
+		const css = toCode(ed.doc, r.id).css;
+		expect(css).toContain("background-size: 200% 100%;");
+		expect(css).toContain("background-position: 50% 0%;");
+	});
+});

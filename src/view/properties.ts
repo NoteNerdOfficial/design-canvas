@@ -48,6 +48,8 @@ export interface PropertiesHost {
 	readonly version: string;
 	/** Opens Design Canvas in Community plugins, to update it. */
 	openPluginPage(): void;
+	/** Starts cropping a layer's image on the canvas. */
+	startCrop(id: string): void;
 	/** Plays the prototype, from this frame or the first one. */
 	play(from?: string): void;
 	togglePanels(): void;
@@ -2149,15 +2151,22 @@ export class PropertiesPanel {
 			segmented<ImageScaleMode>(
 				modeRow,
 				[
-					{ value: "fill", icon: "crop", tooltip: "Fill: cover the shape" },
+					{ value: "fill", icon: "expand", tooltip: "Fill: cover the shape" },
 					{ value: "fit", icon: "shrink", tooltip: "Fit: show the whole image" },
+					{ value: "crop", icon: "crop", tooltip: "Crop: drag the image, scale it by its corners (or double-click the layer)" },
 				],
 				() => common(this.nodes(), (n) => image(n, i)?.mode ?? null),
-				(v) =>
+				(v) => {
+					const nodes = this.nodes();
+					if (v === "crop") {
+						if (nodes.length === 1) this.host.startCrop(nodes[0].id);
+						return;
+					}
 					this.edit((n) => {
 						const img = image(n, i);
 						if (img) img.mode = v;
-					}, `fill-mode-${i}`),
+					}, `fill-mode-${i}`);
+				},
 			),
 		);
 	}

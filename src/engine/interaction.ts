@@ -6,6 +6,7 @@ import { Handle, Renderer, selectionBox, selectionHandles } from "./render";
 import { dropTarget, hasLayout, sizingOf } from "./layout";
 import { Edge, measureBetween, snapRect } from "./snap";
 import { PenController } from "./pen";
+import { CropController, imageFillOf } from "./crop";
 import { TextEditOverlay } from "./text-edit";
 import { DNode, NodeType, TextResize } from "./types";
 import { descendants, scaledStyle } from "./scale";
@@ -81,6 +82,7 @@ export interface InteractionHost {
 export class Interaction {
 	readonly text: TextEditOverlay;
 	readonly pen: PenController;
+	readonly crop: CropController;
 	private drag: Drag | null = null;
 	/** With the scale tool, each layer under a handle drag as it was when the drag began. */
 	private scaleFrom: Map<string, DNode> | null = null;
@@ -96,6 +98,9 @@ export class Interaction {
 	) {
 		this.text = new TextEditOverlay(container, editor);
 		this.pen = new PenController(editor);
+		this.crop = new CropController(editor);
+		this.disposers.push(editor.on("tool", () => this.crop.finish()));
+		this.disposers.push(editor.on("selection", () => this.crop.id && !editor.selection.includes(this.crop.id) && this.crop.finish()));
 		// Switching tools ends a path being drawn; choosing the pen ends point editing.
 		this.disposers.push(editor.on("tool", () => this.pen.finish()));
 		const on = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void, opts?: AddEventListenerOptions) => {
@@ -261,6 +266,10 @@ export class Interaction {
 		const world = ed.screenToWorld(screen);
 		const pan = e.button === 1 || ed.spacePan || ed.tool === "hand";
 		if (e.button !== 0 && !pan) return;
+		if (!pan && this.crop.active) {
+			this.canvas.setPointerCapture(e.pointerId);
+			if (this.crop.down(world)) return;
+		}
 		if (!pan && this.pen.busy) {
 			this.canvas.setPointerCapture(e.pointerId);
 			if (this.pen.down(world, screen, e.altKey)) return;
@@ -435,6 +444,7 @@ export class Interaction {
 		this.lastScreen = screen;
 		const world = ed.screenToWorld(screen);
 		const d = this.drag;
+		if (!d && this.crop.move(world)) return;
 		if (!d && this.pen.move(world, e.shiftKey)) return;
 		if (!d) return this.updateHover(screen, world, e);
 
@@ -778,6 +788,10 @@ export class Interaction {
 		const d = this.drag;
 		this.drag = null;
 		ed.activeDrag = null;
+		if (!d && this.crop.up()) {
+			if (this.canvas.hasPointerCapture(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId);
+			return;
+		}
 		if (!d && this.pen.up()) {
 			if (this.canvas.hasPointerCapture(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId);
 			return;
@@ -933,6 +947,11 @@ export class Interaction {
 		}
 		const path = ed.hitPath(ed.screenToWorld(screen));
 		const single = ed.selectedNodes().length === 1 ? ed.selectedNodes()[0] : null;
+		// Double-clicking an image crops it.
+		if (single && imageFillOf(single) && path.some((n) => n.id === single.id)) {
+			this.crop.start(single.id);
+			return;
+		}
 		if (single && (single.type === "path" || canEditAsPath(single)) && path.some((n) => n.id === single.id)) {
 			this.pen.edit(single.id);
 			return;

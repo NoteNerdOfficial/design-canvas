@@ -19,9 +19,10 @@ export function imagePathsIn(nodes: Iterable<{ fills: { type: string; path?: str
 }
 
 /** Draw rectangle for an image in a box: fill covers it, fit shows it whole. */
-export function imageRect(iw: number, ih: number, w: number, h: number, mode: "fill" | "fit"): { x: number; y: number; width: number; height: number } {
+export function imageRect(iw: number, ih: number, w: number, h: number, mode: "fill" | "fit" | "crop", crop?: { x: number; y: number; width: number; height: number }): { x: number; y: number; width: number; height: number } {
+	if (mode === "crop" && crop) return { x: crop.x * w, y: crop.y * h, width: crop.width * w, height: crop.height * h };
 	if (iw <= 0 || ih <= 0) return { x: 0, y: 0, width: w, height: h };
-	const s = mode === "fill" ? Math.max(w / iw, h / ih) : Math.min(w / iw, h / ih);
+	const s = mode !== "fit" ? Math.max(w / iw, h / ih) : Math.min(w / iw, h / ih);
 	const dw = iw * s;
 	const dh = ih * s;
 	return { x: (w - dw) / 2, y: (h - dh) / 2, width: dw, height: dh };

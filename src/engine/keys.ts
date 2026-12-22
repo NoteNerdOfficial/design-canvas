@@ -134,6 +134,7 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 	}
 
 	if (!mod && interaction.pen.key(key)) return true;
+	if (interaction.crop.active && (key === "Escape" || key === "Enter")) return run(() => interaction.crop.finish());
 
 	switch (key) {
 		case "Escape":

@@ -46,6 +46,7 @@ Build a part once and reuse it: edit the main component and every instance follo
 ### Paint and shapes
 
 - Solid, linear, radial and angular gradient, image and shader fills
+- Image crop: double-click an image (or choose Crop on its fill) to drag it inside its shape and scale it by the corners
 - Boolean shapes (union, subtract, intersect, exclude) that stay editable
 - Masks, including gradient masks, and blend modes per layer
 

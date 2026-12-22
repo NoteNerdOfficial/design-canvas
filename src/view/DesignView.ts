@@ -553,6 +553,7 @@ export class DesignView extends TextFileView {
 			version: this.plugin.manifest.version,
 			openPluginPage: () => this.plugin.openPluginPage(),
 			play: (from) => this.play(from),
+			startCrop: (id) => this.interaction?.crop.start(id),
 			showNotes: () => {
 				if (!this.plugin.settings.panels.left) this.showPanels(true);
 				this.showTab("notes");

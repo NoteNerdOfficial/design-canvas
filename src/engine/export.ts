@@ -187,7 +187,7 @@ export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, image
 		}
 		const data = imageData.get(f.path);
 		if (!data) return "";
-		const r = imageRect(data.w, data.h, n.width, n.height, f.mode);
+		const r = imageRect(data.w, data.h, n.width, n.height, f.mode, f.crop);
 		const op = f.opacity < 1 ? ` opacity="${num(f.opacity)}"` : "";
 		return clipped(`<image href="${data.url}" x="${num(r.x)}" y="${num(r.y)}" width="${num(r.width)}" height="${num(r.height)}" preserveAspectRatio="none"${op}/>`);
 	};

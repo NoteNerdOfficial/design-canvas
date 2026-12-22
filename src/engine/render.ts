@@ -13,6 +13,7 @@ import { linearEnds, sortedStops } from "./paint";
 import { ShaderSource, effectReach, isBackdropProgram, shaderBody, shaderClock, shaderRunner } from "./shader";
 import { invert, multiply } from "./geometry";
 import { connections, topFrameOf } from "./prototype";
+import { imageFillOf } from "./crop";
 import type { PenOverlay } from "./pen";
 
 /** Marks main components, component sets and instances. */
@@ -82,7 +83,7 @@ function drawImageFill(ctx: CanvasRenderingContext2D, n: DNode, f: ImagePaint, o
 	ctx.clip(ruleOf(n));
 	if (f.opacity < 1) ctx.globalAlpha *= Math.max(0, f.opacity);
 	if (img && img.naturalWidth > 0) {
-		const r = imageRect(img.naturalWidth, img.naturalHeight, n.width, n.height, f.mode);
+		const r = imageRect(img.naturalWidth, img.naturalHeight, n.width, n.height, f.mode, f.crop);
 		ctx.drawImage(img, r.x, r.y, r.width, r.height);
 	} else {
 		// Placeholder while loading or when the file is missing: a soft checkerboard.
@@ -1027,6 +1028,53 @@ export class Renderer {
 		return { x, y: y - 7, width: w, height: 14 };
 	}
 
+	/** While cropping: the whole image faintly around the layer, with corner handles to scale it. */
+	private drawCrop(): void {
+		const { ctx, editor, theme } = this;
+		const n = editor.cropId ? editor.doc.get(editor.cropId) : undefined;
+		const found = imageFillOf(n);
+		if (!n || !found?.fill.crop) return;
+		const img = editor.images?.get(found.fill.path);
+		const m = editor.doc.worldMatrix(n.id);
+		const c = found.fill.crop;
+		const toScreen = (x: number, y: number) => editor.worldToScreen(apply(m, { x, y }));
+		const corners = [toScreen(c.x * n.width, c.y * n.height), toScreen((c.x + c.width) * n.width, c.y * n.height), toScreen((c.x + c.width) * n.width, (c.y + c.height) * n.height), toScreen(c.x * n.width, (c.y + c.height) * n.height)];
+		ctx.save();
+		if (img && img.naturalWidth > 0) {
+			// The image outside the shape, faint, so you can see what the crop leaves out.
+			ctx.beginPath();
+			ctx.rect(0, 0, editor.viewport.width, editor.viewport.height);
+			const edge = [toScreen(0, 0), toScreen(n.width, 0), toScreen(n.width, n.height), toScreen(0, n.height)];
+			edge.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+			ctx.closePath();
+			ctx.clip("evenodd");
+			const o = corners[0];
+			const ux = { x: (corners[1].x - o.x) / img.naturalWidth, y: (corners[1].y - o.y) / img.naturalWidth };
+			const uy = { x: (corners[3].x - o.x) / img.naturalHeight, y: (corners[3].y - o.y) / img.naturalHeight };
+			ctx.globalAlpha = 0.35;
+			ctx.setTransform(this.dpr * ux.x, this.dpr * ux.y, this.dpr * uy.x, this.dpr * uy.y, this.dpr * o.x, this.dpr * o.y);
+			ctx.drawImage(img, 0, 0);
+			ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+			ctx.globalAlpha = 1;
+		}
+		ctx.restore();
+		ctx.save();
+		ctx.strokeStyle = theme.accent;
+		ctx.lineWidth = 1;
+		ctx.setLineDash([4, 3]);
+		this.polygon(corners);
+		ctx.stroke();
+		ctx.setLineDash([]);
+		ctx.fillStyle = theme.handleFill;
+		for (const p of corners) {
+			ctx.beginPath();
+			ctx.rect(p.x - 4, p.y - 4, 8, 8);
+			ctx.fill();
+			ctx.stroke();
+		}
+		ctx.restore();
+	}
+
 	/**
 	 * Prototype links from the selection: an arrow from each linked layer to
 	 * the frame it goes to. Selecting a frame shows every link inside it.
@@ -1124,6 +1172,7 @@ export class Renderer {
 		}
 
 		this.drawFlows();
+		this.drawCrop();
 
 		// Outlines of each selected layer.
 		ctx.strokeStyle = theme.accent;
@@ -1141,7 +1190,7 @@ export class Renderer {
 		}
 
 		const box = selectionBox(editor);
-		if (box && !editor.editingTextId) {
+		if (box && !editor.editingTextId && !editor.cropId) {
 			if (!box.isLine) {
 				this.polygon(box.corners);
 				ctx.lineWidth = 1;

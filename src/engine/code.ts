@@ -93,6 +93,11 @@ class Writer {
 			if (f.type === "image") {
 				this.assets.add(f.path);
 				const url = this.opts.assetUrl?.(f.path) ?? f.path;
+				if (f.mode === "crop" && f.crop) {
+					// Percent positions measure from the space left over, so turn the crop's offsets into them.
+					const pos = (o: number, size: number) => (Math.abs(1 - size) < 1e-6 ? "0%" : `${num((o / (1 - size)) * 100)}%`);
+					return { image: `url("${encodeURI(url)}")`, size: `${num(f.crop.width * 100)}% ${num(f.crop.height * 100)}%`, position: `${pos(f.crop.x, f.crop.width)} ${pos(f.crop.y, f.crop.height)}` };
+				}
 				return { image: `url("${encodeURI(url)}")`, size: f.mode === "fit" ? "contain" : "cover" };
 			}
 			// A shader runs only in the design; its colours stand in as a gradient.
@@ -103,7 +108,8 @@ class Writer {
 		});
 		if (layers.length === 1 && !layers[0].image) return [`background: ${(layers[0] as { color: string }).color};`];
 		const images = layers.map((l) => l.image ?? `linear-gradient(${(l as { color: string }).color}, ${(l as { color: string }).color})`);
-		return [`background-image: ${images.join(", ")};`, `background-size: ${layers.map((l) => l.size).join(", ")};`, "background-position: center;", "background-repeat: no-repeat;"];
+		const positions = layers.map((l) => (l as { position?: string }).position ?? "center");
+		return [`background-image: ${images.join(", ")};`, `background-size: ${layers.map((l) => l.size).join(", ")};`, `background-position: ${positions.every((p) => p === "center") ? "center" : positions.join(", ")};`, "background-repeat: no-repeat;"];
 	}
 
 	private shadowCss(n: DNode, inner: string[]): string[] {

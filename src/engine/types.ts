@@ -9,7 +9,8 @@ export interface SolidPaint {
 	visible: boolean;
 }
 
-export type ImageScaleMode = "fill" | "fit";
+/** fill covers the shape; fit shows all of the image; crop places it where crop says. */
+export type ImageScaleMode = "fill" | "fit" | "crop";
 
 /** An image from the vault, drawn inside the layer's shape. */
 export interface ImagePaint {
@@ -18,6 +19,8 @@ export interface ImagePaint {
 	path: string;
 	/** fill crops to cover the shape; fit shows the whole image. */
 	mode: ImageScaleMode;
+	/** Crop mode: where the whole image sits, as fractions of the layer's width and height; the shape shows the part inside it. */
+	crop?: { x: number; y: number; width: number; height: number };
 	opacity: number;
 	visible: boolean;
 }
