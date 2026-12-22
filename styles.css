@@ -133,6 +133,8 @@ body.dc-scrubbing * {
 
 .dc-props {
 	border-left: 1px solid var(--background-modifier-border);
+	/* Room for the status bar, which floats over the bottom of the window. */
+	padding-bottom: 48px;
 }
 
 .dc-panel-header {
@@ -1014,4 +1016,51 @@ body.dc-scrubbing * {
 	border-radius: var(--radius-s);
 	color: var(--text-muted);
 	font-size: var(--font-ui-small);
+}
+
+/* Code */
+
+.dc-code-modal {
+	width: min(760px, 90vw);
+}
+
+.dc-code-bar {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	margin-bottom: var(--size-4-2);
+}
+
+.dc-code-bar .dc-segmented {
+	display: inline-flex;
+	gap: 2px;
+	padding: 2px;
+	border-radius: var(--radius-s);
+	background: var(--background-modifier-hover);
+}
+
+.dc-code-bar .dc-segmented button {
+	box-shadow: none;
+	background: transparent;
+}
+
+.dc-code-bar .dc-segmented button.is-active {
+	background: var(--background-primary);
+}
+
+.dc-code-head {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	margin: var(--size-4-2) 0 var(--size-2-2);
+	font-size: var(--font-ui-small);
+	color: var(--text-muted);
+}
+
+.dc-code {
+	width: 100%;
+	font-family: var(--font-monospace);
+	font-size: var(--font-ui-smaller);
+	white-space: pre;
+	resize: vertical;
 }

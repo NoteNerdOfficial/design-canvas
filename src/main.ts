@@ -74,6 +74,11 @@ export default class DesignCanvasPlugin extends Plugin {
 			checkCallback: (checking) => this.withView(checking, (v) => void v.exportSelection("svg")),
 		});
 		this.addCommand({
+			id: "show-code",
+			name: "Show selection as code",
+			checkCallback: (checking) => this.withView(checking, (v) => v.showCode()),
+		});
+		this.addCommand({
 			id: "zoom-to-fit",
 			name: "Zoom to fit",
 			checkCallback: (checking) => this.withView(checking, (v) => v.editor.zoomToFit()),

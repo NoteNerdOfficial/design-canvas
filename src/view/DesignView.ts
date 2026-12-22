@@ -11,6 +11,7 @@ import { splitLink } from "../engine/references";
 import { DesignFile } from "../engine/types";
 import type DesignCanvasPlugin from "../main";
 import { findFrame } from "./embed";
+import { CodeModal } from "./code-modal";
 import { LinkSuggest } from "./link-suggest";
 import { VaultImages, isImageFile, naturalSize, pickImage, saveAttachment } from "./images";
 import { LayersPanel } from "./layers";
@@ -250,7 +251,7 @@ export class DesignView extends TextFileView {
 		});
 		this.layers = new LayersPanel(layersEl, this.editor);
 		this.props = new PropertiesPanel(propsEl, this.editor, {
-			exportSelection: (f) => void this.exportSelection(f),
+			exportSelection: (f) => (f === "code" ? this.showCode() : void this.exportSelection(f)),
 			openVariables: () => this.openVariables(),
 			chooseImage: async () => (await pickImage(this.app))?.path ?? null,
 			attachLinkSuggest: (input, onChoose) => new LinkSuggest(this.app, input, () => this.file?.path ?? "", onChoose),
@@ -586,6 +587,19 @@ export class DesignView extends TextFileView {
 		} catch (err) {
 			new Notice(`Export failed: ${err instanceof Error ? err.message : String(err)}`);
 		}
+	}
+
+	/** Shows the selected layer (or the first frame) as HTML or JSX with CSS. */
+	showCode(): void {
+		const ed = this.editor;
+		const sel = ed.topSelection();
+		const id = sel.length === 1 ? sel[0] : ed.page.children[ed.page.children.length - 1];
+		if (!id) {
+			new Notice("Nothing to turn into code yet.");
+			return;
+		}
+		if (sel.length > 1) new Notice("Showing code for one layer at a time: select a single layer or frame.");
+		new CodeModal(this.app, ed.doc, sel.length > 1 ? sel[0] : id, this.file?.path ?? "").open();
 	}
 
 	/** True when this view shows the given file. */

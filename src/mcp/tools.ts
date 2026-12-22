@@ -2,6 +2,7 @@ import { App, TFile, WorkspaceLeaf, normalizePath } from "obsidian";
 import { AgentOp, applyAgentOps, describeVariables, summarize } from "../engine/agent";
 import { VIEWPORTS, addCapturesToDesign, captureOffscreen, normalizeUrl } from "../capture/capturer";
 import { exportBounds, exportPng } from "../engine/export";
+import { toCode } from "../engine/code";
 import { DESIGN_EXTENSION, DesignView, VIEW_TYPE_DESIGN } from "../view/DesignView";
 import { ToolDef, ToolResult } from "./protocol";
 
@@ -226,6 +227,25 @@ export function createTools(host: ToolHost): ToolDef[] {
 				const view = await designViewFor(host.app, str(args, "file"));
 				const frames = await addCapturesToDesign(host.app, view, pages);
 				return text({ file: view.file?.path, frames, truncated: pages.some((p) => p.truncated) || undefined });
+			},
+		},
+		{
+			name: "get_code",
+			title: "Get code for a layer",
+			description:
+				"Returns HTML (or a JSX component) and CSS for a layer and its children: auto layout becomes flexbox, bound variables become CSS custom properties with a block per mode, and images are linked by vault path. Use it to build the design in a codebase.",
+			inputSchema: {
+				type: "object",
+				properties: { file: FILE, id: { type: "string", description: "The layer, usually a top-level frame." }, format: { type: "string", enum: ["html", "jsx"], description: "Default html." } },
+				required: ["id"],
+			},
+			annotations: { readOnlyHint: true },
+			run: async (args) => {
+				const view = await designViewFor(host.app, str(args, "file"));
+				const id = str(args, "id") ?? "";
+				if (!view.editor.doc.get(id)) throw new Error(`No layer ${id}`);
+				const code = toCode(view.editor.doc, id, { format: args.format === "jsx" ? "jsx" : "html" });
+				return text(`${code.markup}\n/* CSS */\n${code.css}${code.assets.length ? `\n/* Images (vault paths): ${code.assets.join(", ")} */` : ""}`);
 			},
 		},
 		{

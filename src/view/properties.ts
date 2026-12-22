@@ -8,7 +8,7 @@ import { AutoLayout, VariableType, DNode, DropShadow, Effect, HConstraint, VCons
 import { Field, colorField, iconButton, numberField, segmented } from "./fields";
 
 export interface PropertiesHost {
-	exportSelection(format: "png" | "svg"): void;
+	exportSelection(format: "png" | "svg" | "code"): void;
 	/** Lets the user choose a vault image; resolves to its path. */
 	chooseImage(): Promise<string | null>;
 	/** A URL the panel can show as a thumbnail. */
@@ -174,6 +174,8 @@ export class PropertiesPanel {
 		png.addEventListener("click", () => this.host.exportSelection("png"));
 		const svg = row.createEl("button", { text: "SVG", cls: "dc-btn" });
 		svg.addEventListener("click", () => this.host.exportSelection("svg"));
+		const code = row.createEl("button", { text: "Code", cls: "dc-btn" });
+		code.addEventListener("click", () => this.host.exportSelection("code"));
 	}
 
 	private renderEmpty(): void {
