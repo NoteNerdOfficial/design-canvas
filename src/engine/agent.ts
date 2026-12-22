@@ -45,7 +45,7 @@ export interface AgentResult {
 
 const ALLOWED = new Set([
 	"name", "x", "y", "width", "height", "rotation", "visible", "locked", "opacity", "fills", "strokes", "effects", "cornerRadius",
-	"clipsContent", "text", "textResize", "sizing", "absolute", "constraints", "bindings", "link", "pointCount", "innerRadius", "lineStart", "lineEnd", "points", "closed", "cornerRadii", "arcStart", "arcSweep", "arcInner",
+	"clipsContent", "text", "textResize", "sizing", "absolute", "constraints", "bindings", "link", "pointCount", "innerRadius", "lineStart", "lineEnd", "points", "closed", "cornerRadii", "arcStart", "arcSweep", "arcInner", "icon", "iconSet", "iconStroke",
 ]);
 function checkPoints(value: unknown, at: string): void {
 	const isXY = (v: unknown): boolean => !!v && typeof v === "object" && Number.isFinite((v as { x: unknown }).x) && Number.isFinite((v as { y: unknown }).y);
@@ -59,7 +59,7 @@ function checkPoints(value: unknown, at: string): void {
 	});
 }
 
-const TYPES: NodeType[] = ["frame", "group", "rect", "ellipse", "polygon", "path", "line", "text"];
+const TYPES: NodeType[] = ["frame", "group", "rect", "ellipse", "polygon", "path", "line", "text", "icon"];
 const HEX = /^#[0-9a-f]{6}$/i;
 
 class OpError extends Error {}
@@ -128,7 +128,8 @@ function applyProps(n: DNode, props: AgentProps, where: string): void {
 			}
 			default:
 				if (!ALLOWED.has(key)) throw new OpError(`${at}: unknown property`);
-				if (["x", "y", "width", "height", "rotation", "opacity", "cornerRadius", "pointCount", "innerRadius", "arcStart", "arcSweep", "arcInner"].includes(key)) num(value, at);
+				if (["x", "y", "width", "height", "rotation", "opacity", "cornerRadius", "pointCount", "innerRadius", "arcStart", "arcSweep", "arcInner", "iconStroke"].includes(key)) num(value, at);
+				if ((key === "icon" || key === "iconSet") && (typeof value !== "string" || !value.trim())) throw new OpError(`${at}: expected an icon name, such as "heart"`);
 				if (key === "cornerRadii" && value !== null && !(Array.isArray(value) && value.length === 4 && (value as unknown[]).every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0))) throw new OpError(`${at}: expected four radii [top-left, top-right, bottom-right, bottom-left], or null`);
 				if ((key === "lineStart" || key === "lineEnd") && value !== "none" && value !== "arrow") throw new OpError(`${at}: expected "none" or "arrow"`);
 				if (key === "closed" && typeof value !== "boolean") throw new OpError(`${at}: expected true or false`);
@@ -347,6 +348,7 @@ export function summarize(ed: Editor, id: string, depth: number): Record<string,
 		if (strokes.length) out.strokes = strokes;
 		if (n.cornerRadius) out.cornerRadius = n.cornerRadius;
 		if (n.type === "path") Object.assign(out, { points: n.points ?? [], ...(n.closed ? { closed: true } : {}) });
+		if (n.type === "icon") Object.assign(out, { icon: n.icon, iconSet: n.iconSet ?? "lucide", ...(n.iconStroke !== undefined ? { iconStroke: n.iconStroke } : {}) });
 		if (n.type === "polygon") Object.assign(out, { pointCount: n.pointCount ?? 3, ...(n.innerRadius ? { innerRadius: n.innerRadius } : {}) });
 		if (n.lineStart === "arrow") out.lineStart = "arrow";
 		if (n.lineEnd === "arrow") out.lineEnd = "arrow";

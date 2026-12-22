@@ -9,7 +9,7 @@ import { ToolDef, ToolResult } from "./protocol";
 
 export const AGENT_GUIDE = `Design Canvas keeps designs in .design files in the user's Obsidian vault. Each design is a tree of layers on a page.
 
-Layers: frame (a box that holds layers and can use auto layout), group, rect, ellipse, polygon (pointCount corners; innerRadius from 0 to 1 makes a star), line (lineStart and lineEnd "none" or "arrow"), path (points: [{"x":0,"y":0,"in":{"x":-10,"y":0},"out":{"x":10,"y":0}}, ...] where in and out are optional curve handles as offsets from the point, and closed true or false; the points are stretched to the layer's width and height, so draw them at any scale), text. Positions (x, y) are relative to the parent layer; sizes are width and height in pixels.
+Layers: frame (a box that holds layers and can use auto layout), group, rect, ellipse, polygon (pointCount corners; innerRadius from 0 to 1 makes a star), line (lineStart and lineEnd "none" or "arrow"), path (points: [{"x":0,"y":0,"in":{"x":-10,"y":0},"out":{"x":10,"y":0}}, ...] where in and out are optional curve handles as offsets from the point, and closed true or false; the points are stretched to the layer's width and height, so draw them at any scale), text, icon (icon: a Lucide name such as "heart", "search" or "chevron-right"; drawn in its fill colour; iconStroke sets the stroke weight, 2 by default; use icons rather than drawing symbols with paths). Positions (x, y) are relative to the parent layer; sizes are width and height in pixels.
 
 Before designing anything new, read guide with topic "principles", then the topic for what you are making (mobile, web, dashboard), "components" for reuse and tokens, and "review" before you finish.
 

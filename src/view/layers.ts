@@ -11,6 +11,7 @@ const ICONS: Record<string, string> = {
 	path: "spline",
 	line: "minus",
 	text: "type",
+	icon: "smile",
 };
 
 type DropPlace = "above" | "below" | "inside";

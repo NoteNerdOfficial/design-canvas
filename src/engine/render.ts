@@ -1,3 +1,4 @@
+import { IconShape, iconFit, iconOf, iconStrokeWidth } from "./icons";
 import { Doc } from "./document";
 import { FrameCache } from "./frame-cache";
 import { Editor } from "./editor";
@@ -154,7 +155,57 @@ function drawText(ctx: CanvasRenderingContext2D, n: DNode, measurer: TextMeasure
 	});
 }
 
+/** Icons: the drawing in the first visible solid fill's colour, scaled to fit the box. */
+const iconPaths = new WeakMap<IconShape, Path2D>();
+function drawIcon(ctx: CanvasRenderingContext2D, n: DNode, color: string | null): void {
+	const d = iconOf(n);
+	if (!d) {
+		// The icon isn't in this app's library: a dashed box keeps its place.
+		ctx.save();
+		ctx.strokeStyle = color ?? "#999999";
+		ctx.globalAlpha *= 0.6;
+		ctx.lineWidth = Math.max(1, Math.min(n.width, n.height) / 24);
+		ctx.setLineDash([3, 3]);
+		ctx.strokeRect(0.5, 0.5, Math.max(0, n.width - 1), Math.max(0, n.height - 1));
+		ctx.restore();
+		return;
+	}
+	if (!color || typeof Path2D === "undefined") return;
+	const fit = iconFit(d, n.width, n.height);
+	ctx.save();
+	ctx.translate(fit.x, fit.y);
+	ctx.scale(fit.scale, fit.scale);
+	ctx.fillStyle = color;
+	ctx.strokeStyle = color;
+	ctx.lineWidth = iconStrokeWidth(n, d);
+	ctx.lineCap = d.linecap as CanvasLineCap;
+	ctx.lineJoin = d.linejoin as CanvasLineJoin;
+	for (const s of d.shapes) {
+		let p = iconPaths.get(s);
+		if (!p) iconPaths.set(s, (p = new Path2D(s.d)));
+		if (s.filled) ctx.fill(p);
+		if (s.stroked) ctx.stroke(p);
+	}
+	ctx.restore();
+}
+
 function paintShape(ctx: CanvasRenderingContext2D, n: DNode, opts: DrawOptions): void {
+	if (n.type === "icon") {
+		for (const s of n.effects) {
+			if (!s.visible || s.type !== "drop-shadow") continue;
+			ctx.save();
+			ctx.shadowColor = rgba(s.color, s.opacity);
+			ctx.shadowBlur = s.blur * opts.scale;
+			ctx.shadowOffsetX = s.x * opts.scale;
+			ctx.shadowOffsetY = s.y * opts.scale;
+			drawIcon(ctx, n, rgba(s.color, s.opacity));
+			ctx.restore();
+		}
+		const solid = n.fills.filter((f) => f.visible && f.type === "solid");
+		if (!solid.length) drawIcon(ctx, n, null);
+		for (const f of solid) if (f.type === "solid") drawIcon(ctx, n, rgba(f.color, f.opacity));
+		return;
+	}
 	const isText = n.type === "text";
 	const hasPath = !isText && shapePath(ctx, n);
 	const shadows = n.effects.filter((e) => e.visible && e.type === "drop-shadow");

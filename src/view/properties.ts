@@ -1,3 +1,5 @@
+import { IconPicker } from "./icon-picker";
+import { iconNames, iconSets } from "./icon-library";
 import { setIcon, setTooltip } from "obsidian";
 import type { CodeFormat } from "../engine/code";
 import { Editor } from "../engine/editor";
@@ -42,7 +44,7 @@ function layerIcon(n: DNode): string {
 	if (n.isComponent) return "component";
 	if (n.instanceOf) return "diamond";
 	if (n.type === "frame" && n.layout) return n.layout.direction === "horizontal" ? "columns-3" : "rows-3";
-	const icons: Record<string, string> = { frame: "frame", group: "group", rect: "square", ellipse: "circle", polygon: n.innerRadius ? "star" : "triangle", path: "spline", line: "minus", text: "type" };
+	const icons: Record<string, string> = { frame: "frame", group: "group", rect: "square", ellipse: "circle", polygon: n.innerRadius ? "star" : "triangle", path: "spline", line: "minus", text: "type", icon: "smile" };
 	return icons[n.type] ?? "square";
 }
 
@@ -97,6 +99,7 @@ const TYPE_LABELS: Record<string, string> = {
 	path: "Path",
 	line: "Line",
 	text: "Text",
+	icon: "Icon",
 };
 
 /** The right-hand panel: properties of the selection. */
@@ -111,6 +114,7 @@ const SHORTCUTS: Record<string, [string, string[], string?][]> = {
 		["Ellipse", ["O"]],
 		["Line", ["L"]],
 		["Arrow", ["⇧ L"]],
+		["Icon", ["I"]],
 		["Text", ["T"]],
 		["Pen", ["P"], "Click for corners, drag for curves, Enter to finish. Double-click a path to edit its points."],
 		["Sticky note", ["N"]],
@@ -139,10 +143,12 @@ const SHORTCUTS: Record<string, [string, string[], string?][]> = {
 		["Zoom to fit", ["⇧ 1"]],
 		["Zoom to selection", ["⇧ 2"]],
 		["Hide panels", ["⌘ \\"]],
+		["Hide agent character", ["⇧ ⌘ \\"]],
 	],
 };
 
 export class PropertiesPanel {
+	private iconPickButton: HTMLButtonElement | null = null;
 	/** The shortcut group last shown. */
 	static shortcutGroup = "Tools";
 	/** Choices kept while Obsidian runs, shared by every design. */
@@ -239,8 +245,9 @@ export class PropertiesPanel {
 		if (nodes.every((n) => n.type === "line")) this.renderLineEnds();
 		if (nodes.length === 1 && nodes[0].type === "path") this.renderPath(nodes[0]);
 		if (nodes.every((n) => n.type === "text")) this.renderText(nodes);
+		if (nodes.every((n) => n.type === "icon")) this.renderIcon(nodes);
 		if (nodes.every((n) => n.type !== "group" && n.type !== "line")) this.renderFills(nodes);
-		if (nodes.every((n) => n.type !== "group")) this.renderStrokes(nodes);
+		if (nodes.every((n) => n.type !== "group" && n.type !== "icon")) this.renderStrokes(nodes);
 		this.renderEffects(nodes);
 		this.renderCode(nodes);
 		this.renderExport(nodes);
@@ -946,6 +953,88 @@ export class PropertiesPanel {
 		const grid = body.createDiv({ cls: "dc-grid2" });
 		this.add(numberField(grid, ed, { label: "icon:pentagon", tooltip: "Points", min: 3, max: 60, precision: 0, get: () => common(this.nodes(), (n) => n.pointCount ?? 3), set: (v) => this.edit((n) => (n.pointCount = Math.round(v)), "pointCount") }));
 		this.add(numberField(grid, ed, { label: "icon:star", tooltip: "Star inner radius (0 makes a polygon)", suffix: "%", scale: 100, min: 0, max: 1, precision: 0, get: () => common(this.nodes(), (n) => n.innerRadius ?? 0), set: (v) => this.edit((n) => (n.innerRadius = v), "innerRadius") }));
+	}
+
+	/** Icons: which icon (a searchable picker), its set, and its stroke weight. */
+	private renderIcon(nodes: DNode[]): void {
+		const ed = this.editor;
+		const body = this.section("Icon");
+		const set = () => common(this.nodes(), (n) => n.iconSet ?? "lucide");
+		const name = () => common(this.nodes(), (n) => n.icon ?? "heart");
+
+		const pick = body.createEl("button", { cls: "dc-dropdown dc-icon-field", attr: { "aria-label": "Icon", "aria-haspopup": "listbox" } });
+		const glyph = pick.createSpan({ cls: "dc-icon-field-glyph" });
+		const label = pick.createSpan({ cls: "dc-dropdown-label" });
+		setIcon(pick.createSpan({ cls: "dc-dropdown-chevron" }), "chevron-down");
+		const show = () => {
+			const s = set();
+			const n = name();
+			glyph.empty();
+			if (n && s) setIcon(glyph, s === "lucide" ? n : n);
+			label.setText(n ?? "Mixed");
+			label.toggleClass("is-mixed", !n);
+		};
+		pick.addEventListener("click", (e) => {
+			e.preventDefault();
+			if (IconPicker.open) return IconPicker.open.hide();
+			pick.addClass("is-open");
+			const picker = new IconPicker(pick, set() ?? "lucide", name(), (v) => {
+				this.edit((n) => {
+					n.icon = v;
+					n.iconSet = set() ?? "lucide";
+				}, "icon");
+				show();
+			});
+			const hide = picker.hide.bind(picker);
+			picker.hide = () => {
+				hide();
+				pick.removeClass("is-open");
+			};
+		});
+		this.iconPickButton = pick;
+		show();
+		this.add({ el: pick, update: show });
+
+		const sets = iconSets();
+		const lib = dropdown<string>(
+			body,
+			sets.map((s) => ({ value: s.id, label: s.label })),
+			(v) => {
+				// Switching sets keeps the name when the new set has it, else takes its first icon.
+				const names = iconNames(v);
+				this.edit((n) => {
+					n.iconSet = v;
+					if (!names.includes(n.icon ?? "")) n.icon = names[0] ?? n.icon;
+				}, "iconSet");
+				show();
+			},
+			{ title: "Icon set", cls: "dc-icon-set" },
+		);
+		this.add({ el: lib.el, update: () => lib.set(set() ?? "lucide") });
+		lib.set(set() ?? "lucide");
+
+		const grid = body.createDiv({ cls: "dc-grid2" });
+		this.add(
+			numberField(grid, ed, {
+				label: "icon:pen-line",
+				tooltip: "Stroke weight, in the icon's own units (24 across): 2 is the set's usual weight",
+				min: 0.25,
+				max: 6,
+				step: 0.25,
+				precision: 2,
+				get: () => common(this.nodes(), (n) => n.iconStroke ?? 2),
+				set: (v) => this.edit((n) => (n.iconStroke = v), "iconStroke"),
+			}),
+		);
+		void nodes;
+	}
+
+	/** Opens the icon picker, as after placing a new icon. */
+	openIconPicker(): void {
+		const b = this.iconPickButton;
+		if (!b?.isConnected) return;
+		b.scrollIntoView({ block: "nearest" });
+		b.click();
 	}
 
 	/** Arrowheads at either end of a line. */

@@ -21,6 +21,7 @@ const TYPE_NAMES: Record<NodeType, string> = {
 	path: "Path",
 	line: "Line",
 	text: "Text",
+	icon: "Icon",
 };
 
 export function makeNode(type: NodeType, props: Partial<DNode> = {}): DNode {
@@ -56,6 +57,13 @@ export function makeNode(type: NodeType, props: Partial<DNode> = {}): DNode {
 		case "polygon":
 			base.pointCount = 3;
 			base.fills = [{ type: "solid", color: "#d9d9d9", opacity: 1, visible: true }];
+			break;
+		case "icon":
+			base.width = 24;
+			base.height = 24;
+			base.icon = "heart";
+			base.iconSet = "lucide";
+			base.fills = [{ type: "solid", color: "#1e1e1e", opacity: 1, visible: true }];
 			break;
 		case "rect":
 		case "ellipse":

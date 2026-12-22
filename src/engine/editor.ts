@@ -31,7 +31,7 @@ function normalizeDeg(d: number): number {
 import { distanceToPolyline, fittedPoints, flattenPath, isArc, pointInArc, pointInPolygon, polygonPoints } from "./shapes";
 import { DesignFile, DNode, NodeType, isContainer, VariableCollection, VariableType, PathPoint } from "./types";
 
-export type Tool = "move" | "scale" | "hand" | "frame" | "rect" | "ellipse" | "polygon" | "star" | "line" | "arrow" | "text" | "note" | "pen";
+export type Tool = "move" | "scale" | "hand" | "frame" | "rect" | "ellipse" | "polygon" | "star" | "line" | "arrow" | "text" | "note" | "pen" | "icon";
 
 /** Tools that select and move layers by clicking and dragging them: move, and scale (whose handles scale everything inside). */
 export function selects(tool: Tool): boolean {

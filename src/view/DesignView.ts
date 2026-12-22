@@ -64,6 +64,7 @@ const SHAPE_TOOLS: ToolDef[] = [
 	{ tool: "star", icon: "star", label: "Star" },
 	{ tool: "line", icon: "minus", label: "Line", key: "L" },
 	{ tool: "arrow", icon: "move-up-right", label: "Arrow", key: "⇧L" },
+	{ tool: "icon", icon: "smile", label: "Icon", key: "I" },
 ];
 
 const tip = (t: ToolDef) => (t.key ? `${t.label} (${t.key})` : t.label);
@@ -196,6 +197,7 @@ export class DesignView extends TextFileView {
 		exportSelection: (format: "png" | "svg") => void this.exportSelection(format),
 		placeImage: () => void this.placeImage(),
 		togglePanels: () => this.togglePanels(),
+		toggleAgent: () => void this.plugin.toggleAgentCompanion(),
 		find: () => this.openFind(),
 	};
 
@@ -485,6 +487,17 @@ export class DesignView extends TextFileView {
 		// The agent companion stays over the same spot of the design as the view moves.
 		this.register(this.editor.on("camera", () => this.companion?.follow(this.companionWorld ? this.editor.worldToScreen(this.companionWorld) : null)));
 		this.register(this.editor.on("page", () => this.companion?.hide()));
+		// Placing an icon opens the picker, so choosing which icon is the next step.
+		let lastTool = this.editor.tool;
+		this.register(
+			this.editor.on("tool", () => {
+				const placed = lastTool === "icon" && this.editor.tool !== "icon";
+				lastTool = this.editor.tool;
+				if (!placed) return;
+				const sel = this.editor.selection;
+				if (sel.length === 1 && this.editor.doc.get(sel[0])?.type === "icon") window.setTimeout(() => this.props?.openIconPicker(), 60);
+			}),
+		);
 		this.buildZoomControl(stage);
 		this.watch(stage);
 
@@ -866,7 +879,15 @@ export class DesignView extends TextFileView {
 		const stage = this.stageEl;
 		if (!stage || this.viewer || !this.plugin.settings.agentCompanion) return;
 		const ed = this.editor;
-		if (!this.companion) this.companion = new AgentCompanion(stage, agentName());
+		if (!this.companion) {
+			this.companion = new AgentCompanion(stage, agentName());
+			// Clicking the character offers to hide it.
+			this.companion.onMenu((e) => {
+				const menu = new PopMenu();
+				menu.addItem((i) => i.setTitle("Hide agent character").setHint("⇧⌘\\").setIcon("eye-off").onClick(() => void this.plugin.toggleAgentCompanion()));
+				menu.showAtMouseEvent(e);
+			});
+		}
 		else this.companion.setName(agentName());
 		const ids = (a.ids ?? []).filter((id) => ed.doc.get(id) && ed.pageOf(id) === ed.pageId);
 		let point: { x: number; y: number } | null = null;

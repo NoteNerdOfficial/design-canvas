@@ -168,6 +168,12 @@ export class AgentCompanion {
 		drawPixels(arrow, CURSOR);
 
 		const buddy = this.el.createDiv({ cls: "dc-agent-buddy" });
+		buddy.setAttr("aria-label", "Agent character");
+		buddy.addEventListener("click", (e) => this.menuHandler?.(e));
+		buddy.addEventListener("contextmenu", (e) => {
+			e.preventDefault();
+			this.menuHandler?.(e);
+		});
 		const svg = buddy.createSvg("svg", {
 			attr: { viewBox: `${VIEW.left} ${VIEW.top} ${VIEW.width} ${VIEW.height}`, "shape-rendering": "crispEdges", "aria-hidden": "true" },
 		});
@@ -186,6 +192,13 @@ export class AgentCompanion {
 		const line = this.bubble.createSpan({ cls: "dc-agent-line" });
 		this.doingEl = line.createSpan({ cls: "dc-agent-doing" });
 		this.targetEl = line.createSpan({ cls: "dc-agent-target" });
+	}
+
+	private menuHandler: ((e: MouseEvent) => void) | null = null;
+
+	/** What a click on the character does: the view shows a menu. */
+	onMenu(fn: (e: MouseEvent) => void): void {
+		this.menuHandler = fn;
 	}
 
 	setName(name: string): void {

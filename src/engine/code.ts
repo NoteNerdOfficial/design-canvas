@@ -4,6 +4,7 @@ import { DNode, Paint, VariableCollection } from "./types";
 import { collections, findVariable } from "./variables";
 import { isArc, mixedRadii, pathData, radiiOf } from "./shapes";
 import { fallbackFonts } from "./text";
+import { iconSvgBody } from "./icons";
 
 export type CodeFormat = "html" | "jsx";
 
@@ -177,10 +178,15 @@ class Writer {
 
 	/** Polygons, stars and lines with arrowheads are drawn as inline SVG. */
 	private isSvg(n: DNode): boolean {
-		return n.type === "polygon" || n.type === "path" || isArc(n) || (n.type === "line" && (n.lineStart === "arrow" || n.lineEnd === "arrow"));
+		return n.type === "icon" || n.type === "polygon" || n.type === "path" || isArc(n) || (n.type === "line" && (n.lineStart === "arrow" || n.lineEnd === "arrow"));
 	}
 
 	private svgMarkup(n: DNode, attr: string, pad: string): string {
+		if (n.type === "icon") {
+			const f = n.fills.find((x) => x.visible && x.type === "solid");
+			const c = f && f.type === "solid" ? this.bound(n, `fills.${n.fills.indexOf(f)}.color`, color(f.color, f.opacity)) : "currentColor";
+			return `${pad}<svg ${attr} viewBox="0 0 ${num(n.width)} ${num(n.height)}" aria-hidden="true">${iconSvgBody(n, c)}</svg>`;
+		}
 		const fill = n.type === "polygon" || n.type === "path" || isArc(n) ? n.fills.find((f) => f.visible && f.type === "solid") : undefined;
 		const stroke = n.strokes.find((s) => s.visible && s.width > 0);
 		const sw = stroke?.width ?? 0;

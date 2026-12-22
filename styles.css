@@ -2333,6 +2333,12 @@ kbd.dc-kbd {
   transition: transform 650ms cubic-bezier(0.22, 1, 0.36, 1), opacity 400ms ease-out;
 }
 
+/* The character itself takes clicks (a menu to hide it); the cursor and bubble let them through. */
+.dc-agent-buddy {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
 .dc-agent svg {
   display: block;
   overflow: visible;
@@ -2957,4 +2963,111 @@ button.dc-system-card:hover {
   margin-top: 2px;
   color: var(--text-muted);
   font-size: var(--font-ui-smaller);
+}
+
+/* Icon section: the chosen icon as a field that opens the picker, then the set */
+.dc-icon-field,
+.dc-icon-set {
+	width: 100%;
+}
+
+.dc-section-body > .dc-icon-field + .dc-icon-set {
+	margin-top: 6px;
+}
+
+.dc-icon-field-glyph {
+	display: flex;
+	color: var(--text-muted);
+}
+
+.dc-icon-field-glyph .svg-icon {
+	width: 16px;
+	height: 16px;
+}
+
+.dc-section-body > .dc-icon-set + .dc-grid2 {
+	margin-top: 8px;
+}
+
+/* The icon picker: a search box over a grid of icons */
+.dc-pop.dc-icon-pop {
+	display: flex;
+	flex-direction: column;
+	max-height: 340px;
+	padding: 0;
+	overflow: hidden;
+}
+
+.dc-icon-search {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 8px 10px;
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.dc-icon-search-glyph {
+	display: flex;
+	color: var(--text-faint);
+}
+
+.dc-icon-search-glyph .svg-icon {
+	width: 14px;
+	height: 14px;
+}
+
+.dc-icon-search input[type="text"] {
+	flex: 1;
+	min-width: 0;
+	height: 24px;
+	padding: 0;
+	border: none;
+	background: transparent;
+	box-shadow: none;
+	font-size: var(--font-ui-small);
+}
+
+.dc-icon-search input[type="text"]:focus {
+	box-shadow: none;
+}
+
+.dc-icon-count {
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+	font-variant-numeric: tabular-nums;
+}
+
+.dc-icon-grid {
+	display: grid;
+	grid-template-columns: repeat(8, 1fr);
+	gap: 2px;
+	padding: 6px;
+	overflow-y: auto;
+}
+
+.dc-icon-cell {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	aspect-ratio: 1;
+	height: auto;
+	padding: 0;
+	border-radius: 6px;
+	color: var(--text-muted);
+}
+
+.dc-icon-cell:hover {
+	color: var(--text-normal);
+}
+
+.dc-icon-cell.is-current {
+	background: var(--background-modifier-active-hover);
+	color: var(--text-accent);
+}
+
+.dc-icon-empty {
+	grid-column: 1 / -1;
+	padding: 16px 8px;
+	color: var(--text-muted);
+	text-align: center;
 }

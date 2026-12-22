@@ -730,6 +730,7 @@ export class Interaction {
 		if (type === "text") node.fills = [{ type: "solid", color: ed.textColorFor(parent.id), opacity: 1, visible: true }];
 		// Lines and arrows take the colour that stands out against what they are drawn on, as text does.
 		if (type === "line") node.strokes = [{ color: ed.textColorFor(parent.id), opacity: 1, width: 1, visible: true }];
+		if (type === "icon") node.fills = [{ type: "solid", color: ed.textColorFor(parent.id), opacity: 1, visible: true }];
 		if (tool === "frame" && parent.type === "page") node.name = ed.nextName("Frame");
 		if (tool === "star") Object.assign(node, { name: "Star", pointCount: 5, innerRadius: 0.4 });
 		if (tool === "arrow") Object.assign(node, { name: "Arrow", lineEnd: "arrow" });
@@ -832,7 +833,7 @@ export class Interaction {
 				let id = d.id;
 				if (!id) {
 					// A click without a drag makes a default-sized layer.
-					const size = d.type === "text" ? { x: 1, y: 1 } : d.type === "line" ? { x: 100, y: 0 } : d.tool === "note" ? { x: 200, y: 120 } : { x: 100, y: 100 };
+					const size = d.type === "text" ? { x: 1, y: 1 } : d.type === "line" ? { x: 100, y: 0 } : d.tool === "note" ? { x: 200, y: 120 } : d.type === "icon" ? { x: 24, y: 24 } : { x: 100, y: 100 };
 					id = this.insertNew(d.tool, d.start, size);
 					if (d.type === "text") ed.transact("Create", (tx) => ed.fitText(tx, id as string));
 				}

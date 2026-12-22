@@ -1,4 +1,4 @@
-export type NodeType = "page" | "frame" | "group" | "rect" | "ellipse" | "polygon" | "path" | "line" | "text";
+export type NodeType = "page" | "frame" | "group" | "rect" | "ellipse" | "polygon" | "path" | "line" | "text" | "icon";
 
 export interface SolidPaint {
 	type: "solid";
@@ -168,6 +168,12 @@ export interface DNode {
 	/** Paths: their points, stretched to the layer's size, and whether the last joins the first. */
 	points?: PathPoint[];
 	closed?: boolean;
+	/** Icons: the icon's name in its set, such as "heart". Drawn in the first fill's colour. */
+	icon?: string;
+	/** Icons: the set the icon comes from; default lucide. */
+	iconSet?: string;
+	/** Icons: stroke weight in the icon's own units (24 across for most sets); default the set's own. */
+	iconStroke?: number;
 }
 
 export interface VariableMode {

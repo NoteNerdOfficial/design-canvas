@@ -1,3 +1,4 @@
+import { iconSvgBody } from "./icons";
 import { Doc } from "./document";
 import { Rect, multiply } from "./geometry";
 import { ImageSource, imagePathsIn, imageRect } from "./images";
@@ -131,6 +132,11 @@ export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, image
 		}
 		const fills = n.fills.filter((f) => f.visible);
 		const strokes = n.strokes.filter((s) => s.visible && s.width > 0);
+		if (n.type === "icon") {
+			const solid = fills.filter((f) => f.type === "solid");
+			const body = solid.map((f) => (f.type === "solid" ? iconSvgBody(n, f.color, f.opacity) : "")).join("");
+			return `<g id="${esc(n.name)}" transform="${t}"${n.opacity < 1 ? ` opacity="${num(n.opacity)}"` : ""}${filter}>${body}</g>`;
+		}
 		if (n.type === "text" && n.textStyle) {
 			const layout = layoutNodeText(n, measurer);
 			const s = n.textStyle;

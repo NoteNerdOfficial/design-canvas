@@ -1,4 +1,6 @@
 import { Notice, Platform, Plugin, WorkspaceLeaf, TFile, TFolder, normalizePath } from "obsidian";
+import { setIconProvider } from "./engine/icons";
+import { iconSvg } from "./view/icon-library";
 import { emptyFile } from "./engine/document";
 import { Camera } from "./engine/editor";
 import { McpHttpServer } from "./mcp/server";
@@ -21,6 +23,8 @@ export default class DesignCanvasPlugin extends Plugin {
 	lastDesignPath: string | null = null;
 
 	async onload(): Promise<void> {
+		// Icon layers draw from the app's icon library.
+		setIconProvider(iconSvg);
 		const saved = (await this.loadData()) as Partial<DesignCanvasSettings> | null;
 		this.settings = { ...DEFAULT_SETTINGS, ...saved, panels: { ...DEFAULT_SETTINGS.panels, ...saved?.panels } };
 		if (!this.settings.mcpToken) {
@@ -87,6 +91,11 @@ export default class DesignCanvasPlugin extends Plugin {
 			id: "toggle-panels",
 			name: "Hide or show panels and toolbar",
 			checkCallback: (checking) => this.withView(checking, (v) => v.togglePanels(), true),
+		});
+		this.addCommand({
+			id: "toggle-agent-character",
+			name: "Hide or show the agent character",
+			callback: () => void this.toggleAgentCompanion(),
 		});
 		this.addCommand({
 			id: "import-svg",
@@ -163,6 +172,15 @@ export default class DesignCanvasPlugin extends Plugin {
 	 * Opens (or shows) the website capture tab. From a design it opens beside
 	 * it, with that design chosen as where captures go.
 	 */
+	/** Turns the agent character off or back on, everywhere. Agents keep working either way. */
+	async toggleAgentCompanion(): Promise<void> {
+		const on = !this.settings.agentCompanion;
+		this.settings.agentCompanion = on;
+		await this.saveSettings();
+		if (!on) this.hideAgentCompanions();
+		new Notice(on ? "Agent character shown." : "Agent character hidden. Agents keep working; press ⇧⌘\\ to bring it back.");
+	}
+
 	hideAgentCompanions(): void {
 		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DESIGN)) if (leaf.view instanceof DesignView) leaf.view.hideAgentCompanion();
 	}
@@ -184,6 +202,7 @@ export default class DesignCanvasPlugin extends Plugin {
 	}
 
 	onunload(): void {
+		setIconProvider(null);
 		this.mcp?.stop();
 		// Menus live on the document body, outside any view.
 		closeMenus();
