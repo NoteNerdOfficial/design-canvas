@@ -99,14 +99,22 @@ function paintPreview(p: Paint): string {
 /** Menu icons for the built-in shader effects. */
 const EFFECT_ICONS: Record<string, string> = {
 	glass: "panel-top",
+	frosted: "snowflake",
 	metal: "gem",
 	holographic: "rainbow",
 	glow: "sun",
 	chromatic: "aperture",
-	pixelate: "grid-3x3",
+	pixelate: "grid-2x2",
 	dither: "grip",
 	"film-grain": "film",
 	ripple: "waves",
+	bloom: "sparkle",
+	"soft-focus": "cloud",
+	crt: "monitor",
+	"heat-haze": "flame",
+	duotone: "contrast",
+	shimmer: "wand-sparkles",
+	"outline-glow": "circle-dashed",
 };
 
 const BLEND_LABELS: Record<BlendMode, string> = {
@@ -1842,7 +1850,7 @@ export class PropertiesPanel {
 					i.setTitle("Layer blur").setIcon("droplet").onClick(() => this.edit((n) => n.effects.push({ type: "layer-blur", radius: 4, visible: true }), "add-effect")),
 				);
 				menu.addSeparator();
-				for (const b of BUILTIN_EFFECTS) menu.addItem((i) => i.setTitle(b.name).setIcon(EFFECT_ICONS[b.id] ?? "sparkles").onClick(() => addShader(b.id)));
+				for (const b of BUILTIN_EFFECTS) menu.addItem((i) => i.setTitle(b.name).setHint(b.hint).setIcon(EFFECT_ICONS[b.id] ?? "sparkles").onClick(() => addShader(b.id)));
 				menu.showAtMouseEvent(e);
 			});
 		});

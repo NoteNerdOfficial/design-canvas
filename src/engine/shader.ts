@@ -51,6 +51,18 @@ float dc_alpha_blur(vec2 uv, float r) {
 	}
 	return a / 25.0;
 }
+vec4 dc_image_blur(vec2 uv, float r) {
+	vec4 c = texture2D(u_image, uv);
+	vec4 sum = vec4(c.rgb * c.a, c.a);
+	for (int i = 0; i < 32; i++) {
+		float k = float(i);
+		vec2 d = vec2(cos(k * 2.39996), sin(k * 2.39996)) * sqrt((k + 0.5) / 32.0) * r;
+		vec4 t = texture2D(u_image, uv + d * dc_px());
+		sum += vec4(t.rgb * t.a, t.a);
+	}
+	sum /= 33.0;
+	return vec4(sum.rgb / max(sum.a, 0.0001), sum.a);
+}
 vec4 dc_backdrop_blur(vec2 uv, float r) {
 	vec4 c = texture2D(u_backdrop, uv);
 	for (int i = 0; i < 32; i++) {
@@ -240,6 +252,29 @@ void main() {
 `,
 	},
 	{
+		id: "frosted",
+		name: "Frosted glass",
+		hint: "Heavy blur with a grainy frost",
+		colors: ["#ffffff"],
+		speed: 0,
+		source: `uniform float u_blur; // 0..60 = 24 Blur
+uniform float u_frost; // 0..1 = 0.4 Frost
+uniform float u_tint; // 0..1 = 0.18 Tint
+uniform float u_light; // 0..1 = 0.35 Edge light
+void main() {
+	float a = dc_image(v_uv).a;
+	if (a < 0.002) { gl_FragColor = vec4(0.0); return; }
+	vec2 j = vec2(dc_hash(gl_FragCoord.xy + u_seed), dc_hash(gl_FragCoord.yx + 3.1 + u_seed)) - 0.5;
+	vec3 col = dc_backdrop_blur(v_uv + j * u_frost * 10.0 * dc_px(), u_blur).rgb;
+	col = mix(col, u_color0, u_tint);
+	col += (dc_hash(gl_FragCoord.xy * 1.7 + u_seed) - 0.5) * u_frost * 0.08;
+	float rim = 1.0 - smoothstep(0.45, 0.95, dc_alpha_blur(v_uv, 3.0));
+	col += rim * u_light;
+	gl_FragColor = vec4(col, a);
+}
+`,
+	},
+	{
 		id: "metal",
 		name: "Metal",
 		hint: "Polished chrome with a shine",
@@ -388,6 +423,142 @@ void main() {
 }
 `,
 	},
+	{
+		id: "bloom",
+		name: "Bloom",
+		hint: "Bright parts spill light",
+		colors: [],
+		speed: 0,
+		source: `uniform float u_threshold; // 0..1 = 0.55 Threshold
+uniform float u_intensity; // 0..3 = 1.2 Intensity
+uniform float u_reach; // 0..60 = 18 Radius
+void main() {
+	vec4 src = dc_image(v_uv);
+	vec4 b = dc_image_blur(v_uv, u_reach);
+	vec3 bright = max(b.rgb - u_threshold, 0.0) / max(1.0 - u_threshold, 0.001) * b.a * u_intensity;
+	vec3 col = src.rgb * src.a + bright;
+	float a = clamp(max(src.a, max(max(bright.r, bright.g), bright.b)), 0.0, 1.0);
+	gl_FragColor = vec4(clamp(col / max(a, 0.0001), 0.0, 1.0), a);
+}
+`,
+	},
+	{
+		id: "soft-focus",
+		name: "Soft focus",
+		hint: "A dreamy, hazy glow",
+		colors: [],
+		speed: 0,
+		source: `uniform float u_reach; // 0..40 = 10 Radius
+uniform float u_amount; // 0..1 = 0.6 Amount
+void main() {
+	vec4 src = dc_image(v_uv);
+	vec4 b = dc_image_blur(v_uv, u_reach);
+	vec3 haze = 1.0 - (1.0 - src.rgb) * (1.0 - b.rgb * u_amount * 0.8);
+	vec3 col = mix(src.rgb, haze, src.a);
+	float a = max(src.a, b.a * u_amount * 0.6);
+	vec3 outside = b.rgb;
+	gl_FragColor = vec4(mix(outside, col, src.a / max(a, 0.0001)), a);
+}
+`,
+	},
+	{
+		id: "crt",
+		name: "CRT screen",
+		hint: "Scanlines, a curved tube and flicker",
+		colors: [],
+		speed: 0.5,
+		source: `uniform float u_lines; // 1..8 = 3 Line spacing
+uniform float u_curve; // 0..0.3 = 0.08 Curve
+uniform float u_flicker; // 0..0.3 = 0.05 Flicker
+void main() {
+	vec2 c = v_uv * 2.0 - 1.0;
+	c *= 1.0 + u_curve * dot(c.yx, c.yx);
+	vec2 uv = c * 0.5 + 0.5;
+	if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { gl_FragColor = vec4(0.0); return; }
+	vec4 src = dc_image(uv);
+	vec2 px = uv * u_resolution;
+	float scan = 0.72 + 0.28 * sin(px.y * 6.2832 / u_lines);
+	float m = mod(floor(gl_FragCoord.x), 3.0);
+	vec3 mask = vec3(m == 0.0 ? 1.0 : 0.82, m == 1.0 ? 1.0 : 0.82, m == 2.0 ? 1.0 : 0.82);
+	float vig = 1.0 - 0.35 * dot(c * 0.7, c * 0.7);
+	float flick = 1.0 - u_flicker * (0.5 + 0.5 * sin(u_time * 50.0));
+	gl_FragColor = vec4(src.rgb * scan * mask * vig * flick * 1.15, src.a);
+}
+`,
+	},
+	{
+		id: "heat-haze",
+		name: "Heat haze",
+		hint: "Shimmering air that wobbles upward",
+		colors: [],
+		speed: 0.6,
+		source: `uniform float u_reach; // 0..30 = 5 Strength
+uniform float u_size; // 4..200 = 40 Size
+void main() {
+	vec2 p = v_uv * u_resolution / u_size;
+	vec2 off = vec2(dc_noise(p + vec2(u_seed, u_time * 1.5)), dc_noise(p + vec2(5.2 + u_seed, u_time * 1.9))) - 0.5;
+	gl_FragColor = dc_image(v_uv + off * u_reach * 2.0 * dc_px());
+}
+`,
+	},
+	{
+		id: "duotone",
+		name: "Duotone",
+		hint: "Two colours for shadows and highlights",
+		colors: ["#1e1b4b", "#f9a8d4"],
+		speed: 0,
+		source: `uniform float u_contrast; // 0.2..3 = 1.1 Contrast
+uniform float u_amount; // 0..1 = 1 Amount
+void main() {
+	vec4 src = dc_image(v_uv);
+	float l = clamp((dot(src.rgb, vec3(0.299, 0.587, 0.114)) - 0.5) * u_contrast + 0.5, 0.0, 1.0);
+	gl_FragColor = vec4(mix(src.rgb, mix(u_color0, u_color1, l), u_amount), src.a);
+}
+`,
+	},
+	{
+		id: "shimmer",
+		name: "Shimmer",
+		hint: "One sweep of light across the layer",
+		colors: ["#ffffff"],
+		once: true,
+		speed: 1,
+		source: `uniform float u_width; // 0.05..1 = 0.3 Width
+uniform float u_strength; // 0..1 = 0.55 Strength
+uniform float u_angle; // 0..360 = 20 Angle
+void main() {
+	vec4 src = dc_image(v_uv);
+	vec2 dir = vec2(cos(radians(u_angle)), sin(radians(u_angle)));
+	float pos = dot(v_uv - 0.5, dir) + 0.5;
+	float sweep = mix(-u_width, 1.0 + u_width, dc_ease(u_cycle));
+	float band = 1.0 - smoothstep(0.0, u_width * 0.5, abs(pos - sweep));
+	gl_FragColor = vec4(mix(src.rgb, u_color0, band * u_strength), src.a);
+}
+`,
+	},
+	{
+		id: "outline-glow",
+		name: "Outline glow",
+		hint: "A coloured light that runs round the edge",
+		colors: ["#7c5cff", "#22d3ee", "#f472b6"],
+		speed: 0.5,
+		source: `uniform float u_reach; // 1..40 = 10 Radius
+uniform float u_intensity; // 0..4 = 2 Intensity
+void main() {
+	vec4 src = dc_image(v_uv);
+	float near = dc_alpha_blur(v_uv, u_reach * 0.35);
+	float far = dc_alpha_blur(v_uv, u_reach);
+	float ring = clamp(near * 1.6, 0.0, 1.0) * (1.0 - src.a) + far * 0.6 * (1.0 - src.a);
+	vec2 c = v_uv - 0.5;
+	// A smooth wave round the edge: no seam where the angle wraps.
+	vec3 tone = dc_ramp(0.5 + 0.5 * sin(atan(c.y * u_resolution.y, c.x * u_resolution.x) + u_time * 1.6));
+	float pulse = 0.8 + 0.2 * sin(u_time * 3.0);
+	float g = clamp(ring * u_intensity * pulse, 0.0, 1.0);
+	float a = src.a + g;
+	gl_FragColor = vec4((src.rgb * src.a + tone * g) / max(a, 0.0001), a);
+}
+`,
+	},
 ];
 
 export function builtinEffect(id: string): BuiltinEffect | null {
@@ -444,7 +615,7 @@ export function shaderParams(source: string): ShaderParam[] {
 
 /** True when a program reads the layer or its backdrop: it is an effect, not a fill. */
 export function isEffectProgram(body: string): boolean {
-	return /\b(dc_image|dc_backdrop|dc_alpha_blur|dc_backdrop_blur|dc_bevel_normal|dc_luma|dc_luma_blur|u_image|u_backdrop)\b/.test(body);
+	return /\b(dc_image|dc_image_blur|dc_backdrop|dc_alpha_blur|dc_backdrop_blur|dc_bevel_normal|dc_luma|dc_luma_blur|u_image|u_backdrop)\b/.test(body);
 }
 
 /** True when an effect program reads what is behind the layer. */

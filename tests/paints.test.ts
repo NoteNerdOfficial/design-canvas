@@ -180,7 +180,7 @@ describe("shader effects and playback", () => {
 	it("tells effect programs from fill programs", () => {
 		for (const b of BUILTIN_SHADERS) expect(isEffectProgram(b.source)).toBe(false);
 		for (const b of BUILTIN_EFFECTS) expect(isEffectProgram(b.source)).toBe(true);
-		expect(BUILTIN_EFFECTS.filter((b) => isBackdropProgram(b.source)).map((b) => b.id)).toEqual(["glass"]);
+		expect(BUILTIN_EFFECTS.filter((b) => isBackdropProgram(b.source)).map((b) => b.id)).toEqual(["glass", "frosted"]);
 	});
 
 	it("maps compile errors past the effect header", () => {
