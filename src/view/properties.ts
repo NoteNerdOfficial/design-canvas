@@ -7,6 +7,7 @@ import { instanceRootOf, parseVariant, variantProperties } from "../engine/compo
 import { collections, findVariable, getPath } from "../engine/variables";
 import { hasLayout, sizingOf } from "../engine/layout";
 import { apply } from "../engine/geometry";
+import { describeFrom } from "./copy-link";
 import { AutoLayout, BLEND_MODES, BlendMode, BooleanOp, VariableType, DNode, BackgroundBlur, DropShadow, Effect, InnerShadow, GradientPaint, HConstraint, VConstraint, ImagePaint, ImageScaleMode, LayerBlur, LayoutAlign, LayoutDirection, Paint, ShaderEffect, ShaderPaint, ShaderPlay, SizingMode, TextFrom, TextResize, TextStyle } from "../engine/types";
 import { gradientCss, shaderFallbackCss, sortedStops } from "../engine/paint";
 import { BUILTIN_EFFECTS, BUILTIN_SHADERS, builtinEffect, builtinShader, defaultEffect, defaultShader, isShaderFile, shaderBody, shaderParams, shaderRunner } from "../engine/shader";
@@ -32,6 +33,8 @@ export interface PropertiesHost {
 	linkResolves(link: string): boolean;
 	/** The words a note gives a text layer now, or null when the note or its part isn't there. */
 	textFromNote(from: TextFrom): Promise<string | null>;
+	/** Lets the user choose a note and the part of it a text layer takes its words from. */
+	chooseCopy(current: TextFrom | undefined, done: (from: TextFrom) => void): void;
 	togglePanels(): void;
 	openDesignSystems(): void;
 	viewOptions(): ViewOptions;
@@ -1369,61 +1372,39 @@ export class PropertiesPanel {
 		}).update();
 	}
 
-	/** Where a text layer's words come from: a note's section or block, or one of its properties. */
+	/** Where a text layer's words come from: a note's section or block, or one of its properties, chosen from a list. */
 	private renderTextFrom(): void {
 		const ed = this.editor;
 		const body = this.section("Text from note");
 		const row = body.createDiv({ cls: "dc-link-row" });
-		const input = row.createEl("input", { type: "text", cls: "dc-link-input", placeholder: "Note#Heading, or a note" });
-		input.spellcheck = false;
-		const clear = iconButton(row, "x", "Stop following the note: keep the words as they are", () => ed.updateNodes(this.ids(), (n) => delete n.textFrom, "text-from"));
-		const propRow = body.createDiv({ cls: "dc-link-row dc-text-from-prop" });
-		const prop = propRow.createEl("input", { type: "text", cls: "dc-link-input", placeholder: "Property (optional), such as tagline" });
-		prop.spellcheck = false;
-		const status = body.createDiv({ cls: "dc-text-from-status" });
+		const pick = row.createEl("button", { cls: "dc-btn dc-grow dc-text-from-pick" });
+		const pickIcon = pick.createSpan({ cls: "dc-text-from-icon" });
+		setIcon(pickIcon, "file-text");
+		const pickLabel = pick.createSpan({ cls: "dc-text-from-label" });
 		const current = () => this.nodes()[0]?.textFrom;
-		const commit = () => {
-			const link = input.value.trim().replace(/^!?\[\[|\]\]$/g, "").split("|")[0];
-			const property = prop.value.trim();
-			const was = current();
-			if (!link) {
-				if (was) ed.updateNodes(this.ids(), (n) => delete n.textFrom, "text-from");
-				return;
-			}
-			if (was?.link === link && (was.property ?? "") === property) return;
-			ed.updateNodes(this.ids(), (n) => (n.textFrom = { link, ...(property ? { property } : {}) }), "text-from");
-		};
-		for (const el of [input, prop]) {
-			el.addEventListener("keydown", (e) => {
-				if (e.key === "Enter") {
-					e.preventDefault();
-					el.blur();
-				} else if (e.key === "Escape") {
-					input.value = current()?.link ?? "";
-					prop.value = current()?.property ?? "";
-					el.blur();
-				}
-				e.stopPropagation();
-			});
-			el.addEventListener("blur", commit);
-		}
-		this.host.attachLinkSuggest(input, (link) => {
-			input.value = link;
-			commit();
+		pick.addEventListener("click", () =>
+			this.host.chooseCopy(current(), (from) => ed.updateNodes(this.ids(), (n) => (n.textFrom = from), "text-from")),
+		);
+		const open = iconButton(row, "arrow-up-right", "Open the note (⌘-click to open beside)", (e) => {
+			const from = current();
+			if (from) this.host.openLink(from.link, e.metaKey || e.ctrlKey);
 		});
+		const clear = iconButton(row, "x", "Unlink: keep the words as they are", () => ed.updateNodes(this.ids(), (n) => delete n.textFrom, "text-from"));
+		const status = body.createDiv({ cls: "dc-text-from-status" });
 		let asked = "";
 		this.add({
 			el: row,
 			update: () => {
 				const from = current();
-				if (activeDocument.activeElement !== input) input.value = from?.link ?? "";
-				if (activeDocument.activeElement !== prop) prop.value = from?.property ?? "";
+				pickLabel.setText(from ? describeFrom(from) : "Choose copy from a note…");
+				pick.toggleClass("is-empty", !from);
+				open.toggleClass("is-hidden", !from);
 				clear.toggleClass("is-hidden", !from);
-				propRow.toggleClass("is-hidden", !from && activeDocument.activeElement !== input);
 				const key = JSON.stringify(from ?? null);
 				if (key === asked) return;
 				asked = key;
 				status.empty();
+				status.removeClass("is-unresolved");
 				if (!from) {
 					status.setText("Keep the copy in a note: this text and the note stay in step.");
 					return;

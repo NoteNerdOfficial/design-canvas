@@ -1,5 +1,6 @@
 import { Keymap, Menu, Notice, Platform, Plugin, TAbstractFile, WorkspaceLeaf, TFile, TFolder, normalizePath } from "obsidian";
 import { setIconProvider } from "./engine/icons";
+import { NewDesignModal } from "./view/new-design-modal";
 import { AGENT_LIFETIME_MS, NoteDesignModal, TeamModal, type TeamHost, terminusApi } from "./team";
 import type { AgentIdentity } from "./mcp/protocol";
 import { IconSetsModal, iconSvg, importIcons, inIconFolder, loadImportedIcons } from "./view/icon-library";
@@ -115,6 +116,7 @@ export default class DesignCanvasPlugin extends Plugin {
 			name: "Create new design",
 			callback: () => void this.createDesign(),
 		});
+		this.addCommand({ id: "new-design-in", name: "Create new design in…", callback: () => new NewDesignModal(this).open() });
 		this.addCommand({
 			id: "export-png",
 			name: "Export selection as PNG",
@@ -260,6 +262,7 @@ export default class DesignCanvasPlugin extends Plugin {
 	private ribbonMenu(evt: MouseEvent): void {
 		const menu = new Menu();
 		menu.addItem((i) => i.setTitle("New design").setIcon("file-plus").onClick(() => void this.createDesign()));
+		menu.addItem((i) => i.setTitle("New design in…").setIcon("folder-plus").onClick(() => new NewDesignModal(this).open()));
 		menu.addItem((i) => i.setTitle("New design from template…").setIcon("layout-template").onClick(() => newDesignFromTemplate(this)));
 		if (Platform.isDesktopApp) menu.addItem((i) => i.setTitle("Capture a website…").setIcon("globe").onClick(() => void this.openCapture()));
 		const recent = this.app.vault

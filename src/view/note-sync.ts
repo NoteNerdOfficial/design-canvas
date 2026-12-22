@@ -22,6 +22,39 @@ export class NoteTextSync {
 		private readonly file: () => TFile | null,
 	) {}
 
+	/** Records that a layer and its note hold the same words now, so neither overwrites the other. */
+	agree(id: string, from: TextFrom, text: string): void {
+		this.agreed.set(agreeKey(id, from), text);
+	}
+
+	/**
+	 * Writes several layers' words into one note at once: properties into the
+	 * frontmatter, the rest into their sections and blocks, last first so the
+	 * earlier places keep their offsets.
+	 */
+	async pushToNote(note: TFile, items: { from: TextFrom; text: string }[]): Promise<void> {
+		const props = items.filter((i) => i.from.property);
+		const rest = items.filter((i) => !i.from.property);
+		if (rest.length) {
+			const { headings, blocks } = this.parts(note);
+			await this.app.vault.process(note, (content) => {
+				const places = rest
+					.map((i) => ({ i, sub: splitLinkText(i.from.link).subpath }))
+					.filter((x) => fits(content, headings, blocks, x.sub))
+					.map((x) => ({ ...x, r: copyRange(content, headings, blocks, x.sub) }))
+					.filter((x): x is typeof x & { r: { start: number; end: number } } => !!x.r)
+					.sort((a, b) => b.r.start - a.r.start);
+				let out = content;
+				for (const x of places) out = replaceCopy(out, headings, blocks, x.sub, x.i.text) ?? out;
+				return out;
+			});
+		}
+		if (props.length)
+			await this.app.fileManager.processFrontMatter(note, (fm: Record<string, unknown>) => {
+				for (const p of props) fm[p.from.property!] = p.text;
+			});
+	}
+
 	/** Forgets what was agreed, after the design is read from disk: the notes win again. */
 	reset(): void {
 		this.agreed.clear();
@@ -103,7 +136,7 @@ export class NoteTextSync {
 			for (const key of [...this.agreed.keys()]) if (!live.has(key.split("|")[0])) this.agreed.delete(key);
 			const toLayers: [string, string][] = [];
 			for (const n of layers) {
-				const key = `${n.id}|${n.textFrom.link}|${n.textFrom.property ?? ""}`;
+				const key = agreeKey(n.id, n.textFrom);
 				const agreed = this.agreed.get(key);
 				if (agreed !== undefined && n.text !== agreed) {
 					// Edited on the canvas: the note takes the new words.
@@ -134,3 +167,5 @@ function fits(content: string, headings: NoteHeading[], blocks: NoteBlock[], sub
 	if (subpath.startsWith("^")) return blocks.some((b) => b.id === subpath.slice(1) && content.slice(b.start, b.end).includes(`^${b.id}`));
 	return headings.every((h) => content.slice(h.start, h.end).includes(h.heading));
 }
+
+const agreeKey = (id: string, from: TextFrom) => `${id}|${from.link}|${from.property ?? ""}`;

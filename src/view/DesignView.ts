@@ -44,6 +44,7 @@ import { STARTER_SHADER, isShaderFile, replayShaders } from "../engine/shader";
 import type { BooleanOp } from "../engine/types";
 import { LayersPanel } from "./layers";
 import { NotesPanel, startDecision } from "./notes-panel";
+import { chooseCopy, draggedCopyLink, linkFrameText } from "./copy-link";
 import { NoteTextSync } from "./note-sync";
 import { decisionCounts } from "../notes-context";
 import { VariablesModal } from "./variables-modal";
@@ -359,6 +360,13 @@ export class DesignView extends TextFileView {
 		return r ? this.editor.screenToWorld({ x: e.clientX - r.left, y: e.clientY - r.top }) : undefined;
 	}
 
+	/** The text layer under a drag, if there is one. */
+	private textUnder(e: DragEvent): string | null {
+		const at = this.worldAt(e);
+		const hit = at ? this.editor.hitPath(at).at(-1) : undefined;
+		return hit?.type === "text" ? hit.id : null;
+	}
+
 	/** Image files dragged from Obsidian's file list, if that is what is being dragged. */
 	private draggedVaultImages(): TFile[] {
 		const dm = (this.app as unknown as { dragManager?: DragManagerLike }).dragManager;
@@ -378,6 +386,12 @@ export class DesignView extends TextFileView {
 		fonts.addEventListener("loadingdone", onFonts);
 		this.register(() => fonts.removeEventListener("loadingdone", onFonts));
 		this.registerDomEvent(stage, "dragover", (e) => {
+			// A heading or block dragged from a note links the text layer it's dropped on.
+			if (this.file && this.textUnder(e) && draggedCopyLink(this.app, e, this.file.path)) {
+				e.preventDefault();
+				if (e.dataTransfer) e.dataTransfer.dropEffect = "link";
+				return;
+			}
 			if (e.dataTransfer?.types.includes(COMPONENT_DRAG_TYPE)) {
 				e.preventDefault();
 				e.dataTransfer.dropEffect = "copy";
@@ -395,6 +409,16 @@ export class DesignView extends TextFileView {
 		this.registerDomEvent(stage, "drop", (e) => {
 			stage.removeClass("is-drop-target");
 			const at = this.worldAt(e);
+			const onto = this.textUnder(e);
+			const copy = this.file && onto ? draggedCopyLink(this.app, e, this.file.path) : null;
+			if (onto && copy) {
+				e.preventDefault();
+				e.stopPropagation();
+				this.editor.updateNodes([onto], (n) => (n.textFrom = copy), "text-from");
+				this.editor.select([onto]);
+				new Notice(`“${this.editor.doc.get(onto)?.name}” now takes its words from ${copy.link.replace("#", " › ")}.`);
+				return;
+			}
 			// A component dragged from the assets list becomes an instance where it is dropped.
 			const component = e.dataTransfer?.getData(COMPONENT_DRAG_TYPE);
 			if (component) {
@@ -509,6 +533,7 @@ export class DesignView extends TextFileView {
 			attachLinkSuggest: (input, onChoose) => new LinkSuggest(this.app, input, () => this.file?.path ?? "", onChoose),
 			openLink: (link, split) => this.openLink(link, split),
 			textFromNote: (from) => this.noteText.textFor(from),
+			chooseCopy: (current, done) => chooseCopy(this.app, this.file?.path ?? "", current, done),
 			linkResolves: (link) => /^[a-z][a-z0-9+.-]*:\/\//i.test(link) || !!this.app.metadataCache.getFirstLinkpathDest(splitLink(link).path, this.file?.path ?? ""),
 			imageUrl: (path) => {
 				const file = this.app.vault.getAbstractFileByPath(path);
@@ -1325,6 +1350,11 @@ export class DesignView extends TextFileView {
 			menu.addItem((i) => i.setTitle(allLocked ? "Unlock" : "Lock").setIcon(allLocked ? "lock-open" : "lock").onClick(() => ed.setLocked(ed.selection, !allLocked)));
 			if (nodes.length === 1) menu.addItem((i) => i.setTitle("Rename").setIcon("text-cursor-input").onClick(() => this.renameFrame(nodes[0].id)));
 			menu.addSeparator();
+			if (one && this.file && (one.type === "frame" || one.type === "group" || one.type === "text")) {
+				const file = this.file;
+				if (one.type === "text") menu.addItem((i) => i.setTitle(one.textFrom ? "Change copy from note…" : "Link text to a note…").setIcon("file-text").onClick(() => chooseCopy(this.app, file.path, one.textFrom, (from) => ed.updateNodes([one.id], (n) => (n.textFrom = from), "text-from"))));
+				else menu.addItem((i) => i.setTitle("Link text to a note…").setIcon("file-text").onClick(() => linkFrameText(this.app, ed, this.noteText, file, one.id)));
+			}
 			if (teamFrames(ed).length) menu.addItem((i) => i.setTitle("Send to agents in Terminus…").setIcon("users").onClick(() => this.plugin.openTeam(this)));
 			menu.addItem((i) => i.setTitle("Export as PNG").setIcon("image").onClick(() => void this.exportSelection("png")));
 			menu.addItem((i) => i.setTitle("Export as SVG").setIcon("file-code").onClick(() => void this.exportSelection("svg")));

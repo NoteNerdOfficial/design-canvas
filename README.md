@@ -124,7 +124,10 @@ The **Notes** tab in the left panel shows what a design, or the selected frame, 
 ![The Notes tab for a Cart frame: one decision, a sprint review note that embeds the frame, and three notes linked from its layers, beside the Cart frame on the canvas with a decision mark next to its name](docs/media/notes-tab.png)
 
 - **Decisions.** Choose **New decision for this frame** to start a note beside the design, linked to the frame. Frames with decisions show a small mark next to their name. Decisions start from your own templates: put notes in the decision templates folder (in settings, with **Add a template** to begin from the built-in one), and choose between them when there are several. Templates can use `{{frame}}`, `{{design}}`, `{{designLink}}`, `{{title}}` and `{{date}}`.
-- **Text from notes.** Under **Text from note**, point a text layer at a note: a section (`Copy deck#Hero`), a block (`Copy deck#^tagline`) or a property. The two stay in step both ways: edit the copy in the note and every design that uses it follows, or edit the text on the canvas and the note is updated.
+- **Text from notes.** Link a text layer to a note's section (`Copy deck#Hero`), block (`Copy deck#^tagline`) or property, and the two stay in step both ways: edit the copy in the note and every design that uses it follows, or edit the text on the canvas and the note is updated. Link it however suits you:
+  - **Choose from a list.** Under **Text from note**, pick the note, then the part of it. Each part shows the words it holds.
+  - **A whole frame at once.** Right-click a frame and choose **Link text to a note…**. Every text layer gets a row, already matched to the note's headings and properties by name. Change any row, add a new heading for a layer, and pick whether the words come from the note or from the design.
+  - **Drag and drop.** Drag a heading from the Outline, or a `[[Note#Heading]]` link, onto a text layer.
 - **Agents use them too.** Before designing, agents read the same notes: the brief, the copy and the decisions. They can write new notes, point text layers at them, and record decisions the way you would.
 
 ### Embed designs in notes
@@ -242,4 +245,4 @@ Or open [Design Canvas in the community plugin directory](https://community.obsi
 
 The first time it runs, Design Canvas offers a welcome design: a page each for layout, components and tokens, effects, shader fills, shadows and blurs, agents and your vault, with sticky notes of things to try. It is only added to your vault if you open it, at the top as `Welcome to Design Canvas.design`. Open it later with the **Open welcome design** command or from the plugin's settings.
 
-Create a design of your own with the **Create new design** command, or from the pen icon at the bottom of the ribbon. Its menu also starts a design from a template, captures a website, and reopens your five most recent designs.
+Create a design of your own with the **Create new design** command, or from the pen icon at the bottom of the ribbon. Its menu also has **New design in…**, which lets you name the design, choose its folder, give it a folder of its own and start a brief note beside it. The menu also starts a design from a template, captures a website, and reopens your five most recent designs.
