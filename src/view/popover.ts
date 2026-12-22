@@ -43,15 +43,14 @@ export class PopItem {
 
 type Entry = PopItem | "separator";
 
-/** The one menu open at a time. */
-let openMenu: PopMenu | null = null;
-
 /** Closes any open menu, for example when the view that opened it closes. */
 export function closeMenus(): void {
-	openMenu?.hide();
+	PopMenu.open?.hide();
 }
 
 export class PopMenu {
+	/** The one menu open at a time. */
+	static open: PopMenu | null = null;
 	private entries: Entry[] = [];
 	private el: HTMLElement | null = null;
 	private rows: { item: PopItem; el: HTMLElement }[] = [];
@@ -111,13 +110,13 @@ export class PopMenu {
 		this.el.remove();
 		this.el = null;
 		for (const fn of this.cleanup.splice(0)) fn();
-		if (openMenu === this) openMenu = null;
+		if (PopMenu.open === this) PopMenu.open = null;
 		this.onHide?.();
 	}
 
 	private build(doc: Document): HTMLElement {
-		openMenu?.hide();
-		openMenu = this;
+		PopMenu.open?.hide();
+		PopMenu.open = this;
 		const el = doc.body.createDiv({ cls: "dc-pop" });
 		el.setAttr("role", "menu");
 		this.el = el;
