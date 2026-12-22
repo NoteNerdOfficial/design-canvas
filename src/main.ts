@@ -1,13 +1,27 @@
-import { Plugin, TFile, TFolder, normalizePath } from "obsidian";
+import { Notice, Plugin, TFile, TFolder, normalizePath } from "obsidian";
 import { emptyFile } from "./engine/document";
 import { Camera } from "./engine/editor";
+import { McpHttpServer } from "./mcp/server";
+import { AGENT_GUIDE, createTools } from "./mcp/tools";
+import { DEFAULT_SETTINGS, DesignCanvasSettingTab, DesignCanvasSettings, newToken } from "./settings";
 import { DESIGN_EXTENSION, DesignView, VIEW_TYPE_DESIGN } from "./view/DesignView";
 
 export default class DesignCanvasPlugin extends Plugin {
 	/** Last camera per file path, kept for the session. */
 	readonly cameras = new Map<string, Camera>();
+	settings: DesignCanvasSettings = { ...DEFAULT_SETTINGS };
+	private mcp: McpHttpServer | null = null;
+	private mcpError = "";
 
 	async onload(): Promise<void> {
+		this.settings = { ...DEFAULT_SETTINGS, ...((await this.loadData()) as Partial<DesignCanvasSettings> | null) };
+		if (!this.settings.mcpToken) {
+			this.settings.mcpToken = newToken();
+			await this.saveSettings();
+		}
+		this.addSettingTab(new DesignCanvasSettingTab(this.app, this));
+		this.app.workspace.onLayoutReady(() => void this.restartMcp());
+
 		this.registerView(VIEW_TYPE_DESIGN, (leaf) => new DesignView(leaf, this));
 		this.registerExtensions([DESIGN_EXTENSION], VIEW_TYPE_DESIGN);
 
@@ -71,6 +85,38 @@ export default class DesignCanvasPlugin extends Plugin {
 		);
 	}
 
+	onunload(): void {
+		this.mcp?.stop();
+	}
+
+	async saveSettings(): Promise<void> {
+		await this.saveData(this.settings);
+	}
+
+	/** Starts, restarts or stops the agent server to match the settings. */
+	async restartMcp(): Promise<void> {
+		this.mcp?.stop();
+		this.mcpError = "";
+		if (!this.settings.mcpEnabled) return;
+		this.mcp ??= new McpHttpServer(createTools({ app: this.app, createDesign: (path) => this.createDesign(undefined, path, false) }), {
+			name: "design-canvas",
+			version: this.manifest.version,
+			instructions: AGENT_GUIDE,
+		});
+		try {
+			await this.mcp.start(this.settings.mcpPort, this.settings.mcpToken);
+		} catch (err) {
+			this.mcpError = err instanceof Error ? err.message : String(err);
+			new Notice(`Design Canvas could not start the agent server: ${this.mcpError}`);
+		}
+	}
+
+	mcpStatus(): string {
+		if (!this.settings.mcpEnabled) return "Off.";
+		if (this.mcpError) return `Not running: ${this.mcpError}`;
+		return this.mcp?.running ? `Running at http://127.0.0.1:${this.settings.mcpPort}/mcp` : "Starting…";
+	}
+
 	private withView(checking: boolean, fn: (view: DesignView) => void): boolean {
 		const view = this.app.workspace.getActiveViewOfType(DesignView);
 		if (!view) return false;
@@ -78,15 +124,27 @@ export default class DesignCanvasPlugin extends Plugin {
 		return true;
 	}
 
-	/** Creates an empty design next to the active file (or in a folder) and opens it. */
-	async createDesign(folder?: TFolder): Promise<void> {
-		const parent = folder ?? this.app.fileManager.getNewFileParent(this.app.workspace.getActiveFile()?.path ?? "");
-		const dir = parent.isRoot() ? "" : `${parent.path}/`;
-		let path = normalizePath(`${dir}Untitled design.${DESIGN_EXTENSION}`);
-		for (let i = 1; this.app.vault.getAbstractFileByPath(path); i++) {
-			path = normalizePath(`${dir}Untitled design ${i}.${DESIGN_EXTENSION}`);
+	/**
+	 * Creates an empty design and opens it: at a given vault path, or as an
+	 * untitled design next to the active file (or in a folder).
+	 */
+	async createDesign(folder?: TFolder, at?: string, focus = true): Promise<TFile> {
+		let path: string;
+		if (at) {
+			path = normalizePath(at.endsWith(`.${DESIGN_EXTENSION}`) ? at : `${at}.${DESIGN_EXTENSION}`);
+			if (this.app.vault.getAbstractFileByPath(path)) throw new Error(`${path} already exists`);
+			const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+			if (dir && !this.app.vault.getAbstractFileByPath(dir)) await this.app.vault.createFolder(dir);
+		} else {
+			const parent = folder ?? this.app.fileManager.getNewFileParent(this.app.workspace.getActiveFile()?.path ?? "");
+			const dir = parent.isRoot() ? "" : `${parent.path}/`;
+			path = normalizePath(`${dir}Untitled design.${DESIGN_EXTENSION}`);
+			for (let i = 1; this.app.vault.getAbstractFileByPath(path); i++) {
+				path = normalizePath(`${dir}Untitled design ${i}.${DESIGN_EXTENSION}`);
+			}
 		}
 		const file: TFile = await this.app.vault.create(path, JSON.stringify(emptyFile(), null, "\t") + "\n");
-		await this.app.workspace.getLeaf(true).openFile(file);
+		await this.app.workspace.getLeaf(true).openFile(file, { active: focus });
+		return file;
 	}
 }

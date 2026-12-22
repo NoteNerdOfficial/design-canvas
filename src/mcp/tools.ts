@@ -1,0 +1,234 @@
+import { App, TFile, WorkspaceLeaf, normalizePath } from "obsidian";
+import { AgentOp, applyAgentOps, describeVariables, summarize } from "../engine/agent";
+import { exportBounds, exportPng } from "../engine/export";
+import { DESIGN_EXTENSION, DesignView, VIEW_TYPE_DESIGN } from "../view/DesignView";
+import { ToolDef, ToolResult } from "./protocol";
+
+export const AGENT_GUIDE = `Design Canvas keeps designs in .design files in the user's Obsidian vault. Each design is a tree of layers on a page.
+
+Layers: frame (a box that holds layers and can use auto layout), group, rect, ellipse, line, text. Positions (x, y) are relative to the parent layer; sizes are width and height in pixels.
+
+Workflow: call get_tree to see the design (or get_selection to work on what the user selected), make changes with edit, then check the result with screenshot. Each edit call is one undo step for the user, and nothing changes if any operation in it fails.
+
+edit operations (ids may be "$ref" to use something created earlier in the same call with ref):
+- {"op":"create","type":"frame","ref":"card","parent":"<id or $ref, default the page>","props":{...}}
+- {"op":"update","id":"...","props":{...}}
+- {"op":"delete","id":"..."}
+- {"op":"move","id":"...","parent":"...","index":0}
+- {"op":"create_component","id":"<frame>"} and {"op":"create_instance","main":"<component>","parent":"...","x":0,"y":0,"ref":"..."}
+- {"op":"add_variable","type":"color"|"number","name":"accent","values":{"Light":"#7c5cff","Dark":"#a78bfa"},"ref":"accent"}
+- {"op":"set_variable","id":"...","values":{"Dark":"#000000"}}
+- {"op":"bind","id":"...","path":"fills.0.color","variable":"$accent"} (paths: fills.N.color, strokes.N.color, cornerRadius, layout.gap, layout.padding.top, ...)
+- {"op":"set_mode","id":"<frame>","mode":"Dark"} (null to inherit)
+- {"op":"select","ids":["..."]} to show the user what changed
+
+props: name, x, y, width, height, rotation, opacity (0-1), visible, cornerRadius, clipsContent,
+fill ("#rrggbb" shorthand) or fills ([{"type":"solid","color":"#rrggbb","opacity":1}]), stroke ({"color":"#rrggbb","width":1}) or strokes,
+effects ([{"type":"drop-shadow","color":"#000000","opacity":0.2,"x":0,"y":4,"blur":12,"visible":true}]),
+text, textStyle ({"fontFamily":"Inter","fontSize":16,"fontWeight":400,"lineHeight":null,"letterSpacing":0,"align":"left"}),
+textResize ("width" grows, "height" wraps at the width, "fixed"),
+layout on frames: {"direction":"vertical"|"horizontal","gap":8,"padding":16,"justify":"start"|"center"|"end"|"space-between","align":"start"|"center"|"end"} (null removes it; new auto-layout frames hug their content),
+sizing: {"h":"fixed"|"hug"|"fill","v":...} (fill takes the space left in an auto-layout parent), absolute (ignore parent auto layout),
+constraints for children of normal frames: {"h":"left"|"right"|"left-right"|"center"|"scale","v":"top"|"bottom"|"top-bottom"|"center"|"scale"}.
+
+Tips: build screens as frames with auto layout so spacing stays consistent; give layers clear names; colours are #rrggbb.`;
+
+/** What the tools need from the plugin. */
+export interface ToolHost {
+	app: App;
+	createDesign(path?: string): Promise<TFile>;
+}
+
+function text(value: unknown): ToolResult {
+	return { content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value, null, 1) }] };
+}
+
+function str(args: Record<string, unknown>, key: string): string | undefined {
+	const v = args[key];
+	return typeof v === "string" && v.trim() ? v.trim() : undefined;
+}
+
+function designViews(app: App): DesignView[] {
+	return app.workspace.getLeavesOfType(VIEW_TYPE_DESIGN).map((l) => l.view).filter((v): v is DesignView => v instanceof DesignView);
+}
+
+/** The design to work on: the named file (opened in a background tab if needed), else the active or last used design. */
+async function viewFor(host: ToolHost, file: string | undefined): Promise<DesignView> {
+	const { app } = host;
+	if (file) {
+		let path = normalizePath(file);
+		if (!path.endsWith(`.${DESIGN_EXTENSION}`)) path += `.${DESIGN_EXTENSION}`;
+		const open = designViews(app).find((v) => v.file?.path === path);
+		if (open) return waitLoaded(open);
+		const f = app.vault.getAbstractFileByPath(path);
+		if (!(f instanceof TFile)) throw new Error(`No design at ${path}. Use list_designs to see the designs in the vault.`);
+		const leaf = app.workspace.getLeaf("tab");
+		await leaf.openFile(f, { active: false });
+		return waitLoaded(await loadedView(leaf));
+	}
+	const active = app.workspace.getActiveViewOfType(DesignView);
+	if (active) return waitLoaded(active);
+	const leaves = app.workspace.getLeavesOfType(VIEW_TYPE_DESIGN);
+	const recent = app.workspace.getMostRecentLeaf();
+	const leaf = leaves.find((l) => l === recent) ?? leaves[0];
+	if (!leaf) throw new Error("No design is open. Pass file (see list_designs) or call create_design.");
+	return waitLoaded(await loadedView(leaf));
+}
+
+async function loadedView(leaf: WorkspaceLeaf): Promise<DesignView> {
+	// Background tabs may not have built their view yet (newer Obsidian versions defer them).
+	const deferred = "loadIfDeferred";
+	const load = (leaf as unknown as Record<string, (() => Promise<void>) | undefined>)[deferred];
+	if (load) await load.call(leaf);
+	if (!(leaf.view instanceof DesignView)) throw new Error("That tab is not a design.");
+	return leaf.view;
+}
+
+async function waitLoaded(view: DesignView): Promise<DesignView> {
+	for (let i = 0; i < 50 && !view.isLoaded; i++) await new Promise((r) => window.setTimeout(r, 50));
+	if (!view.isLoaded) throw new Error("The design did not finish loading.");
+	return view;
+}
+
+const FILE = { type: "string", description: "Vault path of the .design file. Omit to use the design open in Obsidian." };
+
+export function createTools(host: ToolHost): ToolDef[] {
+	return [
+		{
+			name: "guide",
+			title: "How to edit designs",
+			description: "Explains the design model, the edit operations and their properties. Read it before your first edit.",
+			inputSchema: { type: "object", properties: {} },
+			annotations: { readOnlyHint: true },
+			run: async () => text(AGENT_GUIDE),
+		},
+		{
+			name: "list_designs",
+			title: "List designs",
+			description: "Lists the .design files in the vault and which are open.",
+			inputSchema: { type: "object", properties: {} },
+			annotations: { readOnlyHint: true },
+			run: async () => {
+				const open = new Set(designViews(host.app).map((v) => v.file?.path));
+				const active = host.app.workspace.getActiveViewOfType(DesignView)?.file?.path;
+				const files = host.app.vault.getFiles().filter((f) => f.extension === DESIGN_EXTENSION);
+				return text(files.map((f) => ({ path: f.path, open: open.has(f.path), active: f.path === active || undefined })));
+			},
+		},
+		{
+			name: "create_design",
+			title: "Create a design",
+			description: "Creates an empty design file and opens it. Returns its path.",
+			inputSchema: { type: "object", properties: { path: { type: "string", description: "Vault path for the new file, such as Designs/Onboarding.design. Omit for an untitled design." } } },
+			run: async (args) => {
+				const f = await host.createDesign(str(args, "path"));
+				return text({ path: f.path });
+			},
+		},
+		{
+			name: "get_tree",
+			title: "Read the layer tree",
+			description: "Returns layers as a tree with ids, types, names, positions, sizes, fills, text and layout. Start from the page, or from one layer by id.",
+			inputSchema: {
+				type: "object",
+				properties: { file: FILE, id: { type: "string", description: "Layer id to start from. Omit for the whole page." }, depth: { type: "number", description: "How many levels of children to include (default 3)." } },
+			},
+			annotations: { readOnlyHint: true },
+			run: async (args) => {
+				const view = await viewFor(host, str(args, "file"));
+				const ed = view.editor;
+				const id = str(args, "id") ?? ed.pageId;
+				if (!ed.doc.get(id)) throw new Error(`No layer ${id}`);
+				const depth = typeof args.depth === "number" ? Math.max(0, Math.min(20, args.depth)) : 3;
+				return text({ file: view.file?.path, tree: summarize(ed, id, depth) });
+			},
+		},
+		{
+			name: "get_selection",
+			title: "Read the selection",
+			description: "Returns the layers the user has selected in the design, with their children.",
+			inputSchema: { type: "object", properties: { file: FILE, depth: { type: "number", description: "Levels of children to include (default 2)." } } },
+			annotations: { readOnlyHint: true },
+			run: async (args) => {
+				const view = await viewFor(host, str(args, "file"));
+				const depth = typeof args.depth === "number" ? Math.max(0, Math.min(20, args.depth)) : 2;
+				return text({ file: view.file?.path, selection: view.editor.selection.map((id) => summarize(view.editor, id, depth)) });
+			},
+		},
+		{
+			name: "get_nodes",
+			title: "Read layers in full",
+			description: "Returns every stored property of the given layers.",
+			inputSchema: { type: "object", properties: { file: FILE, ids: { type: "array", items: { type: "string" } } }, required: ["ids"] },
+			annotations: { readOnlyHint: true },
+			run: async (args) => {
+				const view = await viewFor(host, str(args, "file"));
+				const ids = Array.isArray(args.ids) ? (args.ids as unknown[]).map(String) : [];
+				return text(ids.map((id) => view.editor.doc.get(id) ?? { id, error: "not found" }));
+			},
+		},
+		{
+			name: "get_variables",
+			title: "Read variables",
+			description: "Returns the design's variables (colours and numbers) with a value for each mode, such as Light and Dark.",
+			inputSchema: { type: "object", properties: { file: FILE } },
+			annotations: { readOnlyHint: true },
+			run: async (args) => text(describeVariables((await viewFor(host, str(args, "file"))).editor)),
+		},
+		{
+			name: "edit",
+			title: "Edit the design",
+			description:
+				"Applies a list of operations as one undo step: create, update, delete, move, create_component, create_instance, add_variable, set_variable, bind, set_mode, select. Nothing changes if any operation fails. Read the guide tool for properties. Returns the ids of created layers by ref.",
+			inputSchema: {
+				type: "object",
+				properties: {
+					file: FILE,
+					operations: { type: "array", items: { type: "object", properties: { op: { type: "string" } }, required: ["op"] }, description: "Operations, applied in order." },
+				},
+				required: ["operations"],
+			},
+			annotations: { destructiveHint: true },
+			run: async (args) => {
+				const view = await viewFor(host, str(args, "file"));
+				if (!Array.isArray(args.operations) || !args.operations.length) throw new Error("operations must be a non-empty list");
+				const result = applyAgentOps(view.editor, args.operations as AgentOp[]);
+				return text({ file: view.file?.path, ...result });
+			},
+		},
+		{
+			name: "screenshot",
+			title: "Screenshot",
+			description: "Renders layers (or everything on the page) to a PNG so you can check how the design looks.",
+			inputSchema: {
+				type: "object",
+				properties: {
+					file: FILE,
+					ids: { type: "array", items: { type: "string" }, description: "Layers to render. Omit for the whole page." },
+					scale: { type: "number", description: "Pixels per unit (default 1). Large images are scaled down to 1600 px." },
+				},
+			},
+			annotations: { readOnlyHint: true },
+			run: async (args) => {
+				const view = await viewFor(host, str(args, "file"));
+				const ed = view.editor;
+				const ids = Array.isArray(args.ids) && args.ids.length ? (args.ids as unknown[]).map(String) : ed.page.children.filter((id) => ed.doc.must(id).visible);
+				for (const id of ids) if (!ed.doc.get(id)) throw new Error(`No layer ${id}`);
+				if (!ids.length) return text("The page is empty.");
+				const b = exportBounds(ed.doc, ids);
+				const wanted = typeof args.scale === "number" && args.scale > 0 ? args.scale : 1;
+				const scale = Math.min(wanted, 1600 / Math.max(1, b.width, b.height));
+				const png = await exportPng(ed.doc, ids, view.measurer, scale, view.images);
+				const bytes = new Uint8Array(png);
+				let bin = "";
+				for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+				return {
+					content: [
+						{ type: "image", data: btoa(bin), mimeType: "image/png" },
+						{ type: "text", text: `${Math.round(b.width)} × ${Math.round(b.height)} at scale ${Math.round(scale * 100) / 100}` },
+					],
+				};
+			},
+		},
+	];
+}

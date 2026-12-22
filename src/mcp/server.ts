@@ -1,0 +1,63 @@
+import type { IncomingMessage, Server, ServerResponse } from "http";
+import { ServerInfo, ToolDef, checkRequest, handleBody } from "./protocol";
+
+const MAX_BODY = 20 * 1024 * 1024;
+
+/** The MCP endpoint over HTTP, listening on 127.0.0.1 only. */
+export class McpHttpServer {
+	private server: Server | null = null;
+
+	constructor(
+		private readonly tools: ToolDef[],
+		private readonly info: ServerInfo,
+	) {}
+
+	get running(): boolean {
+		return this.server !== null;
+	}
+
+	start(port: number, token: string): Promise<void> {
+		this.stop();
+		// eslint-disable-next-line @typescript-eslint/no-require-imports -- Node modules come from Electron at run time and must be loaded with require() in Obsidian.
+		const http = require("http") as typeof import("http");
+		const server = http.createServer((req, res) => void this.handle(req, res, port, token));
+		this.server = server;
+		return new Promise((resolve, reject) => {
+			server.once("error", (err) => {
+				this.server = null;
+				reject(err);
+			});
+			server.listen(port, "127.0.0.1", () => resolve());
+		});
+	}
+
+	stop(): void {
+		this.server?.close();
+		this.server = null;
+	}
+
+	private async handle(req: IncomingMessage, res: ServerResponse, port: number, token: string): Promise<void> {
+		const send = (status: number, body?: unknown, headers: Record<string, string> = {}) => {
+			res.writeHead(status, { ...(body !== undefined ? { "Content-Type": "application/json" } : {}), ...headers });
+			res.end(body !== undefined ? JSON.stringify(body) : undefined);
+		};
+		const path = (req.url ?? "").split("?")[0];
+		if (path !== "/mcp") return send(404, { error: "Not found; the endpoint is /mcp" });
+		const check = checkRequest(req.headers, token, port);
+		if (!check.ok) return send(check.status, { error: check.message });
+		// No server-sent stream: every answer comes back on the POST.
+		if (req.method === "GET") return send(405, undefined, { Allow: "POST, DELETE" });
+		if (req.method === "DELETE") return send(200, {});
+		if (req.method !== "POST") return send(405, undefined, { Allow: "POST" });
+		let size = 0;
+		const chunks: Buffer[] = [];
+		for await (const chunk of req as AsyncIterable<Buffer>) {
+			size += chunk.length;
+			if (size > MAX_BODY) return send(413, { error: "Request too large" });
+			chunks.push(chunk);
+		}
+		const answer = await handleBody(Buffer.concat(chunks).toString("utf8"), this.tools, this.info);
+		if (answer === null) return send(202);
+		send(200, answer);
+	}
+}

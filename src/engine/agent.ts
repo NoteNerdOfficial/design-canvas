@@ -1,0 +1,332 @@
+import { createInstance } from "./components";
+import { makeNode, newId } from "./document";
+import { Editor } from "./editor";
+import { defaultLayout } from "./layout";
+import { AutoLayout, DNode, NodeType, Paint, Stroke, TextStyle, VariableType } from "./types";
+import { collections, defaultCollection, findVariable, variableHolder } from "./variables";
+
+/**
+ * Edits an agent can make, applied together as one undoable step. Ids may be
+ * "$name" to point at a layer or variable created earlier in the same batch
+ * with ref "name".
+ */
+export type AgentOp =
+	| { op: "create"; type: NodeType; parent?: string; index?: number; ref?: string; props?: AgentProps }
+	| { op: "update"; id: string; props: AgentProps }
+	| { op: "delete"; id: string }
+	| { op: "move"; id: string; parent: string; index?: number }
+	| { op: "create_component"; id: string }
+	| { op: "create_instance"; main: string; parent?: string; x?: number; y?: number; ref?: string; props?: AgentProps }
+	| { op: "add_variable"; type: VariableType; name: string; values?: Record<string, string | number>; ref?: string }
+	| { op: "set_variable"; id: string; name?: string; values: Record<string, string | number> }
+	| { op: "bind"; id: string; path: string; variable: string | null }
+	| { op: "set_mode"; id: string; mode: string | null }
+	| { op: "select"; ids: string[] };
+
+/** Layer properties an agent may set, plus a few shorthands. */
+export type AgentProps = Partial<Omit<DNode, "id" | "type" | "parent" | "children" | "textStyle" | "layout">> & {
+	textStyle?: Partial<TextStyle>;
+	/** Partial auto layout merged onto the current one (or defaults); padding may be one number. null removes it. */
+	layout?: (Partial<Omit<AutoLayout, "padding">> & { padding?: number | Partial<AutoLayout["padding"]> }) | null;
+	/** Shorthand: one solid fill. */
+	fill?: string | null;
+	/** Shorthand: one stroke. */
+	stroke?: { color: string; width?: number } | string | null;
+};
+
+export interface AgentResult {
+	/** Ids of everything created, by ref (or by op index when no ref was given). */
+	created: Record<string, string>;
+}
+
+const ALLOWED = new Set([
+	"name", "x", "y", "width", "height", "rotation", "visible", "locked", "opacity", "fills", "strokes", "effects", "cornerRadius",
+	"clipsContent", "text", "textResize", "sizing", "absolute", "constraints", "bindings",
+]);
+const TYPES: NodeType[] = ["frame", "group", "rect", "ellipse", "line", "text"];
+const HEX = /^#[0-9a-f]{6}$/i;
+
+class OpError extends Error {}
+
+function hex(value: unknown, where: string): string {
+	if (typeof value !== "string") throw new OpError(`${where}: expected a colour like #1a2b3c`);
+	let v = value.trim();
+	if (/^#[0-9a-f]{3}$/i.test(v)) v = "#" + v.slice(1).split("").map((c) => c + c).join("");
+	if (!HEX.test(v)) throw new OpError(`${where}: expected a colour like #1a2b3c, got ${value}`);
+	return v.toLowerCase();
+}
+
+function num(value: unknown, where: string): number {
+	if (typeof value !== "number" || !Number.isFinite(value)) throw new OpError(`${where}: expected a number`);
+	return value;
+}
+
+/** Applies agent props to a node in place, checking types. */
+function applyProps(n: DNode, props: AgentProps, where: string): void {
+	for (const [key, value] of Object.entries(props)) {
+		if (value === undefined) continue;
+		const at = `${where}.${key}`;
+		switch (key) {
+			case "fill":
+				n.fills = value === null ? [] : [{ type: "solid", color: hex(value, at), opacity: 1, visible: true }];
+				continue;
+			case "stroke": {
+				if (value === null) n.strokes = [];
+				else {
+					const s = typeof value === "string" ? { color: value } : (value as { color: string; width?: number });
+					n.strokes = [{ color: hex(s.color, at), opacity: 1, width: s.width ?? 1, visible: true }];
+				}
+				continue;
+			}
+			case "fills":
+				if (!Array.isArray(value)) throw new OpError(`${at}: expected a list`);
+				n.fills = (value as Paint[]).map((p, i): Paint =>
+					p.type === "image"
+						? { type: "image", path: String(p.path), mode: p.mode === "fit" ? "fit" : "fill", opacity: p.opacity ?? 1, visible: p.visible ?? true }
+						: { type: "solid", color: hex(p.color, `${at}.${i}.color`), opacity: p.opacity ?? 1, visible: p.visible ?? true },
+				);
+				continue;
+			case "strokes":
+				if (!Array.isArray(value)) throw new OpError(`${at}: expected a list`);
+				n.strokes = (value as Stroke[]).map((s, i) => ({ color: hex(s.color, `${at}.${i}.color`), opacity: s.opacity ?? 1, width: s.width ?? 1, visible: s.visible ?? true }));
+				continue;
+			case "textStyle": {
+				const base: TextStyle = n.textStyle ?? { fontFamily: "Inter", fontSize: 16, fontWeight: 400, lineHeight: null, letterSpacing: 0, align: "left" };
+				n.textStyle = { ...base, ...(value as Partial<TextStyle>) };
+				continue;
+			}
+			case "layout": {
+				if (n.type !== "frame") throw new OpError(`${at}: only frames have auto layout`);
+				if (value === null) {
+					n.layout = null;
+					continue;
+				}
+				const v = value as NonNullable<AgentProps["layout"]>;
+				const added = !n.layout;
+				const base = n.layout ?? defaultLayout(v.direction ?? "vertical");
+				const padding = typeof v.padding === "number" ? { top: v.padding, right: v.padding, bottom: v.padding, left: v.padding } : { ...base.padding, ...v.padding };
+				n.layout = { ...base, ...v, padding };
+				// A new auto-layout frame hugs its content unless told otherwise.
+				if (added && !n.sizing && !props.sizing) n.sizing = { h: "hug", v: "hug" };
+				continue;
+			}
+			default:
+				if (!ALLOWED.has(key)) throw new OpError(`${at}: unknown property`);
+				if (["x", "y", "width", "height", "rotation", "opacity", "cornerRadius"].includes(key)) num(value, at);
+				(n as unknown as Record<string, unknown>)[key] = value;
+		}
+	}
+	if (n.width < 0 || n.height < 0) throw new OpError(`${where}: size cannot be negative`);
+}
+
+/** Applies a batch of agent edits as one undoable step; nothing changes if any edit fails. */
+export function applyAgentOps(ed: Editor, ops: AgentOp[]): AgentResult {
+	const refs = new Map<string, string>();
+	const created: Record<string, string> = {};
+	const doc = ed.doc;
+	const resolve = (id: string | undefined, where: string): string => {
+		if (!id) throw new OpError(`${where}: missing id`);
+		const real = id.startsWith("$") ? refs.get(id.slice(1)) : id;
+		if (!real) throw new OpError(`${where}: no layer or variable created with ref ${id}`);
+		return real;
+	};
+	const node = (id: string | undefined, where: string): DNode => {
+		const n = doc.get(resolve(id, where));
+		if (!n) throw new OpError(`${where}: no layer ${id}`);
+		return n;
+	};
+	const modeId = (name: string, where: string): string => {
+		const c = collections(doc)[0];
+		const m = c?.modes.find((x) => x.id === name || x.name.toLowerCase() === name.toLowerCase());
+		if (!m) throw new OpError(`${where}: no mode ${name}; modes are ${c?.modes.map((x) => x.name).join(", ") ?? "none yet"}`);
+		return m.id;
+	};
+	ed.transact("Agent edit", (tx) => {
+		const holder = variableHolder(doc);
+		const withVariables = (fn: (n: DNode) => void) => {
+			if (!holder) throw new OpError("the design has no page");
+			tx.mutate(holder.id, (h) => {
+				if (!h.variables?.length) h.variables = [defaultCollection()];
+				fn(h);
+			});
+		};
+		ops.forEach((op, i) => {
+			const where = `operations[${i}] (${op.op})`;
+			const remember = (ref: string | undefined, id: string) => {
+				if (ref) refs.set(ref, id);
+				created[ref ?? String(i)] = id;
+			};
+			switch (op.op) {
+				case "create": {
+					if (!TYPES.includes(op.type)) throw new OpError(`${where}: type must be one of ${TYPES.join(", ")}`);
+					const parent = op.parent ? node(op.parent, where) : ed.page;
+					if (!["page", "frame", "group"].includes(parent.type)) throw new OpError(`${where}: a ${parent.type} cannot hold layers`);
+					const n = makeNode(op.type, {});
+					if (op.type === "frame" && parent.type === "page") n.name = ed.nextName("Frame");
+					if (op.type === "text") {
+						n.text = "Text";
+						// Text given a width wraps; otherwise it grows to fit.
+						n.textResize = op.props?.width !== undefined ? "height" : "width";
+					}
+					applyProps(n, op.props ?? {}, where);
+					if (op.type === "text" && !op.props?.name && n.text) n.name = n.text.slice(0, 40).split("\n")[0];
+					tx.insert(n, parent.id, op.index);
+					if (op.type === "text") ed.fitText(tx, n.id);
+					remember(op.ref, n.id);
+					break;
+				}
+				case "update": {
+					const n = node(op.id, where);
+					if (n.type === "page") throw new OpError(`${where}: pages cannot be edited this way`);
+					tx.mutate(n.id, (m) => applyProps(m, op.props ?? {}, where));
+					if (n.type === "text" && (op.props.text !== undefined || op.props.textStyle || op.props.textResize)) ed.fitText(tx, n.id);
+					break;
+				}
+				case "delete": {
+					const n = node(op.id, where);
+					if (n.type === "page") throw new OpError(`${where}: pages cannot be deleted`);
+					tx.remove(n.id);
+					break;
+				}
+				case "move": {
+					const n = node(op.id, where);
+					const parent = node(op.parent, where);
+					if (!["page", "frame", "group"].includes(parent.type)) throw new OpError(`${where}: a ${parent.type} cannot hold layers`);
+					if (n.id === parent.id || doc.isAncestor(n.id, parent.id)) throw new OpError(`${where}: cannot move a layer inside itself`);
+					tx.reparent(n.id, parent.id, op.index);
+					break;
+				}
+				case "create_component": {
+					const n = node(op.id, where);
+					if (n.type !== "frame" || n.instanceOf) throw new OpError(`${where}: only a frame that is not an instance can become a component`);
+					tx.update(n.id, { isComponent: true });
+					break;
+				}
+				case "create_instance": {
+					const main = node(op.main, where);
+					if (!main.isComponent) throw new OpError(`${where}: ${main.name} is not a component`);
+					const parent = op.parent ? node(op.parent, where) : ed.page;
+					const inst = createInstance(tx, main.id, parent.id, { x: op.x ?? 0, y: op.y ?? 0 });
+					if (op.props) tx.mutate(inst.id, (m) => applyProps(m, op.props ?? {}, where));
+					remember(op.ref, inst.id);
+					break;
+				}
+				case "add_variable": {
+					if (op.type !== "color" && op.type !== "number") throw new OpError(`${where}: type must be color or number`);
+					const id = newId();
+					withVariables((h) => {
+						const c = (h.variables ?? [])[0];
+						const values: Record<string, string | number> = {};
+						for (const m of c.modes) values[m.id] = op.type === "color" ? "#000000" : 0;
+						for (const [k, v] of Object.entries(op.values ?? {})) values[modeId(k, where)] = op.type === "color" ? hex(v, `${where}.values.${k}`) : num(v, `${where}.values.${k}`);
+						// A single value applies to every mode.
+						const given = Object.values(op.values ?? {});
+						if (given.length === 1) for (const m of c.modes) values[m.id] = op.type === "color" ? hex(given[0], where) : num(given[0], where);
+						c.variables.push({ id, name: op.name, type: op.type, values });
+					});
+					remember(op.ref, id);
+					break;
+				}
+				case "set_variable": {
+					const id = resolve(op.id, where);
+					const found = findVariable(doc, id);
+					if (!found) throw new OpError(`${where}: no variable ${op.id}`);
+					withVariables((h) => {
+						const v = (h.variables ?? []).flatMap((c) => c.variables).find((x) => x.id === id);
+						if (!v) return;
+						if (op.name) v.name = op.name;
+						for (const [k, val] of Object.entries(op.values ?? {})) v.values[modeId(k, where)] = v.type === "color" ? hex(val, where) : num(val, where);
+					});
+					break;
+				}
+				case "bind": {
+					const n = node(op.id, where);
+					const vid = op.variable === null ? null : resolve(op.variable, where);
+					if (vid && !findVariable(doc, vid)) throw new OpError(`${where}: no variable ${op.variable}`);
+					tx.mutate(n.id, (m) => {
+						if (vid) m.bindings = { ...m.bindings, [op.path]: vid };
+						else if (m.bindings) delete m.bindings[op.path];
+					});
+					break;
+				}
+				case "set_mode": {
+					const n = node(op.id, where);
+					const c = collections(doc)[0];
+					if (!c) throw new OpError(`${where}: the design has no variables yet`);
+					const mode = op.mode === null ? null : modeId(op.mode, where);
+					tx.mutate(n.id, (m) => {
+						if (mode) m.modes = { ...m.modes, [c.id]: mode };
+						else if (m.modes) delete m.modes[c.id];
+					});
+					break;
+				}
+				case "select":
+					ed.selection = op.ids.map((id) => resolve(id, where)).filter((id) => doc.nodes.has(id));
+					break;
+				default:
+					throw new OpError(`${where}: unknown operation`);
+			}
+		});
+	});
+	return { created };
+}
+
+export function isAgentError(err: unknown): err is Error {
+	return err instanceof OpError;
+}
+
+/** A compact description of a layer and (to a depth) its children, for agents to read. */
+export function summarize(ed: Editor, id: string, depth: number): Record<string, unknown> {
+	const doc = ed.doc;
+	const n = doc.must(id);
+	const out: Record<string, unknown> = { id: n.id, type: n.type, name: n.name };
+	if (n.type !== "page") {
+		Object.assign(out, { x: round(n.x), y: round(n.y), width: round(n.width), height: round(n.height) });
+		if (n.rotation) out.rotation = n.rotation;
+		if (!n.visible) out.visible = false;
+		if (n.opacity !== 1) out.opacity = n.opacity;
+		const fills = n.fills.filter((f) => f.visible).map((f) => (f.type === "solid" ? (f.opacity === 1 ? f.color : `${f.color} ${Math.round(f.opacity * 100)}%`) : `image:${f.path}`));
+		if (fills.length) out.fills = fills;
+		const strokes = n.strokes.filter((s) => s.visible).map((s) => `${s.width}px ${s.color}`);
+		if (strokes.length) out.strokes = strokes;
+		if (n.cornerRadius) out.cornerRadius = n.cornerRadius;
+		if (n.effects.length) out.effects = n.effects.map((e) => e.type);
+		if (n.type === "text") {
+			out.text = n.text;
+			const s = n.textStyle;
+			if (s) out.font = `${s.fontWeight} ${s.fontSize}px ${s.fontFamily}${s.align !== "left" ? ` ${s.align}` : ""}`;
+		}
+		if (n.layout) out.layout = n.layout;
+		if (n.sizing && (n.sizing.h !== "fixed" || n.sizing.v !== "fixed")) out.sizing = n.sizing;
+		if (n.constraints) out.constraints = n.constraints;
+		if (n.isComponent) out.component = true;
+		if (n.isComponentSet) out.componentSet = true;
+		if (n.instanceOf) out.instanceOf = n.instanceOf;
+		if (n.overrides?.length) out.overrides = n.overrides;
+		if (n.bindings) out.bindings = Object.fromEntries(Object.entries(n.bindings).map(([p, v]) => [p, findVariable(doc, v)?.variable.name ?? v]));
+	}
+	if (n.modes) {
+		const c = collections(doc)[0];
+		const m = c && n.modes[c.id] ? c.modes.find((x) => x.id === n.modes?.[c.id])?.name : null;
+		if (m) out.mode = m;
+	}
+	if (n.children.length) {
+		if (depth > 0) out.children = n.children.map((c) => summarize(ed, c, depth - 1));
+		else out.childCount = n.children.length;
+	}
+	return out;
+}
+
+/** Variables with values keyed by mode name, for agents. */
+export function describeVariables(ed: Editor): Record<string, unknown> {
+	const c = collections(ed.doc)[0];
+	if (!c) return { modes: [], variables: [] };
+	return {
+		modes: c.modes.map((m) => m.name),
+		variables: c.variables.map((v) => ({ id: v.id, name: v.name, type: v.type, values: Object.fromEntries(c.modes.map((m) => [m.name, v.values[m.id]])) })),
+	};
+}
+
+function round(v: number): number {
+	return Math.round(v * 100) / 100;
+}

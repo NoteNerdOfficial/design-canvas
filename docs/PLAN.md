@@ -56,8 +56,8 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Variables and tokens with light and dark modes
 
 ### Phase 3: MCP and agent workflow (weeks 6 to 9, alongside Phase 2)
-- Local MCP server with tools: read tree, batch edit, screenshot a node, get styles and variables
-- Agents design from a prompt; the same commands as the UI
+- [x] Local MCP server with tools: read tree, batch edit, screenshot a node, get styles and variables
+- [x] Agents design from a prompt; the same commands as the UI
 
 ### Phase 4: Website capture (weeks 8 to 11)
 - URL bar view with viewport presets

@@ -44,7 +44,7 @@ function parseFile(data: string): DesignFile {
 
 export class DesignView extends TextFileView {
 	editor: Editor;
-	private measurer = new CanvasTextMeasurer();
+	readonly measurer = new CanvasTextMeasurer();
 	private renderer: Renderer | null = null;
 	private interaction: Interaction | null = null;
 	private layers: LayersPanel | null = null;
@@ -58,6 +58,11 @@ export class DesignView extends TextFileView {
 	private placedCamera = false;
 	readonly images: VaultImages;
 	private loaded = false;
+
+	/** True once the file's contents are in the editor. */
+	get isLoaded(): boolean {
+		return this.loaded;
+	}
 
 	constructor(leaf: WorkspaceLeaf, private readonly plugin: DesignCanvasPlugin) {
 		super(leaf);

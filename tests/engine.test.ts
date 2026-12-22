@@ -571,3 +571,82 @@ describe("variables", () => {
 		expect(ed.doc.must(card.id).fills[0]).toMatchObject({ color: "#ffffff" });
 	});
 });
+
+describe("agent edits", () => {
+	it("builds a card in one undoable step, with refs", async () => {
+		const { applyAgentOps, summarize } = await import("../src/engine/agent");
+		const ed = new Editor(emptyFile(), measurer);
+		const r = applyAgentOps(ed, [
+			{ op: "create", type: "frame", ref: "card", props: { name: "Card", x: 0, y: 0, width: 200, height: 100, fill: "#fff", layout: { direction: "vertical", gap: 8, padding: 16 } } },
+			{ op: "create", type: "text", parent: "$card", ref: "title", props: { text: "Hello", textStyle: { fontSize: 20, fontWeight: 700 } } },
+			{ op: "create", type: "rect", parent: "$card", props: { width: 100, height: 4, fill: "#7c5cff", sizing: { h: "fill", v: "fixed" } } },
+			{ op: "add_variable", type: "color", name: "accent", ref: "accent", values: { Light: "#7c5cff", Dark: "#a78bfa" } },
+			{ op: "bind", id: "$title", path: "fills.0.color", variable: "$accent" },
+			{ op: "select", ids: ["$card"] },
+		]);
+		const card = ed.doc.must(r.created.card);
+		expect(card.layout?.padding).toEqual({ top: 16, right: 16, bottom: 16, left: 16 });
+		expect(card.sizing).toEqual({ h: "hug", v: "hug" });
+		const title = ed.doc.must(r.created.title);
+		expect(title.fills[0]).toMatchObject({ color: "#7c5cff" });
+		expect(title.y).toBe(16);
+		expect(ed.selection).toEqual([card.id]);
+		const sum = summarize(ed, card.id, 1) as { children: { text?: string }[] };
+		expect(sum.children[0].text).toBe("Hello");
+		ed.undo();
+		expect(ed.doc.get(card.id)).toBeUndefined();
+	});
+
+	it("changes nothing when any edit fails", async () => {
+		const { applyAgentOps, isAgentError } = await import("../src/engine/agent");
+		const ed = new Editor(emptyFile(), measurer);
+		const before = ed.doc.nodes.size;
+		let err: unknown;
+		try {
+			applyAgentOps(ed, [
+				{ op: "create", type: "rect", props: { width: 10, height: 10 } },
+				{ op: "update", id: "nope", props: { x: 1 } },
+			]);
+		} catch (e) {
+			err = e;
+		}
+		expect(isAgentError(err)).toBe(true);
+		expect(String((err as Error).message)).toContain("operations[1]");
+		expect(ed.doc.nodes.size).toBe(before);
+		expect(() => applyAgentOps(ed, [{ op: "create", type: "rect", props: { fill: "red" } }])).toThrow(/colour/);
+		expect(() => applyAgentOps(ed, [{ op: "create", type: "rect", props: { bogus: 1 } as never }])).toThrow(/unknown property/);
+	});
+});
+
+describe("MCP protocol", () => {
+	const info = { name: "design-canvas", version: "0.0.0", instructions: "hi" };
+	const tools = [
+		{ name: "echo", description: "", inputSchema: { type: "object" }, run: async (a: Record<string, unknown>) => ({ content: [{ type: "text" as const, text: String(a.v) }] }) },
+		{ name: "boom", description: "", inputSchema: { type: "object" }, run: async () => { throw new Error("nope"); } },
+	];
+
+	it("initializes, lists and calls tools", async () => {
+		const { handleBody } = await import("../src/mcp/protocol");
+		const init = (await handleBody(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26" } }), tools, info)) as { result: { protocolVersion: string; instructions: string } };
+		expect(init.result.protocolVersion).toBe("2025-03-26");
+		expect(init.result.instructions).toBe("hi");
+		expect(await handleBody(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }), tools, info)).toBeNull();
+		const list = (await handleBody(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }), tools, info)) as { result: { tools: { name: string }[] } };
+		expect(list.result.tools.map((t) => t.name)).toEqual(["echo", "boom"]);
+		const call = (await handleBody(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "echo", arguments: { v: 5 } } }), tools, info)) as { result: { content: { text: string }[] } };
+		expect(call.result.content[0].text).toBe("5");
+		const err = (await handleBody(JSON.stringify({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "boom" } }), tools, info)) as { result: { isError: boolean } };
+		expect(err.result.isError).toBe(true);
+		const bad = (await handleBody("{", tools, info)) as { error: { code: number } };
+		expect(bad.error.code).toBe(-32700);
+	});
+
+	it("only accepts local, token-bearing requests that are not from web pages", async () => {
+		const { checkRequest } = await import("../src/mcp/protocol");
+		const ok = { host: "127.0.0.1:7860", authorization: "Bearer t" };
+		expect(checkRequest(ok, "t", 7860).ok).toBe(true);
+		expect(checkRequest({ ...ok, authorization: "Bearer x" }, "t", 7860).ok).toBe(false);
+		expect(checkRequest({ ...ok, origin: "https://example.com" }, "t", 7860).ok).toBe(false);
+		expect(checkRequest({ ...ok, host: "evil.test:7860" }, "t", 7860).ok).toBe(false);
+	});
+});

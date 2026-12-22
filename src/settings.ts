@@ -1,0 +1,110 @@
+import { App, Notice, PluginSettingTab, Setting } from "obsidian";
+import type DesignCanvasPlugin from "./main";
+
+export interface DesignCanvasSettings {
+	mcpEnabled: boolean;
+	mcpPort: number;
+	mcpToken: string;
+}
+
+export const DEFAULT_SETTINGS: DesignCanvasSettings = {
+	mcpEnabled: false,
+	mcpPort: 7860,
+	mcpToken: "",
+};
+
+/** A random token for the agent server: 32 hex characters. */
+export function newToken(): string {
+	const bytes = new Uint8Array(16);
+	window.crypto.getRandomValues(bytes);
+	return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export class DesignCanvasSettingTab extends PluginSettingTab {
+	constructor(app: App, private readonly plugin: DesignCanvasPlugin) {
+		super(app, plugin);
+	}
+
+	display(): void {
+		const { containerEl } = this;
+		const s = this.plugin.settings;
+		containerEl.empty();
+
+		new Setting(containerEl).setName("Agent server").setHeading();
+		containerEl.createEl("p", {
+			cls: "setting-item-description",
+			text: "Lets coding agents read and edit your designs. The server only accepts connections from this computer and needs the token below.",
+		});
+
+		new Setting(containerEl)
+			.setName("Enable agent server")
+			.setDesc(this.plugin.mcpStatus())
+			.addToggle((t) =>
+				t.setValue(s.mcpEnabled).onChange(async (v) => {
+					s.mcpEnabled = v;
+					await this.plugin.saveSettings();
+					await this.plugin.restartMcp();
+					this.display();
+				}),
+			);
+
+		new Setting(containerEl)
+			.setName("Port")
+			.setDesc("Port on 127.0.0.1 the server listens on.")
+			.addText((t) =>
+				t.setValue(String(s.mcpPort)).onChange(async (v) => {
+					const port = Number(v);
+					if (!Number.isInteger(port) || port < 1024 || port > 65535) return;
+					s.mcpPort = port;
+					await this.plugin.saveSettings();
+				}),
+			)
+			.addButton((b) =>
+				b.setButtonText("Apply").onClick(async () => {
+					await this.plugin.restartMcp();
+					this.display();
+				}),
+			);
+
+		new Setting(containerEl)
+			.setName("Token")
+			.setDesc("Agents send this with every request. Make a new one to cut off agents that have the old one.")
+			.addText((t) => {
+				t.setValue(s.mcpToken).setDisabled(true);
+				t.inputEl.type = "password";
+				t.inputEl.addClass("dc-token");
+			})
+			.addButton((b) =>
+				b.setButtonText("Copy").onClick(async () => {
+					await navigator.clipboard.writeText(s.mcpToken);
+					new Notice("Token copied");
+				}),
+			)
+			.addButton((b) =>
+				b.setButtonText("New token").onClick(async () => {
+					s.mcpToken = newToken();
+					await this.plugin.saveSettings();
+					await this.plugin.restartMcp();
+					this.display();
+				}),
+			);
+
+		const url = `http://127.0.0.1:${s.mcpPort}/mcp`;
+		new Setting(containerEl)
+			.setName("Connect an agent")
+			.setDesc(`Endpoint: ${url}. Copy a command or configuration that adds this server to an agent that supports MCP over HTTP.`)
+			.addButton((b) =>
+				b.setButtonText("Copy command").onClick(async () => {
+					await navigator.clipboard.writeText(`claude mcp add --transport http design-canvas ${url} --header "Authorization: Bearer ${s.mcpToken}"`);
+					new Notice("Command copied");
+				}),
+			)
+			.addButton((b) =>
+				b.setButtonText("Copy JSON").onClick(async () => {
+					const json = { mcpServers: { "design-canvas": { type: "http", url, headers: { Authorization: `Bearer ${s.mcpToken}` } } } };
+					await navigator.clipboard.writeText(JSON.stringify(json, null, 2));
+					new Notice("Configuration copied");
+				}),
+			);
+	}
+}
