@@ -72,6 +72,20 @@ void main() {
 
 Programs get the layer's size, the time, a seed, your colours and helpers for noise, blurs and edge lighting. **Fill › Shader › New shader file…** starts one from a commented template.
 
+## In your vault
+
+### Embed designs in notes
+
+Put `![[Showcase.design#Agent scene]]` in a note and the frame shows there, effects and all. Change the design and the note follows.
+
+![A note embedding a frame from a design: as the name, button colour and a shape change in the design, the picture in the note updates](docs/media/note-embed.gif)
+
+### Capture a website
+
+Enter an address, choose a width and capture the page as editable layers: text you can edit, auto layout where the page uses flexbox, and its repeated colours, sizes and spacing as tokens.
+
+![The capture tab loading a landing page, then the design it was captured into, with a card's title selected in the layers panel](docs/media/website-capture.gif)
+
 ## Features
 
 **Canvas and tools**
