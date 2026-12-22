@@ -1392,6 +1392,12 @@ export class PropertiesPanel {
 					input.placeholder = link === null ? "Mixed" : "Search your notes…";
 				}
 				const has = !!link;
+				open.toggleClass("is-hidden", !has);
+				clear.toggleClass("is-hidden", !has && link !== null);
+				input.toggleClass("is-unresolved", has && !this.host.linkResolves(link));
+				const state = link === null ? "mixed" : has ? "linked" : "empty";
+				if (hint.dataset.state === state) return;
+				hint.dataset.state = state;
 				hint.empty();
 				if (link === null) hint.setText("These layers link to different notes.");
 				else if (!has) hint.setText("Add context: link a brief, research or spec. Agents read it before they design.");
@@ -1404,9 +1410,6 @@ export class PropertiesPanel {
 					});
 					hint.appendText(" too.");
 				}
-				open.toggleClass("is-hidden", !has);
-				clear.toggleClass("is-hidden", !has && link !== null);
-				input.toggleClass("is-unresolved", has && !this.host.linkResolves(link));
 			},
 		}).update();
 	}

@@ -629,7 +629,7 @@ export class DesignView extends TextFileView {
 		this.register(this.editor.on("doc", (info) => {
 			if (info?.live) return;
 			if ([...this.editor.doc.nodes.values()].some((n) => n.textFrom)) this.noteText.schedule();
-			this.updateDecisions();
+			this.updateDecisions(false);
 		}));
 		this.registerEvent(
 			this.app.vault.on("modify", (file) => {
@@ -817,9 +817,12 @@ export class DesignView extends TextFileView {
 	}
 
 	/** Marks frames that have decision notes, beside their names on the canvas. */
-	private updateDecisions(): void {
+	private updateDecisions(decisions = true): void {
 		if (!this.file || !this.renderer) return;
-		const counts = decisionCounts(this.app, this.file, this.editor.doc);
+		// Decisions come from every note that links here, so they're only counted again when notes change or frames do.
+		const frames = JSON.stringify(this.editor.doc.pages.flatMap((p) => this.editor.doc.must(p).children.map((id) => [id, this.editor.doc.get(id)?.name])));
+		const counts = decisions || frames !== this.framesSeen ? decisionCounts(this.app, this.file, this.editor.doc) : this.renderer.frameBadges;
+		this.framesSeen = frames;
 		const links = linkCounts(this.editor.doc);
 		const sig = JSON.stringify([[...counts], [...links]]);
 		if (sig === JSON.stringify([[...this.renderer.frameBadges], [...this.renderer.frameLinks]])) return;
@@ -827,6 +830,8 @@ export class DesignView extends TextFileView {
 		this.renderer.frameLinks = links;
 		this.renderer.schedule();
 	}
+	/** The top-level frames and their names when decisions were last counted. */
+	private framesSeen = "";
 
 	private onDocChanged(): void {
 		if (!this.loadError) this.requestSave();

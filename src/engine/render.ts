@@ -998,7 +998,16 @@ export class Renderer {
 		return rectCorners({ x: 0, y: 0, width: n.width, height: n.height }).map((p) => editor.worldToScreen(apply(m, p)));
 	}
 
-	/** A small balance-scale mark with the number of decisions, centred vertically on y. */
+	/** How wide a frame mark is, before drawing it. */
+	private frameMarkWidth(label: string): number {
+		const { ctx } = this;
+		ctx.save();
+		ctx.font = `500 10px system-ui, -apple-system, sans-serif`;
+		const w = ctx.measureText(label).width + 12;
+		ctx.restore();
+		return w;
+	}
+
 	/** "2 decisions" or "3 links" after a frame's name: a pill that opens the Notes tab. Returns where it was drawn, in screen space. */
 	private drawFrameMark(x: number, y: number, label: string, color: string, hot: boolean): Rect {
 		const { ctx } = this;
@@ -1048,7 +1057,10 @@ export class Renderer {
 			if (decided) marks.push(["decisions", `${decided} decision${decided === 1 ? "" : "s"}`]);
 			const linked = this.frameLinks.get(id);
 			if (linked) marks.push(["links", `${linked} link${linked === 1 ? "" : "s"}`]);
+			// Only within the frame's width, so zoomed out they don't run over the frame beside it.
+			const right = r.x + Math.max(r.width, n.width * editor.camera.zoom);
 			for (const [kind, label] of marks) {
+				if (mx + this.frameMarkWidth(label) > right) break;
 				const key = `${id}|${kind}`;
 				const rect = this.drawFrameMark(mx, r.y + 8, label, theme.label, editor.hoverFrameMark === key);
 				editor.frameMarks.set(key, rect);
