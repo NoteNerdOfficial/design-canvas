@@ -761,7 +761,7 @@ export class DesignView extends TextFileView {
 			menu.addItem((i) => i.setTitle(allVisible ? "Hide" : "Show").setIcon(allVisible ? "eye-off" : "eye").onClick(() => ed.setVisible(ed.selection, !allVisible)));
 			const allLocked = nodes.every((n) => n.locked);
 			menu.addItem((i) => i.setTitle(allLocked ? "Unlock" : "Lock").setIcon(allLocked ? "lock-open" : "lock").onClick(() => ed.setLocked(ed.selection, !allLocked)));
-			if (nodes.length === 1) menu.addItem((i) => i.setTitle("Rename").setIcon("pencil").onClick(() => this.renameFrame(nodes[0].id)));
+			if (nodes.length === 1) menu.addItem((i) => i.setTitle("Rename").setIcon("text-cursor-input").onClick(() => this.renameFrame(nodes[0].id)));
 			menu.addSeparator();
 			menu.addItem((i) => i.setTitle("Export as PNG").setIcon("image").onClick(() => void this.exportSelection("png")));
 			menu.addItem((i) => i.setTitle("Export as SVG").setIcon("file-code").onClick(() => void this.exportSelection("svg")));
