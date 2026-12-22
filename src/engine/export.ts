@@ -45,7 +45,7 @@ function subtree(doc: Doc, ids: string[]): DNode[] {
 }
 
 /** Renders nodes to a PNG at the given scale, after their images have loaded. */
-export async function exportPng(doc: Doc, ids: string[], measurer: TextMeasurer, scale = 2, images: ImageSource | null = null): Promise<ArrayBuffer> {
+export async function exportPng(doc: Doc, ids: string[], measurer: TextMeasurer, scale = 2, images: ImageSource | null = null, type: "image/png" | "image/jpeg" = "image/png"): Promise<ArrayBuffer> {
 	if (images) await Promise.all(imagePathsIn(subtree(doc, ids)).map((p) => images.load(p)));
 	const b = exportBounds(doc, ids);
 	const canvas = document.createElement("canvas");
@@ -53,13 +53,18 @@ export async function exportPng(doc: Doc, ids: string[], measurer: TextMeasurer,
 	canvas.height = Math.max(1, Math.round(b.height * scale));
 	const ctx = canvas.getContext("2d");
 	if (!ctx) throw new Error("Canvas 2D is not available");
+	// JPEG has no transparency: what isn't drawn is white, not black.
+	if (type === "image/jpeg") {
+		ctx.fillStyle = "#ffffff";
+		ctx.fillRect(0, 0, canvas.width, canvas.height);
+	}
 	for (const id of ids) {
 		const pm = doc.parentMatrix(id);
 		const m = multiply([scale, 0, 0, scale, -b.x * scale, -b.y * scale], pm);
 		ctx.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
 		drawNode(ctx, doc, id, { measurer, scale, images });
 	}
-	const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+	const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, 0.92));
 	if (!blob) throw new Error("Could not encode the image");
 	return blob.arrayBuffer();
 }

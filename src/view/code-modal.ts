@@ -68,3 +68,43 @@ export class CodeModal extends Modal {
 		new Notice(`Saved ${path}`);
 	}
 }
+
+/** A file name made from a layer's name. */
+function safeName(name: string): string {
+	return name.replace(/[\\/:*?"<>|#^[\]]/g, "-").trim() || "design";
+}
+
+function folderOf(path: string): string {
+	const i = path.lastIndexOf("/");
+	return i < 0 ? "" : path.slice(0, i);
+}
+
+/** The code as one piece of text to paste: HTML with its styles, or JSX followed by its CSS. */
+export function codeText(design: Doc, id: string, designPath: string, format: CodeFormat): string {
+	const folder = folderOf(designPath);
+	const code = toCode(design, id, { format, assetUrl: (p) => relativePath(folder, p) });
+	return format === "html" ? `<style>\n${code.css}</style>\n${code.markup}` : `${code.markup}\n\n/* ${safeName(design.must(id).name)}.css */\n${code.css}`;
+}
+
+/** Saves the code next to the design: a standalone HTML page, or a JSX file with its CSS file. */
+export async function saveCode(app: App, design: Doc, id: string, designPath: string, format: CodeFormat): Promise<string> {
+	const folder = folderOf(designPath);
+	const base = safeName(design.must(id).name);
+	const free = (ext: string) => {
+		let path = normalizePath(`${folder ? `${folder}/` : ""}${base}.${ext}`);
+		for (let i = 1; app.vault.getAbstractFileByPath(path); i++) path = normalizePath(`${folder ? `${folder}/` : ""}${base} ${i}.${ext}`);
+		return path;
+	};
+	const code = toCode(design, id, { format, assetUrl: (p) => relativePath(folder, p) });
+	if (format === "html") {
+		const path = free("html");
+		await app.vault.create(path, code.page);
+		return path;
+	}
+	const jsx = free("jsx");
+	const css = jsx.replace(/\.jsx$/, ".css");
+	const name = css.split("/").pop() ?? "styles.css";
+	await app.vault.create(jsx, `import "./${name}";\n\n${code.markup}\n`);
+	await app.vault.create(css, code.css);
+	return jsx;
+}

@@ -482,16 +482,192 @@ body.dc-scrubbing * {
 /* ------------------------------------------------------------ properties */
 
 .dc-props-head {
-	padding: 12px 12px 4px;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 8px 8px 4px 12px;
 	font-weight: var(--font-semibold);
+}
+
+.dc-props-head-icon {
+	display: flex;
+	color: var(--text-muted);
+}
+
+.dc-props-head-icon svg {
+	width: 16px;
+	height: 16px;
+}
+
+.dc-props-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+input.dc-props-name {
+	height: 28px;
+	padding: 0 6px;
+	margin-left: -6px;
+	border: 1px solid transparent;
+	background: transparent;
+	font-weight: var(--font-semibold);
+	font-size: var(--font-ui-medium);
+}
+
+input.dc-props-name:hover {
+	border-color: var(--background-modifier-border);
+}
+
+input.dc-props-name:focus {
+	background: var(--background-modifier-form-field);
+}
+
+.dc-props-make {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	width: calc(100% - 24px);
+	flex: none;
+	margin: 4px 12px 10px;
+}
+
+.dc-btn-icon {
+	display: flex;
+}
+
+.dc-btn-icon svg {
+	width: 14px;
+	height: 14px;
 }
 
 .dc-align-row {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 0;
-	padding: 4px 8px 8px;
-	border-bottom: 1px solid var(--background-modifier-border);
+	gap: 6px;
+}
+
+/* A row of icon buttons on a shared background. */
+.dc-button-group {
+	flex: 1;
+	display: flex;
+	justify-content: space-around;
+	align-items: center;
+	min-height: 28px;
+	padding: 0 2px;
+	border-radius: 6px;
+	background: var(--background-modifier-form-field);
+}
+
+.dc-segmented-wide {
+	flex: 1;
+}
+
+.dc-segmented-wide .dc-icon-btn {
+	flex: 1;
+}
+
+.dc-sub-label {
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+	margin-top: 2px;
+}
+
+.dc-sub-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+}
+
+.dc-al-cols {
+	display: grid;
+	grid-template-columns: auto 1fr;
+	gap: 12px;
+}
+
+.dc-al-col {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+}
+
+.dc-al-col .dc-align-pad {
+	grid-template-columns: repeat(3, 26px);
+	grid-template-rows: repeat(3, 26px);
+}
+
+.dc-radio-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 28px;
+}
+
+.dc-props .dc-radio {
+	flex: none;
+	min-width: 0;
+	width: 16px;
+	height: 16px;
+	padding: 0;
+	border-radius: 50%;
+	border: 1.5px solid var(--text-faint);
+	background: transparent;
+	box-shadow: none;
+}
+
+.dc-props .dc-radio.is-on {
+	border: 5px solid var(--interactive-accent);
+}
+
+.dc-radio-label {
+	color: var(--text-normal);
+	font-size: var(--font-ui-small);
+	cursor: var(--cursor);
+}
+
+.dc-checks {
+	row-gap: 2px;
+}
+
+.dc-checks .dc-check-row,
+.dc-section-body > .dc-check-row {
+	font-size: var(--font-ui-small);
+}
+
+.dc-radius {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+}
+
+.dc-radius .dc-num {
+	flex: 1;
+}
+
+.dc-icon-btn.is-active {
+	color: var(--interactive-accent);
+}
+
+.dc-wide {
+	width: 100%;
+}
+
+button.dc-wide {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	flex: none;
+}
+
+.dc-dropdown.is-disabled,
+.dc-btn.is-disabled {
+	opacity: 0.4;
+	pointer-events: none;
 }
 
 .dc-icon-btn.is-disabled {

@@ -12,9 +12,10 @@ import { splitLink } from "../engine/references";
 import { DesignFile } from "../engine/types";
 import type DesignCanvasPlugin from "../main";
 import { findFrame } from "./embed";
-import { CodeModal } from "./code-modal";
+import { CodeModal, codeText, saveCode } from "./code-modal";
 import { FindBox } from "./find";
 import { PopMenu, closeMenus } from "./popover";
+import type { ExportFormat } from "./properties";
 import { PagesPanel } from "./pages";
 import { AssetsPanel, COMPONENT_DRAG_TYPE } from "./assets";
 import { LinkSuggest } from "./link-suggest";
@@ -319,6 +320,22 @@ export class DesignView extends TextFileView {
 		this.layers = new LayersPanel(layersEl, this.editor);
 		this.props = new PropertiesPanel(propsEl, this.editor, {
 			exportSelection: (f) => (f === "code" ? this.showCode() : void this.exportSelection(f)),
+			togglePanels: () => this.togglePanels(),
+			copyCode: (format) => {
+				const id = this.codeTarget();
+				if (!id) return;
+				void navigator.clipboard.writeText(codeText(this.editor.doc, id, this.file?.path ?? "", format)).then(() => new Notice("Code copied"));
+			},
+			saveCode: (format) => {
+				const id = this.codeTarget();
+				if (!id) return;
+				void saveCode(this.app, this.editor.doc, id, this.file?.path ?? "", format)
+					.then((path) => new Notice(`Saved ${path}`))
+					.catch((err) => new Notice(`Could not save the code: ${err instanceof Error ? err.message : String(err)}`));
+			},
+			canCapture: Platform.isDesktopApp,
+			openCapture: () => void this.plugin.openCapture(this.file?.path),
+			exportLayers: (scale, format) => void this.exportLayers(scale, format),
 			openVariables: () => this.openVariables(),
 			editPath: (id) => {
 				this.interaction?.pen.edit(id);
@@ -882,6 +899,40 @@ export class DesignView extends TextFileView {
 				await this.app.vault.create(normalizePath(path), exportSvg(ed.doc, ids, this.measurer, await svgImageData(ed.doc, ids, this.images)));
 			}
 			new Notice(`Exported ${path}`);
+		} catch (err) {
+			new Notice(`Export failed: ${err instanceof Error ? err.message : String(err)}`);
+		}
+	}
+
+	/** The one layer code is made for: the selection, or the last top-level frame. */
+	private codeTarget(): string | null {
+		const ed = this.editor;
+		const sel = ed.topSelection();
+		const id = sel.length >= 1 ? sel[0] : ed.page.children[ed.page.children.length - 1];
+		if (!id) new Notice("Nothing to turn into code yet.");
+		return id ?? null;
+	}
+
+	/** Saves each selected layer (or each top-level frame) as its own image next to the design. */
+	async exportLayers(scale: number, format: ExportFormat): Promise<void> {
+		const ed = this.editor;
+		let ids = ed.inPaintOrder(ed.topSelection());
+		if (!ids.length) ids = [...ed.page.children];
+		if (!ids.length) {
+			new Notice("Nothing to export yet.");
+			return;
+		}
+		const saved: string[] = [];
+		try {
+			for (const id of ids) {
+				const base = ed.doc.must(id).name.replace(/[\\/:*?"<>|#^[\]]/g, "-").trim() || "layer";
+				const suffix = format !== "svg" && scale !== 1 ? `@${scale}x` : "";
+				const path = normalizePath(await this.app.fileManager.getAvailablePathForAttachment(`${base}${suffix}.${format}`, this.file?.path));
+				if (format === "svg") await this.app.vault.create(path, exportSvg(ed.doc, [id], this.measurer, await svgImageData(ed.doc, [id], this.images)));
+				else await this.app.vault.createBinary(path, await exportPng(ed.doc, [id], this.measurer, scale, this.images, format === "jpg" ? "image/jpeg" : "image/png"));
+				saved.push(path);
+			}
+			new Notice(saved.length === 1 ? `Exported ${saved[0]}` : `Exported ${saved.length} files next to ${saved[0].split("/").slice(0, -1).join("/") || "the vault root"}`);
 		} catch (err) {
 			new Notice(`Export failed: ${err instanceof Error ? err.message : String(err)}`);
 		}

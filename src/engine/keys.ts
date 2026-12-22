@@ -151,6 +151,8 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 	}
 
 	if (code === "KeyA" && e.shiftKey && !mod && !e.altKey) return run(() => editor.addAutoLayout());
+	if (code === "KeyH" && e.shiftKey && !mod && !e.altKey) return run(() => editor.flipSelection("x"));
+	if (code === "KeyV" && e.shiftKey && !mod && !e.altKey) return run(() => editor.flipSelection("y"));
 	if (code === "KeyL" && e.shiftKey && !mod && !e.altKey) return run(() => editor.setTool("arrow"));
 	if (!e.shiftKey && TOOL_KEYS[key]) return run(() => editor.setTool(TOOL_KEYS[key]));
 	return false;
