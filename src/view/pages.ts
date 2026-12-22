@@ -157,6 +157,7 @@ export class PagesPanel {
  */
 export class PagePopover {
 	static open: PagePopover | null = null;
+	onHide: (() => void) | null = null;
 	private readonly el: HTMLElement;
 	private readonly panel: PagesPanel;
 	private readonly cleanup: (() => void)[] = [];
@@ -207,6 +208,7 @@ export class PagePopover {
 		for (const fn of this.cleanup.splice(0)) fn();
 		this.panel.dispose();
 		this.el.remove();
+		this.onHide?.();
 	}
 
 	private place(): void {

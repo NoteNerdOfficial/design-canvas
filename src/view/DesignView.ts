@@ -788,14 +788,19 @@ export class DesignView extends TextFileView {
 		const ed = this.editor;
 		if (id === "layers") {
 			const b = p.title.createEl("button", { cls: "dc-float-title-button" });
-			b.createSpan({ text: ed.page.name });
-			const n = ed.doc.pages.length;
-			if (n > 1) b.createSpan({ cls: "dc-float-title-count", text: `${ed.doc.pages.indexOf(ed.pageId) + 1}/${n}` });
+			b.setAttr("aria-haspopup", "true");
+			b.setAttr("aria-expanded", "false");
+			setIcon(b.createSpan({ cls: "dc-float-title-icon" }), "file");
+			b.createSpan({ cls: "dc-float-title-name", text: ed.page.name });
 			setIcon(b.createSpan({ cls: "dc-float-title-chevron" }), "chevron-down");
-			setTooltip(b, "Pages");
+			const n = ed.doc.pages.length;
+			setTooltip(b, n > 1 ? `Page ${ed.doc.pages.indexOf(ed.pageId) + 1} of ${n}` : "Pages");
 			b.addEventListener("click", () => {
 				if (PagePopover.open) PagePopover.open.hide();
-				else new PagePopover(p.title, ed);
+				else {
+					b.setAttr("aria-expanded", "true");
+					new PagePopover(p.title, ed).onHide = () => b.isConnected && b.setAttr("aria-expanded", "false");
+				}
 			});
 		} else {
 			p.title.createSpan({ text: p.labels.get(id) ?? "" });

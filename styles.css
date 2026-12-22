@@ -169,12 +169,16 @@ body.dc-scrubbing * {
 	overflow-x: hidden;
 }
 
+/* The panel's top bar: what is open on the left, the panel switch and collapse on the right,
+   a hairline under it, and room before the list starts. */
 .dc-float-head {
 	flex: none;
 	display: flex;
 	align-items: center;
-	gap: 2px;
-	padding: 6px 6px 4px 8px;
+	gap: 4px;
+	min-height: 48px;
+	padding: 10px 8px 10px 10px;
+	border-bottom: 1px solid var(--background-modifier-border);
 }
 
 .dc-float-title {
@@ -182,7 +186,7 @@ body.dc-scrubbing * {
 	min-width: 0;
 	display: flex;
 	align-items: center;
-	padding-left: 4px;
+	padding-left: 6px;
 	font-size: var(--font-ui-small);
 	font-weight: var(--font-semibold);
 	color: var(--text-normal);
@@ -191,27 +195,45 @@ body.dc-scrubbing * {
 	text-overflow: ellipsis;
 }
 
-.dc-float-title-button {
+button.dc-float-title-button {
 	display: flex;
 	align-items: center;
-	gap: 4px;
+	gap: 6px;
 	min-width: 0;
-	height: 26px;
-	margin-left: -4px;
-	padding: 0 6px;
-	border-radius: 6px;
+	max-width: 100%;
+	height: 28px;
+	margin-left: -6px;
+	padding: 0 6px 0 6px;
+	border-radius: 7px;
 	background: transparent;
 	box-shadow: none;
 	font: inherit;
 	color: inherit;
+	transition: background-color 150ms ease-out;
 }
 
-.dc-float-title-button span:first-child {
+.dc-float-title-icon {
+	flex: none;
+	display: flex;
+	color: var(--text-muted);
+}
+
+.dc-float-title-icon svg {
+	width: 14px;
+	height: 14px;
+}
+
+button.dc-float-title-button[aria-expanded="true"] {
+	background: var(--background-modifier-hover);
+}
+
+.dc-float-title-name {
+	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
 
-.dc-float-title-button:hover {
+button.dc-float-title-button:hover {
 	background: var(--background-modifier-hover);
 }
 
@@ -245,15 +267,36 @@ body.dc-scrubbing * {
 	color: var(--text-muted);
 }
 
+/* Panel switch: one pill, the open panel raised in it. */
 .dc-float-tabs {
-	padding-left: 4px;
-	margin-left: 2px;
-	border-left: 1px solid var(--background-modifier-border);
+	gap: 2px;
+	padding: 2px;
+	border-radius: 8px;
+	background: var(--background-modifier-hover);
 }
 
-.dc-float-tab.clickable-icon.is-active {
+.dc-float-tabs .dc-float-tab.clickable-icon {
+	width: 26px;
+	height: 24px;
+	border-radius: 6px;
+	transition: background-color 150ms ease-out, color 150ms ease-out;
+}
+
+.dc-float-tabs .dc-float-tab.clickable-icon:hover {
+	background: transparent;
+	color: var(--text-normal);
+}
+
+.dc-float-tab.clickable-icon.is-active,
+.dc-float-tab.clickable-icon.is-active:hover {
 	color: var(--interactive-accent);
-	background: var(--background-modifier-hover);
+	background: var(--background-primary);
+	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+}
+
+.dc-float-tab svg {
+	width: 15px;
+	height: 15px;
 }
 
 /* Pages list. */
@@ -432,7 +475,7 @@ body.dc-scrubbing * {
 
 .dc-layer-list {
 	flex: 1;
-	padding: 2px 6px 10px;
+	padding: 8px 6px 10px;
 }
 
 .dc-layer {
@@ -1914,7 +1957,7 @@ kbd.dc-kbd {
 	display: flex;
 	align-items: center;
 	gap: 6px;
-	margin: 2px 8px 6px;
+	margin: 10px 10px 6px;
 	padding: 0 8px;
 	border-radius: 6px;
 	background: var(--background-modifier-form-field);
