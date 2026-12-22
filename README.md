@@ -1,0 +1,162 @@
+# Design Canvas
+
+Design interfaces on an infinite canvas inside Obsidian. Frames, shapes, text, auto layout, components, tokens, gradients, live shaders and effects, all saved as plain `.design` files in your vault. Coding agents can read and edit the same files through a local agent server.
+
+![The Design Canvas editor: layers on the left, a liquid glass card selected on the canvas, its effects in the properties panel](docs/media/editor.png)
+
+## Effects
+
+Every layer can carry a stack of effects. The classics are here, and a set of live shader effects turns any layer, frame or group into glass, chrome, foil or light.
+
+### Liquid glass
+
+Glass reads whatever is behind the layer, then blurs and bends it at the edges like a thick pane. Move it and the refraction follows.
+
+![A liquid glass card sliding over coloured shapes, bending them at its edges](docs/media/liquid-glass.gif)
+
+### Shine once, or keep moving
+
+Shaders can loop, or play once and rest on their last frame. Metal plays one sweep of light and settles; holographic foil and the outline glow keep going.
+
+![A chrome card with one sweep of light, a shifting holographic card and a button with a travelling glow](docs/media/metal-shine.gif)
+
+### The full set
+
+Twenty-one shader effects, each with its own settings:
+
+![A gallery of effect cards: metal, holographic, glow, outline glow, bloom, soft focus, RGB split, pixelate, dither, duotone, CRT screen, heat haze, film grain, noise, texture and ripple](docs/media/effects-gallery.png)
+
+| Light and glass | Colour and texture | Motion and distortion |
+| --- | --- | --- |
+| Glass, Frosted glass | Duotone, Dither | Ripple, Heat haze |
+| Metal, Holographic | Noise, Film grain | Shimmer (one sweep of light) |
+| Glow, Outline glow | Texture, Pixelate | CRT screen |
+| Bloom, Soft focus | RGB split | Progressive blur, Progressive background blur |
+
+### Shadows and blurs
+
+Drop shadows with spread (negative spread included), inner shadows, layer blur and background blur. A drop shadow can also be kept from showing through see-through fills.
+
+![An inset card made with two inner shadows, a card with a soft spread shadow, and a frosted bar blurring the picture behind it](docs/media/shadows-and-blurs.png)
+
+<img src="docs/media/effects-menu.png" alt="The Effects menu: drop shadow, inner shadow, layer blur and background blur, then every shader effect with a short description" width="420">
+
+## Shader fills
+
+Fills drawn by a small program that runs for every pixel, playing on the canvas: mesh gradients, aurora light, liquid noise, grain and halftone. Pick up to four colours and tune each program's settings.
+
+![Five animated shader fills: mesh, aurora, liquid, grain and halftone](docs/media/shader-fills.gif)
+
+### Write your own
+
+A shader is a `.glsl` file in your vault holding the body of a WebGL 1 fragment shader. Declare a setting with a comment and it appears in the properties panel; save the file and every design using it redraws.
+
+```glsl
+uniform float u_bands; // 1..20 = 6 Bands
+void main() {
+	float t = fract(v_uv.y * u_bands + u_time * 0.2);
+	gl_FragColor = vec4(dc_ramp(t), 1.0);
+}
+```
+
+A program that reads the layer (`dc_image`) or what is behind it (`dc_backdrop`) becomes an effect instead of a fill:
+
+```glsl
+uniform float u_amount; // 0..1 = 0.5 Amount
+void main() {
+	vec4 c = dc_image(v_uv);
+	float grey = dot(c.rgb, vec3(0.299, 0.587, 0.114));
+	gl_FragColor = vec4(mix(c.rgb, vec3(grey), u_amount), c.a);
+}
+```
+
+Programs get the layer's size, the time, a seed, your colours and helpers for noise, blurs and edge lighting. **Fill › Shader › New shader file…** starts one from a commented template.
+
+## Features
+
+**Canvas and tools**
+- Move, scale, frame, rectangle, ellipse, polygon, star, line, arrow, pen, text, icon, image and sticky note tools
+- Smart guides, equal-spacing guides, distance measuring, pixel grid and snapping
+- Pages, a layers panel with drag to reorder, find, align and distribute
+
+**Layout**
+- Auto layout with direction, gap, padding, alignment, and hug, fill or fixed sizing
+- Grid layout in rows of equal columns
+- Resizing constraints for layers in ordinary frames
+
+**Paint and shapes**
+- Solid, linear, radial and angular gradient, image and shader fills
+- Boolean shapes (union, subtract, intersect, exclude) that stay editable
+- Masks, including gradient masks, and blend modes per layer
+
+**Systems**
+- Components, instances with overrides, and variants
+- Variables and tokens with light and dark modes, and starter design systems
+- Icon sets you can download or import
+
+**In your vault**
+- Embed a design or a single frame in a note: `![[App.design#Sign in]]`
+- Link layers to notes, keep templates, turn a note into a design
+- Capture a website at several widths as editable layers, with its colours and type sizes as tokens
+- A read-only viewer on mobile
+
+**Export**
+- PNG with every fill and effect
+- SVG with gradients, shadows, inner shadows and blurs; shader fills come in as pictures
+- HTML or JSX with CSS: flexbox from auto layout, CSS grid from grid layout, custom properties from tokens
+
+## Working with agents
+
+Design Canvas runs a small agent server so coding agents that speak MCP can design with you. Agents can read the layer tree, edit layers in batches, take screenshots, export code, check shader programs and read built-in design guides. A pixel character walks to whatever an agent is working on and says what it is doing.
+
+1. Open **Settings › Design Canvas › Agent server** and turn it on.
+2. Under **Connect an agent**, copy the command or configuration for your agent.
+3. Ask the agent to design something in a `.design` file.
+
+**Test the connection** in the same settings checks the server and, on networks with a proxy, whether `127.0.0.1` is left out of it. With the Terminus plugin you can also send selected frames to several agents at once from the canvas menu.
+
+## Shortcuts
+
+| Tools | | Edit | | View | |
+| --- | --- | --- | --- | --- | --- |
+| Move | `V` | Duplicate | `⌘ D` | Pan | `Space` drag |
+| Scale | `K` | Group | `⌘ G` | Zoom | `⌘` scroll |
+| Frame | `F` | Frame selection | `⌥ ⌘ G` | Zoom to fit | `⇧ 1` |
+| Rectangle | `R` | Auto layout | `⇧ A` | Zoom to selection | `⇧ 2` |
+| Ellipse | `O` | Use as mask | `⌃ ⌘ M` | Hide panels | `⌘ \` |
+| Text | `T` | Create component | `⌥ ⌘ K` | Show grid | `⌘ '` |
+| Pen | `P` | Find | `⌘ F` | Hide agent character | `⇧ ⌘ \` |
+
+With nothing selected, the properties panel lists every shortcut.
+
+## Install
+
+Design Canvas isn't in the community plugin list yet. To install it by hand:
+
+1. Download `main.js`, `manifest.json` and `styles.css` from the latest release.
+2. Put them in `<your vault>/.obsidian/plugins/design-canvas/`.
+3. Reload Obsidian and turn on **Design Canvas** under **Settings › Community plugins**.
+
+Create a design with the **Create new design** command or the ribbon icon.
+
+## Privacy and network use
+
+Your designs are plain files in your vault, and nothing is sent anywhere unless you ask:
+
+- **Agent server:** off until you turn it on. It listens only on `127.0.0.1` and needs a token you can change at any time.
+- **Website capture:** loads the address you enter and saves that page's images into your vault.
+- **Icon sets:** downloaded from the jsDelivr CDN only when you choose a set in **Download icon sets**.
+
+There is no telemetry.
+
+## Building from source
+
+```sh
+npm install
+npm run build   # type-checks and bundles main.js
+npm test        # runs the engine tests
+```
+
+## License
+
+[MIT](LICENSE). Third-party code and data are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

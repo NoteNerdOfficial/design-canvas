@@ -112,7 +112,7 @@ const EFFECT_ICONS: Record<string, string> = {
 	holographic: "rainbow",
 	glow: "sun",
 	chromatic: "aperture",
-	pixelate: "grid-2x2",
+	pixelate: "grid",
 	dither: "grip",
 	"film-grain": "film",
 	ripple: "waves",
