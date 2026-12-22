@@ -47,6 +47,7 @@ import { NotesPanel, startDecision } from "./notes-panel";
 import { chooseCopy, draggedCopyLink, linkFrameText } from "./copy-link";
 import { NoteTextSync } from "./note-sync";
 import { decisionCounts } from "../notes-context";
+import { linkCounts } from "../engine/frame-links";
 import { VariablesModal } from "./variables-modal";
 import { PropertiesPanel } from "./properties";
 
@@ -493,6 +494,10 @@ export class DesignView extends TextFileView {
 			contextMenu: (e) => this.showContextMenu(e),
 			renameLabel: (id) => this.renameFrame(id),
 			openLink: (link, split) => this.openLink(link, split),
+			openNotes: () => {
+				if (!this.plugin.settings.panels.left) this.showPanels(true);
+				this.showTab("notes");
+			},
 		});
 		this.layers = new LayersPanel(layersEl, this.editor);
 		this.props = new PropertiesPanel(propsEl, this.editor, {
@@ -622,6 +627,7 @@ export class DesignView extends TextFileView {
 		this.register(this.editor.on("doc", (info) => {
 			if (info?.live) return;
 			if ([...this.editor.doc.nodes.values()].some((n) => n.textFrom)) this.noteText.schedule();
+			this.updateDecisions();
 		}));
 		this.registerEvent(
 			this.app.vault.on("modify", (file) => {
@@ -812,9 +818,11 @@ export class DesignView extends TextFileView {
 	private updateDecisions(): void {
 		if (!this.file || !this.renderer) return;
 		const counts = decisionCounts(this.app, this.file, this.editor.doc);
-		const sig = JSON.stringify([...counts]);
-		if (sig === JSON.stringify([...this.renderer.frameBadges])) return;
+		const links = linkCounts(this.editor.doc);
+		const sig = JSON.stringify([[...counts], [...links]]);
+		if (sig === JSON.stringify([[...this.renderer.frameBadges], [...this.renderer.frameLinks]])) return;
 		this.renderer.frameBadges = counts;
+		this.renderer.frameLinks = links;
 		this.renderer.schedule();
 	}
 

@@ -737,6 +737,8 @@ export class Renderer {
 	theme: Theme = DEFAULT_THEME;
 	/** Top-level frames with decision notes, and how many: a small mark after the frame's name. */
 	frameBadges = new Map<string, number>();
+	/** Per top-level frame, how many of its layers are tied to a note. */
+	frameLinks = new Map<string, number>();
 	private dpr = 1;
 	private frame = 0;
 	readonly cache = new FrameCache();
@@ -997,40 +999,22 @@ export class Renderer {
 	}
 
 	/** A small balance-scale mark with the number of decisions, centred vertically on y. */
-	private drawDecisionMark(x: number, y: number, count: number, color: string): void {
+	/** "2 decisions" or "3 links" after a frame's name: a pill that opens the Notes tab. Returns where it was drawn, in screen space. */
+	private drawFrameMark(x: number, y: number, label: string, color: string, hot: boolean): Rect {
 		const { ctx } = this;
 		ctx.save();
-		ctx.font = `600 10px system-ui, -apple-system, sans-serif`;
-		const label = String(count);
-		const w = 14 + ctx.measureText(label).width + 6;
+		ctx.font = `500 10px system-ui, -apple-system, sans-serif`;
+		const w = ctx.measureText(label).width + 12;
 		ctx.fillStyle = color;
-		ctx.globalAlpha = 0.16;
+		ctx.globalAlpha = hot ? 0.28 : 0.14;
 		ctx.beginPath();
 		ctx.roundRect(x, y - 7, w, 14, 7);
 		ctx.fill();
 		ctx.globalAlpha = 1;
-		ctx.strokeStyle = color;
-		ctx.fillStyle = color;
-		ctx.lineWidth = 1.1;
-		ctx.lineCap = "round";
-		// Beam, post and two pans.
-		const cx = x + 8;
-		ctx.beginPath();
-		ctx.moveTo(cx - 4, y - 3);
-		ctx.lineTo(cx + 4, y - 3);
-		ctx.moveTo(cx, y - 4.5);
-		ctx.lineTo(cx, y + 4);
-		ctx.moveTo(cx - 2.5, y + 4);
-		ctx.lineTo(cx + 2.5, y + 4);
-		ctx.stroke();
-		for (const px of [cx - 4, cx + 4]) {
-			ctx.beginPath();
-			ctx.arc(px, y - 1, 1.8, 0, Math.PI);
-			ctx.stroke();
-		}
 		ctx.textBaseline = "middle";
-		ctx.fillText(label, x + 14, y + 0.5);
+		ctx.fillText(label, x + 6, y + 0.5);
 		ctx.restore();
+		return { x, y: y - 7, width: w, height: 14 };
 	}
 
 	private drawOverlay(): void {
@@ -1043,6 +1027,7 @@ export class Renderer {
 		ctx.letterSpacing = "0px";
 		ctx.textBaseline = "alphabetic";
 		ctx.textAlign = "left";
+		editor.frameMarks.clear();
 		for (const id of editor.page.children) {
 			const r = editor.frameLabelRect(id);
 			if (!r) continue;
@@ -1057,8 +1042,18 @@ export class Renderer {
 			ctx.clip();
 			ctx.fillText(n.name, r.x, r.y + 12);
 			ctx.restore();
-			const count = this.frameBadges.get(id);
-			if (count) this.drawDecisionMark(r.x + r.width + 4, r.y + 8, count, theme.label);
+			let mx = r.x + r.width + 6;
+			const marks: [kind: string, label: string][] = [];
+			const decided = this.frameBadges.get(id);
+			if (decided) marks.push(["decisions", `${decided} decision${decided === 1 ? "" : "s"}`]);
+			const linked = this.frameLinks.get(id);
+			if (linked) marks.push(["links", `${linked} link${linked === 1 ? "" : "s"}`]);
+			for (const [kind, label] of marks) {
+				const key = `${id}|${kind}`;
+				const rect = this.drawFrameMark(mx, r.y + 8, label, theme.label, editor.hoverFrameMark === key);
+				editor.frameMarks.set(key, rect);
+				mx += rect.width + 4;
+			}
 		}
 
 		// Hover outline.

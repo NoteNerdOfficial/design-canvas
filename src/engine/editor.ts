@@ -767,6 +767,19 @@ export class Editor {
 		return null;
 	}
 
+	/** Where the counts after frame names ("2 decisions", "3 links") were last drawn, in screen space, keyed "frameId|kind". */
+	readonly frameMarks = new Map<string, Rect>();
+	/** The frame mark under the pointer, as "frameId|kind". */
+	hoverFrameMark: string | null = null;
+
+	/** The frame mark under a screen point, as "frameId|kind". */
+	frameMarkAt(screen: Point): string | null {
+		for (const [key, r] of this.frameMarks) {
+			if (screen.x >= r.x && screen.x <= r.x + r.width && screen.y >= r.y && screen.y <= r.y + r.height) return key;
+		}
+		return null;
+	}
+
 	labelAt(screen: Point): string | null {
 		const page = this.page;
 		for (let i = page.children.length - 1; i >= 0; i--) {

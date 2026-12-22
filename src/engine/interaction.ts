@@ -73,6 +73,8 @@ export interface InteractionHost {
 	renameLabel?(id: string): void;
 	/** Click on a linked layer's open-link chip; split when a modifier was held. */
 	openLink?(link: string, split: boolean): void;
+	/** Click on a frame's decision or link count. */
+	openNotes?(id: string): void;
 }
 
 /** Turns pointer and wheel input on the canvas into editor commands. */
@@ -187,6 +189,7 @@ export class Interaction {
 		if (handle) return this.setCursor(handle.kind.startsWith("end") ? "crosshair" : this.resizeCursor(handle));
 		if (rotate) return this.setCursor(ROTATE_CURSOR);
 		if (ed.linkBadgeAt(screen)) return this.setCursor("pointer");
+		if (ed.frameMarkAt(screen)) return this.setCursor("pointer");
 		this.setCursor("default");
 	}
 
@@ -272,6 +275,13 @@ export class Interaction {
 			const link = linked ? ed.doc.must(linked).link : undefined;
 			if (link) {
 				this.host.openLink?.(link, e.metaKey || e.ctrlKey);
+				return;
+			}
+			const mark = this.host.openNotes ? ed.frameMarkAt(screen) : null;
+			if (mark) {
+				const frame = mark.split("|")[0];
+				ed.select([frame]);
+				this.host.openNotes?.(frame);
 				return;
 			}
 		}
@@ -468,9 +478,11 @@ export class Interaction {
 				hover = ed.resolveTarget(ed.hitPath(world), e.metaKey || e.ctrlKey)?.id ?? null;
 			}
 		}
-		if (hover !== ed.hover || label !== ed.hoverLabel) {
+		const mark = ed.frameMarkAt(screen);
+		if (hover !== ed.hover || label !== ed.hoverLabel || mark !== ed.hoverFrameMark) {
 			ed.hover = hover;
 			ed.hoverLabel = label;
+			ed.hoverFrameMark = mark;
 			ed.emit("overlay");
 		}
 		this.altHeld = e.altKey;
