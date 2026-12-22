@@ -8,7 +8,8 @@ import { GUIDE_TOPICS, topicList, topicText } from "./guides";
 import { DESIGN_EXTENSION, DesignView, VIEW_TYPE_DESIGN } from "../view/DesignView";
 import { CallContext, ToolDef, ToolResult } from "./protocol";
 import { scopeRefusal } from "../engine/agent-scope";
-import { contextForAgent, readNotePart } from "../notes-context";
+import { contextForAgent, readNotePart, topFrameOf } from "../notes-context";
+import { decisionTemplates, makeDecision } from "../view/notes-panel";
 import { clip } from "../engine/note-text";
 
 export const AGENT_GUIDE = `Design Canvas keeps designs in .design files in the user's Obsidian vault. Each design is a tree of layers on a page.
@@ -17,7 +18,7 @@ Layers: frame (a box that holds layers and can use auto layout), group, rect, el
 
 Before designing anything new, read guide with topic "principles", then the topic for what you are making (mobile, web, dashboard), "components" for reuse and tokens, and "review" before you finish.
 
-Context: the design lives in the user's Obsidian vault next to their notes. Before designing, call get_context: it returns the notes behind the design or a frame (the brief, the copy, research and recorded decisions). Follow links in them with read_note. Use the words from the notes rather than placeholder text, and keep to the decisions.
+Context: the design lives in the user's Obsidian vault next to their notes. Before designing, call get_context: it returns the notes behind the design or a frame (the brief, the copy, research and recorded decisions). Follow links in them with read_note. Use the words from the notes rather than placeholder text, and keep to the decisions. Text layers with textFrom stay in step with their note both ways: changing their text changes the note. To keep new copy in a note, write it with create_note and point the text layers at it with textFrom. When the user settles a design choice, record it with add_decision.
 
 Workflow: call get_tree to see the design (or get_selection to work on what the user selected), make changes with edit, then check the result with screenshot. Each edit call is one undo step for the user, and nothing changes if any operation in it fails.
 
@@ -62,6 +63,8 @@ Tips: build screens as frames with auto layout so spacing stays consistent; give
 export interface ToolHost {
 	app: App;
 	createDesign(path?: string): Promise<TFile>;
+	/** The folder of decision templates. */
+	decisionFolder(): string;
 }
 
 function text(value: unknown): ToolResult {
@@ -247,6 +250,71 @@ export function createTools(host: ToolHost): ToolDef[] {
 				const view = designViews(host.app).find((v) => v.file?.path === (ctx.agent?.file ?? host.app.workspace.getActiveViewOfType(DesignView)?.file?.path));
 				if (view) act(ctx, view, { doing: "Reading", target: quote(file.basename), ids: [], mood: "reading" });
 				return text(`# ${file.path}${subpath ? `#${subpath}` : ""}\n\n${clip(body, 40000)}`);
+			},
+		},
+		{
+			name: "create_note",
+			title: "Create a note",
+			description: "Creates a new markdown note in the vault, for example the copy for a design (then point text layers at it with textFrom) or notes about a design. Never changes a note that exists. Returns its path.",
+			inputSchema: {
+				type: "object",
+				properties: {
+					path: { type: "string", description: "Vault path for the note, such as Projects/Checkout copy.md. Folders are made as needed." },
+					content: { type: "string", description: "The note's markdown, frontmatter included if any." },
+				},
+				required: ["path", "content"],
+			},
+			run: async (args, ctx) => {
+				const raw = str(args, "path");
+				if (!raw) throw new Error("path is required");
+				const path = normalizePath(raw.endsWith(".md") ? raw : `${raw}.md`);
+				if (path.split("/").some((part) => part === ".." || part.startsWith("."))) throw new Error("Notes go in ordinary vault folders, not hidden ones.");
+				if (host.app.vault.getAbstractFileByPath(path)) throw new Error(`${path} already exists. Choose another name: this tool never changes a note that exists.`);
+				const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+				for (let at = "", parts = dir ? dir.split("/") : [], k = 0; k < parts.length; k++) {
+					at = at ? `${at}/${parts[k]}` : parts[k];
+					if (!host.app.vault.getAbstractFileByPath(at)) await host.app.vault.createFolder(at);
+				}
+				const file = await host.app.vault.create(path, typeof args.content === "string" ? args.content : "");
+				const view = designViews(host.app).find((v) => v.file?.path === (ctx.agent?.file ?? host.app.workspace.getActiveViewOfType(DesignView)?.file?.path));
+				if (view) act(ctx, view, { doing: "Writing", target: quote(file.basename), ids: [] });
+				return text({ path: file.path, link: file.path.replace(/\.md$/, "") });
+			},
+		},
+		{
+			name: "add_decision",
+			title: "Record a decision",
+			description: "Records a design decision as a note beside the design, linked to it or to one top-level frame, from the user's decision template. The frame then shows a decision mark, and the decision is part of get_context. Use it for choices the user made or agreed to, not for every edit.",
+			inputSchema: {
+				type: "object",
+				properties: {
+					file: FILE,
+					id: { type: "string", description: "A layer in the frame the decision is about; omit for the whole design." },
+					decided: { type: "string", description: "What was decided, in a sentence or two." },
+					why: { type: "string", description: "Why." },
+					considered: { type: "array", items: { type: "string" }, description: "Other options that were weighed." },
+					template: { type: "string", description: "A decision template by name, when the user has several. Omit for their first one." },
+				},
+				required: ["decided"],
+			},
+			run: async (args, ctx) => {
+				const view = await designViewFor(host.app, fileFor(ctx, str(args, "file")));
+				if (!view.file) throw new Error("The design has no file.");
+				const decided = str(args, "decided");
+				if (!decided) throw new Error("decided is required");
+				const ed = view.editor;
+				const id = str(args, "id");
+				if (id && !ed.doc.get(id)) throw new Error(`No layer ${id}`);
+				const frame = id ? topFrameOf(ed.doc, id) : null;
+				if (ctx.agent?.frames.length && (!frame || !ctx.agent.frames.includes(frame))) throw new Error("Record decisions about your own frame: pass a layer in it as id.");
+				const templates = decisionTemplates(host.app, host.decisionFolder());
+				const want = str(args, "template");
+				const template = want ? templates.find((t) => t.basename.toLowerCase() === want.toLowerCase()) : templates[0];
+				if (want && !template) throw new Error(`No decision template "${want}". Templates: ${templates.map((t) => t.basename).join(", ") || "none (the built-in one is used)"}`);
+				const considered = Array.isArray(args.considered) ? (args.considered as unknown[]).map(String) : undefined;
+				const file = await makeDecision(host.app, view.file, frame ? ed.doc.must(frame).name : null, template ?? null, { decided, why: str(args, "why"), considered });
+				act(ctx, view, { doing: "Noting the decision for", target: frame ? quote(ed.doc.must(frame).name) : quote(view.file.basename), ids: frame ? [frame] : [] });
+				return text({ path: file.path, about: frame ? ed.doc.must(frame).name : "the whole design" });
 			},
 		},
 		{

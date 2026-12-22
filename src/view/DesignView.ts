@@ -758,6 +758,7 @@ export class DesignView extends TextFileView {
 			this.editor.load(file);
 			this.lastSaved = data;
 			this.loaded = true;
+			this.noteText.reset();
 			if (!this.viewer) this.noteText.schedule();
 			this.updateDecisions();
 		} catch (err) {

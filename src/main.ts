@@ -318,7 +318,7 @@ export default class DesignCanvasPlugin extends Plugin {
 		// The server needs Node's http module, which only the desktop app has.
 		if (!this.settings.mcpEnabled || !Platform.isDesktopApp) return;
 		this.mcp ??= new McpHttpServer(
-			createTools({ app: this.app, createDesign: (path) => this.createDesign(undefined, path, false) }),
+			createTools({ app: this.app, createDesign: (path) => this.createDesign(undefined, path, false), decisionFolder: () => this.decisionTemplateFolder() }),
 			{
 				name: "design-canvas",
 				version: this.manifest.version,

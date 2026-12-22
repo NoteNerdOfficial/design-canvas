@@ -1425,13 +1425,13 @@ export class PropertiesPanel {
 				asked = key;
 				status.empty();
 				if (!from) {
-					status.setText("Write the copy in a note and this text follows it.");
+					status.setText("Keep the copy in a note: this text and the note stay in step.");
 					return;
 				}
 				void this.host.textFromNote(from).then((t) => {
 					if (asked !== key) return;
 					status.toggleClass("is-unresolved", t === null);
-					status.setText(t === null ? (from.property ? `No “${from.property}” property in that note.` : "That note, heading or block isn't in the vault.") : "Follows the note: edit the words there.");
+					status.setText(t === null ? (from.property ? `No “${from.property}” property in that note.` : "That note, heading or block isn't in the vault.") : "Kept in step with the note: edit the words here or there.");
 				});
 			},
 		}).update();

@@ -1,5 +1,5 @@
 import { App, FuzzySuggestModal, Keymap, Menu, Notice, PaneType, TFile, TFolder, WorkspaceLeaf, normalizePath, setIcon, setTooltip } from "obsidian";
-import { DEFAULT_DECISION_TEMPLATE, fillDecisionTemplate } from "../engine/decision-template";
+import { DEFAULT_DECISION_TEMPLATE, type DecisionBody, fillDecisionBody, fillDecisionTemplate } from "../engine/decision-template";
 import type { Editor } from "../engine/editor";
 import { type NoteRef, designContext, topFrameOf } from "../notes-context";
 import { availablePath } from "./notes";
@@ -208,11 +208,12 @@ export function startDecision(app: App, design: TFile, frame: string | null, fol
 	else go(templates[0] ?? null);
 }
 
-/** Makes a decision note beside the design from a template, linked to it (or to one frame), and opens it. */
-export async function newDecision(app: App, design: TFile, frame: string | null, template: TFile | null): Promise<TFile> {
+/** Writes a decision note beside the design from a template, linked to it (or to one frame). */
+export async function makeDecision(app: App, design: TFile, frame: string | null, template: TFile | null, body?: DecisionBody): Promise<TFile> {
 	const target = `${design.path}${frame ? `#${frame}` : ""}`;
 	const source = template ? await app.vault.read(template) : DEFAULT_DECISION_TEMPLATE;
-	const text = fillDecisionTemplate(source, { frame, design: design.basename, target, formatDate: (p) => window.moment().format(p) });
+	let text = fillDecisionTemplate(source, { frame, design: design.basename, target, formatDate: (p) => window.moment().format(p) });
+	if (body) text = fillDecisionBody(text, body);
 	const path = availablePath(app, design.parent?.path ?? "", `${frame ?? design.basename} decision ${window.moment().format("YYYY-MM-DD")}`, "md");
 	const file = await app.vault.create(normalizePath(path), text);
 	// Whatever the template says, the note is a decision linked to the design: that's how the Notes tab finds it.
@@ -221,6 +222,12 @@ export async function newDecision(app: App, design: TFile, frame: string | null,
 		if ((typeof fm.type === "string" ? fm.type.toLowerCase() : "") !== "decision" && !tags.includes("decision")) fm.type = "decision";
 		fm.design = `[[${target}]]`;
 	});
+	return file;
+}
+
+/** Makes a decision note and opens it for writing. */
+export async function newDecision(app: App, design: TFile, frame: string | null, template: TFile | null): Promise<TFile> {
+	const file = await makeDecision(app, design, frame, template);
 	const leaf = app.workspace.getLeaf("tab");
 	await leaf.openFile(file, { active: true, state: { mode: "source" } });
 	return file;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clip, noteBody, noteSection, plainText, propertyText, splitLinkText, type NoteHeading } from "../src/engine/note-text";
+import { clip, copyRange, noteBody, noteSection, plainText, propertyText, splitLinkText, replaceCopy, type NoteHeading } from "../src/engine/note-text";
 
 const note = `---
 tagline: Plan less, ship more
@@ -60,5 +60,26 @@ describe("note text", () => {
 		expect(clip(long, 100)).toMatch(/^x{0}para one|^para one/);
 		expect(clip(long, 100)).toContain("more characters");
 		expect(clip("short", 100)).toBe("short");
+	});
+});
+
+describe("copy in notes, both ways", () => {
+	const h = headingsOf(note);
+	const fs = note.indexOf("Made in");
+	const blocks = [{ id: "foot", start: fs, end: note.indexOf("\n", fs) }];
+
+	it("finds the paragraphs straight under a heading, without subsections", () => {
+		const r = copyRange(note, h, blocks, "Hero")!;
+		expect(note.slice(r.start, r.end)).toBe("Design that **remembers** why.");
+	});
+
+	it("writes words under a heading, into a block, and as the whole body", () => {
+		const a = replaceCopy(note, h, blocks, "Hero", "New hero line")!;
+		expect(a).toContain("## Hero\n\nNew hero line\n\n### Detail\n\nKept with the hero.");
+		const b = replaceCopy(note, h, blocks, "^foot", "Built in your vault.")!;
+		expect(b).toContain("Built in your vault. ^foot");
+		const c = replaceCopy("---\nx: 1\n---\nOld body\n", [], [], "", "New body")!;
+		expect(c).toBe("---\nx: 1\n---\nNew body\n");
+		expect(replaceCopy(note, h, blocks, "Missing", "x")).toBeNull();
 	});
 });
