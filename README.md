@@ -86,6 +86,14 @@ Enter an address, choose a width and capture the page as editable layers: text y
 
 ![The capture tab loading a landing page, then the design it was captured into, with a card's title selected in the layers panel](docs/media/website-capture.gif)
 
+### Bring in designs from other apps
+
+Design Canvas doesn't open other apps' own file formats, but most design apps can copy or export a frame as SVG.
+
+- **Paste an SVG** onto the canvas, or run the command **Import SVG as layers** for an SVG file in your vault. Shapes, paths and text come in as editable layers, and the import rebuilds what it can of the structure: backgrounds become frames that hold their contents, layers stacked with equal gaps get auto layout, and icons drawn more than once become one component with instances.
+- **Ask an agent** when the other app has its own agent tools connected. The agent reads the design there, then rebuilds it here with auto layout, components and variables, following the built-in guide for bringing in designs.
+- **Place a PNG** as an image to trace over when neither is available.
+
 ## Features
 
 **Canvas and tools**

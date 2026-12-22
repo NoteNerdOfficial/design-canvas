@@ -91,3 +91,77 @@ describe("SVG import", () => {
 		expect(() => importSvg("<html></html>")).toThrow(/not an SVG/);
 	});
 });
+
+describe("SVG import: structure", () => {
+	// A screen exported as a flat list: background, a card with a stacked list, a button with its label.
+	const screen = `<svg xmlns="http://www.w3.org/2000/svg" width="390" height="400" viewBox="0 0 390 400">
+		<rect width="390" height="400" fill="#F5F5F7"/>
+		<rect x="20" y="20" width="350" height="200" rx="16" fill="white"/>
+		<rect x="36" y="36" width="318" height="40" rx="8" fill="#EEE"/>
+		<rect x="36" y="88" width="318" height="40" rx="8" fill="#EEE"/>
+		<rect x="36" y="140" width="318" height="40" rx="8" fill="#EEE"/>
+		<rect x="20" y="240" width="350" height="52" rx="12" fill="#14121F"/>
+		<text x="195" y="272" text-anchor="middle" font-size="16" fill="white">Continue</text>
+	</svg>`;
+
+	it("turns backgrounds into frames holding what they enclose", () => {
+		const { nodes } = importSvg(screen, "Screen");
+		const root = nodes[0];
+		expect(color(root)).toBe("#f5f5f7");
+		expect(root.children.length).toBe(2);
+		const [card, button] = root.children.map((id) => nodes.find((n) => n.id === id)!);
+		expect(card.type).toBe("frame");
+		expect(card.cornerRadius).toBe(16);
+		expect(card.children.length).toBe(3);
+		expect(button.type).toBe("frame");
+		expect(nodes.find((n) => n.id === button.children[0])!.type).toBe("text");
+		// Parents still come before children.
+		const at = new Map(nodes.map((n, i) => [n.id, i]));
+		for (const n of nodes) if (n.parent && at.has(n.parent)) expect(at.get(n.parent)!).toBeLessThan(at.get(n.id)!);
+	});
+
+	it("gives evenly spaced layers auto layout that keeps their places", () => {
+		const { nodes } = importSvg(screen, "Screen");
+		const card = nodes.find((n) => n.cornerRadius === 16)!;
+		expect(card.layout).toMatchObject({ direction: "vertical", gap: 12, align: "start", padding: { top: 16, left: 16, right: 16, bottom: 40 } });
+		const button = nodes.find((n) => n.cornerRadius === 12)!;
+		expect(button.layout).toBeUndefined();
+	});
+
+	it("leaves uneven spacing alone", () => {
+		const { nodes } = importSvg(`<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><rect width="200" height="200" fill="#fff"/><rect x="10" y="10" width="50" height="20" fill="red"/><rect x="10" y="40" width="50" height="20" fill="red"/><rect x="10" y="90" width="50" height="20" fill="red"/></svg>`);
+		expect(nodes[0].layout).toBeUndefined();
+	});
+
+	it("names a frame after the group around it", () => {
+		const { nodes } = importSvg(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><g id="Profile_card"><rect x="10" y="10" width="200" height="100" fill="#fff"/><circle cx="40" cy="40" r="10" fill="red"/></g><rect x="10" y="200" width="20" height="20" fill="blue"/></svg>`);
+		const card = byName(nodes, "Profile card");
+		expect(card.type).toBe("frame");
+		expect(card.children.length).toBe(1);
+		expect(nodes.some((n) => n.type === "group")).toBe(false);
+	});
+
+	it("makes icons drawn more than once a component with instances", () => {
+		const icon = (x: number) => `<g transform="translate(${x} 10)"><path d="M0 0L12 12M12 0L0 12" fill="none" stroke="#333" stroke-width="2"/><circle cx="6" cy="6" r="2" fill="#333"/></g>`;
+		const { nodes } = importSvg(`<svg xmlns="http://www.w3.org/2000/svg" width="200" height="40">${icon(10)}${icon(60)}${icon(110)}<path d="M150 10L170 30" stroke="#333"/></svg>`);
+		const main = nodes.find((n) => n.isComponent)!;
+		expect(main.type).toBe("frame");
+		expect(main.name).toBe("Icon 1");
+		const instances = nodes.filter((n) => n.instanceOf === main.id);
+		expect(instances.length).toBe(2);
+		for (const inst of instances) {
+			expect(inst.sourceId).toBe(main.id);
+			expect(inst.children.map((id) => nodes.find((n) => n.id === id)!.sourceId)).toEqual(main.children);
+		}
+		// The lone line is not an icon.
+		expect(nodes.filter((n) => n.isComponent || n.instanceOf).length).toBe(3);
+	});
+
+	it("shares one file for a shape with holes drawn more than once, and makes it a component", () => {
+		const ring = (x: number) => `<path d="M${x} 0h20v20h-20z M${x + 5} 5h10v10h-10z" fill="#333" fill-rule="evenodd"/>`;
+		const { nodes, assets } = importSvg(`<svg xmlns="http://www.w3.org/2000/svg" width="100" height="20">${ring(0)}${ring(40)}</svg>`);
+		expect(assets.length).toBe(1);
+		const main = nodes.find((n) => n.isComponent)!;
+		expect(nodes.filter((n) => n.instanceOf === main.id).length).toBe(1);
+	});
+});

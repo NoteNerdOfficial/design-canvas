@@ -12,7 +12,7 @@
  */
 import { makeNode } from "./document";
 import { pathBox } from "./shapes";
-import { DNode, PathPoint, Paint, Stroke } from "./types";
+import { DNode, LayoutAlign, PathPoint, Paint, Stroke } from "./types";
 
 // ---------------------------------------------------------------- XML
 
@@ -556,9 +556,12 @@ export function importSvg(source: string, name = "SVG"): SvgImport {
 			const box = { x: b.x - pad, y: b.y - pad, width: b.width + pad * 2, height: b.height + pad * 2 };
 			const fill = fills[0] as { color: string; opacity: number };
 			const stroke = strokes[0];
-			const markup = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${r3(box.x)} ${r3(box.y)} ${r3(box.width)} ${r3(box.height)}" width="${r3(box.width)}" height="${r3(box.height)}"><path d="${world.map(subToD).join("")}" fill="${fill.color}" fill-opacity="${fill.opacity}" fill-rule="${st["fill-rule"] === "evenodd" ? "evenodd" : "nonzero"}"${stroke ? ` stroke="${stroke.color}" stroke-opacity="${stroke.opacity}" stroke-width="${stroke.width}"` : ""}/></svg>`;
-			const key = `svg-asset:${assets.length}`;
-			assets.push({ key, svg: markup });
+			// Drawn from its own corner, so the same shape twice is the same file.
+			const local = world.map((w) => transformSub(w, [1, 0, 0, 1, -box.x, -box.y]));
+			const markup = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${r3(box.width)} ${r3(box.height)}" width="${r3(box.width)}" height="${r3(box.height)}"><path d="${local.map(subToD).join("")}" fill="${fill.color}" fill-opacity="${fill.opacity}" fill-rule="${st["fill-rule"] === "evenodd" ? "evenodd" : "nonzero"}"${stroke ? ` stroke="${stroke.color}" stroke-opacity="${stroke.opacity}" stroke-width="${stroke.width}"` : ""}/></svg>`;
+			const same = assets.find((x) => x.svg === markup);
+			const key = same?.key ?? `svg-asset:${assets.length}`;
+			if (!same) assets.push({ key, svg: markup });
 			const img = makeNode("rect", { name: nm, x: box.x, y: box.y, width: Math.max(1, round(box.width)), height: Math.max(1, round(box.height)), fills: [{ type: "image", path: key, mode: "fit", opacity: 1, visible: true }] });
 			add(img, parent, { x: box.x, y: box.y });
 			return;
@@ -722,6 +725,8 @@ export function importSvg(source: string, name = "SVG"): SvgImport {
 	const rootStyle = styleOf(svg, {});
 	for (const c of svg.children) visit(c, frame, rootM, rootStyle, 0);
 
+	nestInBackgrounds(frame, nodes, abs);
+
 	// Groups take the box of what they hold; every position becomes relative to its parent.
 	const box = (n: DNode): { x: number; y: number; width: number; height: number } => {
 		if (n.type !== "group") return { ...abs.get(n.id)!, width: n.width, height: n.height };
@@ -740,7 +745,221 @@ export function importSvg(source: string, name = "SVG"): SvgImport {
 		n.x = round(a.x - p.x);
 		n.y = round(a.y - p.y);
 	}
+	const get = new Map(nodes.map((n) => [n.id, n]));
+	for (const n of nodes) if (n.type === "frame") inferLayout(n, get);
+	shareIcons(frame, nodes);
 	return { nodes, assets };
+}
+
+// ---------------------------------------------------------------- structure
+//
+// Design apps export a screen as a flat list of shapes, drawn in layer order:
+// a frame's background, then everything in it, then the next frame. These
+// passes rebuild what they can of the structure: frames, auto layout and
+// shared icons. Each only changes what it can reproduce exactly.
+
+type Box = { x: number; y: number; width: number; height: number };
+const TOL = 0.75;
+
+/** A rectangle followed by layers it encloses becomes a frame that holds them. */
+function nestInBackgrounds(root: DNode, nodes: DNode[], abs: Map<string, { x: number; y: number }>): void {
+	const get = new Map(nodes.map((n) => [n.id, n]));
+	const boxOf = (n: DNode): Box => {
+		if (n.type !== "group") return { ...abs.get(n.id)!, width: n.width, height: n.height };
+		const kids = n.children.map((id) => boxOf(get.get(id)!));
+		return kids.length ? union(kids) : { ...abs.get(n.id)!, width: 0, height: 0 };
+	};
+	const inside = (n: DNode, b: Box) => {
+		const k = boxOf(n);
+		const yIn = k.y >= b.y - TOL && k.y + k.height <= b.y + b.height + TOL;
+		const xIn = (x: number) => x >= b.x - TOL && x <= b.x + b.width + TOL;
+		// Text widths are estimates: its start or middle inside is enough.
+		if (n.type === "text") return yIn && (xIn(k.x) || xIn(k.x + k.width / 2)) && xIn(Math.min(k.x + k.width, b.x + b.width));
+		return yIn && xIn(k.x) && xIn(k.x + k.width);
+	};
+	const remove = (n: DNode) => {
+		nodes.splice(nodes.indexOf(n), 1);
+		get.delete(n.id);
+	};
+	const nest = (parent: DNode) => {
+		const kids = parent.children.map((id) => get.get(id)!);
+		const out: string[] = [];
+		for (let i = 0; i < kids.length; i++) {
+			const c = kids[i];
+			const paints = c.fills.length + c.strokes.length > 0 && c.fills.every((f) => f.type !== "image");
+			if (c.type === "rect" && paints) {
+				const b = boxOf(c);
+				let j = i;
+				while (j + 1 < kids.length && inside(kids[j + 1], b)) j++;
+				if (j > i) {
+					c.type = "frame";
+					c.clipsContent = false;
+					if (/^Rectangle( \d+)?$/.test(c.name)) c.name = "Frame";
+					c.children = kids.slice(i + 1, j + 1).map((k) => {
+						k.parent = c.id;
+						return k.id;
+					});
+					nest(c);
+					out.push(c.id);
+					i = j;
+					continue;
+				}
+			}
+			if (c.type === "group" || c.type === "frame") nest(c);
+			// A group around one frame is that frame, named after the group.
+			if (c.type === "group" && c.children.length === 1 && c.opacity === 1) {
+				const only = get.get(c.children[0])!;
+				if (only.type === "frame") {
+					if (only.name === "Frame" && !/^Group( \d+)?$/.test(c.name)) only.name = c.name;
+					only.parent = parent.id;
+					remove(c);
+					out.push(only.id);
+					continue;
+				}
+			}
+			out.push(c.id);
+		}
+		parent.children = out;
+	};
+	nest(root);
+	// A background the size of the whole drawing is the drawing's own fill.
+	const first = get.get(root.children[0]);
+	if (root.children.length === 1 && first?.type === "frame" && !first.link) {
+		const b = boxOf(first);
+		if (Math.abs(b.x) < TOL && Math.abs(b.y) < TOL && Math.abs(b.width - root.width) < TOL && Math.abs(b.height - root.height) < TOL) {
+			root.fills = first.fills;
+			root.strokes = first.strokes;
+			root.cornerRadius = first.cornerRadius;
+			root.opacity = first.opacity;
+			root.children = first.children;
+			for (const id of root.children) get.get(id)!.parent = root.id;
+			remove(first);
+		}
+	}
+}
+
+/** Gives a frame auto layout when its children sit in one row or column with equal gaps and one alignment. */
+function inferLayout(f: DNode, get: Map<string, DNode>): void {
+	const kids = f.children.map((id) => get.get(id)!);
+	if (kids.length < 2 || f.layout || kids.some((k) => k.rotation || k.type === "group")) return;
+	for (const direction of ["vertical", "horizontal"] as const) {
+		const v = direction === "vertical";
+		const pos = (k: DNode) => (v ? k.y : k.x);
+		const len = (k: DNode) => (v ? k.height : k.width);
+		const cpos = (k: DNode) => (v ? k.x : k.y);
+		const clen = (k: DNode) => (v ? k.width : k.height);
+		// Text widths are estimates, so text can't be placed along a row.
+		if (!v && kids.some((k) => k.type === "text")) continue;
+		const sorted = [...kids].sort((a, b) => pos(a) - pos(b));
+		const gaps = sorted.slice(1).map((k, i) => pos(k) - (pos(sorted[i]) + len(sorted[i])));
+		if (gaps.some((g) => g < -TOL || Math.abs(g - gaps[0]) > 1)) continue;
+		const main = v ? f.height : f.width;
+		const cross = v ? f.width : f.height;
+		const startPad = pos(sorted[0]);
+		const endPad = main - (pos(sorted.at(-1)!) + len(sorted.at(-1)!));
+		if (startPad < -TOL || endPad < -TOL) continue;
+		const lo = Math.min(...kids.map(cpos));
+		const hi = Math.max(...kids.map((k) => cpos(k) + clen(k)));
+		const same = (fn: (k: DNode) => number) => kids.every((k) => Math.abs(fn(k) - fn(kids[0])) <= 1);
+		let align: LayoutAlign;
+		let a: number, b: number;
+		if (same(cpos)) [align, a, b] = ["start", lo, Math.max(0, cross - hi)];
+		else if (same((k) => cpos(k) + clen(k)) && !kids.some((k) => k.type === "text")) [align, a, b] = ["end", Math.max(0, lo), cross - hi];
+		else if (same((k) => cpos(k) + clen(k) / 2)) {
+			const c = cpos(kids[0]) + clen(kids[0]) / 2;
+			[align, a, b] = ["center", Math.max(0, 2 * c - cross), Math.max(0, cross - 2 * c)];
+		} else continue;
+		if (b < -TOL) continue;
+		const gap = round(gaps.reduce((s, g) => s + g, 0) / gaps.length);
+		f.layout = {
+			direction,
+			gap,
+			padding: v ? { top: round(startPad), bottom: round(Math.max(0, endPad)), left: round(a), right: round(b) } : { left: round(startPad), right: round(Math.max(0, endPad)), top: round(a), bottom: round(b) },
+			justify: "start",
+			align,
+		};
+		f.children = sorted.map((k) => k.id);
+		return;
+	}
+}
+
+/** Icons drawn more than once become one main component, with the repeats as its instances. */
+function shareIcons(root: DNode, nodes: DNode[]): void {
+	const get = new Map(nodes.map((n) => [n.id, n]));
+	const sigs = new Map<string, string>();
+	const sig = (n: DNode): string => {
+		let s = sigs.get(n.id);
+		if (s !== undefined) return s;
+		// Points are drawn from their own box, so compare them from its corner.
+		const pb = n.points ? pathBox(n.points, !!n.closed) : null;
+		const pts = n.points?.map((q) => [round(q.x - pb!.x), round(q.y - pb!.y), q.in ?? null, q.out ?? null]) ?? null;
+		s = JSON.stringify([n.type, round(n.width), round(n.height), pts, n.closed ?? null, n.cornerRadius, n.fills, n.strokes, n.opacity, n.children.map((id) => {
+			const c = get.get(id)!;
+			return [round(c.x), round(c.y), sig(c)];
+		})]);
+		sigs.set(n.id, s);
+		return s;
+	};
+	/** Paths, or shapes with holes kept as small SVG images. */
+	const drawn = (n: DNode) => n.type === "path" || (n.type === "rect" && n.fills.some((f) => f.type === "image" && f.path.startsWith("svg-asset:")));
+	const hasPath = (n: DNode): boolean => drawn(n) || n.children.some((id) => hasPath(get.get(id)!));
+	const hasText = (n: DNode): boolean => n.type === "text" || n.children.some((id) => hasText(get.get(id)!));
+	const groups = new Map<string, DNode[]>();
+	for (const n of nodes) {
+		if (n === root || (n.type !== "group" && !drawn(n))) continue;
+		if (n.width < 4 || n.height < 4 || n.width > 64 || n.height > 64 || !hasPath(n) || hasText(n)) continue;
+		const s = sig(n);
+		groups.set(s, [...(groups.get(s) ?? []), n]);
+	}
+	const taken = new Set<string>();
+	const mark = (n: DNode) => {
+		taken.add(n.id);
+		for (const id of n.children) mark(get.get(id)!);
+	};
+	/** The layer as a frame: groups change type, a lone shape gets a frame around it. */
+	const asFrame = (n: DNode): DNode => {
+		if (n.type === "group") {
+			n.type = "frame";
+			n.clipsContent = false;
+			return n;
+		}
+		const w = makeNode("frame", { name: n.name, x: n.x, y: n.y, width: n.width, height: n.height, fills: [], clipsContent: false });
+		const parent = get.get(n.parent!)!;
+		w.parent = parent.id;
+		parent.children[parent.children.indexOf(n.id)] = w.id;
+		w.children = [n.id];
+		n.parent = w.id;
+		n.x = 0;
+		n.y = 0;
+		nodes.splice(nodes.indexOf(n), 0, w);
+		get.set(w.id, w);
+		return w;
+	};
+	const link = (main: DNode, inst: DNode) => {
+		inst.name = main.name;
+		main.children.forEach((id, i) => {
+			const m = get.get(id)!;
+			const c = get.get(inst.children[i])!;
+			c.sourceId = m.id;
+			link(m, c);
+		});
+	};
+	let count = 0;
+	const found = [...groups.values()].filter((g) => g.length > 1).sort((a, b) => b[0].width * b[0].height - a[0].width * a[0].height);
+	for (const list of found) {
+		const free = list.filter((n) => !taken.has(n.id));
+		if (free.length < 2) continue;
+		free.forEach(mark);
+		const main = asFrame(free[0]);
+		main.isComponent = true;
+		if (/^(Group|Path)( \d+)?$/.test(main.name)) main.name = `Icon ${++count}`;
+		for (const other of free.slice(1)) {
+			const inst = asFrame(other);
+			inst.instanceOf = main.id;
+			inst.sourceId = main.id;
+			link(main, inst);
+		}
+	}
 }
 
 function textOf(el: XNode): string {

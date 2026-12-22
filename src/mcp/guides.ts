@@ -133,7 +133,7 @@ ${DESIGN_SYSTEMS.map((d) => `- ${d.name}: ${describeDesignSystem(d)}`).join("\n"
 
 Start with what the other app can give you, in this order:
 1. Its own agent tools. If the user has another design app's tools connected (an MCP server), use them to read the design: its pages, frames, positions, sizes, fills, strokes, text, auto layout, components and variables. Then rebuild it here (below). Never try to open or decode another app's own file format; go through its tools or its export.
-2. SVG. Most apps export a frame as SVG, and many agent tools return one. Pass it to import_svg (the markup, or a vault path). Shapes, paths, groups and text come in as editable layers, positioned as drawn.
+2. SVG. Most apps export a frame as SVG, and many agent tools return one. Pass it to import_svg (the markup, or a vault path). Shapes, paths, groups and text come in as editable layers, positioned as drawn. The import also rebuilds what structure it can: a background rectangle and the layers it encloses become a frame, layers stacked with equal gaps get auto layout, and icons drawn more than once become a component with instances. Check the result with get_tree, then fix the rest by hand: rows of text with icons, components beyond icons, and variables.
 3. Images. A PNG export, placed as an image fill, is a reference to trace, not a design.
 
 Rebuilding from another app's tree
