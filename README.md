@@ -107,7 +107,11 @@ Programs get the layer's size, the time, a seed, your colours and helpers for no
 
 ## Working with agents
 
-Design Canvas runs a small agent server so coding agents that speak MCP can design with you. Agents can read the layer tree, edit layers in batches, take screenshots, export code, check shader programs and read built-in design guides. A pixel character walks to whatever an agent is working on and says what it is doing.
+Design Canvas runs a small agent server so coding agents that speak MCP can design with you. Agents can read the layer tree, edit layers in batches, take screenshots, export code, check shader programs and read built-in design guides.
+
+A pixel character walks to whatever an agent is working on and says what it is doing, so you can watch the design come together. Click it to hide it from its menu, or press `⇧ ⌘ \`.
+
+![An agent building a profile card on the canvas: the character walks to each new layer and says what it is adding, then the card turns to liquid glass](docs/media/agent.gif)
 
 1. Open **Settings › Design Canvas › Agent server** and turn it on.
 2. Under **Connect an agent**, copy the command or configuration for your agent.
