@@ -3691,3 +3691,10 @@ button.dc-dropdown.dc-team-lean {
 	gap: 4px;
 	padding-right: 4px;
 }
+
+/* Welcome notice */
+.dc-welcome-actions {
+	display: flex;
+	gap: var(--size-4-2);
+	margin-top: var(--size-4-2);
+}

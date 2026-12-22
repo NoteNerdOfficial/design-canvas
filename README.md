@@ -182,6 +182,8 @@ Design Canvas isn't in the community plugin list yet. To install it by hand:
 
 Create a design with the **Create new design** command or the ribbon icon.
 
+The first time it runs, Design Canvas offers a welcome design: a page each for effects, shader fills, shadows and blurs, layout, components and tokens, agents and your vault, with sticky notes of things to try. It is only added to your vault if you open it, at the top as `Welcome to Design Canvas.design`. Open it later with the **Open welcome design** command or from the plugin's settings.
+
 ## Privacy and network use
 
 Your designs are plain files in your vault, and nothing is sent anywhere unless you ask:

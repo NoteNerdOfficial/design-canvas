@@ -14,6 +14,7 @@ import { closeMenus } from "./view/popover";
 import { registerDesignEmbeds } from "./view/embed";
 import { newDesignFromTemplate, noteToDesign, saveAsTemplate, updateReferences } from "./view/notes";
 import { DesignFile } from "./engine/types";
+import { offerWelcome, openWelcome } from "./welcome";
 
 export default class DesignCanvasPlugin extends Plugin {
 	/** Last camera per file path, kept for the session. */
@@ -49,6 +50,7 @@ export default class DesignCanvasPlugin extends Plugin {
 		this.app.workspace.onLayoutReady(() => {
 			void this.restartMcp();
 			void this.reloadIcons();
+			void offerWelcome(this);
 		});
 		// Icons added to, changed in or removed from the icon folder show up straight away.
 		let iconTimer = 0;
@@ -60,6 +62,7 @@ export default class DesignCanvasPlugin extends Plugin {
 		for (const ev of ["create", "modify", "delete"] as const) this.registerEvent(this.app.vault.on(ev as "create", (f) => iconsChanged(f)));
 		this.registerEvent(this.app.vault.on("rename", (f, old) => iconsChanged(f, old)));
 		this.addCommand({ id: "send-to-agents", name: "Send selected frames to agents in Terminus", checkCallback: (checking) => this.withView(checking, (v) => this.openTeam(v), true) });
+		this.addCommand({ id: "open-welcome", name: "Open welcome design", callback: () => void openWelcome(this) });
 		this.addCommand({ id: "import-icons", name: "Import icons", callback: () => void importIcons(this.app) });
 		this.addCommand({ id: "icon-sets", name: "Download icon sets", callback: () => new IconSetsModal(this.app).open() });
 

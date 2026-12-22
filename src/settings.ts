@@ -3,6 +3,7 @@ import type DesignCanvasPlugin from "./main";
 import { showConnectionCheck } from "./connection-check";
 import { DEFAULT_VIEW_OPTIONS, ViewOptions } from "./engine/editor";
 import type { StoredAgent } from "./team";
+import { openWelcome } from "./welcome";
 
 export interface DesignCanvasSettings {
 	mcpEnabled: boolean;
@@ -19,6 +20,8 @@ export interface DesignCanvasSettings {
 	view: ViewOptions;
 	/** Agents started for a job in Terminus, each with its own token. */
 	agents: StoredAgent[];
+	/** The welcome design was offered once, after install. */
+	welcomeOffered: boolean;
 }
 
 export const DEFAULT_SETTINGS: DesignCanvasSettings = {
@@ -31,6 +34,7 @@ export const DEFAULT_SETTINGS: DesignCanvasSettings = {
 	view: DEFAULT_VIEW_OPTIONS,
 	iconFolder: "Design icons",
 	agents: [],
+	welcomeOffered: false,
 };
 
 /** A random token for the agent server: 32 hex characters. */
@@ -49,6 +53,11 @@ export class DesignCanvasSettingTab extends PluginSettingTab {
 		const { containerEl } = this;
 		const s = this.plugin.settings;
 		containerEl.empty();
+
+		new Setting(containerEl)
+			.setName("Welcome design")
+			.setDesc("Samples of every effect and shader fill, layout, components, tokens and agents, with things to try. Made in your vault the first time you open it.")
+			.addButton((b) => b.setButtonText("Open").onClick(() => void openWelcome(this.plugin)));
 
 		new Setting(containerEl).setName("Templates").setHeading();
 		new Setting(containerEl)
