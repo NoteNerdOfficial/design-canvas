@@ -8,6 +8,7 @@ const ICONS: Record<string, string> = {
 	rect: "square",
 	ellipse: "circle",
 	polygon: "triangle",
+	path: "spline",
 	line: "minus",
 	text: "type",
 };

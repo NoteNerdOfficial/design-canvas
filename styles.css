@@ -1465,3 +1465,8 @@ body.dc-scrubbing * {
 .dc-token-sep {
 	color: var(--text-faint);
 }
+
+.dc-wide-button {
+	width: 100%;
+	margin-top: 6px;
+}

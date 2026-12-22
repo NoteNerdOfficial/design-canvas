@@ -82,7 +82,7 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Left panel tabs: Layers and Assets (components with previews, tokens with values)
 - [x] Tokens from captured websites: repeated colours, type sizes, radii and spacing become variables bound to the layers
 - [x] Agent design guides: layout, spacing, type, colour, components and variables, checking work with screenshots, guides per kind of screen
-- [ ] Pen tool: paths drawn point by point, with point editing
+- [x] Pen tool: paths drawn point by point, with point editing
 
 ## How we work
 

@@ -21,6 +21,7 @@ const TOOL_KEYS: Record<string, Tool> = {
 	l: "line",
 	t: "text",
 	n: "note",
+	p: "pen",
 };
 
 function isTyping(target: EventTarget | null): boolean {
@@ -53,6 +54,8 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 	}
 
 	if (mod) {
+		// Undo and redo act on whole paths, so a path in progress is finished first.
+		if (key === "z" || key === "y") interaction.pen.finish();
 		if (key === "z" && !e.shiftKey) return run(() => editor.undo());
 		if ((key === "z" && e.shiftKey) || key === "y") return run(() => editor.redo());
 		if (key === "c" && !e.shiftKey && !e.altKey) {
@@ -117,6 +120,8 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 		if (code === "Digit2") return run(() => editor.zoomToSelection());
 		if (code === "Digit0") return run(() => editor.zoomAt(editor.visibleCenter(), 1));
 	}
+
+	if (!mod && interaction.pen.key(key)) return true;
 
 	switch (key) {
 		case "Escape":

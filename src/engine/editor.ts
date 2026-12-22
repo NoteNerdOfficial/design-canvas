@@ -20,16 +20,18 @@ import { applyVariables, unbindEdited, collections, defaultCollection, findVaria
 import { ImageSource } from "./images";
 import { LayoutSlot, defaultLayout, hasLayout, settleLayout, sizingOf } from "./layout";
 import { TextMeasurer, fittedTextSize } from "./text";
-import { pointInPolygon, polygonPoints } from "./shapes";
+import type { PenOverlay } from "./pen";
+import { distanceToPolyline, fittedPoints, flattenPath, pointInPolygon, polygonPoints } from "./shapes";
 import { DesignFile, DNode, NodeType, isContainer, VariableCollection, VariableType } from "./types";
 
-export type Tool = "move" | "hand" | "frame" | "rect" | "ellipse" | "polygon" | "star" | "line" | "arrow" | "text" | "note";
+export type Tool = "move" | "hand" | "frame" | "rect" | "ellipse" | "polygon" | "star" | "line" | "arrow" | "text" | "note" | "pen";
 
 /** The kind of layer a drawing tool makes. */
 export function toolLayerType(tool: Tool): NodeType | null {
 	switch (tool) {
 		case "move":
 		case "hand":
+		case "pen":
 			return null;
 		case "star":
 			return "polygon";
@@ -114,6 +116,8 @@ export class Editor {
 	snapToPixels = true;
 	/** The kind of pointer drag running, for overlays that change during it. */
 	activeDrag: string | null = null;
+	/** The pen's path and points while drawing or editing one, for the overlay. */
+	pen: PenOverlay | null = null;
 	/** Layers being dragged out of an auto-layout flow; layout skips them. */
 	floating = new Set<string>();
 	/** Space held open in an auto-layout frame for the layers being dragged. */
@@ -411,6 +415,12 @@ export class Editor {
 			}
 			case "polygon":
 				return pointInPolygon(local, polygonPoints(n));
+			case "path": {
+				const pts = flattenPath(fittedPoints(n), !!n.closed);
+				const filled = n.closed || n.fills.some((f) => f.visible);
+				if (filled && pts.length > 2 && pointInPolygon(local, pts)) return true;
+				return distanceToPolyline(local, pts) <= Math.max(t, (n.strokes[0]?.width ?? 1) / 2 + t);
+			}
 			case "group":
 			case "page":
 				return false;

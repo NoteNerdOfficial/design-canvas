@@ -307,6 +307,10 @@ export class DesignView extends TextFileView {
 		this.props = new PropertiesPanel(propsEl, this.editor, {
 			exportSelection: (f) => (f === "code" ? this.showCode() : void this.exportSelection(f)),
 			openVariables: () => this.openVariables(),
+			editPath: (id) => {
+				this.interaction?.pen.edit(id);
+				this.canvasEl?.focus({ preventScroll: true });
+			},
 			chooseImage: async () => (await pickImage(this.app))?.path ?? null,
 			attachLinkSuggest: (input, onChoose) => new LinkSuggest(this.app, input, () => this.file?.path ?? "", onChoose),
 			openLink: (link, split) => this.openLink(link, split),
@@ -557,6 +561,7 @@ export class DesignView extends TextFileView {
 			menu.showAtPosition({ x: r.left, y: Math.max(0, r.top - SHAPE_TOOLS.length * 26 - 16) });
 		});
 		this.shapeButton = { el: shape, show: (tool) => showShape(SHAPE_TOOLS.find((t) => t.tool === tool) ?? SHAPE_TOOLS[0]) };
+		this.toolButtons.set("pen", button("pen-tool", "Pen (P)", () => pick("pen")));
 
 		this.toolButtons.set("text", button("type", "Text (T)", () => pick("text")));
 		button("image", "Image (⇧⌘K)", () => void this.placeImage());

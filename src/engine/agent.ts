@@ -41,9 +41,21 @@ export interface AgentResult {
 
 const ALLOWED = new Set([
 	"name", "x", "y", "width", "height", "rotation", "visible", "locked", "opacity", "fills", "strokes", "effects", "cornerRadius",
-	"clipsContent", "text", "textResize", "sizing", "absolute", "constraints", "bindings", "link", "pointCount", "innerRadius", "lineStart", "lineEnd",
+	"clipsContent", "text", "textResize", "sizing", "absolute", "constraints", "bindings", "link", "pointCount", "innerRadius", "lineStart", "lineEnd", "points", "closed",
 ]);
-const TYPES: NodeType[] = ["frame", "group", "rect", "ellipse", "polygon", "line", "text"];
+function checkPoints(value: unknown, at: string): void {
+	const isXY = (v: unknown): boolean => !!v && typeof v === "object" && Number.isFinite((v as { x: unknown }).x) && Number.isFinite((v as { y: unknown }).y);
+	if (!Array.isArray(value)) throw new OpError(`${at}: expected a list of points like {"x":0,"y":0}`);
+	value.forEach((p, i) => {
+		if (!isXY(p)) throw new OpError(`${at}[${i}]: expected {"x":number,"y":number}`);
+		for (const h of ["in", "out"] as const) {
+			const v = (p as Record<string, unknown>)[h];
+			if (v !== undefined && !isXY(v)) throw new OpError(`${at}[${i}].${h}: expected {"x":number,"y":number} (offset from the point)`);
+		}
+	});
+}
+
+const TYPES: NodeType[] = ["frame", "group", "rect", "ellipse", "polygon", "path", "line", "text"];
 const HEX = /^#[0-9a-f]{6}$/i;
 
 class OpError extends Error {}
@@ -114,6 +126,8 @@ function applyProps(n: DNode, props: AgentProps, where: string): void {
 				if (!ALLOWED.has(key)) throw new OpError(`${at}: unknown property`);
 				if (["x", "y", "width", "height", "rotation", "opacity", "cornerRadius", "pointCount", "innerRadius"].includes(key)) num(value, at);
 				if ((key === "lineStart" || key === "lineEnd") && value !== "none" && value !== "arrow") throw new OpError(`${at}: expected "none" or "arrow"`);
+				if (key === "closed" && typeof value !== "boolean") throw new OpError(`${at}: expected true or false`);
+				if (key === "points") checkPoints(value, at);
 				(n as unknown as Record<string, unknown>)[key] = value;
 		}
 	}
@@ -291,6 +305,7 @@ export function summarize(ed: Editor, id: string, depth: number): Record<string,
 		const strokes = n.strokes.filter((s) => s.visible).map((s) => `${s.width}px ${s.color}`);
 		if (strokes.length) out.strokes = strokes;
 		if (n.cornerRadius) out.cornerRadius = n.cornerRadius;
+		if (n.type === "path") Object.assign(out, { points: n.points ?? [], ...(n.closed ? { closed: true } : {}) });
 		if (n.type === "polygon") Object.assign(out, { pointCount: n.pointCount ?? 3, ...(n.innerRadius ? { innerRadius: n.innerRadius } : {}) });
 		if (n.lineStart === "arrow") out.lineStart = "arrow";
 		if (n.lineEnd === "arrow") out.lineEnd = "arrow";

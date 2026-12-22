@@ -4,6 +4,7 @@ import { Matrix, Point, Rect, apply, applyVector, invert, matrixRotation, rectFr
 import { Handle, Renderer, selectionBox, selectionHandles } from "./render";
 import { dropTarget, hasLayout, sizingOf } from "./layout";
 import { Edge, measureBetween, snapRect } from "./snap";
+import { PenController } from "./pen";
 import { TextEditOverlay } from "./text-edit";
 import { DNode, NodeType, TextResize } from "./types";
 
@@ -75,6 +76,7 @@ export interface InteractionHost {
 /** Turns pointer and wheel input on the canvas into editor commands. */
 export class Interaction {
 	readonly text: TextEditOverlay;
+	readonly pen: PenController;
 	private drag: Drag | null = null;
 	private lastScreen: Point = { x: 0, y: 0 };
 	private disposers: (() => void)[] = [];
@@ -87,6 +89,9 @@ export class Interaction {
 		private readonly host: InteractionHost = {},
 	) {
 		this.text = new TextEditOverlay(container, editor);
+		this.pen = new PenController(editor);
+		// Switching tools ends a path being drawn; choosing the pen ends point editing.
+		this.disposers.push(editor.on("tool", () => this.pen.finish()));
 		const on = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void, opts?: AddEventListenerOptions) => {
 			canvas.addEventListener(type, fn as EventListener, opts);
 			this.disposers.push(() => canvas.removeEventListener(type, fn as EventListener, opts));
@@ -169,6 +174,7 @@ export class Interaction {
 		if (this.drag?.kind === "pan") return this.setCursor("grabbing");
 		if (ed.spacePan || ed.tool === "hand") return this.setCursor("grab");
 		if (ed.tool !== "move") return this.setCursor(ed.tool === "text" ? "text" : "crosshair");
+		if (this.pen.editId) return this.setCursor("default");
 		const { handle, rotate } = this.handleAt(screen);
 		if (handle) return this.setCursor(handle.kind.startsWith("end") ? "crosshair" : this.resizeCursor(handle));
 		if (rotate) return this.setCursor(ROTATE_CURSOR);
@@ -244,6 +250,15 @@ export class Interaction {
 		const world = ed.screenToWorld(screen);
 		const pan = e.button === 1 || ed.spacePan || ed.tool === "hand";
 		if (e.button !== 0 && !pan) return;
+		if (!pan && this.pen.busy) {
+			this.canvas.setPointerCapture(e.pointerId);
+			if (this.pen.down(world, screen, e.altKey)) return;
+		}
+		if (!pan && ed.tool === "pen") {
+			this.canvas.setPointerCapture(e.pointerId);
+			this.pen.down(world, screen, e.altKey);
+			return;
+		}
 		if (!pan && ed.tool === "move") {
 			const linked = ed.linkBadgeAt(screen);
 			const link = linked ? ed.doc.must(linked).link : undefined;
@@ -400,6 +415,7 @@ export class Interaction {
 		this.lastScreen = screen;
 		const world = ed.screenToWorld(screen);
 		const d = this.drag;
+		if (!d && this.pen.move(world, e.shiftKey)) return;
 		if (!d) return this.updateHover(screen, world, e);
 
 		switch (d.kind) {
@@ -715,6 +731,10 @@ export class Interaction {
 		const d = this.drag;
 		this.drag = null;
 		ed.activeDrag = null;
+		if (!d && this.pen.up()) {
+			if (this.canvas.hasPointerCapture(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId);
+			return;
+		}
 		if (this.canvas.hasPointerCapture(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId);
 		if (!d) return;
 		const world = this.world(e);
@@ -847,8 +867,9 @@ export class Interaction {
 
 	private onDoubleClick(e: MouseEvent): void {
 		const ed = this.editor;
-		if (ed.tool !== "move") return;
 		const screen = this.screenPoint(e);
+		if (this.pen.doubleClick(ed.screenToWorld(screen))) return;
+		if (ed.tool !== "move") return;
 		const label = ed.labelAt(screen);
 		if (label) {
 			this.host.renameLabel?.(label);
@@ -856,6 +877,10 @@ export class Interaction {
 		}
 		const path = ed.hitPath(ed.screenToWorld(screen));
 		const single = ed.selectedNodes().length === 1 ? ed.selectedNodes()[0] : null;
+		if (single?.type === "path" && path.some((n) => n.id === single.id)) {
+			this.pen.edit(single.id);
+			return;
+		}
 		if (single?.type === "text" && path.some((n) => n.id === single.id)) {
 			this.text.start(single.id, false, false);
 			return;

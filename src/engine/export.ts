@@ -94,6 +94,8 @@ export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, image
 				return `<line x1="0" y1="0" x2="${num(n.width)}" y2="0" ${attrs}/>`;
 			case "polygon":
 				return `<path d="${pathData(n)}" stroke-linejoin="round" ${attrs}/>`;
+			case "path":
+				return `<path d="${pathData(n) ?? ""}" stroke-linejoin="round" stroke-linecap="round" ${attrs}/>`;
 			default: {
 				const r = Math.min(n.cornerRadius, n.width / 2, n.height / 2);
 				return `<rect width="${num(n.width)}" height="${num(n.height)}"${r > 0 ? ` rx="${num(r)}"` : ""} ${attrs}/>`;

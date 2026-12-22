@@ -5,8 +5,9 @@ import { Point, Rect, apply, rectCorners } from "./geometry";
 import { TextMeasurer, fontString, layoutNodeText } from "./text";
 import { ImageSource, imageRect } from "./images";
 import { Measure } from "./snap";
-import { DNode, ImagePaint } from "./types";
-import { arrowHead, polygonPoints } from "./shapes";
+import { DNode, ImagePaint, PathPoint } from "./types";
+import { arrowHead, fittedPoints, polygonPoints, tracePath } from "./shapes";
+import type { PenOverlay } from "./pen";
 
 /** Marks main components, component sets and instances. */
 export const COMPONENT_COLOR = "#8b5cf6";
@@ -90,6 +91,10 @@ function shapePath(ctx: CanvasRenderingContext2D, n: DNode): boolean {
 				ctx.lineTo(tip.x, tip.y);
 				ctx.lineTo(b.x, b.y);
 			}
+			return true;
+		case "path":
+			if ((n.points?.length ?? 0) < 2) return false;
+			tracePath(ctx, fittedPoints(n), !!n.closed);
 			return true;
 		case "polygon": {
 			const pts = polygonPoints(n);
@@ -195,7 +200,7 @@ function strokeShape(ctx: CanvasRenderingContext2D, n: DNode): void {
 	if (!strokes.length || n.type === "text" || n.type === "group") return;
 	if (!shapePath(ctx, n)) return;
 	ctx.save();
-	if (n.type === "line" || n.type === "polygon") {
+	if (n.type === "line" || n.type === "polygon" || n.type === "path") {
 		// Arrowheads and star points look right with rounded joins.
 		ctx.lineJoin = "round";
 		ctx.lineCap = n.lineStart === "arrow" || n.lineEnd === "arrow" ? "round" : "butt";
@@ -438,6 +443,63 @@ export class Renderer {
 		ctx.closePath();
 	}
 
+	/** The pen's path, its points and the active point's handles, in screen space. */
+	private drawPen(pen: PenOverlay): void {
+		const { ctx, editor, theme } = this;
+		const s = (p: Point) => editor.worldToScreen(p);
+		const pts = pen.points.map((p) => {
+			const q: PathPoint = s(p);
+			for (const side of ["in", "out"] as const) {
+				const h = p[side];
+				if (!h) continue;
+				const t = s({ x: p.x + h.x, y: p.y + h.y });
+				q[side] = { x: t.x - q.x, y: t.y - q.y };
+			}
+			return q;
+		});
+		ctx.strokeStyle = theme.accent;
+		ctx.lineWidth = 1.5;
+		if (pts.length) {
+			ctx.beginPath();
+			tracePath(ctx, pts, pen.closed);
+			if (pen.cursor && !pen.closed) {
+				const last = pts[pts.length - 1];
+				const c = s(pen.closing ? pen.points[0] : pen.cursor);
+				if (last.out) ctx.bezierCurveTo(last.x + last.out.x, last.y + last.out.y, c.x, c.y, c.x, c.y);
+				else ctx.lineTo(c.x, c.y);
+			}
+			ctx.stroke();
+		}
+		// Handles of the active point.
+		const a = pen.active !== null ? pts[pen.active] : undefined;
+		if (a) {
+			ctx.lineWidth = 1;
+			for (const side of ["in", "out"] as const) {
+				const h = a[side];
+				if (!h) continue;
+				ctx.beginPath();
+				ctx.moveTo(a.x, a.y);
+				ctx.lineTo(a.x + h.x, a.y + h.y);
+				ctx.stroke();
+				ctx.beginPath();
+				ctx.arc(a.x + h.x, a.y + h.y, 3.5, 0, Math.PI * 2);
+				ctx.fillStyle = theme.handleFill;
+				ctx.fill();
+				ctx.stroke();
+			}
+		}
+		pts.forEach((p, i) => {
+			const active = i === pen.active;
+			const big = i === 0 && pen.closing;
+			ctx.beginPath();
+			ctx.rect(p.x - (big ? 5 : 3.5), p.y - (big ? 5 : 3.5), big ? 10 : 7, big ? 10 : 7);
+			ctx.fillStyle = active ? theme.accent : theme.handleFill;
+			ctx.fill();
+			ctx.lineWidth = 1;
+			ctx.stroke();
+		});
+	}
+
 	private nodeOutline(id: string): Point[] {
 		const { editor } = this;
 		const n = editor.doc.must(id);
@@ -491,6 +553,12 @@ export class Renderer {
 			if (!editor.doc.nodes.has(id)) continue;
 			this.polygon(this.nodeOutline(id));
 			ctx.stroke();
+		}
+
+		if (editor.pen) {
+			this.drawPen(editor.pen);
+			ctx.restore();
+			return;
 		}
 
 		const box = selectionBox(editor);

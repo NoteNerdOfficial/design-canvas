@@ -14,6 +14,8 @@ export interface PropertiesHost {
 	/** A URL the panel can show as a thumbnail. */
 	imageUrl(path: string): string | null;
 	openVariables(): void;
+	/** Starts editing a path layer's points on the canvas. */
+	editPath(id: string): void;
 	/** Suggests notes as the user types a link; calls back with the chosen link text. */
 	attachLinkSuggest(input: HTMLInputElement, onChoose: (link: string) => void): void;
 	openLink(link: string, split: boolean): void;
@@ -54,6 +56,7 @@ const TYPE_LABELS: Record<string, string> = {
 	rect: "Rectangle",
 	ellipse: "Ellipse",
 	polygon: "Polygon",
+	path: "Path",
 	line: "Line",
 	text: "Text",
 };
@@ -165,6 +168,7 @@ export class PropertiesPanel {
 		this.renderLayer(nodes);
 		if (nodes.every((n) => n.type === "polygon")) this.renderPolygon();
 		if (nodes.every((n) => n.type === "line")) this.renderLineEnds();
+		if (nodes.length === 1 && nodes[0].type === "path") this.renderPath(nodes[0]);
 		if (nodes.every((n) => n.type === "text")) this.renderText(nodes);
 		if (nodes.every((n) => n.type !== "group" && n.type !== "line")) this.renderFills(nodes);
 		if (nodes.every((n) => n.type !== "group")) this.renderStrokes(nodes);
@@ -219,6 +223,7 @@ export class PropertiesPanel {
 			["V / H", "Move / hand"],
 			["F R O L T", "Frame, rectangle, ellipse, line, text"],
 			["⇧L / N", "Arrow / sticky note"],
+			["P", "Pen: click for corners, drag for curves, Enter to finish; double-click a path to edit its points"],
 			["Space + drag", "Pan"],
 			["⌘ scroll / pinch", "Zoom"],
 			["⇧1 / ⇧2", "Zoom to fit / selection"],
@@ -577,6 +582,18 @@ export class PropertiesPanel {
 	}
 
 	/** Arrowheads at either end of a line. */
+	/** Open or closed, and a way into point editing besides double-click. */
+	private renderPath(n: DNode): void {
+		const body = this.section("Path");
+		const row = body.createDiv({ cls: "dc-row" });
+		const cb = row.createEl("input", { type: "checkbox", attr: { id: "dc-path-closed" } });
+		cb.checked = !!n.closed;
+		row.createEl("label", { text: "Closed", attr: { for: "dc-path-closed" } });
+		cb.addEventListener("change", () => this.edit((m) => (m.closed = cb.checked), "closed"));
+		const btn = body.createEl("button", { text: "Edit points", cls: "dc-wide-button" });
+		btn.addEventListener("click", () => this.host.editPath(n.id));
+	}
+
 	private renderLineEnds(): void {
 		const ed = this.editor;
 		const body = this.section("Ends");

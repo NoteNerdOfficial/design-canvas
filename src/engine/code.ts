@@ -176,11 +176,11 @@ class Writer {
 
 	/** Polygons, stars and lines with arrowheads are drawn as inline SVG. */
 	private isSvg(n: DNode): boolean {
-		return n.type === "polygon" || (n.type === "line" && (n.lineStart === "arrow" || n.lineEnd === "arrow"));
+		return n.type === "polygon" || n.type === "path" || (n.type === "line" && (n.lineStart === "arrow" || n.lineEnd === "arrow"));
 	}
 
 	private svgMarkup(n: DNode, attr: string, pad: string): string {
-		const fill = n.type === "polygon" ? n.fills.find((f) => f.visible && f.type === "solid") : undefined;
+		const fill = n.type === "polygon" || n.type === "path" ? n.fills.find((f) => f.visible && f.type === "solid") : undefined;
 		const stroke = n.strokes.find((s) => s.visible && s.width > 0);
 		const sw = stroke?.width ?? 0;
 		// Lines have no height, so the box grows by the arrowhead's reach.

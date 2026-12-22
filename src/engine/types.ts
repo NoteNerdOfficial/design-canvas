@@ -1,4 +1,4 @@
-export type NodeType = "page" | "frame" | "group" | "rect" | "ellipse" | "polygon" | "line" | "text";
+export type NodeType = "page" | "frame" | "group" | "rect" | "ellipse" | "polygon" | "path" | "line" | "text";
 
 export interface SolidPaint {
 	type: "solid";
@@ -66,6 +66,17 @@ export interface TextStyle {
 }
 
 export type LineCap = "none" | "arrow";
+
+/**
+ * One point of a path, in the layer's own space. in and out are its curve
+ * handles, as offsets from the point; a point without them is a corner.
+ */
+export interface PathPoint {
+	x: number;
+	y: number;
+	in?: { x: number; y: number };
+	out?: { x: number; y: number };
+}
 
 export type LayoutDirection = "horizontal" | "vertical";
 export type LayoutAlign = "start" | "center" | "end";
@@ -148,6 +159,9 @@ export interface DNode {
 	/** Lines: an arrowhead at either end. */
 	lineStart?: LineCap;
 	lineEnd?: LineCap;
+	/** Paths: their points, stretched to the layer's size, and whether the last joins the first. */
+	points?: PathPoint[];
+	closed?: boolean;
 }
 
 export interface VariableMode {
