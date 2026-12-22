@@ -24,3 +24,10 @@ describe("briefs for several agents", () => {
 		expect(s).toContain("Improve this design.");
 	});
 });
+
+describe("variation directions", () => {
+	it("uses the direction picked for a variation", () => {
+		const s = teamBrief({ mode: "variations", file: "a.design", brief: "x", member: members[0], index: 0, members, lean: 3 });
+		expect(s).toContain("Simplify");
+	});
+});

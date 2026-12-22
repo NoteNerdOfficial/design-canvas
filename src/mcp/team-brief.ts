@@ -17,14 +17,15 @@ export const TEAM_COLORS: { name: string; value: string }[] = [
 	{ name: "Red", value: "#e93147" },
 ];
 
-/** Different directions for variations, so they don't all come out alike. */
-export const VARIATION_LEANS = [
-	"Stay close to the current design and refine it: spacing, hierarchy, detail.",
-	"Take a bolder visual direction: stronger type, colour and contrast.",
-	"Rethink the layout: arrange the content in a different structure.",
-	"Simplify: keep only what matters and give it room.",
-	"Make it warmer and more playful.",
-	"Make it denser and more information-rich, for experienced users.",
+/** Different directions for variations, so they don't all come out alike. The last leaves it to the agent. */
+export const VARIATION_LEANS: { label: string; text: string }[] = [
+	{ label: "Refine", text: "Stay close to the current design and refine it: spacing, hierarchy, detail." },
+	{ label: "Bolder", text: "Take a bolder visual direction: stronger type, colour and contrast." },
+	{ label: "New layout", text: "Rethink the layout: arrange the content in a different structure." },
+	{ label: "Simpler", text: "Simplify: keep only what matters and give it room." },
+	{ label: "Playful", text: "Make it warmer and more playful." },
+	{ label: "Denser", text: "Make it denser and more information-rich, for experienced users." },
+	{ label: "Its own call", text: "Choose a direction of your own that differs clearly from the other variations." },
 ];
 
 export const MAX_TEAM = 6;
@@ -36,7 +37,7 @@ export interface TeamMember {
 	frameName: string;
 }
 
-export function teamBrief(o: { mode: TeamMode; file: string; brief: string; member: TeamMember; index: number; members: TeamMember[] }): string {
+export function teamBrief(o: { mode: TeamMode; file: string; brief: string; member: TeamMember; index: number; members: TeamMember[]; lean?: number }): string {
 	const others = o.members.filter((m) => m !== o.member).map((m) => `"${m.frameName}"`);
 	const lines = [
 		`You're ${o.member.name}, one of ${o.members.length} agents working at the same time on the design ${o.file} in Obsidian, through the design-canvas tools.`,
@@ -46,7 +47,7 @@ export function teamBrief(o: { mode: TeamMode; file: string; brief: string; memb
 	];
 	if (o.mode === "variations") {
 		lines.push(`Your frame is a copy of the original. Make variation ${o.index + 1} of ${o.members.length} of it, as its own take on the brief.`);
-		lines.push(`Your direction: ${VARIATION_LEANS[o.index % VARIATION_LEANS.length]}`);
+		lines.push(`Your direction: ${VARIATION_LEANS[o.lean ?? o.index % (VARIATION_LEANS.length - 1)].text}`);
 	} else {
 		lines.push(`The work is split by frame: you own "${o.member.frameName}". Keep it consistent with the others: use the design's existing tokens, components and text styles rather than new values.`);
 	}

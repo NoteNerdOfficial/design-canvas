@@ -1,6 +1,7 @@
-import { App, FileSystemAdapter, Modal, Notice, Setting, TFile, normalizePath } from "obsidian";
+import { App, FileSystemAdapter, Modal, Notice, TFile, normalizePath, setIcon } from "obsidian";
+import { dropdown } from "./view/popover";
 import type { AgentIdentity } from "./mcp/protocol";
-import { MAX_TEAM, TEAM_COLORS, type TeamMember, type TeamMode, teamBrief } from "./mcp/team-brief";
+import { MAX_TEAM, TEAM_COLORS, type TeamMember, type TeamMode, VARIATION_LEANS, teamBrief } from "./mcp/team-brief";
 import type { Editor } from "./engine/editor";
 
 /**
@@ -80,7 +81,7 @@ function makeVariationFrames(ed: Editor, frameId: string, count: number): string
 	return copies;
 }
 
-export async function startTeam(host: TeamHost, ed: Editor, file: TFile, o: { mode: TeamMode; count: number; brief: string; frames: string[] }): Promise<void> {
+export async function startTeam(host: TeamHost, ed: Editor, file: TFile, o: { mode: TeamMode; count: number; brief: string; frames: string[]; leans?: number[] }): Promise<void> {
 	const api = terminusApi(host.app);
 	if (!api) throw new Error("Terminus isn't installed, turned on, or new enough.");
 	if (!(await host.ensureServer())) throw new Error("The agent server couldn't start. Check its port in settings.");
@@ -108,7 +109,7 @@ export async function startTeam(host: TeamHost, ed: Editor, file: TFile, o: { mo
 		launches.push({
 			name: m.name,
 			color: color.name,
-			prompt: teamBrief({ mode: o.mode, file: file.path, brief: o.brief, member: m, index: i, members }),
+			prompt: teamBrief({ mode: o.mode, file: file.path, brief: o.brief, member: m, index: i, members, lean: o.mode === "variations" ? o.leans?.[i] : undefined }),
 			args: ["--mcp-config", adapter.getFullPath(rel), "--allowedTools", "mcp__design-canvas"],
 		});
 	}
@@ -124,6 +125,9 @@ export class TeamModal extends Modal {
 	private mode: TeamMode;
 	private count = 3;
 	private brief = "";
+	/** The direction picked for each variation, by index into VARIATION_LEANS. */
+	private leans: number[] = Array.from({ length: MAX_TEAM }, (_, i) => i % (VARIATION_LEANS.length - 1));
+	private starting = false;
 
 	constructor(
 		private readonly host: TeamHost,
@@ -135,7 +139,8 @@ export class TeamModal extends Modal {
 	}
 
 	onOpen(): void {
-		this.setTitle("Send to agents in Terminus");
+		this.modalEl.addClass("dc-team-modal");
+		this.setTitle("Send to agents");
 		this.render();
 	}
 
@@ -145,74 +150,132 @@ export class TeamModal extends Modal {
 		contentEl.addClass("dc-team");
 		const frames = teamFrames(this.ed);
 		const api = terminusApi(this.app);
-		if (!api) {
-			contentEl.createEl("p", { text: "Agents start in Terminus, which runs Claude Code in Obsidian's terminal tabs. Install or update it, turn it on, then try again." });
-			new Setting(contentEl).addButton((b) => b.setButtonText("Close").onClick(() => this.close()));
-			return;
+		if (!api || !frames.length) return this.renderBlocked(!api ? "terminus" : "frames");
+
+		// What they'll work on.
+		const chips = contentEl.createDiv({ cls: "dc-team-frames" });
+		for (const id of frames.slice(0, 6)) {
+			const n = this.ed.doc.must(id);
+			const chip = chips.createDiv({ cls: "dc-team-frame" });
+			setIcon(chip.createSpan({ cls: "dc-team-frame-icon" }), n.isComponent ? "component" : "frame");
+			chip.createSpan({ cls: "dc-team-frame-name", text: n.name });
+			chip.createSpan({ cls: "dc-team-frame-size", text: `${Math.round(n.width)} × ${Math.round(n.height)}` });
 		}
-		if (!frames.length) {
-			contentEl.createEl("p", { text: "Select a frame on the page first: agents work on frames, one each." });
-			new Setting(contentEl).addButton((b) => b.setButtonText("Close").onClick(() => this.close()));
-			return;
-		}
-		const names = frames.map((id) => `“${this.ed.doc.must(id).name}”`);
-		new Setting(contentEl)
-			.setName("Work")
-			.addDropdown((d) =>
-				d
-					.addOption("variations", "Make variations")
-					.addOption("split", "Split the work by frame")
-					.setValue(this.mode)
-					.onChange((v) => {
-						this.mode = v as TeamMode;
-						this.render();
-					}),
-			);
+		if (frames.length > 6) chips.createDiv({ cls: "dc-team-frame is-more", text: `+${frames.length - 6} more` });
+
+		// The kind of work, as two cards.
+		const modes = contentEl.createDiv({ cls: "dc-team-modes", attr: { role: "radiogroup", "aria-label": "Kind of work" } });
+		const card = (mode: TeamMode, icon: string, title: string, desc: string, disabled: string | null) => {
+			const b = modes.createEl("button", { cls: "dc-team-mode", attr: { role: "radio", "aria-checked": String(this.mode === mode) } });
+			b.toggleClass("is-active", this.mode === mode);
+			setIcon(b.createSpan({ cls: "dc-team-mode-icon" }), icon);
+			const t = b.createSpan({ cls: "dc-team-mode-text" });
+			t.createSpan({ cls: "dc-team-mode-title", text: title });
+			t.createSpan({ cls: "dc-team-mode-desc", text: disabled ?? desc });
+			if (disabled) b.disabled = true;
+			b.addEventListener("click", () => {
+				this.mode = mode;
+				this.render();
+			});
+		};
+		card("variations", "copy", "Variations", frames.length > 1 ? `Copies of “${this.ed.doc.must(frames[0]).name}”, one per agent, each in its own direction.` : "Copies of this frame beside it, one per agent, each in its own direction.", null);
+		card("split", "columns-3", "Split the work", "Each selected frame goes to its own agent, kept consistent.", frames.length < 2 ? "Select two or more frames to split them between agents." : null);
+
+		// The agents, one row each, in the colours their characters and terminals will have.
+		const agentsHead = contentEl.createDiv({ cls: "dc-team-head" });
+		agentsHead.createSpan({ cls: "dc-team-label", text: "Agents" });
+		const n = this.mode === "variations" ? this.count : Math.min(frames.length, MAX_TEAM);
 		if (this.mode === "variations") {
-			new Setting(contentEl)
-				.setName("Agents")
-				.setDesc(`Each gets a copy of ${names[0]} next to it, and its own direction.`)
-				.addSlider((s) =>
-					s
-						.setLimits(2, MAX_TEAM, 1)
-						.setValue(this.count)
-						.setDynamicTooltip()
-						.onChange((v) => {
-							this.count = v;
-							summary.setText(this.summary(frames.length));
-						}),
+			const stepper = agentsHead.createDiv({ cls: "dc-team-stepper" });
+			const step = (d: number, icon: string, label: string, disabled: boolean) => {
+				const b = stepper.createEl("button", { cls: "clickable-icon", attr: { "aria-label": label } });
+				setIcon(b, icon);
+				b.disabled = disabled;
+				b.addEventListener("click", () => {
+					this.count = Math.max(2, Math.min(MAX_TEAM, this.count + d));
+					this.render();
+				});
+			};
+			step(-1, "minus", "Fewer agents", this.count <= 2);
+			stepper.createSpan({ cls: "dc-team-count", text: String(this.count) });
+			step(1, "plus", "More agents", this.count >= MAX_TEAM);
+		} else agentsHead.createSpan({ cls: "dc-team-count", text: String(n) });
+		const rows = contentEl.createDiv({ cls: "dc-team-agents" });
+		for (let i = 0; i < n; i++) {
+			const row = rows.createDiv({ cls: "dc-team-agent" });
+			const dot = row.createSpan({ cls: "dc-team-dot" });
+			dot.style.setProperty("--dc-team-color", TEAM_COLORS[i % TEAM_COLORS.length].value);
+			if (this.mode === "variations") {
+				row.createSpan({ cls: "dc-team-agent-name", text: `Variation ${i + 1}` });
+				const d = dropdown<string>(
+					row,
+					VARIATION_LEANS.map((l, k) => ({ value: String(k), label: l.label })),
+					(v) => (this.leans[i] = Number(v)),
+					{ title: `Direction for variation ${i + 1}`, cls: "dc-team-lean" },
 				);
-		} else if (frames.length < 2) {
-			contentEl.createEl("p", { cls: "setting-item-description", text: "Select two or more frames to split the work: each agent takes one." });
+				d.set(String(this.leans[i]));
+			} else {
+				row.createSpan({ cls: "dc-team-agent-name", text: this.ed.doc.must(frames[i]).name });
+				row.createSpan({ cls: "dc-team-agent-note", text: `Agent ${i + 1}` });
+			}
 		}
-		const briefEl = contentEl.createEl("textarea", { cls: "dc-team-brief", attr: { rows: "4", placeholder: "What should they do? For example: make the sign-up screens feel calmer and more premium." } });
+
+		// The brief.
+		contentEl.createEl("label", { cls: "dc-team-label", text: "Brief", attr: { for: "dc-team-brief" } });
+		const briefEl = contentEl.createEl("textarea", {
+			cls: "dc-team-brief",
+			attr: { id: "dc-team-brief", rows: "3", placeholder: this.mode === "variations" ? "What should the variations explore? For example: a calmer, more premium sign-up." : "What should each agent do with its frame? For example: apply the new brand colours." },
+		});
 		briefEl.value = this.brief;
 		briefEl.addEventListener("input", () => (this.brief = briefEl.value));
-		const summary = contentEl.createEl("p", { cls: "setting-item-description", text: this.summary(frames.length) });
-		new Setting(contentEl)
-			.addButton((b) => b.setButtonText("Cancel").onClick(() => this.close()))
-			.addButton((b) =>
-				b
-					.setButtonText("Start in Terminus")
-					.setCta()
-					.setDisabled(this.mode === "split" && frames.length < 2)
-					.onClick(async () => {
-						b.setDisabled(true).setButtonText("Starting…");
-						try {
-							await startTeam(this.host, this.ed, this.file, { mode: this.mode, count: this.count, brief: this.brief, frames });
-							this.close();
-						} catch (err) {
-							new Notice(`Couldn't start the agents: ${err instanceof Error ? err.message : String(err)}`);
-							b.setDisabled(false).setButtonText("Start in Terminus");
-						}
-					}),
-			);
+
+		// Footer: where they run, and start.
+		const foot = this.modalEl.querySelector(".dc-team-foot") ?? this.modalEl.createDiv({ cls: "dc-team-foot" });
+		foot.empty();
+		const where = foot.createDiv({ cls: "dc-team-where" });
+		where.createSpan({ cls: "dc-team-ready" });
+		where.createSpan({ text: `${n} Claude Code session${n === 1 ? "" : "s"} in a new Terminus group. Design tools run without asking; anything else asks in the agent inbox.` });
+		const buttons = foot.createDiv({ cls: "dc-team-buttons" });
+		buttons.createEl("button", { text: "Cancel" }).addEventListener("click", () => this.close());
+		const go = buttons.createEl("button", { cls: "mod-cta", text: this.starting ? "Starting…" : `Start ${n} agent${n === 1 ? "" : "s"}` });
+		go.disabled = this.starting || (this.mode === "split" && frames.length < 2);
+		const start = async () => {
+			if (go.disabled) return;
+			this.starting = true;
+			go.disabled = true;
+			go.setText("Starting…");
+			try {
+				await startTeam(this.host, this.ed, this.file, { mode: this.mode, count: this.count, brief: this.brief, frames, leans: this.leans });
+				this.close();
+			} catch (err) {
+				new Notice(`Couldn't start the agents: ${err instanceof Error ? err.message : String(err)}`);
+				this.starting = false;
+				this.render();
+			}
+		};
+		go.addEventListener("click", () => void start());
+		briefEl.addEventListener("keydown", (e) => {
+			if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+				e.preventDefault();
+				void start();
+			}
+		});
 		window.setTimeout(() => briefEl.focus(), 0);
 	}
 
-	private summary(frames: number): string {
-		const n = this.mode === "variations" ? this.count : Math.min(frames, MAX_TEAM);
-		return `Opens a Terminus group with ${n} Claude Code session${n === 1 ? "" : "s"}, each with its own colour on the canvas. Each may change only its own frame. Questions and permission prompts show in Terminus's agent inbox.`;
+	/** Why nothing can start yet, and what to do about it. */
+	private renderBlocked(why: "terminus" | "frames"): void {
+		const box = this.contentEl.createDiv({ cls: "dc-team-blocked" });
+		setIcon(box.createDiv({ cls: "dc-team-blocked-icon" }), why === "terminus" ? "terminal-square" : "frame");
+		box.createDiv({ cls: "dc-team-blocked-title", text: why === "terminus" ? "Terminus is needed" : "Select a frame first" });
+		box.createDiv({
+			cls: "dc-team-blocked-text",
+			text: why === "terminus" ? "Agents run as Claude Code sessions in Terminus. Install or update it from Community plugins, turn it on, then try again." : "Agents work on frames: select one to make variations of it, or several to split them between agents.",
+		});
+		this.modalEl.querySelector(".dc-team-foot")?.remove();
+		const foot = this.modalEl.createDiv({ cls: "dc-team-foot" });
+		foot.createDiv({ cls: "dc-team-where" });
+		foot.createDiv({ cls: "dc-team-buttons" }).createEl("button", { text: "Close" }).addEventListener("click", () => this.close());
 	}
 
 	onClose(): void {
