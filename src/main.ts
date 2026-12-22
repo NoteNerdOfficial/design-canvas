@@ -1,8 +1,8 @@
-import { Notice, Platform, Plugin, WorkspaceLeaf, TFile, TFolder, normalizePath } from "obsidian";
+import { Notice, Platform, Plugin, TAbstractFile, WorkspaceLeaf, TFile, TFolder, normalizePath } from "obsidian";
 import { setIconProvider } from "./engine/icons";
-import { iconSvg } from "./view/icon-library";
+import { iconSvg, importIcons, inIconFolder, loadImportedIcons } from "./view/icon-library";
 import { emptyFile } from "./engine/document";
-import { Camera } from "./engine/editor";
+import { Camera, ViewOptions } from "./engine/editor";
 import { McpHttpServer } from "./mcp/server";
 import { AGENT_GUIDE, createTools } from "./mcp/tools";
 import { DEFAULT_SETTINGS, DesignCanvasSettingTab, DesignCanvasSettings, newToken } from "./settings";
@@ -26,13 +26,31 @@ export default class DesignCanvasPlugin extends Plugin {
 		// Icon layers draw from the app's icon library.
 		setIconProvider(iconSvg);
 		const saved = (await this.loadData()) as Partial<DesignCanvasSettings> | null;
-		this.settings = { ...DEFAULT_SETTINGS, ...saved, panels: { ...DEFAULT_SETTINGS.panels, ...saved?.panels } };
+		this.settings = {
+			...DEFAULT_SETTINGS,
+			...saved,
+			panels: { ...DEFAULT_SETTINGS.panels, ...saved?.panels },
+			view: { ...DEFAULT_SETTINGS.view, ...saved?.view, grid: { ...DEFAULT_SETTINGS.view.grid, ...saved?.view?.grid } },
+		};
 		if (!this.settings.mcpToken) {
 			this.settings.mcpToken = newToken();
 			await this.saveSettings();
 		}
 		this.addSettingTab(new DesignCanvasSettingTab(this.app, this));
-		this.app.workspace.onLayoutReady(() => void this.restartMcp());
+		this.app.workspace.onLayoutReady(() => {
+			void this.restartMcp();
+			void this.reloadIcons();
+		});
+		// Icons added to, changed in or removed from the icon folder show up straight away.
+		let iconTimer = 0;
+		const iconsChanged = (file: TAbstractFile, oldPath?: string) => {
+			if (!inIconFolder(file, oldPath)) return;
+			window.clearTimeout(iconTimer);
+			iconTimer = window.setTimeout(() => void this.reloadIcons(), 300);
+		};
+		for (const ev of ["create", "modify", "delete"] as const) this.registerEvent(this.app.vault.on(ev as "create", (f) => iconsChanged(f)));
+		this.registerEvent(this.app.vault.on("rename", (f, old) => iconsChanged(f, old)));
+		this.addCommand({ id: "import-icons", name: "Import icons", callback: () => void importIcons(this.app) });
 
 		this.registerView(VIEW_TYPE_DESIGN, (leaf) => new DesignView(leaf, this));
 		this.registerExtensions([DESIGN_EXTENSION], VIEW_TYPE_DESIGN);
@@ -172,6 +190,22 @@ export default class DesignCanvasPlugin extends Plugin {
 	 * Opens (or shows) the website capture tab. From a design it opens beside
 	 * it, with that design chosen as where captures go.
 	 */
+	/** Reads the icon folder again and redraws open designs with its icons. */
+	async reloadIcons(): Promise<void> {
+		await loadImportedIcons(this.app, this.settings.iconFolder, () => {
+			setIconProvider(iconSvg);
+			for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DESIGN)) if (leaf.view instanceof DesignView) leaf.view.redraw();
+		});
+	}
+
+	/** Changes snapping or grid preferences, for every open design. */
+	async setViewOptions(patch: Partial<ViewOptions>): Promise<void> {
+		const v = this.settings.view;
+		this.settings.view = { ...v, ...patch, grid: { ...v.grid, ...patch.grid } };
+		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DESIGN)) if (leaf.view instanceof DesignView) leaf.view.editor.setViewOptions(this.settings.view);
+		await this.saveSettings();
+	}
+
 	/** Turns the agent character off or back on, everywhere. Agents keep working either way. */
 	async toggleAgentCompanion(): Promise<void> {
 		const on = !this.settings.agentCompanion;

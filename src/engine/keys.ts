@@ -10,6 +10,8 @@ export interface KeyHost {
 	togglePanels?(): void;
 	/** Hides or shows the character that follows what an agent does. */
 	toggleAgent?(): void;
+	/** Shows or hides the layout grid, or with snap, turns snapping to it on or off. */
+	toggleGrid?(snap: boolean): void;
 	find?(): void;
 }
 
@@ -104,6 +106,7 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 			return run(() => editor.setLocked(editor.selection, !nodes.every((n) => n.locked)));
 		}
 		if (key === "f" && !e.shiftKey && host.find) return run(() => host.find?.());
+		if (code === "Quote" && host.toggleGrid) return run(() => host.toggleGrid?.(e.shiftKey));
 		if (code === "Backslash" && e.shiftKey && host.toggleAgent) return run(() => host.toggleAgent?.());
 		if (code === "Backslash" && host.togglePanels) return run(() => host.togglePanels?.());
 		if (code === "KeyE" && e.shiftKey && host.exportSelection) return run(() => host.exportSelection?.("png"));

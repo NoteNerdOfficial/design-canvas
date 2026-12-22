@@ -1,5 +1,6 @@
 import type { Editor } from "./editor";
 import { apply, invert, Point } from "./geometry";
+import { canEditAsPath, cutAtPoint, cutSegment, insertPoint, nearestSegment, shapeToPoints, toggleBend } from "./path-edit";
 import { fittedPoints, pathBox } from "./shapes";
 import { DNode, PathPoint } from "./types";
 
@@ -13,7 +14,15 @@ export interface PenOverlay {
 	active: number | null;
 	/** Drawing near the first point would close the path. */
 	closing: boolean;
+	/** While editing points: what a click does. */
+	mode: PenEditMode;
 }
+
+/** What a click does while editing a path's points: move them, add one on a segment, bend one, or cut there. */
+export type PenEditMode = "select" | "add" | "bend" | "cut";
+
+/** Keys that choose a mode while editing points. */
+export const PEN_MODE_KEYS: Record<string, PenEditMode> = { v: "select", p: "add", b: "bend", c: "cut" };
 
 /** Screen distance (px) for picking a point or handle. */
 const PICK = 7;
@@ -21,9 +30,9 @@ const PICK = 7;
 const dist = (a: Point, b: Point): number => Math.hypot(a.x - b.x, a.y - b.y);
 
 type Drag =
-	| { kind: "new-handle"; index: number }
+	| { kind: "new-handle"; index: number; moved?: boolean; bend?: boolean }
 	| { kind: "point"; index: number; start: Point; orig: PathPoint[] }
-	| { kind: "handle"; index: number; side: "in" | "out" };
+	| { kind: "handle"; index: number; side: "in" | "out"; free?: boolean };
 
 /**
  * The pen: click to add corners, drag to pull out curve handles, click the
@@ -41,8 +50,21 @@ export class PenController {
 	private drag: Drag | null = null;
 	private cursor: Point | null = null;
 	private active: number | null = null;
+	/** What a click does while editing points. */
+	mode: PenEditMode = "select";
 
 	constructor(private ed: Editor) {}
+
+	/** The point last picked or added, if any. */
+	get activeIndex(): number | null {
+		return this.active;
+	}
+
+	setMode(mode: PenEditMode): void {
+		if (!this.editId) return;
+		this.mode = mode;
+		this.show();
+	}
 
 	/** Drawing a new path or editing one's points. */
 	get busy(): boolean {
@@ -55,9 +77,32 @@ export class PenController {
 
 	/** Starts editing a path layer's points. */
 	edit(id: string): void {
-		const n = this.ed.doc.get(id);
-		if (!n || n.type !== "path" || n.locked) return;
+		let n = this.ed.doc.get(id);
+		if (!n || n.locked) return;
+		// A rectangle, ellipse, polygon or line becomes a path first, looking the same.
+		if (n.type !== "path") {
+			if (!canEditAsPath(n)) return;
+			const shape = shapeToPoints(n);
+			if (!shape) return;
+			const was = n.type;
+			this.ed.transact("Edit as path", (tx) =>
+				tx.update(id, {
+					type: "path",
+					points: shape.points,
+					closed: shape.closed,
+					height: was === "line" ? 0.01 : n?.height,
+					cornerRadius: 0,
+					cornerRadii: undefined,
+					pointCount: undefined,
+					innerRadius: undefined,
+					lineStart: undefined,
+					lineEnd: undefined,
+				}),
+			);
+			n = this.ed.doc.must(id);
+		}
 		this.finish();
+		this.mode = "select";
 		this.editId = id;
 		this.points = toWorld(this.ed, n);
 		this.closed = !!n.closed;
@@ -72,13 +117,43 @@ export class PenController {
 		const pick = PICK / ed.camera.zoom;
 		if (this.editId) {
 			const hit = this.pickAt(world, pick);
+			const seg = hit ? null : nearestSegment(this.points, this.closed, world);
+			const onSegment = seg && seg.distance <= pick ? seg : null;
+			if (this.mode === "cut" && (hit || onSegment)) {
+				this.cut(hit && !hit.side ? { point: hit.index } : onSegment ? { segment: onSegment.index } : null);
+				return true;
+			}
+			if (this.mode === "bend" && hit && !hit.side) {
+				const p = this.points[hit.index];
+				this.active = hit.index;
+				if (p.in || p.out) {
+					this.points = toggleBend(this.points, this.closed, hit.index);
+					ed.transact("Bend point", () => this.writeBack());
+					this.show();
+					return true;
+				}
+				ed.begin("Bend point");
+				this.drag = { kind: "new-handle", index: hit.index, bend: true };
+				this.show();
+				return true;
+			}
+			if (this.mode === "add" && !hit && onSegment) {
+				const r = insertPoint(this.points, this.closed, onSegment.index, onSegment.t);
+				ed.begin("Add point");
+				this.points = r.points;
+				this.active = r.index;
+				this.writeBack();
+				this.drag = { kind: "point", index: r.index, start: world, orig: this.points.map(copyPoint) };
+				this.show();
+				return true;
+			}
 			if (!hit) {
 				this.finish();
 				return false;
 			}
 			ed.begin("Edit path");
 			if (hit.side) {
-				this.drag = { kind: "handle", index: hit.index, side: hit.side };
+				this.drag = { kind: "handle", index: hit.index, side: hit.side, free: this.mode === "bend" };
 			} else {
 				this.drag = { kind: "point", index: hit.index, start: world, orig: this.points.map(copyPoint) };
 				// Alt-pressing a corner pulls out new handles.
@@ -116,6 +191,7 @@ export class PenController {
 		}
 		const p = this.points[d.index];
 		if (d.kind === "new-handle") {
+			d.moved = true;
 			const out = { x: world.x - p.x, y: world.y - p.y };
 			if (Math.hypot(out.x, out.y) * this.ed.camera.zoom < 3) {
 				delete p.in;
@@ -127,10 +203,10 @@ export class PenController {
 		} else if (d.kind === "handle") {
 			const v = { x: world.x - p.x, y: world.y - p.y };
 			p[d.side] = v;
-			// The opposite handle stays in line, so the curve stays smooth.
+			// The opposite handle stays in line, so the curve stays smooth; bending moves one alone.
 			const other = d.side === "in" ? "out" : "in";
 			const o = p[other];
-			if (o) {
+			if (o && !d.free) {
 				const len = Math.hypot(o.x, o.y);
 				const vl = Math.hypot(v.x, v.y) || 1;
 				p[other] = { x: (-v.x / vl) * len, y: (-v.y / vl) * len };
@@ -150,7 +226,13 @@ export class PenController {
 
 	/** Pointer up; returns true when the pen used it. */
 	up(): boolean {
-		if (!this.drag) return false;
+		const d = this.drag;
+		if (!d) return false;
+		// Bending a corner with a click and no drag gives it smooth handles.
+		if (d.kind === "new-handle" && d.bend && !d.moved) {
+			this.points = toggleBend(this.points, this.closed, d.index);
+			this.writeBack();
+		}
 		this.drag = null;
 		if (this.editId) this.ed.commit();
 		this.show();
@@ -182,6 +264,11 @@ export class PenController {
 	/** Enter, Escape, Delete and Backspace; returns true when used. */
 	key(key: string): boolean {
 		if (!this.busy) return false;
+		const mode = this.editId ? PEN_MODE_KEYS[key.toLowerCase()] : undefined;
+		if (mode) {
+			this.setMode(mode);
+			return true;
+		}
 		if (key === "Enter" || key === "Escape") {
 			this.finish();
 			return true;
@@ -222,6 +309,7 @@ export class PenController {
 		this.cursor = null;
 		this.active = null;
 		this.drag = null;
+		this.mode = "select";
 		this.ed.pen = null;
 		this.ed.emit("overlay");
 	}
@@ -264,16 +352,55 @@ export class PenController {
 			}
 			return q;
 		});
-		const box = pathBox(local, !!n.closed);
+		const box = pathBox(local, this.closed);
 		const origin = apply(ed.doc.worldMatrix(id), { x: box.x, y: box.y });
 		ed.transact("Edit path", (tx) => {
 			tx.update(id, {
+				closed: this.closed,
 				points: local.map((p) => ({ ...p, x: p.x - box.x, y: p.y - box.y })),
 				width: Math.max(box.width, 0.01),
 				height: Math.max(box.height, 0.01),
 			});
 			ed.placeAt(tx, id, origin);
 		});
+	}
+
+	/**
+	 * Cuts at a point or a segment. A closed path opens there; an open one
+	 * splits, and the second piece becomes a new layer styled like this one.
+	 */
+	private cut(at: { point: number } | { segment: number } | null): void {
+		const id = this.editId;
+		if (!id || !at) return;
+		const ed = this.ed;
+		const pieces = "point" in at ? cutAtPoint(this.points, this.closed, at.point) : cutSegment(this.points, this.closed, at.segment);
+		if (!pieces.length) return;
+		const n = ed.doc.must(id);
+		ed.begin("Cut path");
+		this.points = pieces[0].points;
+		this.closed = pieces[0].closed;
+		this.active = null;
+		this.writeBack();
+		const rest = pieces[1];
+		let second: string | null = null;
+		if (rest) {
+			const box = pathBox(rest.points, false);
+			const local = rest.points.map((p) => ({ ...p, x: p.x - box.x, y: p.y - box.y }));
+			const parent = ed.doc.get(n.parent ?? "");
+			const created = ed.createNode(
+				"path",
+				{ x: box.x, y: box.y, width: Math.max(box.width, 0.01), height: Math.max(box.height, 0.01) },
+				{ points: local, closed: false, name: n.name, fills: n.fills.map((f) => ({ ...f })), strokes: n.strokes.map((s) => ({ ...s })), effects: n.effects.map((e) => ({ ...e })), opacity: n.opacity },
+				parent && parent.type !== "page" ? parent.id : undefined,
+			);
+			second = created.id;
+		}
+		ed.commit();
+		// The piece being edited stays selected; the other is a layer of its own.
+		ed.select([id]);
+		void second;
+		this.mode = "select";
+		this.show();
 	}
 
 	/** The point or handle under a world point, handles of the active point first. */
@@ -301,6 +428,7 @@ export class PenController {
 			cursor: this.cursor,
 			active: this.active,
 			closing: this.drawing && this.points.length >= 2 && !!this.cursor && dist(this.cursor, this.points[0]) <= pick,
+			mode: this.mode,
 		};
 		this.ed.emit("overlay");
 	}

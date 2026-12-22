@@ -1,3 +1,4 @@
+import { canEditAsPath } from "./path-edit";
 import { makeNode } from "./document";
 import { Editor, Tool, selects, toolLayerType } from "./editor";
 import { Matrix, Point, Rect, apply, applyVector, invert, matrixRotation, rectFromPoints, unionRects } from "./geometry";
@@ -181,7 +182,7 @@ export class Interaction {
 		if (this.drag?.kind === "pan") return this.setCursor("grabbing");
 		if (ed.spacePan || ed.tool === "hand") return this.setCursor("grab");
 		if (!selects(ed.tool)) return this.setCursor(ed.tool === "text" ? "text" : "crosshair");
-		if (this.pen.editId) return this.setCursor("default");
+		if (this.pen.editId) return this.setCursor(this.pen.mode === "add" || this.pen.mode === "cut" ? "crosshair" : "default");
 		const { handle, rotate } = this.handleAt(screen);
 		if (handle) return this.setCursor(handle.kind.startsWith("end") ? "crosshair" : this.resizeCursor(handle));
 		if (rotate) return this.setCursor(ROTATE_CURSOR);
@@ -210,7 +211,7 @@ export class Interaction {
 
 	private snap(r: Rect, targets: Rect[], e: MouseEvent, x: Edge[] = ["min", "mid", "max"], y: Edge[] = ["min", "mid", "max"], spacing = false) {
 		// Holding Ctrl turns snapping off for fine placement.
-		if (e.ctrlKey && !e.metaKey) return { dx: 0, dy: 0, guides: [], measures: [] };
+		if ((e.ctrlKey && !e.metaKey) || !this.editor.snapToObjects) return { dx: 0, dy: 0, guides: [], measures: [] };
 		return snapRect(r, targets, this.threshold, { x, y, spacing });
 	}
 
@@ -512,9 +513,9 @@ export class Interaction {
 			if (Math.abs(delta.x) > Math.abs(delta.y)) delta.y = 0;
 			else delta.x = 0;
 		}
-		if (ed.snapToPixels) {
-			delta.x = Math.round(d.bounds.x + delta.x) - d.bounds.x;
-			delta.y = Math.round(d.bounds.y + delta.y) - d.bounds.y;
+		if (ed.snapStep) {
+			delta.x = ed.snapValue(d.bounds.x + delta.x) - d.bounds.x;
+			delta.y = ed.snapValue(d.bounds.y + delta.y) - d.bounds.y;
 		}
 		const moved = { ...d.bounds, x: d.bounds.x + delta.x, y: d.bounds.y + delta.y };
 		const snap = d.layoutDrop ? { dx: 0, dy: 0, guides: [], measures: [] } : this.snap(moved, d.targets, e, e.shiftKey && delta.x === 0 ? [] : undefined, e.shiftKey && delta.y === 0 ? [] : undefined, true);
@@ -552,9 +553,9 @@ export class Interaction {
 				const { id, s, world: m, aligned } = d.single;
 				const dl = applyVector(invert(m), { x: world.x - d.start.x, y: world.y - d.start.y });
 				let { W, H } = fit(s.w, s.h, dl);
-				if (aligned && ed.snapToPixels) {
-					W = Math.max(1, Math.round(W));
-					H = Math.max(1, Math.round(H));
+				if (aligned && ed.snapStep) {
+					W = Math.max(ed.snapStep, ed.snapValue(W));
+					H = Math.max(ed.snapStep, ed.snapValue(H));
 				}
 				let left = anchor(s.w, W, hx);
 				let top = anchor(s.h, H, hy);
@@ -675,7 +676,7 @@ export class Interaction {
 			const a = Math.round(Math.atan2(to.y - from.y, to.x - from.x) / step) * step;
 			p = { x: from.x + Math.cos(a) * len, y: from.y + Math.sin(a) * len };
 		}
-		if (this.editor.snapToPixels) p = { x: Math.round(p.x), y: Math.round(p.y) };
+		if (this.editor.snapStep) p = { x: this.editor.snapValue(p.x), y: this.editor.snapValue(p.y) };
 		return p;
 	}
 
@@ -694,7 +695,7 @@ export class Interaction {
 		}
 		const id = d.id;
 		if (d.type === "line") {
-			const start = ed.snapToPixels ? { x: Math.round(d.start.x), y: Math.round(d.start.y) } : d.start;
+			const start = ed.snapStep ? { x: ed.snapValue(d.start.x), y: ed.snapValue(d.start.y) } : d.start;
 			this.placeLine(id, start, this.constrainLine(start, world, e));
 			return;
 		}
@@ -706,10 +707,10 @@ export class Interaction {
 		}
 		if (e.altKey) a = { x: 2 * a.x - b.x, y: 2 * a.y - b.y };
 		let r = rectFromPoints(a, b);
-		if (ed.snapToPixels) {
-			const x = Math.round(r.x);
-			const y = Math.round(r.y);
-			r = { x, y, width: Math.max(1, Math.round(r.x + r.width) - x), height: Math.max(1, Math.round(r.y + r.height) - y) };
+		if (ed.snapStep) {
+			const x = ed.snapValue(r.x);
+			const y = ed.snapValue(r.y);
+			r = { x, y, width: Math.max(1, ed.snapValue(r.x + r.width) - x), height: Math.max(1, ed.snapValue(r.y + r.height) - y) };
 		}
 		ed.transact("Create", (tx) => {
 			const patch: Partial<DNode> = { width: Math.max(1, r.width), height: Math.max(1, r.height) };
@@ -753,7 +754,7 @@ export class Interaction {
 			if (text.textStyle) text.textStyle = { ...text.textStyle, fontSize: 14, lineHeight: 20 };
 			tx.insert(text, node.id);
 		}
-		const p = ed.snapToPixels ? { x: Math.round(at.x), y: Math.round(at.y) } : at;
+		const p = ed.snapStep ? { x: ed.snapValue(at.x), y: ed.snapValue(at.y) } : at;
 		ed.placeAt(tx, node.id, p);
 		ed.selection = [node.id];
 		ed.emit("selection");
@@ -920,7 +921,7 @@ export class Interaction {
 		}
 		const path = ed.hitPath(ed.screenToWorld(screen));
 		const single = ed.selectedNodes().length === 1 ? ed.selectedNodes()[0] : null;
-		if (single?.type === "path" && path.some((n) => n.id === single.id)) {
+		if (single && (single.type === "path" || canEditAsPath(single)) && path.some((n) => n.id === single.id)) {
 			this.pen.edit(single.id);
 			return;
 		}

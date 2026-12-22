@@ -1,8 +1,10 @@
-import { getIcon, getIconIds } from "obsidian";
+import { App, Modal, Notice, Setting, TAbstractFile, TFile, TFolder, getIcon, getIconIds, normalizePath, setIcon } from "obsidian";
+import { iconDrawing } from "../engine/icons";
 
 /**
- * The icons icon layers can use: the app's built-in Lucide set, and icons
- * other plugins add to the app.
+ * The icons icon layers can use: the app's built-in Lucide set, and sets
+ * the user imports, kept as SVG files in a vault folder (one subfolder per
+ * set) so they travel with the vault.
  */
 
 export interface IconSet {
@@ -11,41 +13,72 @@ export interface IconSet {
 }
 
 const LUCIDE = "lucide-";
-let names: Map<string, string[]> | null = null;
+/** Imported sets are named "vault:" and the folder's name. */
+const VAULT = "vault:";
+/** SVG files straight in the icon folder form this set. */
+export const DEFAULT_IMPORT_SET = "My icons";
 
-function load(): Map<string, string[]> {
-	if (names) return names;
-	const lucide: string[] = [];
-	const other: string[] = [];
-	for (const id of getIconIds()) {
-		if (id.startsWith(LUCIDE)) lucide.push(id.slice(LUCIDE.length));
-		else other.push(id);
-	}
-	names = new Map([
-		["lucide", lucide.sort()],
-		["app", other.sort()],
-	]);
-	return names;
+let lucide: string[] | null = null;
+/** Imported icons: set id to icon name to SVG markup. */
+const imported = new Map<string, Map<string, string>>();
+let app: App | null = null;
+let folder = "Design icons";
+let onChange: (() => void) | null = null;
+
+function lucideNames(): string[] {
+	if (!lucide) lucide = getIconIds().filter((id) => id.startsWith(LUCIDE)).map((id) => id.slice(LUCIDE.length)).sort();
+	return lucide;
 }
 
-/** Forgets the list, so icons a plugin added since are offered too. */
-export function refreshIconNames(): void {
-	names = null;
+/** The icon folder's sets, read from the vault; called on load and whenever the folder changes. */
+export async function loadImportedIcons(a: App, iconFolder: string, changed: () => void): Promise<void> {
+	app = a;
+	folder = normalizePath(iconFolder.trim() || "Design icons");
+	onChange = changed;
+	imported.clear();
+	const root = a.vault.getAbstractFileByPath(folder);
+	if (root instanceof TFolder) {
+		const read = async (f: TFile, set: string) => {
+			const svg = await a.vault.cachedRead(f);
+			if (!imported.has(set)) imported.set(set, new Map());
+			imported.get(set)?.set(f.basename, svg);
+		};
+		const jobs: Promise<void>[] = [];
+		for (const child of root.children) {
+			if (child instanceof TFile && child.extension === "svg") jobs.push(read(child, VAULT + DEFAULT_IMPORT_SET));
+			if (child instanceof TFolder) for (const f of child.children) if (f instanceof TFile && f.extension === "svg") jobs.push(read(f, VAULT + child.name));
+		}
+		await Promise.all(jobs);
+	}
+	changed();
+}
+
+/** Whether a vault file belongs to the icon folder, so a change to it reloads the sets. */
+export function inIconFolder(file: TAbstractFile, oldPath?: string): boolean {
+	const p = (path: string) => path === folder || path.startsWith(folder + "/");
+	return p(file.path) || (!!oldPath && p(oldPath));
+}
+
+export function iconFolder(): string {
+	return folder;
 }
 
 export function iconSets(): IconSet[] {
 	const sets: IconSet[] = [{ id: "lucide", label: "Lucide" }];
-	if (load().get("app")?.length) sets.push({ id: "app", label: "Plugin icons" });
+	const names = [...imported.keys()].sort((a, b) => a.localeCompare(b));
+	for (const id of names) sets.push({ id, label: id.slice(VAULT.length) });
 	return sets;
 }
 
 export function iconNames(set: string): string[] {
-	return load().get(set) ?? [];
+	if (set === "lucide") return lucideNames();
+	return [...(imported.get(set)?.keys() ?? [])].sort();
 }
 
 /** SVG markup of an icon, for the canvas to draw. */
 export function iconSvg(set: string, name: string): string | null {
-	const el = getIcon(set === "lucide" ? LUCIDE + name : name) ?? (set === "lucide" ? getIcon(name) : null);
+	if (set.startsWith(VAULT)) return imported.get(set)?.get(name) ?? null;
+	const el = getIcon(LUCIDE + name) ?? getIcon(name);
 	return el ? el.outerHTML : null;
 }
 
@@ -57,9 +90,133 @@ export function searchIcons(set: string, query: string, limit = 240): string[] {
 	const starts: string[] = [];
 	const contains: string[] = [];
 	for (const n of all) {
-		if (n.startsWith(q)) starts.push(n);
-		else if (n.includes(q)) contains.push(n);
+		const k = n.toLowerCase();
+		if (k.startsWith(q)) starts.push(n);
+		else if (k.includes(q)) contains.push(n);
 		if (starts.length >= limit) break;
 	}
 	return [...starts, ...contains].slice(0, limit);
+}
+
+/**
+ * Shows an icon in the interface. Imported icons are rebuilt from their
+ * shapes rather than inserted as markup, so nothing in a file can run.
+ */
+export function renderIcon(el: HTMLElement, set: string, name: string): void {
+	el.empty();
+	if (!set.startsWith(VAULT)) {
+		setIcon(el, name);
+		return;
+	}
+	const d = iconDrawing(set, name);
+	if (!d) return;
+	const svg = el.createSvg("svg", { cls: "svg-icon", attr: { viewBox: d.box.join(" "), "aria-hidden": "true" } });
+	for (const s of d.shapes) {
+		svg.createSvg("path", {
+			attr: {
+				d: s.d,
+				fill: s.filled ? "currentColor" : "none",
+				stroke: s.stroked ? "currentColor" : "none",
+				"stroke-width": String(d.strokeWidth),
+				"stroke-linecap": d.linecap,
+				"stroke-linejoin": d.linejoin,
+			},
+		});
+	}
+}
+
+/** An icon name from a file name: lower case, words joined by hyphens. */
+export function iconNameFrom(fileName: string): string {
+	return (
+		fileName
+			.replace(/\.svg$/i, "")
+			.trim()
+			.replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+			.toLowerCase()
+			.replace(/[^a-z0-9]+/g, "-")
+			.replace(/^-+|-+$/g, "") || "icon"
+	);
+}
+
+/** Asks for SVG files, then which set they go in, and copies them into the icon folder. Resolves to the set's id. */
+export function importIcons(a: App, into?: string): Promise<string | null> {
+	return new Promise((resolve) => {
+		const input = activeDocument.body.createEl("input", { type: "file", attr: { accept: ".svg,image/svg+xml", multiple: "" } });
+		input.hide();
+		input.addEventListener("change", () => {
+			const files = [...(input.files ?? [])];
+			input.remove();
+			if (!files.length) return resolve(null);
+			new ImportIconsModal(a, files, into?.startsWith(VAULT) ? into.slice(VAULT.length) : DEFAULT_IMPORT_SET, resolve).open();
+		});
+		input.click();
+	});
+}
+
+class ImportIconsModal extends Modal {
+	private done = false;
+
+	constructor(
+		app: App,
+		private readonly files: File[],
+		private set: string,
+		private readonly resolve: (set: string | null) => void,
+	) {
+		super(app);
+	}
+
+	onOpen(): void {
+		const { contentEl } = this;
+		this.setTitle(`Import ${this.files.length} icon${this.files.length === 1 ? "" : "s"}`);
+		contentEl.createEl("p", { cls: "setting-item-description", text: `They're saved as SVG files in ${folder}, one folder per set. Icons draw in one colour: the icon layer's fill.` });
+		const existing = iconSets().filter((s) => s.id.startsWith(VAULT)).map((s) => s.label);
+		new Setting(contentEl)
+			.setName("Set")
+			.setDesc(existing.length ? `A new name makes a new set. Existing: ${existing.join(", ")}.` : "A name for this group of icons.")
+			.addText((t) => {
+				t.setValue(this.set).onChange((v) => (this.set = v));
+				t.inputEl.addEventListener("keydown", (e) => {
+					if (e.key === "Enter") void this.save();
+				});
+				window.setTimeout(() => t.inputEl.select(), 0);
+			});
+		new Setting(contentEl)
+			.addButton((b) => b.setButtonText("Cancel").onClick(() => this.close()))
+			.addButton((b) => b.setButtonText("Import").setCta().onClick(() => void this.save()));
+	}
+
+	private async save(): Promise<void> {
+		const set = this.set.trim().replace(/[\\/:*?"<>|]/g, "-") || DEFAULT_IMPORT_SET;
+		const dir = normalizePath(set === DEFAULT_IMPORT_SET ? folder : `${folder}/${set}`);
+		const vault = this.app.vault;
+		for (const d of [folder, dir]) if (!vault.getAbstractFileByPath(d)) await vault.createFolder(d).catch(() => undefined);
+		let added = 0;
+		let skipped = 0;
+		for (const f of this.files) {
+			const text = await f.text();
+			if (!/<svg[\s>]/i.test(text)) {
+				skipped++;
+				continue;
+			}
+			const path = normalizePath(`${dir}/${iconNameFrom(f.name)}.svg`);
+			const existing = vault.getAbstractFileByPath(path);
+			if (existing instanceof TFile) await vault.modify(existing, text);
+			else await vault.create(path, text);
+			added++;
+		}
+		new Notice(`Imported ${added} icon${added === 1 ? "" : "s"} into ${set}${skipped ? `; ${skipped} file${skipped === 1 ? " wasn't" : "s weren't"} SVG` : ""}.`);
+		this.done = true;
+		this.resolve(VAULT + set);
+		this.close();
+	}
+
+	onClose(): void {
+		this.contentEl.empty();
+		if (!this.done) this.resolve(null);
+	}
+}
+
+/** Reloads the sets after an import, then tells the caller. */
+export async function reloadIcons(): Promise<void> {
+	if (app && onChange) await loadImportedIcons(app, folder, onChange);
 }

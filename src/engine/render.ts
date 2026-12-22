@@ -420,7 +420,8 @@ export class Renderer {
 		this.drawPage(cull);
 
 		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-		this.drawPixelGrid();
+		if (editor.grid.show) this.drawLayoutGrid();
+		if (editor.showPixelGrid) this.drawPixelGrid();
 		this.drawOverlay();
 	}
 
@@ -469,6 +470,41 @@ export class Renderer {
 			window.clearTimeout(this.settleTimer);
 			this.settleTimer = window.setTimeout(() => this.schedule(), 200);
 		}
+	}
+
+	/** The layout grid: a line every grid step, and a stronger one every eight; hidden when too dense to read. */
+	private drawLayoutGrid(): void {
+		const { ctx, editor } = this;
+		const size = Math.max(1, editor.grid.size);
+		const z = editor.camera.zoom;
+		let step = size;
+		while (step * z < 6) step *= 2;
+		const tl = editor.screenToWorld({ x: 0, y: 0 });
+		const br = editor.screenToWorld({ x: editor.viewport.width, y: editor.viewport.height });
+		const major = size * 8;
+		const lines = (strong: boolean) => {
+			ctx.beginPath();
+			for (let x = Math.floor(tl.x / step) * step; x <= br.x; x += step) {
+				if ((Math.abs(x % major) < 1e-6) !== strong) continue;
+				const sx = Math.round(editor.worldToScreen({ x, y: 0 }).x) + 0.5;
+				ctx.moveTo(sx, 0);
+				ctx.lineTo(sx, editor.viewport.height);
+			}
+			for (let y = Math.floor(tl.y / step) * step; y <= br.y; y += step) {
+				if ((Math.abs(y % major) < 1e-6) !== strong) continue;
+				const sy = Math.round(editor.worldToScreen({ x: 0, y }).y) + 0.5;
+				ctx.moveTo(0, sy);
+				ctx.lineTo(editor.viewport.width, sy);
+			}
+			ctx.stroke();
+		};
+		ctx.save();
+		ctx.lineWidth = 1;
+		ctx.strokeStyle = "rgba(128, 128, 128, 0.14)";
+		lines(false);
+		ctx.strokeStyle = "rgba(128, 128, 128, 0.28)";
+		lines(true);
+		ctx.restore();
 	}
 
 	private drawPixelGrid(): void {

@@ -1,8 +1,8 @@
 import { IconPicker } from "./icon-picker";
-import { iconNames, iconSets } from "./icon-library";
-import { setIcon, setTooltip } from "obsidian";
+import { importIcons, iconNames, iconSets, reloadIcons, renderIcon } from "./icon-library";
+import { App, setIcon, setTooltip } from "obsidian";
 import type { CodeFormat } from "../engine/code";
-import { Editor } from "../engine/editor";
+import { Editor, ViewOptions } from "../engine/editor";
 import { instanceRootOf, parseVariant, variantProperties } from "../engine/components";
 import { collections, findVariable, getPath } from "../engine/variables";
 import { hasLayout, sizingOf } from "../engine/layout";
@@ -14,6 +14,7 @@ import { PopMenu, dropdown } from "./popover";
 export type ExportFormat = "png" | "jpg" | "svg";
 
 export interface PropertiesHost {
+	readonly app: App;
 	exportSelection(format: "png" | "svg" | "code"): void;
 	/** Lets the user choose a vault image; resolves to its path. */
 	chooseImage(): Promise<string | null>;
@@ -29,6 +30,8 @@ export interface PropertiesHost {
 	linkResolves(link: string): boolean;
 	togglePanels(): void;
 	openDesignSystems(): void;
+	viewOptions(): ViewOptions;
+	setViewOptions(patch: Partial<ViewOptions>): void;
 	copyCode(format: CodeFormat): void;
 	saveCode(format: CodeFormat): void;
 	/** Website capture is available (desktop only). */
@@ -144,6 +147,8 @@ const SHORTCUTS: Record<string, [string, string[], string?][]> = {
 		["Zoom to selection", ["⇧ 2"]],
 		["Hide panels", ["⌘ \\"]],
 		["Hide agent character", ["⇧ ⌘ \\"]],
+		["Show grid", ["⌘ '"]],
+		["Snap to grid", ["⇧ ⌘ '"]],
 	],
 };
 
@@ -718,28 +723,20 @@ export class PropertiesPanel {
 		resetField.update();
 		this.add(resetField);
 		this.modeRow(page, () => [ed.pageId]);
-		const snap = page.createDiv({ cls: "dc-prop-row" });
-		snap.createSpan({ cls: "dc-prop-label", text: "Snap to pixels" });
-		setTooltip(snap, "Keep positions and sizes on whole pixels while drawing and moving.");
-		const toggle = snap.createDiv({ cls: "checkbox-container dc-toggle" });
-		toggle.setAttr("role", "switch");
-		toggle.tabIndex = 0;
-		const sync = () => {
-			toggle.toggleClass("is-enabled", ed.snapToPixels);
-			toggle.setAttr("aria-checked", String(ed.snapToPixels));
-		};
-		sync();
-		const flip = () => {
-			ed.snapToPixels = !ed.snapToPixels;
-			sync();
-		};
-		toggle.addEventListener("click", flip);
-		toggle.addEventListener("keydown", (e) => {
-			if (e.key === " " || e.key === "Enter") {
-				e.preventDefault();
-				flip();
-			}
-		});
+
+		// Grid and snapping: the user's preferences, the same in every design.
+		const snapping = this.section("Grid and snapping");
+		const opts = () => this.host.viewOptions();
+		const set = (patch: Partial<ViewOptions>) => this.host.setViewOptions(patch);
+		this.switchRow(snapping, "Show grid", "A grid over the canvas (⌘').", () => opts().grid.show, (v) => set({ grid: { ...opts().grid, show: v } }));
+		const sizeRow = snapping.createDiv({ cls: "dc-prop-row" });
+		sizeRow.createSpan({ cls: "dc-prop-label", text: "Grid size" });
+		const sizeWrap = sizeRow.createDiv({ cls: "dc-prop-control dc-grid-size" });
+		this.add(numberField(sizeWrap, ed, { label: "icon:grid-3x3", tooltip: "Grid size in pixels", suffix: "px", min: 1, max: 512, precision: 0, get: () => opts().grid.size, set: (v) => set({ grid: { ...opts().grid, size: Math.round(v) } }) }));
+		this.switchRow(snapping, "Snap to grid", "Moves and sizes land on the grid (⇧⌘').", () => opts().grid.snap, (v) => set({ grid: { ...opts().grid, snap: v } }));
+		this.switchRow(snapping, "Snap to layers", "Line up with other layers' edges and centres while moving. Hold Ctrl to skip it once.", () => opts().snapToObjects, (v) => set({ snapToObjects: v }));
+		this.switchRow(snapping, "Snap to pixels", "Keep positions and sizes on whole pixels while drawing and moving.", () => opts().snapToPixels, (v) => set({ snapToPixels: v }));
+		this.switchRow(snapping, "Pixel grid", "Show each pixel's edges when zoomed in far.", () => opts().showPixelGrid, (v) => set({ showPixelGrid: v }));
 
 		// Tokens: each collection at a glance; click to edit.
 		const cols = collections(ed.doc).filter((c) => c.variables.length);
@@ -970,21 +967,40 @@ export class PropertiesPanel {
 			const s = set();
 			const n = name();
 			glyph.empty();
-			if (n && s) setIcon(glyph, s === "lucide" ? n : n);
+			if (n && s) renderIcon(glyph, s, n);
 			label.setText(n ?? "Mixed");
 			label.toggleClass("is-mixed", !n);
+		};
+		// Imports SVG files, then shows their set's first icon on the selection.
+		const runImport = async () => {
+			const into = await importIcons(this.host.app, set() ?? undefined);
+			if (!into) return;
+			await reloadIcons();
+			const first = iconNames(into)[0];
+			if (first)
+				this.edit((n) => {
+					n.iconSet = into;
+					n.icon = first;
+				}, "iconSet");
+			this.render();
 		};
 		pick.addEventListener("click", (e) => {
 			e.preventDefault();
 			if (IconPicker.open) return IconPicker.open.hide();
 			pick.addClass("is-open");
-			const picker = new IconPicker(pick, set() ?? "lucide", name(), (v) => {
-				this.edit((n) => {
-					n.icon = v;
-					n.iconSet = set() ?? "lucide";
-				}, "icon");
-				show();
-			});
+			const picker = new IconPicker(
+				pick,
+				set() ?? "lucide",
+				name(),
+				(v) => {
+					this.edit((n) => {
+						n.icon = v;
+						n.iconSet = set() ?? "lucide";
+					}, "icon");
+					show();
+				},
+				() => void runImport(),
+			);
 			const hide = picker.hide.bind(picker);
 			picker.hide = () => {
 				hide();
@@ -996,10 +1012,16 @@ export class PropertiesPanel {
 		this.add({ el: pick, update: show });
 
 		const sets = iconSets();
+		const IMPORT = "__import__";
 		const lib = dropdown<string>(
 			body,
-			sets.map((s) => ({ value: s.id, label: s.label })),
+			[...sets.map((s) => ({ value: s.id, label: s.label })), { value: IMPORT, label: "Import icons…", icon: "upload" }],
 			(v) => {
+				if (v === IMPORT) {
+					lib.set(set() ?? "lucide");
+					void runImport();
+					return;
+				}
 				// Switching sets keeps the name when the new set has it, else takes its first icon.
 				const names = iconNames(v);
 				this.edit((n) => {
@@ -1027,6 +1049,34 @@ export class PropertiesPanel {
 			}),
 		);
 		void nodes;
+	}
+
+	/** A label and an on/off switch, kept in step with get. */
+	private switchRow(parent: HTMLElement, label: string, tooltip: string, get: () => boolean, set: (v: boolean) => void): void {
+		const row = parent.createDiv({ cls: "dc-prop-row" });
+		row.createSpan({ cls: "dc-prop-label", text: label });
+		setTooltip(row, tooltip);
+		const toggle = row.createDiv({ cls: "checkbox-container dc-toggle" });
+		toggle.setAttr("role", "switch");
+		toggle.setAttr("aria-label", label);
+		toggle.tabIndex = 0;
+		const sync = () => {
+			toggle.toggleClass("is-enabled", get());
+			toggle.setAttr("aria-checked", String(get()));
+		};
+		sync();
+		const flip = () => {
+			set(!get());
+			sync();
+		};
+		toggle.addEventListener("click", flip);
+		toggle.addEventListener("keydown", (e) => {
+			if (e.key === " " || e.key === "Enter") {
+				e.preventDefault();
+				flip();
+			}
+		});
+		this.add({ el: row, update: sync });
 	}
 
 	/** Opens the icon picker, as after placing a new icon. */

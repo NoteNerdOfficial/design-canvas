@@ -1,5 +1,6 @@
 import { App, Notice, Platform, PluginSettingTab, Setting } from "obsidian";
 import type DesignCanvasPlugin from "./main";
+import { DEFAULT_VIEW_OPTIONS, ViewOptions } from "./engine/editor";
 
 export interface DesignCanvasSettings {
 	mcpEnabled: boolean;
@@ -10,6 +11,10 @@ export interface DesignCanvasSettings {
 	panels: { left: boolean; right: boolean; tab: string };
 	/** Show a character on the canvas that follows what an agent is doing. */
 	agentCompanion: boolean;
+	/** Vault folder of imported icons: SVG files, one subfolder per set. */
+	iconFolder: string;
+	/** Snapping and grids, the same in every design. */
+	view: ViewOptions;
 }
 
 export const DEFAULT_SETTINGS: DesignCanvasSettings = {
@@ -19,6 +24,8 @@ export const DEFAULT_SETTINGS: DesignCanvasSettings = {
 	templateFolder: "",
 	panels: { left: true, right: true, tab: "layers" },
 	agentCompanion: true,
+	view: DEFAULT_VIEW_OPTIONS,
+	iconFolder: "Design icons",
 };
 
 /** A random token for the agent server: 32 hex characters. */
@@ -49,6 +56,21 @@ export class DesignCanvasSettingTab extends PluginSettingTab {
 					.onChange(async (v) => {
 						s.templateFolder = v;
 						await this.plugin.saveSettings();
+					}),
+			);
+
+		new Setting(containerEl).setName("Icons").setHeading();
+		new Setting(containerEl)
+			.setName("Icon folder")
+			.setDesc("Imported icons are kept here as SVG files. Each folder inside is an icon set; SVG files directly in it form My icons.")
+			.addText((t) =>
+				t
+					.setPlaceholder("Design icons")
+					.setValue(s.iconFolder)
+					.onChange(async (v) => {
+						s.iconFolder = v.trim() || "Design icons";
+						await this.plugin.saveSettings();
+						await this.plugin.reloadIcons();
 					}),
 			);
 

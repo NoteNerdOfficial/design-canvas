@@ -15,6 +15,7 @@ import { findFrame } from "./embed";
 import { CodeModal, codeText, saveCode } from "./code-modal";
 import { FindBox } from "./find";
 import { PopMenu, closeMenus } from "./popover";
+import type { PenEditMode } from "../engine/pen";
 import type { ExportFormat } from "./properties";
 import { PagePopover } from "./pages";
 import { DesignSystemsModal } from "./design-systems-modal";
@@ -100,6 +101,7 @@ export class DesignView extends TextFileView {
 	private viewerInput: ViewerInput | null = null;
 	private layers: LayersPanel | null = null;
 	private props: PropertiesPanel | null = null;
+	private toolbarEl: HTMLElement | null = null;
 	private canvasEl: HTMLCanvasElement | null = null;
 	private toolButtons = new Map<Tool, HTMLElement>();
 	private shapeTool: Tool = "rect";
@@ -141,6 +143,7 @@ export class DesignView extends TextFileView {
 	constructor(leaf: WorkspaceLeaf, private readonly plugin: DesignCanvasPlugin) {
 		super(leaf);
 		this.editor = new Editor(emptyFile(), this.measurer);
+		this.editor.setViewOptions(plugin.settings.view);
 		this.images = new VaultImages(this.app, () => {
 			// Cached frames drawn before the image arrived show a placeholder.
 			this.renderer?.cache.clear();
@@ -198,6 +201,10 @@ export class DesignView extends TextFileView {
 		placeImage: () => void this.placeImage(),
 		togglePanels: () => this.togglePanels(),
 		toggleAgent: () => void this.plugin.toggleAgentCompanion(),
+		toggleGrid: (snap: boolean) => {
+			const g = this.plugin.settings.view.grid;
+			void this.plugin.setViewOptions({ grid: snap ? { ...g, snap: !g.snap } : { ...g, show: !g.show } });
+		},
 		find: () => this.openFind(),
 	};
 
@@ -448,8 +455,11 @@ export class DesignView extends TextFileView {
 		});
 		this.layers = new LayersPanel(layersEl, this.editor);
 		this.props = new PropertiesPanel(propsEl, this.editor, {
+			app: this.app,
 			exportSelection: (f) => (f === "code" ? this.showCode() : void this.exportSelection(f)),
 			togglePanels: () => this.togglePanels(),
+			viewOptions: () => this.plugin.settings.view,
+			setViewOptions: (patch) => void this.plugin.setViewOptions(patch),
 			openDesignSystems: () => this.openDesignSystems(),
 			copyCode: (format) => {
 				const id = this.codeTarget();
@@ -482,6 +492,7 @@ export class DesignView extends TextFileView {
 		});
 
 		this.buildToolbar(stage);
+		this.buildPointBar(stage);
 		this.setupDrop(stage);
 		this.stageEl = stage;
 		// The agent companion stays over the same spot of the design as the view moves.
@@ -687,8 +698,59 @@ export class DesignView extends TextFileView {
 
 	// ------------------------------------------------------------ toolbar
 
+	/**
+	 * While a path's points are being edited, a bar above the toolbar offers
+	 * what a click does there (select, add, bend, cut), Delete and Done.
+	 */
+	private buildPointBar(stage: HTMLElement): void {
+		const bar = stage.createDiv({ cls: "dc-toolbar dc-point-bar", attr: { role: "toolbar", "aria-label": "Edit points" } });
+		bar.hide();
+		const modes: { mode: PenEditMode; icon: string; label: string; key: string }[] = [
+			{ mode: "select", icon: "mouse-pointer-2", label: "Select points: drag points and handles", key: "V" },
+			{ mode: "add", icon: "pen-tool", label: "Add point: click a segment", key: "P" },
+			{ mode: "bend", icon: "spline", label: "Bend: click a point to switch corner and curve, or drag to pull handles", key: "B" },
+			{ mode: "cut", icon: "scissors", label: "Cut: click a point or segment to open or split the path", key: "C" },
+		];
+		const buttons = new Map<PenEditMode, HTMLElement>();
+		for (const m of modes) {
+			const b = bar.createEl("button", { cls: "dc-tool clickable-icon", attr: { "aria-label": m.label.replace(/:.*/, "") } });
+			setIcon(b, m.icon);
+			setTooltip(b, `${m.label} (${m.key})`, { placement: "top" });
+			b.addEventListener("click", () => {
+				this.interaction?.pen.setMode(m.mode);
+				this.canvasEl?.focus();
+			});
+			buttons.set(m.mode, b);
+		}
+		bar.createDiv({ cls: "dc-toolbar-sep" });
+		const del = bar.createEl("button", { cls: "dc-tool clickable-icon", attr: { "aria-label": "Delete point" } });
+		setIcon(del, "trash-2");
+		setTooltip(del, "Delete the selected point (⌫)", { placement: "top" });
+		del.addEventListener("click", () => {
+			this.interaction?.pen.key("Delete");
+			this.canvasEl?.focus();
+		});
+		const done = bar.createEl("button", { cls: "dc-point-done", text: "Done" });
+		setTooltip(done, "Stop editing points (Enter)", { placement: "top" });
+		done.addEventListener("click", () => {
+			this.interaction?.pen.finish();
+			this.canvasEl?.focus();
+		});
+		const sync = () => {
+			const pen = this.interaction?.pen;
+			const on = !!pen?.editId;
+			bar.toggle(on);
+			this.toolbarEl?.toggleClass("is-editing-points", on);
+			if (!pen || !on) return;
+			for (const [mode, b] of buttons) b.toggleClass("is-active", pen.mode === mode);
+			del.toggleClass("is-disabled", pen.activeIndex === null);
+		};
+		this.register(this.editor.on("overlay", sync));
+	}
+
 	private buildToolbar(stage: HTMLElement): void {
 		const bar = stage.createDiv({ cls: "dc-toolbar" });
+		this.toolbarEl = bar;
 		const button = (icon: string, label: string, onClick: (e: MouseEvent) => void, cls = "") => {
 			const b = bar.createEl("button", { cls: `dc-tool clickable-icon ${cls}`.trim() });
 			setIcon(b, icon);
@@ -920,6 +982,13 @@ export class DesignView extends TextFileView {
 		this.companion.show({ doing: a.doing, target: a.target, point, mood: a.mood ?? null, expression: a.expression });
 	}
 
+	/** Draws everything again, as after icons or images change. */
+	redraw(): void {
+		this.renderer?.cache.clear();
+		this.renderer?.schedule();
+		this.props?.refresh();
+	}
+
 	hideAgentCompanion(): void {
 		this.companion?.hide();
 	}
@@ -992,12 +1061,13 @@ export class DesignView extends TextFileView {
 			menu.addItem((i) => i.setTitle("Zoom to selection").setHint("⇧2").onClick(() => ed.zoomToSelection()));
 			menu.addItem((i) => i.setTitle("Zoom to 100%").setHint("⇧0").onClick(() => ed.zoomAt(ed.visibleCenter(), 1)));
 			menu.addSeparator();
-			menu.addItem((i) =>
-				i
-					.setTitle("Snap to pixel grid")
-					.setChecked(ed.snapToPixels)
-					.onClick(() => (ed.snapToPixels = !ed.snapToPixels)),
-			);
+			const v = this.plugin.settings.view;
+			const set = (patch: Parameters<DesignCanvasPlugin["setViewOptions"]>[0]) => void this.plugin.setViewOptions(patch);
+			menu.addItem((i) => i.setTitle("Show grid").setHint("⌘'").setChecked(v.grid.show).onClick(() => set({ grid: { ...v.grid, show: !v.grid.show } })));
+			menu.addItem((i) => i.setTitle(`Snap to grid (${v.grid.size} px)`).setHint("⇧⌘'").setChecked(v.grid.snap).onClick(() => set({ grid: { ...v.grid, snap: !v.grid.snap } })));
+			menu.addItem((i) => i.setTitle("Snap to layers").setChecked(v.snapToObjects).onClick(() => set({ snapToObjects: !v.snapToObjects })));
+			menu.addItem((i) => i.setTitle("Snap to pixels").setChecked(v.snapToPixels).onClick(() => set({ snapToPixels: !v.snapToPixels })));
+			menu.addItem((i) => i.setTitle("Show pixel grid").setChecked(v.showPixelGrid).onClick(() => set({ showPixelGrid: !v.showPixelGrid })));
 			menu.showAt(z, "above");
 			void e;
 		});

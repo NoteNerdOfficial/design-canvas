@@ -1,5 +1,5 @@
 import { setIcon, setTooltip } from "obsidian";
-import { iconNames, searchIcons } from "./icon-library";
+import { iconNames, renderIcon, searchIcons } from "./icon-library";
 
 /**
  * A searchable grid of icons under a field. Picking one calls onPick; typing
@@ -19,6 +19,7 @@ export class IconPicker {
 		private readonly set: string,
 		private readonly current: string | null,
 		private readonly onPick: (name: string) => void,
+		private readonly onImport?: () => void,
 	) {
 		IconPicker.open?.hide();
 		IconPicker.open = this;
@@ -29,6 +30,16 @@ export class IconPicker {
 		this.input = search.createEl("input", { type: "text", attr: { placeholder: "Search icons", "aria-label": "Search icons", spellcheck: "false" } });
 		this.count = search.createSpan({ cls: "dc-icon-count" });
 		this.grid = this.el.createDiv({ cls: "dc-icon-grid", attr: { role: "listbox" } });
+		if (onImport) {
+			const foot = this.el.createDiv({ cls: "dc-icon-foot" });
+			const imp = foot.createEl("button", { cls: "dc-icon-import" });
+			setIcon(imp.createSpan({ cls: "dc-icon-import-glyph" }), "upload");
+			imp.createSpan({ text: "Import SVG icons…" });
+			imp.addEventListener("click", () => {
+				this.hide();
+				onImport();
+			});
+		}
 		this.input.addEventListener("input", () => this.render());
 		this.input.addEventListener("keydown", (e) => {
 			if (e.key === "Enter" && this.results.length) {
@@ -86,7 +97,7 @@ export class IconPicker {
 		for (const name of this.results) {
 			const b = this.grid.createEl("button", { cls: "dc-icon-cell clickable-icon", attr: { role: "option", "aria-label": name, "aria-selected": String(name === this.current) } });
 			if (name === this.current) b.addClass("is-current");
-			setIcon(b, this.set === "lucide" ? name : name);
+			renderIcon(b, this.set, name);
 			setTooltip(b, name, { placement: "top", delay: 300 });
 			b.addEventListener("click", () => this.pick(name));
 		}

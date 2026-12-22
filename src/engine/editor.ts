@@ -57,6 +57,21 @@ export function toolLayerType(tool: Tool): NodeType | null {
 	}
 }
 
+/** How the canvas snaps and which grids it shows: the user's preferences, the same in every design. */
+export interface ViewOptions {
+	snapToPixels: boolean;
+	snapToObjects: boolean;
+	showPixelGrid: boolean;
+	grid: { show: boolean; snap: boolean; size: number };
+}
+
+export const DEFAULT_VIEW_OPTIONS: ViewOptions = {
+	snapToPixels: true,
+	snapToObjects: true,
+	showPixelGrid: true,
+	grid: { show: false, snap: false, size: 8 },
+};
+
 /** screen = world × zoom + (x, y), in CSS pixels of the canvas. */
 export interface Camera {
 	x: number;
@@ -127,6 +142,33 @@ export class Editor {
 	marquee: Rect | null = null;
 	editingTextId: string | null = null;
 	snapToPixels = true;
+	/** Moving and resizing line up with other layers' edges and centres. */
+	snapToObjects = true;
+	/** The fine grid of pixels shown when zoomed in far. */
+	showPixelGrid = true;
+	/** A layout grid: shown over the canvas, and what moves and sizes snap to when snap is on. */
+	grid = { show: false, snap: false, size: 8 };
+
+	/** Takes on the user's snapping and grid preferences. */
+	setViewOptions(o: ViewOptions): void {
+		this.snapToPixels = o.snapToPixels;
+		this.snapToObjects = o.snapToObjects;
+		this.showPixelGrid = o.showPixelGrid;
+		this.grid = { ...o.grid, size: Math.max(1, Math.round(o.grid.size)) };
+		this.emit("overlay");
+	}
+
+	/** The step positions and sizes snap to: the grid's size, 1 for whole pixels, or 0 for none. */
+	get snapStep(): number {
+		if (this.grid.snap) return Math.max(1, this.grid.size);
+		return this.snapToPixels ? 1 : 0;
+	}
+
+	/** Rounds a value to the snap step. */
+	snapValue(v: number): number {
+		const s = this.snapStep;
+		return s ? Math.round(v / s) * s : v;
+	}
 	/** The kind of pointer drag running, for overlays that change during it. */
 	activeDrag: string | null = null;
 	/** The pen's path and points while drawing or editing one, for the overlay. */
