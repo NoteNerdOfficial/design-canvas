@@ -4035,3 +4035,39 @@ button.dc-dropdown.dc-team-lean {
 .dc-link-text-part select {
 	width: 100%;
 }
+
+/* New decision, with the template menu joined on its right. */
+.dc-notes-decide-split {
+	display: flex;
+	margin-top: 2px;
+}
+
+.dc-notes-decide-split .dc-notes-decide {
+	flex: 1;
+	margin-top: 0;
+	border-top-right-radius: 0;
+	border-bottom-right-radius: 0;
+}
+
+.dc-notes-decide-more {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	margin-left: 1px;
+	border-top-left-radius: 0;
+	border-bottom-left-radius: 0;
+	color: var(--text-muted);
+}
+
+.dc-notes-decide-more svg {
+	width: 14px;
+	height: 14px;
+}
+
+.dc-decision-templates-found {
+	padding: 0 0 12px;
+	margin-top: -6px;
+}

@@ -22,6 +22,8 @@ export class NotesPanel {
 		private readonly hoverParent: unknown,
 		/** Starts a decision about a frame (or the whole design), from a template. */
 		private readonly onNewDecision: (frame: string | null) => void,
+		/** The folder decision templates are kept in. */
+		private readonly templateFolder: () => string,
 	) {
 		el.addClass("dc-notes");
 	}
@@ -65,16 +67,42 @@ export class NotesPanel {
 		what.createSpan({ cls: "dc-notes-scope-name", text: scope ? ed.doc.must(scope).name : file.basename });
 		head.createDiv({ cls: "dc-notes-hint", text: scope ? "Notes about this frame, and about the whole design." : "Select a frame to see the notes about it." });
 
-		const add = head.createEl("button", { cls: "dc-notes-decide" });
+		const frame = scope ? ed.doc.must(scope).name : null;
+		const split = head.createDiv({ cls: "dc-notes-decide-split" });
+		const add = split.createEl("button", { cls: "dc-notes-decide" });
 		setIcon(add.createSpan(), "scale");
 		add.createSpan({ text: scope ? "New decision for this frame" : "New decision" });
-		add.addEventListener("click", () => this.onNewDecision(scope ? ed.doc.must(scope).name : null));
+		add.addEventListener("click", () => this.onNewDecision(frame));
+		// Which template to start from, and the way to change the template: where decisions are made, not only in settings.
+		const more = split.createEl("button", { cls: "dc-notes-decide-more", attr: { "aria-label": "Decision templates" } });
+		setIcon(more, "chevron-down");
+		more.addEventListener("click", (e) => this.templateMenu(e, frame));
 
 		const total = ctx.decisions.length + ctx.usedIn.length + ctx.fromLayers.length;
 		if (!total) return this.renderEmpty();
 		this.group("Decisions", "scale", ctx.decisions);
 		this.group("Used in", "file-text", ctx.usedIn);
 		this.group("Linked from layers", "link", ctx.fromLayers);
+	}
+
+	/** Start from a chosen template, or edit the templates, from beside the New decision button. */
+	private templateMenu(e: MouseEvent, frame: string | null): void {
+		const design = this.file();
+		if (!design) return;
+		const folder = this.templateFolder();
+		const templates = decisionTemplates(this.app, folder);
+		const go = (t: TFile | null) => void newDecision(this.app, design, frame, t).catch((err) => new Notice(`Couldn't start the decision: ${err instanceof Error ? err.message : String(err)}`));
+		const menu = new Menu();
+		menu.addItem((i) => i.setTitle("Start from").setIsLabel(true));
+		for (const t of templates) menu.addItem((i) => i.setTitle(t.basename).setIcon("file-text").onClick(() => go(t)));
+		if (!templates.length) menu.addItem((i) => i.setTitle("Built-in template").setIcon("file-text").onClick(() => go(null)));
+		menu.addSeparator();
+		if (templates.length === 1) menu.addItem((i) => i.setTitle("Edit the template").setIcon("pencil").onClick(() => openTemplate(this.app, templates[0])));
+		else if (templates.length > 1) for (const t of templates) menu.addItem((i) => i.setTitle(`Edit “${t.basename}”`).setIcon("pencil").onClick(() => openTemplate(this.app, t)));
+		else menu.addItem((i) => i.setTitle("Edit the template").setIcon("pencil").onClick(() => void addDecisionTemplate(this.app, folder)));
+		if (templates.length) menu.addItem((i) => i.setTitle("Add another template").setIcon("plus").onClick(() => void addDecisionTemplate(this.app, folder)));
+		menu.addItem((i) => i.setTitle(`Templates live in ${normalizePath(folder)}`).setIsLabel(true));
+		menu.showAtMouseEvent(e);
 	}
 
 	private group(title: string, icon: string, refs: NoteRef[]): void {
@@ -169,6 +197,25 @@ export class NotesPanel {
 		ul.createEl("li", { text: "Record why a frame looks the way it does with a decision." });
 		box.createDiv({ cls: "dc-notes-empty-foot", text: "Agents read these notes before they design." });
 	}
+}
+
+/** Writes the built-in decision template into the folder, under a free name, and opens it to change. */
+export async function addDecisionTemplate(app: App, folder: string): Promise<TFile> {
+	const dir = normalizePath(folder);
+	for (let at = "", parts = dir.split("/"), k = 0; k < parts.length; k++) {
+		at = at ? `${at}/${parts[k]}` : parts[k];
+		if (!app.vault.getAbstractFileByPath(at)) await app.vault.createFolder(at);
+	}
+	let path = normalizePath(`${dir}/Decision.md`);
+	for (let i = 2; app.vault.getAbstractFileByPath(path); i++) path = normalizePath(`${dir}/Decision ${i}.md`);
+	const file = await app.vault.create(path, DEFAULT_DECISION_TEMPLATE);
+	await app.workspace.getLeaf("tab").openFile(file, { active: true, state: { mode: "source" } });
+	return file;
+}
+
+/** Opens a template note for editing, in a tab of its own. */
+function openTemplate(app: App, t: TFile): void {
+	void app.workspace.getLeaf("tab").openFile(t, { active: true, state: { mode: "source" } });
 }
 
 /** The decision templates in a folder: every note in it, by name. */

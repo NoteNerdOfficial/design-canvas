@@ -1,10 +1,10 @@
+import { addDecisionTemplate, decisionTemplates } from "./view/notes-panel";
 import { App, Notice, Platform, PluginSettingTab, Setting, normalizePath, setIcon } from "obsidian";
 import type DesignCanvasPlugin from "./main";
 import { showConnectionCheck } from "./connection-check";
 import { DEFAULT_VIEW_OPTIONS, ViewOptions } from "./engine/editor";
 import type { StoredAgent } from "./team";
 import { openWelcome } from "./welcome";
-import { DEFAULT_DECISION_TEMPLATE } from "./engine/decision-template";
 
 export interface DesignCanvasSettings {
 	mcpEnabled: boolean;
@@ -126,8 +126,18 @@ export class DesignCanvasSettingTab extends PluginSettingTab {
 				b
 					.setButtonText("Add a template")
 					.setTooltip("Writes the built-in template into the folder, to change as you like")
-					.onClick(() => void this.addDecisionTemplate()),
+					.onClick(() => void addDecisionTemplate(this.plugin.app, this.plugin.decisionTemplateFolder()).then(() => this.display())),
 			);
+		{
+			// Says what New decision will use, so an empty folder isn't a mystery.
+			const found = decisionTemplates(this.plugin.app, this.plugin.decisionTemplateFolder());
+			const note = containerEl.createDiv({ cls: "setting-item-description dc-decision-templates-found" });
+			note.setText(
+				found.length
+					? `Found ${found.length === 1 ? "1 template" : `${found.length} templates`}: ${found.map((f) => f.basename).join(", ")}.`
+					: `No templates in ${this.plugin.decisionTemplateFolder()} yet, so New decision uses the built-in one. Add a template to change it.`,
+			);
+		}
 
 		new Setting(containerEl).setName("Icons").setHeading();
 		new Setting(containerEl)
@@ -253,20 +263,6 @@ export class DesignCanvasSettingTab extends PluginSettingTab {
 	}
 
 	/** Buy me a coffee, then the author's other plugins that go well with this one. */
-	/** Writes the built-in decision template into the template folder and opens it. */
-	private async addDecisionTemplate(): Promise<void> {
-		const { app } = this.plugin;
-		const folder = normalizePath(this.plugin.decisionTemplateFolder());
-		for (let at = "", parts = folder.split("/"), k = 0; k < parts.length; k++) {
-			at = at ? `${at}/${parts[k]}` : parts[k];
-			if (!app.vault.getAbstractFileByPath(at)) await app.vault.createFolder(at);
-		}
-		let path = normalizePath(`${folder}/Decision.md`);
-		for (let i = 2; app.vault.getAbstractFileByPath(path); i++) path = normalizePath(`${folder}/Decision ${i}.md`);
-		const file = await app.vault.create(path, DEFAULT_DECISION_TEMPLATE);
-		await app.workspace.getLeaf("tab").openFile(file, { state: { mode: "source" } });
-	}
-
 	private displaySupport(containerEl: HTMLElement): void {
 		new Setting(containerEl).setName("Support").setHeading();
 		new Setting(containerEl)
