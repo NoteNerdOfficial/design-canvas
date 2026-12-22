@@ -1,10 +1,11 @@
-import { App, DropdownComponent, FuzzyMatch, FuzzySuggestModal, Modal, Notice, Setting, TFile, setIcon } from "obsidian";
+import { App, FuzzyMatch, FuzzySuggestModal, Modal, Notice, Setting, TFile, setIcon } from "obsidian";
 import type { Editor } from "../engine/editor";
 import type { DNode, TextFrom } from "../engine/types";
 import { copyRange, plainText, propertyText, splitLinkText } from "../engine/note-text";
 import { describeFrom, matchPart, sameFrom } from "../engine/copy-match";
 export { describeFrom };
 import type { NoteTextSync } from "./note-sync";
+import { dropdown } from "./popover";
 
 /**
  * Linking a design's text to the copy in a note, by choosing rather than
@@ -175,19 +176,21 @@ class LinkTextModal extends Modal {
 			new NotePicker(this.app, (f) => void noteParts(this.app, f, this.design.path).then((ps) => new LinkTextModal(this.app, this.ed, this.sync, this.design, this.frameId, f, ps, this.texts).open()), "Choose the note that holds the copy for this frame").open();
 		});
 
-		new Setting(contentEl)
+		const source = new Setting(contentEl)
 			.setName("Words come from")
-			.setDesc(this.fromDesign ? "Each layer's words are written into the note, then the two stay in step." : "Each layer takes the note's words, then the two stay in step.")
-			.addDropdown((d) =>
-				d
-					.addOption("note", "The note")
-					.addOption("design", "The design")
-					.setValue(this.fromDesign ? "design" : "note")
-					.onChange((v) => {
-						this.fromDesign = v === "design";
-						this.render();
-					}),
-			);
+			.setDesc(this.fromDesign ? "Each layer's words are written into the note, then the two stay in step." : "Each layer takes the note's words, then the two stay in step.");
+		dropdown<"note" | "design">(
+			source.controlEl,
+			[
+				{ value: "note", label: "The note" },
+				{ value: "design", label: "The design" },
+			],
+			(v) => {
+				this.fromDesign = v === "design";
+				this.render();
+			},
+			{ title: "Words come from", cls: "dc-link-text-source" },
+		).set(this.fromDesign ? "design" : "note");
 
 		const table = contentEl.createDiv({ cls: "dc-link-text-rows" });
 		for (const t of this.texts) {
@@ -196,12 +199,16 @@ class LinkTextModal extends Modal {
 			left.createDiv({ cls: "dc-link-text-name", text: t.name });
 			left.createDiv({ cls: "dc-link-text-words", text: (t.text ?? "").slice(0, 80) || "(empty)" });
 			setIcon(row.createSpan({ cls: "dc-link-text-arrow" }), this.fromDesign ? "arrow-right" : "arrow-left");
-			const d = new DropdownComponent(row.createDiv({ cls: "dc-link-text-part" }));
-			d.addOption(NONE, "Not linked");
-			for (const p of this.parts) d.addOption(key(p.from), `${p.kind === "property" ? "Property" : p.kind === "block" ? "Block" : "#".repeat(p.level ?? 2)} ${p.label}${p.words ? `: ${p.words.slice(0, 40)}` : ""}`);
-			d.addOption(NEW, `New heading “${t.name}”`);
-			d.setValue(this.choice.get(t.id) ?? NONE);
-			d.onChange((v) => this.choice.set(t.id, v));
+			const options = [
+				{ value: NONE, label: "Not linked" },
+				...this.parts.map((p) => ({
+					value: key(p.from),
+					label: `${p.label}${p.words ? `: ${p.words.slice(0, 40)}` : ""}`,
+					icon: p.kind === "property" ? "list" : p.kind === "block" ? "square-asterisk" : "heading",
+				})),
+				{ value: NEW, label: `New heading “${t.name}”`, icon: "plus" },
+			];
+			dropdown<string>(row.createDiv({ cls: "dc-link-text-part" }), options, (v) => this.choice.set(t.id, v), { title: `Copy for ${t.name}`, cls: "dc-grow" }).set(this.choice.get(t.id) ?? NONE);
 		}
 
 		const n = [...this.choice.values()].filter((v) => v !== NONE).length;

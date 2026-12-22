@@ -4032,8 +4032,12 @@ button.dc-dropdown.dc-team-lean {
 	color: var(--text-faint);
 }
 
-.dc-link-text-part select {
+.dc-link-text-part .dc-dropdown {
 	width: 100%;
+}
+
+.dc-link-text-source {
+	width: 160px;
 }
 
 /* New decision, with the template menu joined on its right. */

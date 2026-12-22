@@ -3,6 +3,7 @@ import { DEFAULT_DECISION_TEMPLATE, type DecisionBody, fillDecisionBody, fillDec
 import type { Editor } from "../engine/editor";
 import { type NoteRef, designContext, topFrameOf } from "../notes-context";
 import { availablePath } from "./notes";
+import { PopMenu } from "./popover";
 
 /**
  * The Notes tab: the notes behind the design, or behind the selected frame.
@@ -76,7 +77,7 @@ export class NotesPanel {
 		// Which template to start from, and the way to change the template: where decisions are made, not only in settings.
 		const more = split.createEl("button", { cls: "dc-notes-decide-more", attr: { "aria-label": "Decision templates" } });
 		setIcon(more, "chevron-down");
-		more.addEventListener("click", (e) => this.templateMenu(e, frame));
+		more.addEventListener("click", () => this.templateMenu(more, frame));
 
 		const total = ctx.decisions.length + ctx.usedIn.length + ctx.fromLayers.length;
 		if (!total) return this.renderEmpty();
@@ -86,23 +87,25 @@ export class NotesPanel {
 	}
 
 	/** Start from a chosen template, or edit the templates, from beside the New decision button. */
-	private templateMenu(e: MouseEvent, frame: string | null): void {
+	private templateMenu(anchor: HTMLElement, frame: string | null): void {
 		const design = this.file();
 		if (!design) return;
 		const folder = this.templateFolder();
 		const templates = decisionTemplates(this.app, folder);
 		const go = (t: TFile | null) => void newDecision(this.app, design, frame, t).catch((err) => new Notice(`Couldn't start the decision: ${err instanceof Error ? err.message : String(err)}`));
-		const menu = new Menu();
-		menu.addItem((i) => i.setTitle("Start from").setIsLabel(true));
-		for (const t of templates) menu.addItem((i) => i.setTitle(t.basename).setIcon("file-text").onClick(() => go(t)));
-		if (!templates.length) menu.addItem((i) => i.setTitle("Built-in template").setIcon("file-text").onClick(() => go(null)));
+		const menu = new PopMenu();
+		for (const t of templates) menu.addItem((i) => i.setTitle(`Start from ${t.basename}`).setIcon("file-text").onClick(() => go(t)));
+		if (!templates.length) menu.addItem((i) => i.setTitle("Start from the built-in template").setIcon("file-text").onClick(() => go(null)));
 		menu.addSeparator();
 		if (templates.length === 1) menu.addItem((i) => i.setTitle("Edit the template").setIcon("pencil").onClick(() => openTemplate(this.app, templates[0])));
 		else if (templates.length > 1) for (const t of templates) menu.addItem((i) => i.setTitle(`Edit “${t.basename}”`).setIcon("pencil").onClick(() => openTemplate(this.app, t)));
 		else menu.addItem((i) => i.setTitle("Edit the template").setIcon("pencil").onClick(() => void addDecisionTemplate(this.app, folder)));
 		if (templates.length) menu.addItem((i) => i.setTitle("Add another template").setIcon("plus").onClick(() => void addDecisionTemplate(this.app, folder)));
-		menu.addItem((i) => i.setTitle(`Templates live in ${normalizePath(folder)}`).setIsLabel(true));
-		menu.showAtMouseEvent(e);
+		menu.addSeparator();
+		menu.addItem((i) => i.setTitle(`Templates live in ${normalizePath(folder)}`).setIcon("folder").setDisabled(true));
+		anchor.addClass("is-open");
+		menu.onClose(() => anchor.removeClass("is-open"));
+		menu.showAt(anchor.parentElement ?? anchor, "below", true);
 	}
 
 	private group(title: string, icon: string, refs: NoteRef[]): void {
