@@ -477,6 +477,21 @@ export class Renderer {
 		}
 		for (const m of editor.measures) this.drawMeasure(m);
 
+		// Where dragged layers will land in an auto-layout frame.
+		if (editor.dropLine) {
+			const l = editor.dropLine;
+			const a = editor.worldToScreen({ x: l.x1, y: l.y1 });
+			const b = editor.worldToScreen({ x: l.x2, y: l.y2 });
+			ctx.strokeStyle = theme.accent;
+			ctx.lineWidth = 2;
+			ctx.lineCap = "round";
+			ctx.beginPath();
+			ctx.moveTo(a.x, a.y);
+			ctx.lineTo(b.x, b.y);
+			ctx.stroke();
+			ctx.lineCap = "butt";
+		}
+
 		// Marquee.
 		const mq = editor.marquee;
 		if (mq) {

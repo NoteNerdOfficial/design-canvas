@@ -138,6 +138,7 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 			return run(() => editor.nudge(0, e.shiftKey ? 10 : 1));
 	}
 
+	if (code === "KeyA" && e.shiftKey && !mod && !e.altKey) return run(() => editor.addAutoLayout());
 	if (!e.shiftKey && TOOL_KEYS[key]) return run(() => editor.setTool(TOOL_KEYS[key]));
 	return false;
 }

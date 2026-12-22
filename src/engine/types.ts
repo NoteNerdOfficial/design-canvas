@@ -65,6 +65,27 @@ export interface TextStyle {
 	align: TextAlign;
 }
 
+export type LayoutDirection = "horizontal" | "vertical";
+export type LayoutAlign = "start" | "center" | "end";
+export type LayoutJustify = LayoutAlign | "space-between";
+
+/** Stacks a frame's children in a row or column. */
+export interface AutoLayout {
+	direction: LayoutDirection;
+	gap: number;
+	padding: { top: number; right: number; bottom: number; left: number };
+	/** Placement along the direction. */
+	justify: LayoutJustify;
+	/** Placement across the direction. */
+	align: LayoutAlign;
+}
+
+/** fixed keeps the size; hug fits the content; fill takes the space left in an auto-layout parent. */
+export type SizingMode = "fixed" | "hug" | "fill";
+
+export type HConstraint = "left" | "right" | "left-right" | "center" | "scale";
+export type VConstraint = "top" | "bottom" | "top-bottom" | "center" | "scale";
+
 /**
  * One layer. Position is relative to the parent; the local transform is
  * translate(x, y) then rotate(rotation) around the layer's own origin.
@@ -92,6 +113,14 @@ export interface DNode {
 	text?: string;
 	textStyle?: TextStyle;
 	textResize?: TextResize;
+	/** Frames only: stack children automatically. */
+	layout?: AutoLayout | null;
+	/** How width (h) and height (v) are decided inside or by auto layout. Default fixed. */
+	sizing?: { h: SizingMode; v: SizingMode };
+	/** Keeps a child of an auto-layout frame out of the flow, placed freely. */
+	absolute?: boolean;
+	/** How a child of a normal frame follows when the frame is resized. Default left and top. */
+	constraints?: { h: HConstraint; v: VConstraint };
 }
 
 export interface DesignFile {

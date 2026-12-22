@@ -279,3 +279,90 @@ describe("measurements", () => {
 		expect([v.axis, v.from, v.to]).toEqual(["y", 10, 40]);
 	});
 });
+
+describe("auto layout", () => {
+	const setup = () => {
+		const ed = new Editor(emptyFile(), measurer);
+		const frame = ed.createNode("frame", { x: 0, y: 0, width: 300, height: 200 });
+		const a = ed.createNode("rect", { x: 10, y: 10, width: 50, height: 40 }, {}, frame.id);
+		const b = ed.createNode("rect", { x: 100, y: 10, width: 30, height: 60 }, {}, frame.id);
+		return { ed, frame, a, b };
+	};
+
+	it("infers a row from the children and hugs them", () => {
+		const { ed, frame, a, b } = setup();
+		ed.select([frame.id]);
+		ed.addAutoLayout();
+		const f = ed.doc.must(frame.id);
+		expect(f.layout?.direction).toBe("horizontal");
+		expect(f.layout?.gap).toBe(40);
+		expect(f.layout?.padding).toEqual({ top: 10, left: 10, right: 170, bottom: 130 });
+		// Hug: padding + 50 + 40 + 30 wide, padding + tallest child high.
+		expect([f.width, f.height]).toEqual([10 + 50 + 40 + 30 + 170, 10 + 60 + 130]);
+		expect([ed.doc.must(a.id).x, ed.doc.must(b.id).x]).toEqual([10, 100]);
+	});
+
+	it("restacks when a child grows, and undoes in one step", () => {
+		const { ed, frame, a, b } = setup();
+		ed.updateNodes([frame.id], (n) => {
+			n.layout = { direction: "vertical", gap: 8, padding: { top: 4, right: 4, bottom: 4, left: 4 }, justify: "start", align: "center" };
+			n.sizing = { h: "hug", v: "hug" };
+		});
+		expect(ed.doc.must(b.id).y).toBe(4 + 40 + 8);
+		expect(ed.doc.must(frame.id).width).toBe(4 + 50 + 4);
+		// Centred across: the narrower child sits in the middle.
+		expect(ed.doc.must(b.id).x).toBe(4 + (50 - 30) / 2);
+		ed.updateNodes([a.id], (n) => (n.height = 100));
+		expect(ed.doc.must(b.id).y).toBe(4 + 100 + 8);
+		expect(ed.doc.must(frame.id).height).toBe(4 + 100 + 8 + 60 + 4);
+		ed.undo();
+		expect(ed.doc.must(b.id).y).toBe(4 + 40 + 8);
+	});
+
+	it("shares space between fill children and supports space between", () => {
+		const { ed, frame, a, b } = setup();
+		ed.updateNodes([frame.id], (n) => (n.layout = { direction: "horizontal", gap: 10, padding: { top: 0, right: 0, bottom: 0, left: 0 }, justify: "start", align: "start" }));
+		ed.updateNodes([a.id, b.id], (n) => (n.sizing = { h: "fill", v: "fill" }));
+		expect([ed.doc.must(a.id).width, ed.doc.must(b.id).width]).toEqual([145, 145]);
+		expect(ed.doc.must(b.id).x).toBe(155);
+		expect(ed.doc.must(a.id).height).toBe(200);
+		ed.updateNodes([a.id, b.id], (n) => (n.sizing = { h: "fixed", v: "fixed" }));
+		ed.updateNodes([frame.id], (n) => n.layout && (n.layout.justify = "space-between"));
+		expect(ed.doc.must(b.id).x).toBe(300 - 145);
+	});
+
+	it("leaves hidden and absolute children out of the flow", () => {
+		const { ed, frame, a, b } = setup();
+		ed.updateNodes([a.id], (n) => (n.absolute = true));
+		ed.updateNodes([frame.id], (n) => (n.layout = { direction: "horizontal", gap: 0, padding: { top: 0, right: 0, bottom: 0, left: 0 }, justify: "start", align: "start" }));
+		expect(ed.doc.must(a.id).x).toBe(10);
+		expect(ed.doc.must(b.id).x).toBe(0);
+	});
+
+	it("wraps loose layers in a new auto-layout frame", () => {
+		const ed = new Editor(emptyFile(), measurer);
+		const a = ed.createNode("rect", { x: 0, y: 0, width: 20, height: 20 });
+		const b = ed.createNode("rect", { x: 0, y: 30, width: 20, height: 20 });
+		ed.select([a.id, b.id]);
+		ed.addAutoLayout();
+		const f = ed.doc.must(ed.selection[0]);
+		expect(f.layout?.direction).toBe("vertical");
+		expect(f.layout?.gap).toBe(10);
+		expect([f.width, f.height]).toEqual([20, 50]);
+		ed.undo();
+		expect(ed.doc.get(f.id)).toBeUndefined();
+		expect(ed.doc.must(a.id).parent).toBe(ed.pageId);
+	});
+
+	it("finds where a dragged layer would drop", async () => {
+		const { dropTarget } = await import("../src/engine/layout");
+		const { ed, frame, a, b } = setup();
+		ed.updateNodes([frame.id], (n) => (n.layout = { direction: "horizontal", gap: 10, padding: { top: 0, right: 0, bottom: 0, left: 0 }, justify: "start", align: "start" }));
+		const f = ed.doc.must(frame.id) as Parameters<typeof dropTarget>[1];
+		expect(dropTarget(ed.doc, f, { x: 0, y: 5 }, new Set()).index).toBe(0);
+		expect(dropTarget(ed.doc, f, { x: 56, y: 5 }, new Set()).index).toBe(1);
+		expect(dropTarget(ed.doc, f, { x: 200, y: 5 }, new Set()).index).toBe(2);
+		expect(dropTarget(ed.doc, f, { x: 200, y: 5 }, new Set([b.id])).index).toBe(1);
+		void a;
+	});
+});

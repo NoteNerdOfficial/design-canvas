@@ -14,6 +14,7 @@ import {
 } from "./geometry";
 import { Guide, Measure } from "./snap";
 import { ImageSource } from "./images";
+import { LayoutSlot, defaultLayout, hasLayout, settleLayout, sizingOf } from "./layout";
 import { TextMeasurer, fittedTextSize } from "./text";
 import { DesignFile, DNode, NodeType, isContainer } from "./types";
 
@@ -73,6 +74,12 @@ export class Editor {
 	snapToPixels = true;
 	/** The kind of pointer drag running, for overlays that change during it. */
 	activeDrag: string | null = null;
+	/** Layers being dragged out of an auto-layout flow; layout skips them. */
+	floating = new Set<string>();
+	/** Space held open in an auto-layout frame for the layers being dragged. */
+	slot: LayoutSlot | null = null;
+	/** Where a drag will land inside an auto-layout frame, drawn as a line. */
+	dropLine: { x1: number; y1: number; x2: number; y2: number } | null = null;
 	/** Decoded vault images, provided by the host. */
 	images: ImageSource | null = null;
 	/** Canvas colour from the app theme, used when the page sets none. */
@@ -125,6 +132,7 @@ export class Editor {
 	transact<T>(label: string, fn: (tx: Transaction) => T, coalesceKey?: string): T {
 		if (this.gesture) {
 			const result = fn(this.gesture);
+			this.settle(this.gesture);
 			this.emit("doc", { live: true });
 			return result;
 		}
@@ -133,6 +141,7 @@ export class Editor {
 		let result: T;
 		try {
 			result = fn(tx);
+			this.settle(tx);
 		} catch (err) {
 			tx.rollback();
 			throw err;
@@ -159,6 +168,12 @@ export class Editor {
 		const tx = this.gesture;
 		if (!tx) return null;
 		this.gesture = null;
+		if (this.floating.size || this.dropLine || this.slot) {
+			this.floating = new Set();
+			this.dropLine = null;
+			this.slot = null;
+			this.settle(tx);
+		}
 		this.selection = this.selection.filter((id) => this.doc.nodes.has(id));
 		const change = tx.finish(this.gestureSelection, [...this.selection]);
 		if (change) this.history.push(change);
@@ -174,6 +189,9 @@ export class Editor {
 		const tx = this.gesture;
 		if (!tx) return;
 		this.gesture = null;
+		this.floating = new Set();
+		this.dropLine = null;
+		this.slot = null;
 		tx.rollback();
 		this.selection = this.gestureSelection.filter((id) => this.doc.nodes.has(id));
 		this.guides = [];
@@ -185,7 +203,13 @@ export class Editor {
 
 	/** Tells listeners about edits made inside the running gesture. */
 	changed(): void {
+		if (this.gesture) this.settle(this.gesture);
 		this.emit("doc", { live: true });
+	}
+
+	/** Brings auto layout up to date with the edits in a transaction. */
+	private settle(tx: Transaction): void {
+		settleLayout(tx, this.measurer, this.floating, this.slot);
 	}
 
 	undo(): void {
@@ -684,6 +708,98 @@ export class Editor {
 			this.refitGroups(tx, [parentId]);
 			this.selection = [wrapper.id];
 		});
+	}
+
+	// ---------------------------------------------------------- auto layout
+
+	/**
+	 * Adds auto layout: to a selected frame, guessing direction, gap and
+	 * padding from how its children sit; otherwise wraps the selection in a
+	 * new auto-layout frame.
+	 */
+	addAutoLayout(): void {
+		const sel = this.topSelection();
+		if (!sel.length) return;
+		const only = sel.length === 1 ? this.doc.must(sel[0]) : null;
+		if (only && only.type === "frame" && !only.layout) {
+			this.transact("Add auto layout", (tx) => this.applyInferredLayout(tx, only.id, true));
+			return;
+		}
+		if (only && hasLayout(only)) return;
+		this.wrap("frame");
+		const frame = this.selection[0];
+		if (!frame) return;
+		this.transact(
+			"Add auto layout",
+			(tx) => {
+				tx.update(frame, { fills: [], clipsContent: false });
+				this.applyInferredLayout(tx, frame, false);
+			},
+			undefined,
+		);
+		// Wrapping and layout read as one step.
+		this.history.mergeLast();
+	}
+
+	private applyInferredLayout(tx: Transaction, frameId: string, keepPadding: boolean): void {
+		const f = this.doc.must(frameId);
+		const kids = f.children.map((id) => this.doc.must(id)).filter((c) => c.visible);
+		const spanX = kids.length ? Math.max(...kids.map((c) => c.x + c.width)) - Math.min(...kids.map((c) => c.x)) : 0;
+		const spanY = kids.length ? Math.max(...kids.map((c) => c.y + c.height)) - Math.min(...kids.map((c) => c.y)) : 0;
+		const sumW = kids.reduce((s, c) => s + c.width, 0);
+		const sumH = kids.reduce((s, c) => s + c.height, 0);
+		// Side by side when the children spread more across than down.
+		const direction = kids.length > 1 && spanX - sumW >= spanY - sumH && spanX >= spanY ? "horizontal" : "vertical";
+		const layout = defaultLayout(direction);
+		const horizontal = direction === "horizontal";
+		const sorted = [...kids].sort((a, b) => (horizontal ? a.x - b.x : a.y - b.y));
+		if (sorted.length > 1) {
+			const gaps = sorted.slice(1).map((c, i) => (horizontal ? c.x - (sorted[i].x + sorted[i].width) : c.y - (sorted[i].y + sorted[i].height)));
+			layout.gap = Math.max(0, Math.round(gaps.reduce((s, g) => s + g, 0) / gaps.length));
+		}
+		if (keepPadding && kids.length) {
+			const minX = Math.min(...kids.map((c) => c.x));
+			const minY = Math.min(...kids.map((c) => c.y));
+			const maxX = Math.max(...kids.map((c) => c.x + c.width));
+			const maxY = Math.max(...kids.map((c) => c.y + c.height));
+			const r = (v: number) => Math.max(0, Math.round(v));
+			layout.padding = { top: r(minY), left: r(minX), right: r(f.width - maxX), bottom: r(f.height - maxY) };
+		} else if (!keepPadding) {
+			layout.padding = { top: 0, right: 0, bottom: 0, left: 0 };
+		}
+		tx.update(frameId, { layout, sizing: { h: "hug", v: "hug" }, children: [...sorted.map((c) => c.id), ...f.children.filter((id) => !sorted.some((c) => c.id === id))] });
+	}
+
+	removeAutoLayout(): void {
+		const ids = this.selection.filter((id) => hasLayout(this.doc.get(id)));
+		if (!ids.length) return;
+		this.transact("Remove auto layout", (tx) => {
+			for (const id of ids) {
+				tx.update(id, { layout: null, sizing: undefined });
+				for (const c of this.doc.must(id).children) if (this.doc.must(c).sizing) tx.update(c, { sizing: undefined });
+			}
+		});
+	}
+
+	/** Sets how width or height is decided, keeping text resize modes in step. */
+	setSizing(axis: "h" | "v", mode: "fixed" | "hug" | "fill"): void {
+		this.transact(
+			"Sizing",
+			(tx) => {
+				for (const id of this.selection) {
+					const n = this.doc.must(id);
+					const cur = sizingOf(n, this.doc.get(n.parent));
+					const next = { ...cur, [axis]: mode };
+					const patch: Partial<DNode> = { sizing: next };
+					if (n.type === "text") {
+						if (axis === "h") patch.textResize = mode === "hug" ? "width" : "height";
+						else if (mode === "fixed") patch.textResize = "fixed";
+						else if (n.textResize === "fixed") patch.textResize = "height";
+					}
+					tx.update(id, patch);
+				}
+			},
+		);
 	}
 
 	groupSelection(): void {

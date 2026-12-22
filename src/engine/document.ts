@@ -364,6 +364,24 @@ export class History {
 	private redoStack: Change[] = [];
 	private readonly limit = 500;
 
+	/** Folds the newest step into the one before it, so they undo together. */
+	mergeLast(): void {
+		const last = this.undoStack.pop();
+		const prev = this.undoStack[this.undoStack.length - 1];
+		if (!last) return;
+		if (!prev) {
+			this.undoStack.push(last);
+			return;
+		}
+		for (const [id, c] of last.nodes) {
+			const p = prev.nodes.get(id);
+			if (p) p.after = c.after;
+			else prev.nodes.set(id, c);
+		}
+		prev.selectionAfter = last.selectionAfter;
+		prev.label = last.label;
+	}
+
 	push(change: Change, key?: string): void {
 		const now = Date.now();
 		const top = this.undoStack[this.undoStack.length - 1];

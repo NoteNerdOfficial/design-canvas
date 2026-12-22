@@ -578,3 +578,70 @@ body.dc-scrubbing * {
 .dc-image-mode {
 	margin: -2px 0 2px;
 }
+
+/* ------------------------------------------------------- auto layout */
+
+.dc-al-row {
+	gap: 6px;
+	align-items: center;
+}
+
+.dc-al-row .dc-number {
+	flex: 1;
+	min-width: 0;
+}
+
+.dc-align-pad {
+	flex: none;
+	display: grid;
+	grid-template-columns: repeat(3, 20px);
+	grid-template-rows: repeat(3, 20px);
+	padding: 3px;
+	border-radius: 6px;
+	background: var(--background-modifier-form-field);
+}
+
+.dc-align-dot {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 4px;
+	cursor: pointer;
+}
+
+.dc-align-dot:hover {
+	background: var(--background-modifier-hover);
+}
+
+.dc-align-dot-mark {
+	width: 4px;
+	height: 4px;
+	border-radius: 50%;
+	background: var(--text-faint);
+}
+
+.dc-align-dot.is-active .dc-align-dot-mark {
+	width: 10px;
+	height: 10px;
+	border-radius: 2px;
+	background: var(--interactive-accent);
+}
+
+.dc-sizing-field {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+}
+
+.dc-sizing-label {
+	flex: none;
+	width: 14px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
+.dc-sizing-field select {
+	flex: 1;
+	min-width: 0;
+}

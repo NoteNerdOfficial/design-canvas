@@ -50,10 +50,10 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Equal-spacing guides and Alt-hover distance measurements
 
 ### Phase 2: Auto layout and components (weeks 5 to 8)
-- Auto layout with Yoga: direction, gap, padding, alignment, hug, fill and fixed sizing
-- Resizing constraints for children of normal frames
-- Components, instances, overrides, variants
-- Variables and tokens with light and dark modes
+- [x] Auto layout: direction, gap, padding, alignment, hug, fill and fixed sizing (built-in layout engine)
+- [ ] Resizing constraints for children of normal frames
+- [ ] Components, instances, overrides, variants
+- [ ] Variables and tokens with light and dark modes
 
 ### Phase 3: MCP and agent workflow (weeks 6 to 9, alongside Phase 2)
 - Local MCP server with tools: read tree, batch edit, screenshot a node, get styles and variables

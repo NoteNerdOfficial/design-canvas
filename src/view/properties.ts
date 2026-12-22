@@ -1,7 +1,8 @@
 import { Menu, setIcon } from "obsidian";
 import { Editor } from "../engine/editor";
+import { hasLayout, sizingOf } from "../engine/layout";
 import { apply } from "../engine/geometry";
-import { DNode, DropShadow, Effect, ImagePaint, ImageScaleMode, LayerBlur, TextResize, TextStyle } from "../engine/types";
+import { AutoLayout, DNode, DropShadow, Effect, ImagePaint, ImageScaleMode, LayerBlur, LayoutAlign, LayoutDirection, SizingMode, TextResize, TextStyle } from "../engine/types";
 import { Field, colorField, iconButton, numberField, segmented } from "./fields";
 
 export interface PropertiesHost {
@@ -80,7 +81,7 @@ export class PropertiesPanel {
 	/** Rebuilds when the shape of the panel changes, otherwise just updates values. */
 	refresh(): void {
 		const nodes = this.nodes();
-		const sig = JSON.stringify(nodes.map((n) => [n.id, n.type, n.fills.map((f) => f.type), n.strokes.length, n.effects.map((e) => e.type), n.parent]));
+		const sig = this.signatureOf(nodes);
 		if (sig !== this.signature) this.render();
 		else this.fields.forEach((f) => f.update());
 	}
@@ -91,6 +92,13 @@ export class PropertiesPanel {
 
 	private edit(fn: (n: DNode) => void, key: string): void {
 		this.editor.updateNodes(this.ids(), fn, key);
+	}
+
+	/** Changes that need the panel rebuilt rather than just refreshed. */
+	private signatureOf(nodes: DNode[]): string {
+		return JSON.stringify(
+			nodes.map((n) => [n.id, n.type, n.fills.map((f) => f.type), n.strokes.length, n.effects.map((e) => e.type), n.parent, !!n.layout, hasLayout(this.editor.doc.get(n.parent))]),
+		);
 	}
 
 	private section(title: string, actions?: (header: HTMLElement) => void): HTMLElement {
@@ -108,7 +116,7 @@ export class PropertiesPanel {
 
 	render(): void {
 		const nodes = this.nodes();
-		this.signature = JSON.stringify(nodes.map((n) => [n.id, n.type, n.fills.map((f) => f.type), n.strokes.length, n.effects.map((e) => e.type), n.parent]));
+		this.signature = this.signatureOf(nodes);
 		this.fields = [];
 		this.el.empty();
 		if (!nodes.length) return this.renderEmpty();
@@ -142,6 +150,7 @@ export class PropertiesPanel {
 		}
 
 		this.renderLayout(nodes);
+		if (nodes.every((n) => n.type === "frame")) this.renderAutoLayout(nodes);
 		this.renderLayer(nodes);
 		if (nodes.every((n) => n.type === "text")) this.renderText(nodes);
 		if (nodes.every((n) => n.type !== "group" && n.type !== "line")) this.renderFills(nodes);
@@ -194,6 +203,7 @@ export class PropertiesPanel {
 			["⌘D / ⌥ drag", "Duplicate"],
 			["⌘ click", "Select inside groups"],
 			["Enter / Esc", "Select children / parent"],
+			["⇧A", "Add auto layout"],
 			["⌥ hover", "Measure distances"],
 			["⇧⌘K", "Place image"],
 		];
@@ -225,6 +235,7 @@ export class PropertiesPanel {
 		if (nodes.every((n) => n.type === "rect" || n.type === "frame")) {
 			this.add(numberField(grid, ed, { label: "icon:square-dashed", tooltip: "Corner radius", min: 0, get: () => common(this.nodes(), (n) => n.cornerRadius), set: (v) => this.edit((n) => (n.cornerRadius = v), "radius") }));
 		}
+		this.renderSizing(body, nodes);
 		if (nodes.every((n) => n.type === "frame")) {
 			const row = body.createDiv({ cls: "dc-row dc-check-row" });
 			const cb = row.createEl("input", { type: "checkbox" });
@@ -235,6 +246,122 @@ export class PropertiesPanel {
 			f.update();
 			this.add(f);
 		}
+	}
+
+	/** Fixed / hug / fill pickers, where at least one choice besides fixed applies. */
+	private renderSizing(body: HTMLElement, nodes: DNode[]): void {
+		const ed = this.editor;
+		const parentLayout = nodes.every((n) => hasLayout(ed.doc.get(n.parent)) && !n.absolute);
+		const canHug = nodes.every((n) => hasLayout(n) || n.type === "text");
+		if (!parentLayout && !canHug) return;
+		const grid = body.createDiv({ cls: "dc-grid2 dc-sizing" });
+		const labels: Record<SizingMode, string> = { fixed: "Fixed", hug: "Hug", fill: "Fill" };
+		for (const axis of ["h", "v"] as const) {
+			const wrap = grid.createDiv({ cls: "dc-sizing-field" });
+			wrap.createSpan({ cls: "dc-sizing-label", text: axis === "h" ? "W" : "H" });
+			const sel = wrap.createEl("select", { cls: "dropdown" });
+			const modes: SizingMode[] = ["fixed", ...(canHug ? (["hug"] as const) : []), ...(parentLayout ? (["fill"] as const) : [])];
+			for (const m of modes) sel.createEl("option", { value: m, text: labels[m] });
+			const mixed = sel.createEl("option", { value: "", text: "Mixed" });
+			mixed.disabled = true;
+			sel.title = axis === "h" ? "Width: fixed, hug contents or fill container" : "Height: fixed, hug contents or fill container";
+			sel.addEventListener("change", () => sel.value && ed.setSizing(axis, sel.value as SizingMode));
+			const f: Field = {
+				el: wrap,
+				update: () => {
+					const v = common(this.nodes(), (n) => sizingOf(n, ed.doc.get(n.parent))[axis]);
+					sel.value = v ?? "";
+				},
+			};
+			f.update();
+			this.add(f);
+		}
+		if (nodes.every((n) => hasLayout(ed.doc.get(n.parent)))) {
+			const row = body.createDiv({ cls: "dc-row dc-check-row" });
+			const cb = row.createEl("input", { type: "checkbox" });
+			cb.id = "dc-absolute";
+			row.createEl("label", { text: "Ignore auto layout", attr: { for: "dc-absolute" } });
+			const f: Field = { el: row, update: () => (cb.checked = common(this.nodes(), (n) => !!n.absolute) ?? false) };
+			cb.addEventListener("change", () => this.edit((n) => (n.absolute = cb.checked || undefined), "absolute"));
+			f.update();
+			this.add(f);
+		}
+	}
+
+	private renderAutoLayout(nodes: DNode[]): void {
+		const ed = this.editor;
+		const on = nodes.every((n) => hasLayout(n));
+		const off = nodes.every((n) => !n.layout);
+		const body = this.section("Auto layout", (actions) => {
+			if (off) iconButton(actions, "plus", "Add auto layout (⇧A)", () => ed.addAutoLayout());
+			else if (on) iconButton(actions, "minus", "Remove auto layout", () => ed.removeAutoLayout());
+		});
+		if (!on) {
+			if (!off) body.createDiv({ cls: "dc-hint", text: "Some frames use auto layout and some do not." });
+			return;
+		}
+		const layout = (n: DNode) => n.layout as AutoLayout;
+		const get = <T>(fn: (l: AutoLayout) => T) => common(this.nodes(), (n) => fn(layout(n)));
+		const set = (fn: (l: AutoLayout) => void, key: string) => this.edit((n) => n.layout && fn(n.layout), key);
+
+		const row = body.createDiv({ cls: "dc-row dc-al-row" });
+		this.add(
+			segmented<LayoutDirection>(
+				row,
+				[
+					{ value: "vertical", icon: "arrow-down", tooltip: "Vertical" },
+					{ value: "horizontal", icon: "arrow-right", tooltip: "Horizontal" },
+				],
+				() => get((l) => l.direction),
+				(v) => set((l) => (l.direction = v), "al-dir"),
+			),
+		);
+		this.add(numberField(row, ed, { label: "icon:space", tooltip: "Gap between items", min: 0, get: () => get((l) => l.gap), set: (v) => set((l) => (l.gap = v), "al-gap") }));
+		const between = iconButton(row, "align-horizontal-space-between", "Space between", () =>
+			set((l) => (l.justify = l.justify === "space-between" ? "start" : "space-between"), "al-justify"),
+		);
+		this.add({ el: between, update: () => between.toggleClass("is-active", get((l) => l.justify) === "space-between") }).update();
+
+		// A 3 by 3 pad: one dot per placement, laid out like the frame itself.
+		const lower = body.createDiv({ cls: "dc-row dc-al-row" });
+		const pad = lower.createDiv({ cls: "dc-align-pad" });
+		const spots: LayoutAlign[] = ["start", "center", "end"];
+		const dots: { el: HTMLElement; col: LayoutAlign; row: LayoutAlign }[] = [];
+		for (const r of spots) {
+			for (const c of spots) {
+				const dot = pad.createDiv({ cls: "dc-align-dot", attr: { "aria-label": `Align ${r === "center" ? "middle" : r === "start" ? "top" : "bottom"} ${c === "center" ? "centre" : c === "start" ? "left" : "right"}` } });
+				dot.createDiv({ cls: "dc-align-dot-mark" });
+				dot.addEventListener("click", () =>
+					set((l) => {
+						const horizontal = l.direction === "horizontal";
+						const main = horizontal ? c : r;
+						l.align = horizontal ? r : c;
+						if (l.justify !== "space-between") l.justify = main;
+					}, "al-align"),
+				);
+				dots.push({ el: dot, col: c, row: r });
+			}
+		}
+		this.add({
+			el: pad,
+			update: () => {
+				const dir = get((l) => l.direction);
+				const justify = get((l) => l.justify);
+				const align = get((l) => l.align);
+				for (const d of dots) {
+					const main = dir === "horizontal" ? d.col : d.row;
+					const cross = dir === "horizontal" ? d.row : d.col;
+					d.el.toggleClass("is-active", cross === align && (justify === main || justify === "space-between"));
+				}
+			},
+		}).update();
+		const pads = lower.createDiv({ cls: "dc-grid2 dc-grow" });
+		const side = (key: keyof AutoLayout["padding"], label: string, tip: string) =>
+			this.add(numberField(pads, ed, { label, tooltip: tip, min: 0, get: () => get((l) => l.padding[key]), set: (v) => set((l) => (l.padding[key] = v), `al-pad-${key}`) }));
+		side("top", "T", "Top padding");
+		side("right", "R", "Right padding");
+		side("bottom", "B", "Bottom padding");
+		side("left", "L", "Left padding");
 	}
 
 	private renderLayer(nodes: DNode[]): void {

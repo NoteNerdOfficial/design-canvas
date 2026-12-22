@@ -448,6 +448,8 @@ export class DesignView extends TextFileView {
 			menu.addSeparator();
 			menu.addItem((i) => i.setTitle("Group selection").setIcon("group").onClick(() => ed.groupSelection()));
 			menu.addItem((i) => i.setTitle("Frame selection").setIcon("frame").onClick(() => ed.frameSelection()));
+			if (nodes.every((n) => n.type === "frame" && n.layout)) menu.addItem((i) => i.setTitle("Remove auto layout").setIcon("layout-template").onClick(() => ed.removeAutoLayout()));
+			else menu.addItem((i) => i.setTitle("Add auto layout").setIcon("layout-template").onClick(() => ed.addAutoLayout()));
 			if (nodes.some((n) => n.type === "group" || n.type === "frame")) {
 				menu.addItem((i) => i.setTitle("Ungroup").setIcon("ungroup").onClick(() => ed.ungroupSelection()));
 			}

@@ -2,6 +2,7 @@ import { makeNode } from "./document";
 import { Editor } from "./editor";
 import { Matrix, Point, Rect, apply, applyVector, invert, matrixRotation, rectFromPoints, unionRects } from "./geometry";
 import { Handle, Renderer, selectionBox, selectionHandles } from "./render";
+import { dropTarget, hasLayout, sizingOf } from "./layout";
 import { Edge, measureBetween, snapRect } from "./snap";
 import { TextEditOverlay } from "./text-edit";
 import { DNode, NodeType, TextResize } from "./types";
@@ -27,6 +28,8 @@ type Drag =
 			active: boolean;
 			clickTarget: string | null;
 			wasSelected: boolean;
+			/** Auto-layout frame and child index the layers will drop into. */
+			layoutDrop: { frame: string; index: number } | null;
 	  }
 	| {
 			kind: "resize";
@@ -295,14 +298,23 @@ export class Interaction {
 			active: false,
 			clickTarget,
 			wasSelected,
+			layoutDrop: null,
 		};
 	}
 
 	private startResize(handle: Handle, world: Point): void {
 		const ed = this.editor;
 		const ids = ed.topSelection();
-		ed.begin("Resize");
+		const tx = ed.begin("Resize");
 		ed.activeDrag = "resize";
+		// Resizing by hand fixes that side's size instead of hugging or filling.
+		for (const id of ids) {
+			const n = ed.doc.must(id);
+			const cur = sizingOf(n, ed.doc.get(n.parent));
+			const next = { h: handle.hx !== 0 ? "fixed" : cur.h, v: handle.hy !== 0 ? "fixed" : cur.v } as const;
+			if (n.sizing && (next.h !== n.sizing.h || next.v !== n.sizing.v)) tx.update(id, { sizing: { ...next } });
+			else if (!n.sizing && n.type === "frame" && (cur.h !== next.h || cur.v !== next.v)) tx.update(id, { sizing: { ...next } });
+		}
 		const starts = new Map<string, Size>();
 		const remember = (id: string) => {
 			const n = ed.doc.must(id);
@@ -435,6 +447,19 @@ export class Interaction {
 				ed.emit("selection");
 			}
 			d.targets = this.snapTargets(d.ids);
+			// Layers leave any auto-layout flow while dragged, so siblings close up.
+			ed.floating = new Set(d.ids);
+		}
+		const over = ed.frameAt(world, new Set(d.ids));
+		if (hasLayout(over) && !e.metaKey) {
+			const drop = dropTarget(ed.doc, over, world, ed.floating);
+			d.layoutDrop = { frame: over.id, index: drop.index };
+			ed.dropLine = drop.line;
+			ed.slot = { frame: over.id, index: drop.flowIndex, w: d.bounds.width, h: d.bounds.height };
+		} else {
+			d.layoutDrop = null;
+			ed.dropLine = null;
+			ed.slot = null;
 		}
 		const delta = { x: world.x - d.start.x, y: world.y - d.start.y };
 		if (e.shiftKey) {
@@ -446,7 +471,7 @@ export class Interaction {
 			delta.y = Math.round(d.bounds.y + delta.y) - d.bounds.y;
 		}
 		const moved = { ...d.bounds, x: d.bounds.x + delta.x, y: d.bounds.y + delta.y };
-		const snap = this.snap(moved, d.targets, e, e.shiftKey && delta.x === 0 ? [] : undefined, e.shiftKey && delta.y === 0 ? [] : undefined, true);
+		const snap = d.layoutDrop ? { dx: 0, dy: 0, guides: [], measures: [] } : this.snap(moved, d.targets, e, e.shiftKey && delta.x === 0 ? [] : undefined, e.shiftKey && delta.y === 0 ? [] : undefined, true);
 		delta.x += snap.dx;
 		delta.y += snap.dy;
 		ed.guides = snap.guides;
@@ -658,7 +683,28 @@ export class Interaction {
 				ed.emit("overlay");
 				break;
 			case "move":
-				if (d.active) {
+				if (d.active && d.layoutDrop) {
+					const drop = d.layoutDrop;
+					ed.transact("Move", (tx) => {
+						const oldParents = d.ids.map((id) => ed.doc.must(id).parent as string);
+						// Keep the dragged layers in their on-screen order.
+						const frame = ed.doc.must(drop.frame);
+						const horizontal = frame.layout?.direction === "horizontal";
+						const ordered = [...d.ids].sort((a, b) => {
+							const ba = ed.doc.worldBounds(a);
+							const bb = ed.doc.worldBounds(b);
+							return horizontal ? ba.x - bb.x : ba.y - bb.y;
+						});
+						let index = drop.index;
+						for (const id of ordered) {
+							if (id === drop.frame || ed.doc.isAncestor(id, drop.frame)) continue;
+							tx.reparent(id, drop.frame, index);
+							index = ed.doc.must(drop.frame).children.indexOf(id) + 1;
+						}
+						ed.refitGroups(tx, oldParents);
+					});
+					ed.commit();
+				} else if (d.active) {
 					ed.transact("Move", (tx) => {
 						const exclude = new Set(d.ids);
 						const drop = ed.frameAt(world, exclude);
