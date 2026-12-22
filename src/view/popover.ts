@@ -12,7 +12,7 @@ export class PopItem {
 	hint = "";
 	checked = false;
 	disabled = false;
-	action: (() => void) | null = null;
+	action: ((e?: MouseEvent | KeyboardEvent) => void) | null = null;
 
 	setTitle(title: string): this {
 		this.title = title;
@@ -35,13 +35,14 @@ export class PopItem {
 		this.disabled = disabled;
 		return this;
 	}
-	onClick(fn: () => void): this {
+	/** Runs when chosen; gets the click or key press, to tell a ⌘-click apart. */
+	onClick(fn: (e?: MouseEvent | KeyboardEvent) => void): this {
 		this.action = fn;
 		return this;
 	}
 }
 
-type Entry = PopItem | "separator";
+type Entry = PopItem | "separator" | { heading: string };
 
 /** Closes any open menu, for example when the view that opened it closes. */
 export function closeMenus(): void {
@@ -67,6 +68,12 @@ export class PopMenu {
 
 	addSeparator(): this {
 		if (this.entries.length && this.entries[this.entries.length - 1] !== "separator") this.entries.push("separator");
+		return this;
+	}
+
+	/** A small label over the items that follow. */
+	addHeading(text: string): this {
+		this.entries.push({ heading: text });
 		return this;
 	}
 
@@ -121,10 +128,14 @@ export class PopMenu {
 		el.setAttr("role", "menu");
 		this.el = el;
 		this.rows = [];
-		const hasChecks = this.entries.some((e) => e !== "separator" && e.checked);
+		const hasChecks = this.entries.some((e) => e instanceof PopItem && e.checked);
 		for (const entry of this.entries) {
 			if (entry === "separator") {
 				el.createDiv({ cls: "dc-pop-sep" });
+				continue;
+			}
+			if (!(entry instanceof PopItem)) {
+				el.createDiv({ cls: "dc-pop-heading", text: entry.heading, attr: { role: "presentation" } });
 				continue;
 			}
 			const row = el.createDiv({ cls: "dc-pop-item" });
@@ -146,7 +157,7 @@ export class PopMenu {
 			row.addEventListener("mouseenter", () => this.setFocus(index));
 			row.addEventListener("click", (e) => {
 				e.stopPropagation();
-				this.choose(index);
+				this.choose(index, e);
 			});
 		}
 		// Close on a press outside, Escape, scrolling the page or losing the window.
@@ -175,11 +186,11 @@ export class PopMenu {
 		return el;
 	}
 
-	private choose(index: number): void {
+	private choose(index: number, e?: MouseEvent | KeyboardEvent): void {
 		const row = this.rows[index];
 		if (!row || row.item.disabled) return;
 		this.hide();
-		row.item.action?.();
+		row.item.action?.(e);
 	}
 
 	private setFocus(index: number): void {
@@ -199,7 +210,7 @@ export class PopMenu {
 		if (e.key === "Escape") this.hide();
 		else if (e.key === "ArrowDown") step(1);
 		else if (e.key === "ArrowUp") step(-1);
-		else if (e.key === "Enter" || e.key === " ") this.choose(this.focus);
+		else if (e.key === "Enter" || e.key === " ") this.choose(this.focus, e);
 		else return;
 		e.preventDefault();
 		e.stopPropagation();

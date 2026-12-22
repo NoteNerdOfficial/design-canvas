@@ -31,3 +31,16 @@ export function filterDesigns(entries: GalleryEntry[], query: string, folder: st
 export function designFolders(entries: GalleryEntry[]): string[] {
 	return [...new Set(entries.map((e) => e.folder))].sort((a, b) => a.localeCompare(b));
 }
+
+/** A short age for a menu: "now", "5m", "3h", "2d", "6w", "1y". */
+export function shortAge(then: number, now: number): string {
+	const m = Math.max(0, Math.floor((now - then) / 60000));
+	if (m < 1) return "now";
+	if (m < 60) return `${m}m`;
+	const h = Math.floor(m / 60);
+	if (h < 24) return `${h}h`;
+	const d = Math.floor(h / 24);
+	if (d < 7) return `${d}d`;
+	if (d < 365) return `${Math.floor(d / 7)}w`;
+	return `${Math.floor(d / 365)}y`;
+}

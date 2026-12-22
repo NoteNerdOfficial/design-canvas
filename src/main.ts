@@ -12,7 +12,8 @@ import { DEFAULT_SETTINGS, DesignCanvasSettingTab, DesignCanvasSettings, newToke
 import { CaptureView, VIEW_TYPE_CAPTURE } from "./view/CaptureView";
 import { DESIGN_EXTENSION, DesignView, VIEW_TYPE_DESIGN } from "./view/DesignView";
 import { GalleryView, VIEW_TYPE_GALLERY } from "./view/GalleryView";
-import { closeMenus } from "./view/popover";
+import { closeMenus, PopMenu } from "./view/popover";
+import { shortAge } from "./engine/gallery";
 import { registerDesignEmbeds } from "./view/embed";
 import { newDesignFromTemplate, noteToDesign, saveAsTemplate, updateReferences } from "./view/notes";
 import { DesignFile } from "./engine/types";
@@ -274,29 +275,31 @@ export default class DesignCanvasPlugin extends Plugin {
 		window.open(`obsidian://show-plugin?id=${this.manifest.id}`);
 	}
 
+	/** The ribbon icon's menu: browse every design, start one, reopen a recent one, or open the welcome design. */
 	private ribbonMenu(evt: MouseEvent): void {
-		const menu = new Menu();
+		const menu = new PopMenu();
+		const designs = this.app.vault.getFiles().filter((f) => f.extension === DESIGN_EXTENSION);
+		menu.addItem((i) => i.setTitle("All designs").setIcon("layout-grid").setHint(String(designs.length)).onClick(() => void this.openGallery()));
+		menu.addSeparator();
+		menu.addHeading("New");
 		menu.addItem((i) => i.setTitle("New design").setIcon("file-plus").onClick(() => void this.createDesign()));
 		menu.addItem((i) => i.setTitle("New design in…").setIcon("folder-plus").onClick(() => new NewDesignModal(this).open()));
 		menu.addItem((i) => i.setTitle("New design from template…").setIcon("layout-template").onClick(() => newDesignFromTemplate(this)));
 		if (Platform.isDesktopApp) menu.addItem((i) => i.setTitle("Capture a website…").setIcon("globe").onClick(() => void this.openCapture()));
-		const recent = this.app.vault
-			.getFiles()
-			.filter((f) => f.extension === DESIGN_EXTENSION)
-			.sort((a, b) => b.stat.mtime - a.stat.mtime)
-			.slice(0, 5);
+		const recent = designs.sort((a, b) => b.stat.mtime - a.stat.mtime).slice(0, 5);
 		if (recent.length) {
 			menu.addSeparator();
+			menu.addHeading("Recent design files");
 			for (const f of recent) {
 				menu.addItem((i) =>
 					i
 						.setTitle(f.basename)
 						.setIcon("pen-tool")
-						.onClick((e) => void this.app.workspace.getLeaf(Keymap.isModEvent(e)).openFile(f)),
+						.setHint(shortAge(f.stat.mtime, Date.now()))
+						.onClick((e) => void this.app.workspace.getLeaf(!!e && Keymap.isModEvent(e)).openFile(f)),
 				);
 			}
 		}
-		menu.addItem((i) => i.setTitle("All designs").setIcon("layout-grid").onClick(() => void this.openGallery()));
 		menu.addSeparator();
 		menu.addItem((i) => i.setTitle("Open welcome design").setIcon("sparkles").onClick(() => void openWelcome(this)));
 		menu.showAtMouseEvent(evt);

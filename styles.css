@@ -4565,3 +4565,16 @@ button.dc-gallery-card:focus-visible .dc-gallery-thumb {
 	color: var(--text-normal);
 	font-weight: var(--font-semibold);
 }
+
+/* A label over a group of menu items. */
+.dc-pop-heading {
+	padding: 6px 8px 2px;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+	font-weight: var(--font-semibold);
+	user-select: none;
+}
+
+.dc-pop-heading:first-child {
+	padding-top: 2px;
+}
