@@ -3,12 +3,15 @@ import { AgentOp, applyAgentOps, describeVariables, summarize } from "../engine/
 import { VIEWPORTS, addCapturesToDesign, captureOffscreen, normalizeUrl } from "../capture/capturer";
 import { exportBounds, exportPng } from "../engine/export";
 import { toCode } from "../engine/code";
+import { GUIDE_TOPICS, topicList } from "./guides";
 import { DESIGN_EXTENSION, DesignView, VIEW_TYPE_DESIGN } from "../view/DesignView";
 import { ToolDef, ToolResult } from "./protocol";
 
 export const AGENT_GUIDE = `Design Canvas keeps designs in .design files in the user's Obsidian vault. Each design is a tree of layers on a page.
 
-Layers: frame (a box that holds layers and can use auto layout), group, rect, ellipse, line, text. Positions (x, y) are relative to the parent layer; sizes are width and height in pixels.
+Layers: frame (a box that holds layers and can use auto layout), group, rect, ellipse, polygon (pointCount corners; innerRadius from 0 to 1 makes a star), line (lineStart and lineEnd "none" or "arrow"), text. Positions (x, y) are relative to the parent layer; sizes are width and height in pixels.
+
+Before designing anything new, read guide with topic "principles", then the topic for what you are making (mobile, web, dashboard), "components" for reuse and tokens, and "review" before you finish.
 
 Workflow: call get_tree to see the design (or get_selection to work on what the user selected), make changes with edit, then check the result with screenshot. Each edit call is one undo step for the user, and nothing changes if any operation in it fails.
 
@@ -24,7 +27,9 @@ edit operations (ids may be "$ref" to use something created earlier in the same 
 - {"op":"set_mode","id":"<frame>","mode":"Dark"} (null to inherit)
 - {"op":"select","ids":["..."]} to show the user what changed
 
-To start from an existing web page, call capture_website: it adds the page as frames of editable layers that you can then read and edit.
+To start from an existing web page, call capture_website: it adds the page as frames of editable layers that you can then read and edit. Its repeated parts become components, and its repeated colours, font sizes, radii and spacing become variables in a "Captured styles" collection (see get_variables) that the layers are bound to.
+
+To build the design in code, get_code returns HTML or JSX with CSS for a frame.
 
 props: name, x, y, width, height, rotation, opacity (0-1), visible, cornerRadius, clipsContent,
 fill ("#rrggbb" shorthand) or fills ([{"type":"solid","color":"#rrggbb","opacity":1}]), stroke ({"color":"#rrggbb","width":1}) or strokes,
@@ -105,11 +110,20 @@ export function createTools(host: ToolHost): ToolDef[] {
 	return [
 		{
 			name: "guide",
-			title: "How to edit designs",
-			description: "Explains the design model, the edit operations and their properties. Read it before your first edit.",
-			inputSchema: { type: "object", properties: {} },
+			title: "How to edit and design",
+			description: `Without a topic: the design model, the edit operations and their properties; read it before your first edit. With a topic: how to design well. Topics:\n${topicList()}`,
+			inputSchema: {
+				type: "object",
+				properties: { topic: { type: "string", enum: Object.keys(GUIDE_TOPICS), description: "Omit for how to edit." } },
+			},
 			annotations: { readOnlyHint: true },
-			run: async () => text(AGENT_GUIDE),
+			run: async (args) => {
+				const topic = str(args, "topic");
+				if (!topic) return text(`${AGENT_GUIDE}\n\nDesign guides (guide with topic):\n${topicList()}`);
+				const t = GUIDE_TOPICS[topic];
+				if (!t) throw new Error(`No guide "${topic}". Topics:\n${topicList()}`);
+				return text(`# ${t.title}\n\n${t.text}`);
+			},
 		},
 		{
 			name: "list_designs",
