@@ -1,0 +1,75 @@
+/**
+ * A comment is a note: properties say which design, layer and point it is
+ * pinned to and whether it is resolved; the body holds the comment, then
+ * replies under a Replies heading, one list item each.
+ */
+
+export interface CommentReply {
+	date: string;
+	text: string;
+}
+
+export interface CommentThread {
+	text: string;
+	replies: CommentReply[];
+}
+
+const REPLIES = "## Replies";
+
+function yamlString(v: string): string {
+	return JSON.stringify(v);
+}
+
+/** A new comment note's text. */
+export function commentNote(opts: { designLink: string; layerId: string; frame: string; x: number; y: number; date: string; text: string }): string {
+	const round = (v: number) => Math.round(v * 1000) / 1000;
+	return [
+		"---",
+		"type: comment",
+		`design: ${yamlString(`[[${opts.designLink}]]`)}`,
+		`frame: ${yamlString(opts.frame)}`,
+		`layer: ${yamlString(opts.layerId)}`,
+		`x: ${round(opts.x)}`,
+		`y: ${round(opts.y)}`,
+		"resolved: false",
+		`created: ${opts.date}`,
+		"---",
+		"",
+		opts.text.trim(),
+		"",
+	].join("\n");
+}
+
+/** Strips the properties block from a note's text. */
+export function noteBody(content: string): string {
+	return content.replace(/^---\n[\s\S]*?\n---\n?/, "");
+}
+
+/** The comment and its replies, read from a note's text. */
+export function parseThread(content: string): CommentThread {
+	const body = noteBody(content);
+	const at = body.indexOf(REPLIES);
+	const text = (at < 0 ? body : body.slice(0, at)).trim();
+	const replies: CommentReply[] = [];
+	if (at >= 0) {
+		for (const line of body.slice(at + REPLIES.length).split("\n")) {
+			const m = /^- \*\*(.+?)\*\*:\s?(.*)$/.exec(line.trim());
+			if (m) replies.push({ date: m[1], text: m[2] });
+			else if (line.trim() && replies.length) replies[replies.length - 1].text += `\n${line.trim()}`;
+		}
+	}
+	return { text, replies };
+}
+
+/** The note's text with a reply added at the end of its Replies list. */
+export function addReply(content: string, date: string, text: string): string {
+	const line = `- **${date}**: ${text.trim().replace(/\n+/g, " ")}`;
+	const trimmed = content.replace(/\s+$/, "");
+	return trimmed.includes(REPLIES) ? `${trimmed}\n${line}\n` : `${trimmed}\n\n${REPLIES}\n\n${line}\n`;
+}
+
+/** A short title from the comment's first words, safe as a file name. */
+export function commentTitle(frame: string, text: string): string {
+	const words = text.replace(/[\\/:*?"<>|#^[\]]/g, " ").trim().split(/\s+/).slice(0, 6).join(" ");
+	return `${frame} - ${words || "comment"}`.slice(0, 80).trim();
+}

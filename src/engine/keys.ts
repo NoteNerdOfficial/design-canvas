@@ -17,6 +17,8 @@ export interface KeyHost {
 	find?(): void;
 	/** Shows or hides the page map. */
 	toggleMinimap?(): void;
+	/** Turns comment mode on or off; with on false, says whether it was on. */
+	commentMode?(on?: boolean): boolean;
 }
 
 const TOOL_KEYS: Record<string, Tool> = {
@@ -143,6 +145,8 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 
 	if (!mod && interaction.pen.key(key)) return true;
 	if (interaction.crop.active && (key === "Escape" || key === "Enter")) return run(() => interaction.crop.finish());
+	if (key === "Escape" && host.commentMode?.(false)) return true;
+	if (code === "KeyC" && !mod && !e.shiftKey && !e.altKey && host.commentMode) return run(() => host.commentMode?.(true));
 
 	switch (key) {
 		case "Escape":

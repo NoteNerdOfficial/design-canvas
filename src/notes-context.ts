@@ -10,7 +10,7 @@ import { clip, noteSection, splitLinkText } from "./engine/note-text";
  * a design's context in the vault next to it, for the Notes panel and for agents.
  */
 
-export type NoteVia = "layer" | "text" | "embed" | "link" | "decision";
+export type NoteVia = "layer" | "text" | "embed" | "link" | "decision" | "comment";
 
 export interface NoteRef {
 	path: string;
@@ -23,6 +23,11 @@ export interface NoteRef {
 	layerName?: string;
 	/** For notes pointing at the design: the frame they name, or null for the whole design. */
 	frameId?: string | null;
+	/** Comments: whether it was resolved, and where on its layer it is pinned (fractions of its size). */
+	resolved?: boolean;
+	at?: { x: number; y: number };
+	/** Comments: when it was made, for numbering. */
+	created?: number;
 }
 
 export interface DesignContext {
@@ -32,6 +37,13 @@ export interface DesignContext {
 	usedIn: NoteRef[];
 	/** Decision notes about the design or its frames. */
 	decisions: NoteRef[];
+	/** Comment notes pinned to the design's layers, oldest first. */
+	comments: NoteRef[];
+}
+
+/** A note is a comment when its type says so. */
+export function isComment(app: App, file: TFile): boolean {
+	return String(app.metadataCache.getFileCache(file)?.frontmatter?.type ?? "").toLowerCase() === "comment";
 }
 
 /** A note is a decision when its type or tags say so. */
@@ -95,12 +107,22 @@ export function designContext(app: App, design: TFile, doc: Doc, scope?: string 
 	const frame = scope ? topFrameOf(doc, scope) : null;
 	const usedIn: NoteRef[] = [];
 	const decisions: NoteRef[] = [];
+	const comments: NoteRef[] = [];
 	const resolved = app.metadataCache.resolvedLinks;
 	for (const source of Object.keys(resolved)) {
 		if (!resolved[source]?.[design.path]) continue;
 		const file = app.vault.getAbstractFileByPath(source);
 		if (!(file instanceof TFile) || file.extension !== "md") continue;
 		const cache = app.metadataCache.getFileCache(file);
+		if (isComment(app, file)) {
+			const fm = cache?.frontmatter ?? {};
+			const layerId = typeof fm.layer === "string" ? fm.layer : undefined;
+			const frameId = layerId && doc.get(layerId) ? topFrameOf(doc, layerId) : null;
+			if (scope && frameId && frameId !== frame && frameId !== scope) continue;
+			const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0.5);
+			comments.push({ path: source, title: file.basename, subpath: "", via: "comment", layerId, layerName: layerId ? doc.get(layerId)?.name : undefined, frameId, resolved: fm.resolved === true, at: { x: num(fm.x), y: num(fm.y) }, created: file.stat.ctime });
+			continue;
+		}
 		const decision = isDecision(app, file);
 		const all: { link: string; embed: boolean }[] = [
 			...(cache?.embeds ?? []).map((l) => ({ link: l.link, embed: true })),
@@ -124,7 +146,8 @@ export function designContext(app: App, design: TFile, doc: Doc, scope?: string 
 	const byFrameThenName = (a: NoteRef, b: NoteRef) => Number(!a.frameId) - Number(!b.frameId) || a.title.localeCompare(b.title);
 	usedIn.sort(byFrameThenName);
 	decisions.sort((a, b) => (app.vault.getAbstractFileByPath(b.path) as TFile).stat.ctime - (app.vault.getAbstractFileByPath(a.path) as TFile).stat.ctime);
-	return { fromLayers, usedIn, decisions };
+	comments.sort((a, b) => (a.created ?? 0) - (b.created ?? 0));
+	return { fromLayers, usedIn, decisions, comments };
 }
 
 /** How many decision notes name each top-level frame, for the marker on the canvas. */
@@ -153,6 +176,7 @@ export async function contextForAgent(app: App, design: TFile, doc: Doc, scope?:
 		...ctx.decisions.map((r) => ({ head: `Decision about ${name(r.frameId)}: ${r.path}`, path: r.path, subpath: "" })),
 		...ctx.fromLayers.map((r) => ({ head: `${r.via === "text" ? "Text of" : "Linked from"} layer "${r.layerName}" (${r.layerId}): ${r.path}${r.subpath ? `#${r.subpath}` : ""}`, path: r.path, subpath: r.subpath })),
 		...ctx.usedIn.map((r) => ({ head: `${r.via === "embed" ? "Embeds" : "Links to"} ${name(r.frameId)}: ${r.path}`, path: r.path, subpath: "" })),
+		...ctx.comments.filter((r) => !r.resolved).map((r) => ({ head: `Open comment on layer "${r.layerName ?? "?"}" (${r.layerId ?? "?"}) in ${name(r.frameId)}: ${r.path}. Address it, then reply with reply_comment`, path: r.path, subpath: "" })),
 	];
 	if (!sections.length) return `No notes are linked to ${scope ? name(scope) : "this design"} yet: no layer links, no notes that embed or link it, and no decisions. Ask the user where the brief is, or use read_note if they name a note.`;
 	const each = Math.max(1500, Math.floor(budget / sections.length));

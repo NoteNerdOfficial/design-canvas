@@ -11,6 +11,7 @@ import { scopeRefusal } from "../engine/agent-scope";
 import { contextForAgent, readNotePart, topFrameOf } from "../notes-context";
 import { decisionTemplates, makeDecision } from "../view/notes-panel";
 import { clip } from "../engine/note-text";
+import { makeComment, readComment, replyToComment, setResolved } from "../comments";
 
 export const AGENT_GUIDE = `Design Canvas keeps designs in .design files in the user's Obsidian vault. Each design is a tree of layers on a page.
 
@@ -18,7 +19,7 @@ Layers: frame (a box that holds layers and can use auto layout), group, rect, el
 
 Before designing anything new, read guide with topic "principles", then the topic for what you are making (mobile, web, dashboard), "components" for reuse and tokens, and "review" before you finish.
 
-Context: the design lives in the user's Obsidian vault next to their notes. Before designing, call get_context: it returns the notes behind the design or a frame (the brief, the copy, research and recorded decisions). Follow links in them with read_note. Use the words from the notes rather than placeholder text, and keep to the decisions. Text layers with textFrom stay in step with their note both ways: changing their text changes the note. To keep new copy in a note, write it with create_note and point the text layers at it with textFrom. When the user settles a design choice, record it with add_decision.
+Context: the design lives in the user's Obsidian vault next to their notes. Before designing, call get_context: it returns the notes behind the design or a frame (the brief, the copy, research and recorded decisions). Follow links in them with read_note. Use the words from the notes rather than placeholder text, and keep to the decisions. Text layers with textFrom stay in step with their note both ways: changing their text changes the note. To keep new copy in a note, write it with create_note and point the text layers at it with textFrom. When the user settles a design choice, record it with add_decision. Open comments pinned to layers come with get_context: address them, then answer with reply_comment (resolve: true when done).
 
 Workflow: call get_tree to see the design (or get_selection to work on what the user selected), make changes with edit, then check the result with screenshot. Each edit call is one undo step for the user, and nothing changes if any operation in it fails.
 
@@ -317,6 +318,60 @@ export function createTools(host: ToolHost): ToolDef[] {
 				const file = await makeDecision(host.app, view.file, frame ? ed.doc.must(frame).name : null, template ?? null, { decided, why: str(args, "why"), considered });
 				act(ctx, view, { doing: "Noting the decision for", target: frame ? quote(ed.doc.must(frame).name) : quote(view.file.basename), ids: frame ? [frame] : [] });
 				return text({ path: file.path, about: frame ? ed.doc.must(frame).name : "the whole design" });
+			},
+		},
+		{
+			name: "add_comment",
+			title: "Pin a comment",
+			description: "Pins a comment to a layer, saved as a note in a Comments folder beside the design. It shows as a numbered pin on the canvas and in the Notes tab. Use it to ask the user something about a spot in the design or flag something to review, not to report every change.",
+			inputSchema: {
+				type: "object",
+				properties: {
+					file: FILE,
+					id: { type: "string", description: "The layer to pin the comment to." },
+					text: { type: "string", description: "The comment." },
+					x: { type: "number", description: "Where on the layer, from 0 (left) to 1 (right). Default 0.5." },
+					y: { type: "number", description: "From 0 (top) to 1 (bottom). Default 0.5." },
+				},
+				required: ["id", "text"],
+			},
+			run: async (args, ctx) => {
+				const view = await designViewFor(host.app, fileFor(ctx, str(args, "file")));
+				if (!view.file) throw new Error("The design has no file.");
+				const id = str(args, "id");
+				const body = str(args, "text");
+				const ed = view.editor;
+				if (!id || !ed.doc.get(id)) throw new Error(`No layer ${id}`);
+				if (!body) throw new Error("text is required");
+				const frac = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.5);
+				const file = await makeComment(host.app, view.file, ed.doc, id, { x: frac(args.x), y: frac(args.y) }, body);
+				act(ctx, view, { doing: "Commenting on", target: quote(ed.doc.must(id).name), ids: [id] });
+				return text({ path: file.path });
+			},
+		},
+		{
+			name: "reply_comment",
+			title: "Reply to a comment",
+			description: "Adds a reply to a comment note (its path from get_context), and can resolve it. Reply when you have addressed a comment, saying what you changed.",
+			inputSchema: {
+				type: "object",
+				properties: {
+					path: { type: "string", description: "The comment note's path." },
+					text: { type: "string", description: "The reply." },
+					resolve: { type: "boolean", description: "Also mark the comment resolved." },
+				},
+				required: ["path", "text"],
+			},
+			run: async (args) => {
+				const file = host.app.vault.getAbstractFileByPath(normalizePath(str(args, "path") ?? ""));
+				if (!(file instanceof TFile)) throw new Error(`No note ${str(args, "path")}`);
+				if (String(host.app.metadataCache.getFileCache(file)?.frontmatter?.type ?? "") !== "comment") throw new Error("That note isn't a comment.");
+				const body = str(args, "text");
+				if (!body) throw new Error("text is required");
+				await replyToComment(host.app, file, body);
+				if (args.resolve === true) await setResolved(host.app, file, true);
+				const thread = await readComment(host.app, file);
+				return text({ path: file.path, replies: thread.replies.length, resolved: args.resolve === true });
 			},
 		},
 		{

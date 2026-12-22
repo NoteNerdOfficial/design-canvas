@@ -49,6 +49,7 @@ import { StartCard, type StartAction } from "./start-card";
 import { PlayModal, openPrototypeLink } from "./player";
 import { RenameLayersModal } from "./rename-modal";
 import { Minimap } from "./minimap";
+import { CommentsLayer } from "./comments-layer";
 import { MATCH_LABELS, matchOptions, matchingLayers } from "../engine/matching";
 import { flowFrames, topFrameOf } from "../engine/prototype";
 import { NoteTextSync } from "./note-sync";
@@ -113,6 +114,8 @@ export class DesignView extends TextFileView {
 	private renderer: Renderer | null = null;
 	private interaction: Interaction | null = null;
 	minimap: Minimap | null = null;
+	comments: CommentsLayer | null = null;
+	private commentButton: HTMLElement | null = null;
 	/** On phones and tablets designs open in a viewer: pan, zoom and follow links, no editing. */
 	readonly viewer = Platform.isMobile;
 	private viewerInput: ViewerInput | null = null;
@@ -225,6 +228,17 @@ export class DesignView extends TextFileView {
 		paste: () => this.paste(),
 		pasteReplace: () => this.pasteReplace(),
 		toggleMinimap: () => this.toggleMinimap(),
+		commentMode: (on?: boolean) => {
+			const c = this.comments;
+			if (!c) return false;
+			if (on === false) {
+				if (!c.active) return false;
+				c.setMode(false);
+				return true;
+			}
+			c.setMode(!c.active);
+			return true;
+		},
 		exportSelection: (format: "png" | "svg") => void this.exportSelection(format),
 		placeImage: () => void this.placeImage(),
 		togglePanels: () => this.togglePanels(),
@@ -237,6 +251,19 @@ export class DesignView extends TextFileView {
 	};
 
 	private variablesModal: VariablesModal | null = null;
+
+	/** Opens a note in the tab already showing it, or a new tab, keeping the design open. */
+	async openNotePath(path: string): Promise<void> {
+		const file = this.app.vault.getFileByPath(path);
+		if (!file) return;
+		let leaf: WorkspaceLeaf | null = null;
+		this.app.workspace.iterateAllLeaves((l) => {
+			if (!leaf && (l.view as { file?: TFile }).file?.path === path) leaf = l;
+		});
+		const l: WorkspaceLeaf = leaf ?? this.app.workspace.getLeaf("tab");
+		if ((l.view as { file?: TFile }).file?.path !== path) await l.openFile(file, { active: true });
+		this.app.workspace.setActiveLeaf(l, { focus: true });
+	}
 
 	/** Opens a layer's link in a new tab, so the design stays open; split opens it beside the design. */
 	openLink(link: string, split: boolean): void {
@@ -511,6 +538,9 @@ export class DesignView extends TextFileView {
 		const canvas = stage.createEl("canvas", { cls: "dc-canvas" });
 		canvas.tabIndex = 0;
 		this.canvasEl = canvas;
+		this.comments = new CommentsLayer(stage, canvas, this.app, this.editor, () => this.file, (path) => void this.openNotePath(path));
+		this.comments.onMode = (on) => this.commentButton?.toggleClass("is-active", on);
+		this.register(() => this.comments?.dispose());
 		this.renderer = new Renderer(canvas, this.editor);
 		this.interaction = new Interaction(canvas, stage, this.editor, this.renderer, {
 			contextMenu: (e) => this.showContextMenu(e),
@@ -653,6 +683,7 @@ export class DesignView extends TextFileView {
 		);
 		this.registerEvent(
 			this.app.metadataCache.on("resolved", () => {
+				this.comments?.refresh();
 				this.notes?.refresh();
 				this.updateDecisions();
 			}),
@@ -829,6 +860,7 @@ export class DesignView extends TextFileView {
 			this.noteText.reset();
 			if (!this.viewer) this.noteText.schedule();
 			this.updateDecisions();
+			this.comments?.refresh();
 		} catch (err) {
 			this.loadError = err instanceof Error ? err.message : String(err);
 			this.contentEl.addClass("is-load-error");
@@ -986,6 +1018,10 @@ export class DesignView extends TextFileView {
 			this.showTab("assets");
 		});
 		button("search", "Find (⌘F)", () => this.openFind());
+		this.commentButton = button("message-circle", "Comment (C)", () => {
+			this.comments?.setMode(!this.comments.active);
+			this.canvasEl?.focus();
+		});
 		sep();
 		button("play", "Play prototype", () => this.play());
 		this.updateToolbar();
@@ -1069,6 +1105,7 @@ export class DesignView extends TextFileView {
 		this.addPanelTab("assets", "Assets", "shapes", assetsEl);
 		const notesEl = left.createDiv({ cls: "dc-float-body is-hidden" });
 		this.notes = new NotesPanel(notesEl, this.app, this.editor, () => this.file, this, (frame) => this.file && startDecision(this.app, this.file, frame, this.plugin.decisionTemplateFolder()), () => this.plugin.decisionTemplateFolder());
+		this.notes.onComment = (path) => this.comments?.reveal(path);
 		this.addPanelTab("notes", "Notes", "notebook-text", notesEl);
 		this.register(this.editor.on("selection", () => this.notes?.refresh()));
 		this.register(this.editor.on("doc", (info) => !info?.live && this.notes?.refresh()));

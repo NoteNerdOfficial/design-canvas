@@ -251,6 +251,7 @@ const SHORTCUTS: Record<string, [string, string[], string?][]> = {
 		["Pen", ["P"], "Click for corners, drag for curves, Enter to finish. Double-click a path to edit its points."],
 		["Sticky note", ["N"]],
 		["Place image", ["⇧ ⌘ K"]],
+		["Comment", ["C"], "Click a layer to pin a comment to it. Each comment is a note beside the design."],
 	],
 	Edit: [
 		["Duplicate", ["⌘ D"], "Or hold ⌥ while dragging."],
@@ -262,6 +263,8 @@ const SHORTCUTS: Record<string, [string, string[], string?][]> = {
 		["Create component", ["⌥ ⌘ K"]],
 		["Detach instance", ["⌥ ⌘ B"]],
 		["Flip", ["⇧ H", "⇧ V"]],
+		["Paste to replace", ["⇧ ⌘ R"]],
+		["Crop image", ["double-click"], "Drag the image inside its shape, scale it by the corners, Enter to finish."],
 	],
 	Select: [
 		["Inside groups", ["⌘ click"]],
@@ -275,6 +278,7 @@ const SHORTCUTS: Record<string, [string, string[], string?][]> = {
 		["Zoom", ["⌘ scroll"], "Or pinch on a trackpad."],
 		["Zoom to fit", ["⇧ 1"]],
 		["Zoom to selection", ["⇧ 2"]],
+		["Page map", ["⇧ M"]],
 		["Hide panels", ["⌘ \\"]],
 		["Hide agent character", ["⇧ ⌘ \\"]],
 		["Show grid", ["⌘ '"]],

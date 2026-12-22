@@ -12,6 +12,8 @@ import { PopMenu } from "./popover";
  */
 export class NotesPanel {
 	private visible = false;
+	/** Shows a comment's thread at its pin. */
+	onComment: (path: string) => void = () => {};
 	private frame = 0;
 	private signature = "";
 
@@ -79,11 +81,46 @@ export class NotesPanel {
 		setIcon(more, "chevron-down");
 		more.addEventListener("click", () => this.templateMenu(more, frame));
 
-		const total = ctx.decisions.length + ctx.usedIn.length + ctx.fromLayers.length;
+		const total = ctx.decisions.length + ctx.usedIn.length + ctx.fromLayers.length + ctx.comments.length;
 		if (!total) return this.renderEmpty(frame);
+		this.comments(ctx.comments);
 		this.group("Decisions", "scale", ctx.decisions);
 		this.group("Used in", "file-text", ctx.usedIn);
 		this.group("Linked from layers", "link", ctx.fromLayers);
+	}
+
+	/** Comment notes: open ones first, numbered as their pins are; a click shows the thread on the canvas. */
+	private comments(refs: NoteRef[]): void {
+		if (!refs.length) return;
+		const open = refs.filter((r) => !r.resolved);
+		const g = this.el.createDiv({ cls: "dc-notes-group" });
+		const h = g.createDiv({ cls: "dc-notes-group-title" });
+		h.createSpan({ text: "Comments" });
+		h.createSpan({ cls: "dc-notes-count", text: open.length ? String(open.length) : "0" });
+		const order = [...open, ...refs.filter((r) => r.resolved)];
+		for (const r of order) {
+			const num = refs.indexOf(r) + 1;
+			const row = g.createDiv({ cls: `dc-notes-row dc-notes-comment${r.resolved ? " is-resolved" : ""}`, attr: { tabindex: "0", role: "button" } });
+			const badge = row.createSpan({ cls: "dc-notes-row-icon dc-notes-comment-num" });
+			if (r.resolved) setIcon(badge, "check");
+			else badge.setText(String(num));
+			const t = row.createDiv({ cls: "dc-notes-row-text" });
+			t.createDiv({ cls: "dc-notes-row-title", text: r.title.replace(/^.*? - /, "") });
+			t.createDiv({ cls: "dc-notes-row-sub", text: `${r.resolved ? "Resolved · " : ""}${r.layerName ? `On ${r.layerName}` : "Layer removed"}` });
+			setTooltip(row, `${r.path}\nClick to show on the canvas · right-click for more`);
+			const show = () => (r.resolved ? void this.open(r, null) : this.onComment(r.path));
+			row.addEventListener("click", show);
+			row.addEventListener("keydown", (e) => {
+				if (e.key === "Enter" || e.key === " ") {
+					e.preventDefault();
+					show();
+				}
+			});
+			row.addEventListener("contextmenu", (e) => {
+				e.preventDefault();
+				this.menu(r, e);
+			});
+		}
 	}
 
 	/** Start from a chosen template, or edit the templates, from beside the New decision button. */

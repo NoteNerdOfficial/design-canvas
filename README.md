@@ -133,6 +133,7 @@ The **Notes** tab in the left panel shows what a design, or the selected frame, 
 ![The Notes tab for a Cart frame: one decision, a sprint review note that embeds the frame, and three notes linked from its layers, beside the Cart frame on the canvas with a decision mark next to its name](docs/media/notes-tab.png)
 
 - **Decisions.** Choose **New decision for this frame** to start a note beside the design, linked to the frame. Frames show how many decisions and linked notes they have next to their name, such as **1 decision** and **3 links**; click either to see them in the Notes tab. Decisions start from your own templates. The arrow beside the button lists them and has **Edit the template**, which copies the built-in one into your templates folder to change. Add more and choose between them; the folder is set in settings. Templates can use `{{frame}}`, `{{design}}`, `{{designLink}}`, `{{title}}` and `{{date}}`.
+- **Comments are notes.** Press `C` (or the speech bubble in the toolbar) and click a layer to pin a comment to it. Each comment is a small note in a **Comments** folder beside the design, so you can open, search and link it like any other. Click a pin to read the thread, reply (`⌘ ↩`), resolve it or open the note. Open comments are listed first in the Notes tab; resolved ones stay there, greyed out. Agents read open comments with the rest of the context, and can reply and resolve them when they've made the change.
 - **Context for every layer.** At the top of the right panel, **Context** links the selected layer to a note: a brief, research or a spec. Agents read it before they design, and it shows in the Notes tab.
 - **Text from notes.** Link a text layer to a note's section (`Copy deck#Hero`), block (`Copy deck#^tagline`) or property, and the two stay in step both ways: edit the copy in the note and every design that uses it follows, or edit the text on the canvas and the note is updated. Link it however suits you:
   - **Choose from a list.** Under **Context** at the top of the right panel, **Text from note** lets you pick the note, then the part of it. Each part shows the words it holds.
@@ -223,6 +224,7 @@ The agents start as Claude Code sessions in a new Terminus group. Each gets a co
 | Ellipse | `O` | Use as mask | `⌃ ⌘ M` | Hide panels | `⌘ \` |
 | Text | `T` | Create component | `⌥ ⌘ K` | Show grid | `⌘ '` |
 | Pen | `P` | Find | `⌘ F` | Hide agent character | `⇧ ⌘ \` |
+| Comment | `C` | Paste to replace | `⇧ ⌘ R` | Page map | `⇧ M` |
 
 With nothing selected, the properties panel lists every shortcut.
 
