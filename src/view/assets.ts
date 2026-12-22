@@ -111,13 +111,13 @@ export class AssetsPanel {
 
 		const tokSec = this.section("Tokens", tokens.length, (head) => {
 			const edit = head.createEl("button", { cls: "dc-asset-edit clickable-icon", attr: { "aria-label": "Edit tokens" } });
-			setIcon(edit, "pencil");
+			setIcon(edit, "square-pen");
 			edit.addEventListener("click", () => this.host.openVariables());
 		});
 		if (!tokens.length) {
 			tokSec.createDiv({
 				cls: "dc-hint",
-				text: q ? "No tokens match." : "Tokens are named colours and sizes you can reuse and switch between modes. Captured websites bring theirs; add your own with the pencil.",
+				text: q ? "No tokens match." : "Tokens are named colours and sizes you can reuse and switch between modes. Captured websites bring theirs; add your own with the edit button.",
 			});
 		}
 		let lastCol = "";
