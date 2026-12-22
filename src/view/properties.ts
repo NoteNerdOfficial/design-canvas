@@ -26,6 +26,7 @@ export interface PropertiesHost {
 	/** True when link text points at a file that exists. */
 	linkResolves(link: string): boolean;
 	togglePanels(): void;
+	openDesignSystems(): void;
 	copyCode(format: CodeFormat): void;
 	saveCode(format: CodeFormat): void;
 	/** Website capture is available (desktop only). */
@@ -99,7 +100,51 @@ const TYPE_LABELS: Record<string, string> = {
 };
 
 /** The right-hand panel: properties of the selection. */
+/** Keyboard shortcuts by group: what it does, its key combinations (keys separated by spaces), and an optional longer note. */
+const SHORTCUTS: Record<string, [string, string[], string?][]> = {
+	Tools: [
+		["Move", ["V"]],
+		["Scale", ["K"], "Drag a handle to scale a layer with everything in it: strokes, corners, text and spacing."],
+		["Hand", ["H"]],
+		["Frame", ["F"]],
+		["Rectangle", ["R"]],
+		["Ellipse", ["O"]],
+		["Line", ["L"]],
+		["Arrow", ["⇧ L"]],
+		["Text", ["T"]],
+		["Pen", ["P"], "Click for corners, drag for curves, Enter to finish. Double-click a path to edit its points."],
+		["Sticky note", ["N"]],
+		["Place image", ["⇧ ⌘ K"]],
+	],
+	Edit: [
+		["Duplicate", ["⌘ D"], "Or hold ⌥ while dragging."],
+		["Group", ["⌘ G"]],
+		["Ungroup", ["⇧ ⌘ G"]],
+		["Frame selection", ["⌥ ⌘ G"]],
+		["Auto layout", ["⇧ A"]],
+		["Create component", ["⌥ ⌘ K"]],
+		["Detach instance", ["⌥ ⌘ B"]],
+		["Flip", ["⇧ H", "⇧ V"]],
+	],
+	Select: [
+		["Inside groups", ["⌘ click"]],
+		["Children", ["Enter"]],
+		["Parent", ["Esc"]],
+		["Measure distances", ["⌥ hover"]],
+		["Find layers and text", ["⌘ F"]],
+	],
+	View: [
+		["Pan", ["Space drag"]],
+		["Zoom", ["⌘ scroll"], "Or pinch on a trackpad."],
+		["Zoom to fit", ["⇧ 1"]],
+		["Zoom to selection", ["⇧ 2"]],
+		["Hide panels", ["⌘ \\"]],
+	],
+};
+
 export class PropertiesPanel {
+	/** The shortcut group last shown. */
+	static shortcutGroup = "Tools";
 	/** Choices kept while Obsidian runs, shared by every design. */
 	static codeFormat: CodeFormat = "html";
 	static exportScale = 2;
@@ -151,6 +196,11 @@ export class PropertiesPanel {
 
 	/** Changes that need the panel rebuilt rather than just refreshed. */
 	private signatureOf(nodes: DNode[]): string {
+		// With nothing selected the panel shows the page and its tokens.
+		if (!nodes.length) {
+			const ed = this.editor;
+			return JSON.stringify(["page", ed.pageId, ed.page.name, collections(ed.doc).map((c) => [c.name, c.variables.length, c.modes.map((m) => m.name), c.variables.filter((v) => v.type === "color").slice(0, 4).map((v) => v.values[c.modes[0]?.id ?? ""])])]);
+		}
 		return JSON.stringify(
 			nodes.map((n) => [n.id, n.type, n.fills.map((f) => f.type), n.strokes.length, n.effects.map((e) => e.type), n.parent, !!n.layout, hasLayout(this.editor.doc.get(n.parent)), !!n.isComponent, !!n.isComponentSet, n.instanceOf, n.sourceId]),
 		);
@@ -619,63 +669,125 @@ export class PropertiesPanel {
 
 	private renderEmpty(): void {
 		const ed = this.editor;
-		const body = this.section("Canvas");
-		body.createDiv({ cls: "dc-hint", text: "Select a layer to edit it, or pick a tool from the toolbar to draw." });
-		const vars = body.createDiv({ cls: "dc-row" });
-		const vb = vars.createEl("button", { cls: "dc-btn dc-grow" });
-		setIcon(vb.createSpan({ cls: "dc-instance-icon" }), "variable");
-		const count = collections(ed.doc)[0]?.variables.length ?? 0;
-		vb.createSpan({ text: count ? `Variables (${count})` : "Variables" });
-		vb.addEventListener("click", () => this.host.openVariables());
-		this.modeRow(body, () => [ed.pageId]);
-		const bg = body.createDiv({ cls: "dc-paint-row" });
-		bg.createSpan({ cls: "dc-grow", text: "Background" });
-		const page = () => ed.page;
+		// Header: the page, renamed in place like a layer.
+		const head = this.el.createDiv({ cls: "dc-props-head" });
+		setIcon(head.createSpan({ cls: "dc-props-head-icon" }), "file");
+		const name = head.createEl("input", { type: "text", cls: "dc-props-name", value: ed.page.name });
+		name.spellcheck = false;
+		setTooltip(name, "Page: click to rename");
+		name.addEventListener("keydown", (e) => {
+			e.stopPropagation();
+			if (e.key === "Enter") name.blur();
+			if (e.key === "Escape") {
+				name.value = ed.page.name;
+				name.blur();
+			}
+		});
+		name.addEventListener("blur", () => {
+			const v = name.value.trim();
+			if (v && v !== ed.page.name) ed.renamePage(ed.pageId, v);
+			else name.value = ed.page.name;
+		});
+		iconButton(head, "panel-right-close", "Hide panels and toolbar (⌘\\)", () => this.host.togglePanels(), "dc-props-head-toggle");
+		this.el.createDiv({ cls: "dc-props-lede", text: "Nothing selected. Click a layer to edit it, or pick a tool to draw." });
+
+		// Page: its background, mode and snapping.
+		const page = this.section("Page");
+		const bg = page.createDiv({ cls: "dc-prop-row" });
+		bg.createSpan({ cls: "dc-prop-label", text: "Background" });
 		const pageFill = () => {
-			const f = page().fills.find((p) => p.visible);
+			const f = ed.page.fills.find((p) => p.visible);
 			return f && f.type === "solid" ? f.color : null;
 		};
-		const field = colorField(bg, {
-			get: () => pageFill() ?? toHex(ed.themeCanvas),
-			set: (hex) => ed.updateNodes([ed.pageId], (n) => (n.fills = [{ type: "solid", color: hex, opacity: 1, visible: true }]), "canvas-color", "Canvas colour"),
-		});
-		this.add(field);
-		const reset = iconButton(bg, "rotate-ccw", "Follow the theme", () => ed.updateNodes([ed.pageId], (n) => (n.fills = []), undefined, "Canvas colour"));
+		const fieldWrap = bg.createDiv({ cls: "dc-prop-control" });
+		this.add(
+			colorField(fieldWrap, {
+				get: () => pageFill() ?? toHex(ed.themeCanvas),
+				set: (hex) => ed.updateNodes([ed.pageId], (n) => (n.fills = [{ type: "solid", color: hex, opacity: 1, visible: true }]), "canvas-color", "Canvas colour"),
+			}),
+		);
+		const reset = iconButton(fieldWrap, "rotate-ccw", "Follow the theme", () => ed.updateNodes([ed.pageId], (n) => (n.fills = []), undefined, "Canvas colour"));
 		const resetField: Field = { el: reset, update: () => reset.toggleClass("is-disabled", pageFill() === null) };
 		resetField.update();
 		this.add(resetField);
-		const row = body.createDiv({ cls: "dc-row dc-check-row" });
-		const cb = row.createEl("input", { type: "checkbox" });
-		cb.checked = ed.snapToPixels;
-		cb.id = "dc-snap-pixels";
-		row.createEl("label", { text: "Snap to pixel grid", attr: { for: "dc-snap-pixels" } });
-		cb.addEventListener("change", () => (ed.snapToPixels = cb.checked));
-		const keys = this.section("Shortcuts");
-		const list: [string, string][] = [
-			["V / H", "Move / hand"],
-			["F R O L T", "Frame, rectangle, ellipse, line, text"],
-			["⇧L / N", "Arrow / sticky note"],
-			["P", "Pen: click for corners, drag for curves, Enter to finish; double-click a path to edit its points"],
-			["Space + drag", "Pan"],
-			["⌘ scroll / pinch", "Zoom"],
-			["⇧1 / ⇧2", "Zoom to fit / selection"],
-			["⌘G / ⌘⇧G", "Group / ungroup"],
-			["⌘⌥G", "Frame selection"],
-			["⌘D / ⌥ drag", "Duplicate"],
-			["⌘ click", "Select inside groups"],
-			["Enter / Esc", "Select children / parent"],
-			["⇧A", "Add auto layout"],
-			["⌥⌘K / ⌥⌘B", "Create component / detach"],
-			["⌥ hover", "Measure distances"],
-			["⇧⌘K", "Place image"],
-			["⌘F", "Find layers and text"],
-			["⌘\\", "Hide or show panels and toolbar"],
-		];
-		for (const [k, v] of list) {
-			const r = keys.createDiv({ cls: "dc-key-row" });
-			r.createSpan({ cls: "dc-kbd", text: k });
-			r.createSpan({ text: v });
+		this.modeRow(page, () => [ed.pageId]);
+		const snap = page.createDiv({ cls: "dc-prop-row" });
+		snap.createSpan({ cls: "dc-prop-label", text: "Snap to pixels" });
+		setTooltip(snap, "Keep positions and sizes on whole pixels while drawing and moving.");
+		const toggle = snap.createDiv({ cls: "checkbox-container dc-toggle" });
+		toggle.setAttr("role", "switch");
+		toggle.tabIndex = 0;
+		const sync = () => {
+			toggle.toggleClass("is-enabled", ed.snapToPixels);
+			toggle.setAttr("aria-checked", String(ed.snapToPixels));
+		};
+		sync();
+		const flip = () => {
+			ed.snapToPixels = !ed.snapToPixels;
+			sync();
+		};
+		toggle.addEventListener("click", flip);
+		toggle.addEventListener("keydown", (e) => {
+			if (e.key === " " || e.key === "Enter") {
+				e.preventDefault();
+				flip();
+			}
+		});
+
+		// Tokens: each collection at a glance; click to edit.
+		const cols = collections(ed.doc).filter((c) => c.variables.length);
+		const tokens = this.section("Tokens", (a) => {
+			iconButton(a, "palette", "Add a design system", () => this.host.openDesignSystems());
+			iconButton(a, "square-pen", "Edit tokens", () => this.host.openVariables());
+		});
+		if (!cols.length) {
+			tokens.createDiv({ cls: "dc-props-note", text: "Named colours and sizes you can bind layers to and switch between light and dark." });
+			const start = tokens.createEl("button", { cls: "dc-btn dc-wide" });
+			setIcon(start.createSpan({ cls: "dc-btn-icon" }), "palette");
+			start.createSpan({ text: "Start from a design system" });
+			start.addEventListener("click", () => this.host.openDesignSystems());
 		}
+		for (const c of cols) {
+			const row = tokens.createEl("button", { cls: "dc-token-set" });
+			const stack = row.createSpan({ cls: "dc-token-stack" });
+			const mode = c.modes[0]?.id ?? "";
+			for (const v of c.variables.filter((x) => x.type === "color").slice(0, 4)) stack.createSpan().setCssProps({ "--dc-swatch": String(v.values[mode] ?? "transparent") });
+			const text = row.createSpan({ cls: "dc-token-set-text" });
+			text.createSpan({ cls: "dc-token-set-name", text: c.name });
+			text.createSpan({ cls: "dc-token-set-meta", text: [`${c.variables.length} tokens`, c.modes.length > 1 ? c.modes.map((m) => m.name).join(" / ") : ""].filter(Boolean).join(" · ") });
+			setIcon(row.createSpan({ cls: "dc-token-set-go" }), "chevron-right");
+			row.addEventListener("click", () => this.host.openVariables());
+		}
+
+		// Shortcuts, a group at a time.
+		const keys = this.section("Shortcuts");
+		const tabs = keys.createDiv({ cls: "dc-key-tabs", attr: { role: "tablist" } });
+		const list = keys.createDiv({ cls: "dc-key-list" });
+		const show = (group: string) => {
+			PropertiesPanel.shortcutGroup = group;
+			for (const t of Array.from(tabs.children) as HTMLElement[]) {
+				const on = t.dataset.group === group;
+				t.toggleClass("is-active", on);
+				t.setAttr("aria-selected", String(on));
+			}
+			list.empty();
+			for (const [label, combos, tip] of SHORTCUTS[group] ?? []) {
+				const r = list.createDiv({ cls: "dc-key-row" });
+				r.createSpan({ cls: "dc-key-label", text: label });
+				const ks = r.createSpan({ cls: "dc-key-combos" });
+				combos.forEach((combo, i) => {
+					if (i) ks.createSpan({ cls: "dc-key-or", text: "or" });
+					for (const k of combo.split(" ")) ks.createEl("kbd", { cls: "dc-kbd", text: k });
+				});
+				if (tip) setTooltip(r, tip);
+			}
+		};
+		for (const group of Object.keys(SHORTCUTS)) {
+			const t = tabs.createEl("button", { cls: "dc-key-tab", text: group, attr: { role: "tab" } });
+			t.dataset.group = group;
+			t.addEventListener("click", () => show(group));
+		}
+		show(SHORTCUTS[PropertiesPanel.shortcutGroup] ? PropertiesPanel.shortcutGroup : "Tools");
 	}
 
 	/**

@@ -31,12 +31,18 @@ function normalizeDeg(d: number): number {
 import { distanceToPolyline, fittedPoints, flattenPath, isArc, pointInArc, pointInPolygon, polygonPoints } from "./shapes";
 import { DesignFile, DNode, NodeType, isContainer, VariableCollection, VariableType, PathPoint } from "./types";
 
-export type Tool = "move" | "hand" | "frame" | "rect" | "ellipse" | "polygon" | "star" | "line" | "arrow" | "text" | "note" | "pen";
+export type Tool = "move" | "scale" | "hand" | "frame" | "rect" | "ellipse" | "polygon" | "star" | "line" | "arrow" | "text" | "note" | "pen";
+
+/** Tools that select and move layers by clicking and dragging them: move, and scale (whose handles scale everything inside). */
+export function selects(tool: Tool): boolean {
+	return tool === "move" || tool === "scale";
+}
 
 /** The kind of layer a drawing tool makes. */
 export function toolLayerType(tool: Tool): NodeType | null {
 	switch (tool) {
 		case "move":
+		case "scale":
 		case "hand":
 		case "pen":
 			return null;

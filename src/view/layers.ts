@@ -136,6 +136,8 @@ export class LayersPanel {
 		row.toggleClass("is-hidden", !n.visible || hiddenParent);
 		row.toggleClass("is-top-frame", n.type === "frame" && n.parent === ed.pageId);
 		row.draggable = true;
+		// Thin guides show which container a nested layer is in.
+		if (depth) row.createSpan({ cls: "dc-layer-guides" });
 
 		const twisty = row.createSpan({ cls: "dc-layer-twisty" });
 		if (isContainer(n) && n.children.length) {

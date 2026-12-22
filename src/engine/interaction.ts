@@ -1,5 +1,5 @@
 import { makeNode } from "./document";
-import { Editor, Tool, toolLayerType } from "./editor";
+import { Editor, Tool, selects, toolLayerType } from "./editor";
 import { Matrix, Point, Rect, apply, applyVector, invert, matrixRotation, rectFromPoints, unionRects } from "./geometry";
 import { Handle, Renderer, selectionBox, selectionHandles } from "./render";
 import { dropTarget, hasLayout, sizingOf } from "./layout";
@@ -7,6 +7,7 @@ import { Edge, measureBetween, snapRect } from "./snap";
 import { PenController } from "./pen";
 import { TextEditOverlay } from "./text-edit";
 import { DNode, NodeType, TextResize } from "./types";
+import { descendants, scaledStyle } from "./scale";
 
 interface Size {
 	x: number;
@@ -78,6 +79,8 @@ export class Interaction {
 	readonly text: TextEditOverlay;
 	readonly pen: PenController;
 	private drag: Drag | null = null;
+	/** With the scale tool, each layer under a handle drag as it was when the drag began. */
+	private scaleFrom: Map<string, DNode> | null = null;
 	private lastScreen: Point = { x: 0, y: 0 };
 	private disposers: (() => void)[] = [];
 
@@ -173,7 +176,7 @@ export class Interaction {
 		const ed = this.editor;
 		if (this.drag?.kind === "pan") return this.setCursor("grabbing");
 		if (ed.spacePan || ed.tool === "hand") return this.setCursor("grab");
-		if (ed.tool !== "move") return this.setCursor(ed.tool === "text" ? "text" : "crosshair");
+		if (!selects(ed.tool)) return this.setCursor(ed.tool === "text" ? "text" : "crosshair");
 		if (this.pen.editId) return this.setCursor("default");
 		const { handle, rotate } = this.handleAt(screen);
 		if (handle) return this.setCursor(handle.kind.startsWith("end") ? "crosshair" : this.resizeCursor(handle));
@@ -222,7 +225,7 @@ export class Interaction {
 		let measures: typeof ed.measures = [];
 		let target: string | null = null;
 		const box = ed.selection.length ? ed.selectionBounds() : null;
-		if (this.altHeld && !this.drag && box && ed.tool === "move" && !ed.editingTextId) {
+		if (this.altHeld && !this.drag && box && selects(ed.tool) && !ed.editingTextId) {
 			if (ed.hover && !ed.selection.includes(ed.hover) && ed.doc.nodes.has(ed.hover)) target = ed.hover;
 			else {
 				const parent = ed.doc.get(ed.doc.must(ed.selection[0]).parent ?? "");
@@ -259,7 +262,7 @@ export class Interaction {
 			this.pen.down(world, screen, e.altKey);
 			return;
 		}
-		if (!pan && ed.tool === "move") {
+		if (!pan && selects(ed.tool)) {
 			const linked = ed.linkBadgeAt(screen);
 			const link = linked ? ed.doc.must(linked).link : undefined;
 			if (link) {
@@ -358,6 +361,8 @@ export class Interaction {
 			if (n.type === "group") n.children.forEach(remember);
 		};
 		ids.forEach(remember);
+		// The scale tool remembers each layer as it was, to scale everything from there.
+		this.scaleFrom = ed.tool === "scale" ? new Map([...ids.map((id) => ed.doc.must(id)), ...descendants((id) => ed.doc.get(id), ids)].map((n) => [n.id, structuredClone(n)])) : null;
 		if (handle.kind === "end0" || handle.kind === "end1") {
 			const n = ed.doc.must(ids[0]);
 			const m = ed.doc.worldMatrix(n.id);
@@ -452,7 +457,7 @@ export class Interaction {
 		const ed = this.editor;
 		let hover: string | null = null;
 		let label: string | null = null;
-		if (ed.tool === "move" && !ed.spacePan) {
+		if (selects(ed.tool) && !ed.spacePan) {
 			label = ed.labelAt(screen);
 			if (!label && !this.handleAt(screen).handle) {
 				hover = ed.resolveTarget(ed.hitPath(world), e.metaKey || e.ctrlKey)?.id ?? null;
@@ -520,7 +525,9 @@ export class Interaction {
 		const ed = this.editor;
 		const { hx, hy } = d.handle;
 		const alt = e.altKey;
-		const shift = e.shiftKey;
+		// Scaling keeps proportions.
+		const scaling = !!this.scaleFrom;
+		const shift = e.shiftKey || scaling;
 		const fit = (w0: number, h0: number, dl: Point) => {
 			let W = hx !== 0 ? w0 + hx * dl.x * (alt ? 2 : 1) : w0;
 			let H = hy !== 0 ? h0 + hy * dl.y * (alt ? 2 : 1) : h0;
@@ -563,10 +570,11 @@ export class Interaction {
 				const n = ed.doc.must(id);
 				const origin = applyVector(ed.doc.localMatrix({ ...n, x: 0, y: 0 }), { x: left, y: top });
 				const patch: Partial<DNode> = { x: s.x + origin.x, y: s.y + origin.y, width: W, height: H };
-				if (n.type === "text") patch.textResize = hy !== 0 ? "fixed" : d.single.textResize === "fixed" ? "fixed" : "height";
+				if (n.type === "text" && !scaling) patch.textResize = hy !== 0 ? "fixed" : d.single.textResize === "fixed" ? "fixed" : "height";
 				tx.update(id, patch);
-				if (n.type === "group") this.scaleChildren(tx, id, W / s.w, H / s.h, d.starts);
-				ed.fitText(tx, id);
+				if (scaling) this.scaleContents(tx, [id], W / s.w);
+				if (n.type === "group" && !scaling) this.scaleChildren(tx, id, W / s.w, H / s.h, d.starts);
+				if (!scaling) ed.fitText(tx, id);
 				ed.refitGroups(tx, [id]);
 			} else if (d.multi) {
 				const { box, items } = d.multi;
@@ -577,7 +585,12 @@ export class Interaction {
 				const sy = H / box.height;
 				for (const it of items) {
 					const n = ed.doc.must(it.id);
-					if (it.aligned) {
+					if (scaling) {
+						tx.update(it.id, { width: Math.max(0.01, it.s.w * sx), height: n.type === "line" ? 0 : Math.max(0.01, it.s.h * sx) });
+						this.scaleContents(tx, [it.id], sx);
+						const c0 = { x: it.wb.x, y: it.wb.y };
+						ed.placeAt(tx, it.id, { x: nb.x + (c0.x - box.x) * sx, y: nb.y + (c0.y - box.y) * sy });
+					} else if (it.aligned) {
 						tx.update(it.id, { width: Math.max(1, it.s.w * sx), height: n.type === "line" ? 0 : Math.max(1, it.s.h * sy), x: it.s.x, y: it.s.y });
 						if (n.type === "text") tx.update(it.id, { textResize: hy !== 0 ? "fixed" : "height" });
 						if (n.type === "group") this.scaleChildren(tx, it.id, sx, sy, d.starts);
@@ -592,6 +605,22 @@ export class Interaction {
 				ed.refitGroups(tx, items.map((i) => i.id));
 			}
 		});
+	}
+
+	/**
+	 * The scale tool: the layers' own styles and everything inside them take
+	 * the factor, from how they were when the drag began.
+	 */
+	private scaleContents(tx: Parameters<Editor["moveBy"]>[0], ids: string[], k: number): void {
+		const from = this.scaleFrom;
+		if (!from) return;
+		for (const id of ids) {
+			const o = from.get(id);
+			if (o) tx.update(id, scaledStyle(o, k));
+		}
+		for (const o of descendants((id) => from.get(id), ids)) {
+			tx.update(o.id, { ...scaledStyle(o, k), x: o.x * k, y: o.y * k, width: Math.max(0.01, o.width * k), height: o.type === "line" ? 0 : Math.max(0.01, o.height * k) });
+		}
 	}
 
 	/** Scales a group's contents with it, through nested groups. */
@@ -869,7 +898,7 @@ export class Interaction {
 		const ed = this.editor;
 		const screen = this.screenPoint(e);
 		if (this.pen.doubleClick(ed.screenToWorld(screen))) return;
-		if (ed.tool !== "move") return;
+		if (!selects(ed.tool)) return;
 		const label = ed.labelAt(screen);
 		if (label) {
 			this.host.renameLabel?.(label);

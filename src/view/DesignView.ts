@@ -16,7 +16,7 @@ import { CodeModal, codeText, saveCode } from "./code-modal";
 import { FindBox } from "./find";
 import { PopMenu, closeMenus } from "./popover";
 import type { ExportFormat } from "./properties";
-import { PagesPanel } from "./pages";
+import { PagePopover } from "./pages";
 import { DesignSystemsModal } from "./design-systems-modal";
 import { importSvg } from "../engine/svg-import";
 import { AgentCompanion, Expression, Mood } from "./agent-companion";
@@ -52,6 +52,7 @@ interface ToolDef {
 
 const NAV_TOOLS: ToolDef[] = [
 	{ tool: "move", icon: "mouse-pointer-2", label: "Move", key: "V" },
+	{ tool: "scale", icon: "scaling", label: "Scale: drag a handle to scale the layer and everything in it", key: "K" },
 	{ tool: "hand", icon: "hand", label: "Hand", key: "H" },
 ];
 
@@ -115,7 +116,6 @@ export class DesignView extends TextFileView {
 		labels: Map<string, string>;
 		restore?: HTMLElement;
 	} | null = null;
-	private pages: PagesPanel | null = null;
 	private stageEl: HTMLElement | null = null;
 	private companion: AgentCompanion | null = null;
 	private systemsModal: DesignSystemsModal | null = null;
@@ -413,6 +413,7 @@ export class DesignView extends TextFileView {
 		this.props = new PropertiesPanel(propsEl, this.editor, {
 			exportSelection: (f) => (f === "code" ? this.showCode() : void this.exportSelection(f)),
 			togglePanels: () => this.togglePanels(),
+			openDesignSystems: () => this.openDesignSystems(),
 			copyCode: (format) => {
 				const id = this.codeTarget();
 				if (!id) return;
@@ -515,7 +516,7 @@ export class DesignView extends TextFileView {
 		this.renderer?.dispose();
 		this.layers?.dispose();
 		this.assets?.dispose();
-		this.pages?.dispose();
+		PagePopover.open?.hide();
 		this.companion?.dispose();
 		this.companion = null;
 		closeMenus();
@@ -740,9 +741,6 @@ export class DesignView extends TextFileView {
 		const assetsEl = left.createDiv({ cls: "dc-float-body is-hidden" });
 		this.assets = new AssetsPanel(assetsEl, this.editor, { measurer: this.measurer, images: this.images, openVariables: () => this.openVariables(), openDesignSystems: () => this.openDesignSystems() });
 		this.addPanelTab("assets", "Assets", "shapes", assetsEl);
-		const pagesEl = left.createDiv({ cls: "dc-float-body is-hidden" });
-		this.pages = new PagesPanel(pagesEl, this.editor);
-		this.addPanelTab("pages", "Pages", "files", pagesEl);
 		this.register(this.editor.on("page", () => this.updatePanelTitle()));
 		this.register(this.editor.on("doc", () => this.updatePanelTitle()));
 		const collapse = head.createEl("button", { cls: "dc-float-collapse clickable-icon" });
@@ -778,8 +776,8 @@ export class DesignView extends TextFileView {
 	}
 
 	/**
-	 * The header's title: the open panel's name. On Layers in a design with
-	 * several pages it names the page instead, and opens a quick page switcher.
+	 * The header's title: on Layers, the current page, which opens the page
+	 * switcher (pages, rename, reorder, add); elsewhere the panel's name.
 	 */
 	private updatePanelTitle(): void {
 		const p = this.panelEls;
@@ -788,30 +786,19 @@ export class DesignView extends TextFileView {
 		p.title.empty();
 		p.actions.empty();
 		const ed = this.editor;
-		const manyPages = ed.doc.pages.length > 1;
-		if (id === "layers" && manyPages) {
+		if (id === "layers") {
 			const b = p.title.createEl("button", { cls: "dc-float-title-button" });
 			b.createSpan({ text: ed.page.name });
+			const n = ed.doc.pages.length;
+			if (n > 1) b.createSpan({ cls: "dc-float-title-count", text: `${ed.doc.pages.indexOf(ed.pageId) + 1}/${n}` });
 			setIcon(b.createSpan({ cls: "dc-float-title-chevron" }), "chevron-down");
-			setTooltip(b, "Switch page");
+			setTooltip(b, "Pages");
 			b.addEventListener("click", () => {
-				const menu = new PopMenu();
-				for (const page of ed.pages) menu.addItem((i) => i.setTitle(page.name).setChecked(page.id === ed.pageId).onClick(() => ed.showPage(page.id)));
-				menu.addSeparator();
-				menu.addItem((i) => i.setTitle("Add page").setIcon("plus").onClick(() => {
-					this.showTab("pages");
-					this.pages?.add();
-				}));
-				menu.showAt(b, "below");
+				if (PagePopover.open) PagePopover.open.hide();
+				else new PagePopover(p.title, ed);
 			});
 		} else {
 			p.title.createSpan({ text: p.labels.get(id) ?? "" });
-		}
-		if (id === "pages") {
-			const add = p.actions.createEl("button", { cls: "clickable-icon" });
-			setIcon(add, "plus");
-			setTooltip(add, "Add page");
-			add.addEventListener("click", () => this.pages?.add());
 		}
 	}
 
@@ -821,7 +808,7 @@ export class DesignView extends TextFileView {
 		if (!p.bodies.has(id)) id = "layers";
 		for (const [k, el] of p.bodies) el.toggleClass("is-hidden", k !== id);
 		this.assets?.setVisible(id === "assets");
-		this.pages?.setVisible(id === "pages");
+		PagePopover.open?.hide();
 		this.currentTab = id;
 		this.updatePanelTitle();
 		for (const b of Array.from(p.tabs.children) as HTMLElement[]) b.toggleClass("is-active", b.dataset.tab === id);
@@ -876,10 +863,13 @@ export class DesignView extends TextFileView {
 		this.companion?.hide();
 	}
 
+	/** Adds a page after the current one and opens the switcher to name it. */
 	addPage(): void {
-		this.showTab("pages");
 		if (!this.plugin.settings.panels.left) this.showPanels(true);
-		this.pages?.add();
+		this.showTab("layers");
+		const title = this.panelEls?.title;
+		if (title) new PagePopover(title, this.editor, true);
+		else this.editor.addPage();
 	}
 
 	stepPage(d: number): void {

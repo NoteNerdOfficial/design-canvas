@@ -94,6 +94,10 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Agent companion: a pixel character on the canvas that moves to what an agent is working on and says what it is doing
 - [x] Design systems: starting token sets (colours, type, radii, light and dark) and their rules, from an MIT-licensed collection
 - [x] Bringing designs in from other apps: SVG import, and a guide for agents converting a design through the other app's own agent tools
+- [x] Pages live in the layers panel's title: a switcher with rename, reorder, duplicate, delete and add (no separate tab)
+- [x] Scale tool (K): handles scale a layer with everything in it, strokes, corners, text and spacing included
+- [x] Nothing-selected panel: the page (name, background, snapping), its token sets, and shortcuts by group
+- [x] Layers list: nesting guides, lighter weights, accent icon on the selection
 
 ## How we work
 

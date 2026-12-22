@@ -4,10 +4,12 @@ import { PopMenu } from "./popover";
 
 /**
  * The pages of a design: click to show one, double-click to rename, drag
- * to reorder, right-click for duplicate and delete. The panel header's
- * plus button adds one.
+ * to reorder, and the row's menu (or a right-click) to rename, duplicate
+ * or delete.
  */
 export class PagesPanel {
+	/** Called after a page is picked, so a popover can close. */
+	onPick: (() => void) | null = null;
 	private readonly list: HTMLElement;
 	private visible = false;
 	private dirty = true;
@@ -51,12 +53,22 @@ export class PagesPanel {
 			const row = this.list.createDiv({ cls: "dc-page-row" });
 			row.dataset.id = page.id;
 			row.toggleClass("is-current", page.id === ed.pageId);
-			setIcon(row.createSpan({ cls: "dc-page-icon" }), page.id === ed.pageId ? "file-check-2" : "file");
+			setIcon(row.createSpan({ cls: "dc-page-icon" }), page.id === ed.pageId ? "check" : "file");
 			row.createSpan({ cls: "dc-page-name", text: page.name });
 			const count = page.children.length;
 			row.createSpan({ cls: "dc-page-count", text: count ? String(count) : "" });
 			row.setAttr("aria-label", `${page.name}, ${count} ${count === 1 ? "layer" : "layers"}`);
-			row.addEventListener("click", () => ed.showPage(page.id));
+			const more = row.createSpan({ cls: "dc-page-more clickable-icon", attr: { "aria-label": "Page options" } });
+			setIcon(more, "ellipsis");
+			more.addEventListener("click", (e) => {
+				e.stopPropagation();
+				this.menu(page.id, e);
+			});
+			row.addEventListener("click", () => {
+				if (this.renaming) return;
+				ed.showPage(page.id);
+				this.onPick?.();
+			});
 			row.addEventListener("dblclick", () => this.rename(page.id));
 			row.addEventListener("contextmenu", (e) => {
 				e.preventDefault();
@@ -136,5 +148,71 @@ export class PagesPanel {
 		});
 		input.addEventListener("blur", () => finish(true));
 		input.addEventListener("click", (e) => e.stopPropagation());
+	}
+}
+
+/**
+ * The page switcher under the layers panel's title: the pages, with
+ * everything the list can do, and Add page at the foot.
+ */
+export class PagePopover {
+	static open: PagePopover | null = null;
+	private readonly el: HTMLElement;
+	private readonly panel: PagesPanel;
+	private readonly cleanup: (() => void)[] = [];
+
+	constructor(private readonly anchor: HTMLElement, editor: Editor, addFirst = false) {
+		PagePopover.open?.hide();
+		PagePopover.open = this;
+		const doc = anchor.doc;
+		this.el = doc.body.createDiv({ cls: "dc-pop dc-page-pop" });
+		const head = this.el.createDiv({ cls: "dc-page-pop-head" });
+		head.createSpan({ text: "Pages" });
+		head.createSpan({ cls: "dc-page-pop-count", text: String(editor.doc.pages.length) });
+		this.panel = new PagesPanel(this.el.createDiv(), editor);
+		this.panel.onPick = () => this.hide();
+		this.panel.setVisible(true);
+		const add = this.el.createDiv({ cls: "dc-pop-item dc-page-add" });
+		setIcon(add.createSpan({ cls: "dc-pop-icon" }), "plus");
+		add.createSpan({ cls: "dc-pop-title", text: "Add page" });
+		add.addEventListener("click", () => this.panel.add());
+		this.place();
+		const down = (e: PointerEvent) => {
+			const t = e.target as HTMLElement;
+			// Clicks in this popover, its own menus, or on the title that opened it leave it open.
+			if (this.el.contains(t) || t.closest?.(".dc-pop") || anchor.contains(t)) return;
+			this.hide();
+		};
+		const key = (e: KeyboardEvent) => {
+			if (e.key === "Escape" && !this.el.querySelector(".dc-page-rename") && !PopMenu.open) {
+				e.stopPropagation();
+				this.hide();
+			}
+		};
+		const resize = () => this.hide();
+		doc.addEventListener("pointerdown", down, true);
+		doc.addEventListener("keydown", key, true);
+		doc.defaultView?.addEventListener("resize", resize);
+		this.cleanup.push(
+			() => doc.removeEventListener("pointerdown", down, true),
+			() => doc.removeEventListener("keydown", key, true),
+			() => doc.defaultView?.removeEventListener("resize", resize),
+			editor.on("doc", () => window.requestAnimationFrame(() => this.el.isConnected && this.place())),
+		);
+		if (addFirst) this.panel.add();
+	}
+
+	hide(): void {
+		if (PagePopover.open === this) PagePopover.open = null;
+		for (const fn of this.cleanup.splice(0)) fn();
+		this.panel.dispose();
+		this.el.remove();
+	}
+
+	private place(): void {
+		const a = this.anchor.getBoundingClientRect();
+		this.el.style.left = `${a.left}px`;
+		this.el.style.top = `${a.bottom + 4}px`;
+		this.el.style.width = `${Math.max(220, a.width)}px`;
 	}
 }

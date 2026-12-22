@@ -13,6 +13,7 @@ export interface KeyHost {
 
 const TOOL_KEYS: Record<string, Tool> = {
 	v: "move",
+	k: "scale",
 	h: "hand",
 	f: "frame",
 	a: "frame",
