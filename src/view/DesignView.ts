@@ -18,6 +18,7 @@ import { PopMenu, closeMenus } from "./popover";
 import type { ExportFormat } from "./properties";
 import { PagesPanel } from "./pages";
 import { DesignSystemsModal } from "./design-systems-modal";
+import { importSvg } from "../engine/svg-import";
 import { AgentCompanion, Expression, Mood } from "./agent-companion";
 import { client } from "../mcp/protocol";
 import { unionRects } from "../engine/geometry";
@@ -71,6 +72,12 @@ interface DragManagerLike {
 }
 
 const IMAGE_MIME = /^image\/(png|jpe?g|gif|webp|svg\+xml|bmp|avif)$/;
+
+/** Whether clipboard text is an SVG drawing. */
+function looksLikeSvg(text: string): boolean {
+	const t = text.trimStart().slice(0, 400).toLowerCase();
+	return t.startsWith("<svg") || ((t.startsWith("<?xml") || t.startsWith("<!--") || t.startsWith("<!doctype svg")) && text.includes("<svg"));
+}
 
 export function parseFile(data: string): DesignFile {
 	if (!data.trim()) return emptyFile();
@@ -212,8 +219,17 @@ export class DesignView extends TextFileView {
 			this.editor.paste(text);
 			return;
 		}
+		// SVG markup (as copied from other drawing apps and icon sites) becomes layers.
+		if (text && looksLikeSvg(text)) {
+			await this.importSvg(text, "Pasted SVG");
+			return;
+		}
 		try {
 			for (const item of await navigator.clipboard.read()) {
+				if (item.types.includes("image/svg+xml")) {
+					await this.importSvg(await (await item.getType("image/svg+xml")).text(), "Pasted SVG");
+					return;
+				}
 				const type = item.types.find((t) => IMAGE_MIME.test(t));
 				if (!type) continue;
 				const blob = await item.getType(type);
@@ -225,6 +241,44 @@ export class DesignView extends TextFileView {
 			// No image on the clipboard, or no permission to read one.
 		}
 		if (text) this.editor.pasteText(text);
+	}
+
+	/** Lets you choose an SVG file in the vault and adds it as editable layers. */
+	async pickSvg(): Promise<void> {
+		const file = await pickImage(this.app, "svg");
+		if (file) await this.importSvg(await this.app.vault.read(file), file.basename);
+	}
+
+	/**
+	 * Adds an SVG drawing as editable layers: a frame holding its groups,
+	 * shapes, paths and text. Parts that only an image can show are saved next
+	 * to the design as small SVG files.
+	 */
+	async importSvg(source: string, name: string, at?: Point): Promise<void> {
+		if (this.viewer) return;
+		let result: ReturnType<typeof importSvg>;
+		try {
+			result = importSvg(source, name);
+		} catch (err) {
+			new Notice(err instanceof Error ? err.message : String(err));
+			return;
+		}
+		const paths = new Map<string, string>();
+		for (const [i, a] of result.assets.entries()) {
+			try {
+				const file = await saveAttachment(this.app, `${name} ${i + 1}.svg`, new TextEncoder().encode(a.svg).buffer, this.file?.path ?? "");
+				paths.set(a.key, file.path);
+			} catch {
+				// The layer stays as a placeholder without its image.
+			}
+		}
+		for (const n of result.nodes) {
+			n.fills = n.fills.map((f) => (f.type === "image" && paths.has(f.path) ? { ...f, path: paths.get(f.path) as string } : f)).filter((f) => f.type !== "image" || !f.path.startsWith("svg-asset:"));
+		}
+		const root = this.editor.insertLayers(result.nodes, at, "Import SVG");
+		if (!root) return;
+		this.canvasEl?.focus();
+		new Notice(`Imported ${name}: ${result.nodes.length - 1} layers.`);
 	}
 
 	/** Lets you choose a vault image and places it in the middle of the view. */
@@ -315,8 +369,16 @@ export class DesignView extends TextFileView {
 					const placed = this.editor.selectedNodes()[0];
 					if (placed) offset += placed.width + 24;
 				};
-				for (const f of vault) await place((p) => this.addImageFile(f, p));
-				for (const f of files) await place(async (p) => this.addImageData(f.name || "Image.png", await f.arrayBuffer(), p));
+				// SVG files come in as layers; hold Alt to place one as an image instead.
+				const asLayers = !e.altKey;
+				for (const f of vault) {
+					if (asLayers && f.extension.toLowerCase() === "svg") await place(async (p) => this.importSvg(await this.app.vault.read(f), f.basename, p));
+					else await place((p) => this.addImageFile(f, p));
+				}
+				for (const f of files) {
+					if (asLayers && f.type === "image/svg+xml") await place(async (p) => this.importSvg(await f.text(), f.name.replace(/\.svg$/i, "") || "SVG", p));
+					else await place(async (p) => this.addImageData(f.name || "Image.png", await f.arrayBuffer(), p));
+				}
 			})();
 		});
 	}

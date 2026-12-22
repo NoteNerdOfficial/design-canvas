@@ -93,7 +93,7 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Capture: choosing a size resizes the browser preview to that width
 - [x] Agent companion: a pixel character on the canvas that moves to what an agent is working on and says what it is doing
 - [x] Design systems: starting token sets (colours, type, radii, light and dark) and their rules, from an MIT-licensed collection
-- [ ] Bringing designs in from other apps: SVG import, and a guide for agents converting a design through the other app's own agent tools
+- [x] Bringing designs in from other apps: SVG import, and a guide for agents converting a design through the other app's own agent tools
 
 ## How we work
 

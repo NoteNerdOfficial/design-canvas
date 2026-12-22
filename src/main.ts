@@ -89,6 +89,11 @@ export default class DesignCanvasPlugin extends Plugin {
 			checkCallback: (checking) => this.withView(checking, (v) => v.togglePanels(), true),
 		});
 		this.addCommand({
+			id: "import-svg",
+			name: "Import SVG as layers",
+			checkCallback: (checking) => this.withView(checking, (v) => void v.pickSvg(), true),
+		});
+		this.addCommand({
 			id: "add-design-system",
 			name: "Add a design system",
 			checkCallback: (checking) => this.withView(checking, (v) => v.openDesignSystems(), true),

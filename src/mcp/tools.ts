@@ -28,7 +28,7 @@ edit operations (ids may be "$ref" to use something created earlier in the same 
 - {"op":"select","ids":["..."]} to show the user what changed
 - {"op":"add_page","name":"Onboarding","ref":"p"} adds a page and shows it; create layers on it with "parent":"$p". {"op":"show_page","id":"<page id>"} switches to a page. get_tree lists the pages; it reads the current page unless given an id
 
-To start from an existing web page, call capture_website: it adds the page as frames of editable layers that you can then read and edit. Its repeated parts become components, and its repeated colours, font sizes, radii and spacing become variables in a "Captured styles" collection (see get_variables) that the layers are bound to.
+To bring in a drawing or a design from another app, read guide with topic "converting"; import_svg turns SVG into editable layers. To start from an existing web page, call capture_website: it adds the page as frames of editable layers that you can then read and edit. Its repeated parts become components, and its repeated colours, font sizes, radii and spacing become variables in a "Captured styles" collection (see get_variables) that the layers are bound to.
 
 To build the design in code, get_code returns HTML or JSX with CSS for a frame.
 
@@ -301,6 +301,44 @@ export function createTools(host: ToolHost): ToolDef[] {
 				const frames = await addCapturesToDesign(host.app, view, pages);
 				act(view, { doing: "Captured", target: new URL(url).hostname, ids: view.editor.page.children.slice(-frames.length), expression: "love" });
 				return text({ file: view.file?.path, frames, truncated: pages.some((p) => p.truncated) || undefined });
+			},
+		},
+		{
+			name: "import_svg",
+			title: "Import an SVG as layers",
+			description:
+				"Adds an SVG drawing to a design as editable layers: a frame with its groups, rectangles, ellipses, paths and text. Give the markup, or the vault path of an .svg file. Use it to bring in icons, logos, illustrations, or whole screens exported as SVG from another app.",
+			inputSchema: {
+				type: "object",
+				properties: {
+					file: FILE,
+					svg: { type: "string", description: "The SVG markup." },
+					path: { type: "string", description: "Vault path of an .svg file, instead of svg." },
+					name: { type: "string", description: "Name for the frame (default: the file name, or SVG)." },
+					x: { type: "number", description: "Where its centre goes on the page; default the middle of the view." },
+					y: { type: "number" },
+				},
+			},
+			run: async (args) => {
+				const view = await designViewFor(host.app, str(args, "file"));
+				let source = str(args, "svg") ?? "";
+				let name = str(args, "name") ?? "SVG";
+				const path = str(args, "path");
+				if (!source && path) {
+					const f = host.app.vault.getAbstractFileByPath(path);
+					if (!(f instanceof TFile)) throw new Error(`No file ${path}`);
+					source = await host.app.vault.read(f);
+					if (!str(args, "name")) name = f.basename;
+				}
+				if (!source) throw new Error("Give svg (markup) or path (an .svg file in the vault)");
+				act(view, { doing: "Bringing in", target: quote(name), mood: "typing" });
+				const at = typeof args.x === "number" && typeof args.y === "number" ? { x: args.x, y: args.y } : undefined;
+				const before = new Set(view.editor.doc.nodes.keys());
+				await view.importSvg(source, name, at);
+				const root = view.editor.selection[0];
+				if (!root || before.has(root)) throw new Error("Nothing was imported: the SVG has no drawable shapes, or could not be read.");
+				act(view, { doing: "Imported", target: quote(name), ids: [root], expression: "love" });
+				return text({ file: view.file?.path, frame: root, layers: view.editor.doc.nodes.size - before.size });
 			},
 		},
 		{

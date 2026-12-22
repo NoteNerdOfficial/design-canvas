@@ -104,13 +104,16 @@ export async function naturalSize(images: VaultImages, path: string): Promise<{ 
 
 /** Picks an image file from the vault. */
 export class ImagePickerModal extends FuzzySuggestModal<TFile> {
-	constructor(app: App, private readonly onChoose: (file: TFile) => void) {
+	constructor(app: App, private readonly onChoose: (file: TFile) => void, private readonly only?: string) {
 		super(app);
-		this.setPlaceholder("Choose an image from the vault");
+		this.setPlaceholder(only === "svg" ? "Choose an SVG file from the vault" : "Choose an image from the vault");
 	}
 
 	getItems(): TFile[] {
-		return this.app.vault.getFiles().filter(isImageFile).sort((a, b) => b.stat.mtime - a.stat.mtime);
+		return this.app.vault
+			.getFiles()
+			.filter((f) => (this.only ? f.extension.toLowerCase() === this.only : isImageFile(f)))
+			.sort((a, b) => b.stat.mtime - a.stat.mtime);
 	}
 
 	getItemText(file: TFile): string {
@@ -122,13 +125,17 @@ export class ImagePickerModal extends FuzzySuggestModal<TFile> {
 	}
 }
 
-export function pickImage(app: App): Promise<TFile | null> {
+export function pickImage(app: App, only?: string): Promise<TFile | null> {
 	return new Promise((resolve) => {
 		let chosen = false;
-		const modal = new ImagePickerModal(app, (f) => {
-			chosen = true;
-			resolve(f);
-		});
+		const modal = new ImagePickerModal(
+			app,
+			(f) => {
+				chosen = true;
+				resolve(f);
+			},
+			only,
+		);
 		const close = modal.onClose.bind(modal);
 		modal.onClose = () => {
 			close();

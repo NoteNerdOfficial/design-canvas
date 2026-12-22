@@ -126,6 +126,30 @@ Components
 Systems (name: modes, typeface, card corners):
 ${DESIGN_SYSTEMS.map((d) => `- ${d.name}: ${describeDesignSystem(d)}`).join("\n")}`,
 	},
+	converting: {
+		title: "Bringing in a design from another app",
+		text: `Moving an existing design into this one, from files or from another design app.
+
+Start with what the other app can give you, in this order:
+1. Its own agent tools. If the user has another design app's tools connected (an MCP server), use them to read the design: its pages, frames, positions, sizes, fills, strokes, text, auto layout, components and variables. Then rebuild it here (below). Never try to open or decode another app's own file format; go through its tools or its export.
+2. SVG. Most apps export a frame as SVG, and many agent tools return one. Pass it to import_svg (the markup, or a vault path). Shapes, paths, groups and text come in as editable layers, positioned as drawn.
+3. Images. A PNG export, placed as an image fill, is a reference to trace, not a design.
+
+Rebuilding from another app's tree
+- Work one screen (top-level frame) at a time, with one edit call each, using refs so children can name their parents.
+- Map the layers: frames to frame, rectangles to rect (cornerRadius, or cornerRadii per corner), ellipses to ellipse, text to text with textStyle (fontFamily, fontSize, fontWeight, lineHeight, letterSpacing, align), lines to line, and vector shapes to path (points with curve handles) or to import_svg of that one shape's SVG.
+- Keep auto layout as auto layout: direction, gap, padding, justify and align; children's fill or hug sizing goes in sizing.
+- Positions: in auto layout frames, order matters and x and y don't; elsewhere x and y are relative to the parent.
+- Components: build the main component first (create, then create_component), then place instances with create_instance and override their text and colours.
+- Variables: recreate colour and number variables with their modes (add_variable with values per mode), or pick the closest ready-made system with add_design_system, then bind.
+- Images: export them from the other app into the vault and use an image fill with that path.
+
+After importing an SVG
+- An SVG has no auto layout. Rows and columns that should flow become frames with layout; repeated pieces become components; colours that repeat become variables.
+- Gradients come in as their first colour; filters, masks and clip paths are dropped; shapes with holes are kept as small images. Mention these to the user if the drawing used them.
+
+Finish with the "review" steps: screenshot each screen and compare it with the original.`,
+	},
 	review: {
 		title: "Checking your work",
 		text: `Look at the result before saying it is done.

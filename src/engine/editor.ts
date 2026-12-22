@@ -1780,6 +1780,28 @@ export class Editor {
 		});
 	}
 
+	/**
+	 * Adds a ready-made tree of layers (top layer first, parents before
+	 * children) centred on a point, and selects its top layer.
+	 */
+	insertLayers(nodes: DNode[], at?: Point, label = "Import"): DNode | null {
+		const [root, ...rest] = nodes;
+		if (!root) return null;
+		const c = at ?? this.screenToWorld(this.visibleCenter());
+		return this.transact(label, (tx) => {
+			const kids = new Map(nodes.map((n) => [n.id, n.children]));
+			for (const n of nodes) n.children = [];
+			root.x = Math.round(c.x - root.width / 2);
+			root.y = Math.round(c.y - root.height / 2);
+			tx.insert(root, this.page.id);
+			for (const n of rest) tx.insert(n, n.parent as string);
+			// Insert keeps order by arrival; restore the drawing's order where it differs.
+			for (const n of nodes) if ((kids.get(n.id) ?? []).join() !== n.children.join()) tx.update(n.id, { children: kids.get(n.id) ?? [] });
+			this.selection = [root.id];
+			return root;
+		});
+	}
+
 	/** Points image fills at a file's new path after it was renamed or moved. */
 	renameImagePath(oldPath: string, newPath: string): boolean {
 		const ids = [...this.doc.nodes.values()].filter((n) => n.fills.some((f) => f.type === "image" && f.path === oldPath)).map((n) => n.id);
