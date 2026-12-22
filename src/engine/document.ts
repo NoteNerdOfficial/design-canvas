@@ -101,12 +101,17 @@ export interface Change {
 export class Doc {
 	readonly nodes = new Map<string, DNode>();
 	pages: string[] = [];
+	/** Layers changed since the renderer last looked, so it can redraw only those. */
+	readonly dirty = new Set<string>();
+	/** Set when everything changed, such as after loading a file. */
+	allDirty = true;
 
 	constructor(file: DesignFile) {
 		this.load(file);
 	}
 
 	load(file: DesignFile): void {
+		this.allDirty = true;
 		this.nodes.clear();
 		for (const [id, node] of Object.entries(file.nodes)) this.nodes.set(id, node);
 		this.pages = [...file.pages];
@@ -263,6 +268,7 @@ export class Transaction {
 	}
 
 	private touch(id: string): void {
+		this.doc.dirty.add(id);
 		if (this.changes.has(id)) return;
 		const n = this.doc.get(id);
 		this.changes.set(id, { before: n ? clone(n) : null, after: null });
@@ -353,6 +359,7 @@ export class Transaction {
 
 export function applyStates(doc: Doc, changes: Map<string, NodeChange>, which: "before" | "after"): void {
 	for (const [id, change] of changes) {
+		doc.dirty.add(id);
 		const state = change[which];
 		if (state) doc.nodes.set(id, clone(state));
 		else doc.nodes.delete(id);

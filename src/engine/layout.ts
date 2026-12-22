@@ -175,11 +175,28 @@ export function layoutRoot(doc: Doc, id: string): DNode | null {
 }
 
 /** Re-runs auto layout for every tree an edit touched. */
+/** True when nothing that shapes a frame's own layout changed: it only moved. Its children's changes are checked on their own. */
+function onlyMoved(before: DNode | null, after: DNode): boolean {
+	if (!before) return false;
+	return (
+		before.width === after.width &&
+		before.height === after.height &&
+		before.visible === after.visible &&
+		before.children.length === after.children.length &&
+		before.children.every((c, i) => c === after.children[i]) &&
+		JSON.stringify(before.layout) === JSON.stringify(after.layout) &&
+		JSON.stringify(before.sizing) === JSON.stringify(after.sizing)
+	);
+}
+
 export function settleLayout(tx: Transaction, measurer: TextMeasurer, floating: ReadonlySet<string> = new Set(), slot: LayoutSlot | null = null): void {
 	const roots = new Set<string>();
 	for (const id of [...tx.changes.keys(), ...(slot ? [slot.frame] : [])]) {
 		const r = layoutRoot(tx.doc, id);
-		if (r) roots.add(r.id);
+		if (!r) continue;
+		// A layout frame that only moved lays out the same; dragging many frames stays fast.
+		if (r.id === id && id !== slot?.frame && onlyMoved(tx.changes.get(id)?.before ?? null, r)) continue;
+		roots.add(r.id);
 	}
 	for (const id of roots) {
 		const n = tx.doc.get(id);

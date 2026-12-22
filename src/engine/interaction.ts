@@ -27,6 +27,8 @@ type Drag =
 			targets: Rect[];
 			active: boolean;
 			clickTarget: string | null;
+			/** The press landed on a layer inside a selected frame. */
+			insideSelection?: boolean;
 			wasSelected: boolean;
 			/** Auto-layout frame and child index the layers will drop into. */
 			layoutDrop: { frame: string; index: number } | null;
@@ -274,6 +276,12 @@ export class Interaction {
 
 		if (target) {
 			const wasSelected = ed.selection.includes(target.id);
+			// Pressing on a layer inside a selected frame drags the selection; a plain click still selects the layer.
+			const selectedAncestor = !wasSelected && !e.shiftKey && !label ? ed.doc.ancestors(target.id).find((a) => ed.selection.includes(a.id)) : undefined;
+			if (selectedAncestor) {
+				this.startMove(world, screen, target.id, true, true);
+				return;
+			}
 			if (e.shiftKey) ed.toggleSelect(target.id);
 			else if (!wasSelected) ed.select([target.id]);
 			if (!ed.selection.length) return;
@@ -294,7 +302,7 @@ export class Interaction {
 		this.drag = { kind: "marquee", start: world, parentId, base: e.shiftKey ? [...ed.selection] : [] };
 	}
 
-	private startMove(world: Point, screen: Point, clickTarget: string | null, wasSelected: boolean): void {
+	private startMove(world: Point, screen: Point, clickTarget: string | null, wasSelected: boolean, insideSelection = false): void {
 		const ed = this.editor;
 		const ids = ed.topSelection().filter((id) => !ed.doc.must(id).locked);
 		if (!ids.length) return;
@@ -308,6 +316,7 @@ export class Interaction {
 			targets: [],
 			active: false,
 			clickTarget,
+			insideSelection,
 			wasSelected,
 			layoutDrop: null,
 		};
@@ -733,7 +742,7 @@ export class Interaction {
 						ed.refitGroups(tx, [...d.ids, ...oldParents]);
 					});
 					ed.commit();
-				} else if (d.clickTarget && d.wasSelected && ed.selection.length > 1 && !e.shiftKey) {
+				} else if (d.clickTarget && d.wasSelected && (ed.selection.length > 1 || d.insideSelection) && !e.shiftKey) {
 					ed.select([d.clickTarget]);
 				}
 				break;

@@ -50,7 +50,9 @@ export class LayersPanel {
 		if (this.frame || this.renaming) return;
 		this.frame = window.requestAnimationFrame(() => {
 			this.frame = 0;
-			this.render();
+			// Most edits (moving, resizing, recolouring) leave the rows as they are.
+			if (this.structure() === this.lastStructure) this.updateSelection();
+			else this.render();
 		});
 	}
 
@@ -82,7 +84,7 @@ export class LayersPanel {
 		return JSON.stringify(
 			this.visibleRows().map((id) => {
 				const n = ed.doc.must(id);
-				return [id, n.name, n.type, n.visible, n.locked, n.children.length, this.expanded.has(id)];
+				return [id, n.name, n.type, n.visible, n.locked, n.children.length, this.expanded.has(id), !!n.link, !!n.isComponent, !!n.isComponentSet, !!n.instanceOf, !!n.sourceId];
 			}),
 		);
 	}

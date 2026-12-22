@@ -71,7 +71,11 @@ export class DesignView extends TextFileView {
 	constructor(leaf: WorkspaceLeaf, private readonly plugin: DesignCanvasPlugin) {
 		super(leaf);
 		this.editor = new Editor(emptyFile(), this.measurer);
-		this.images = new VaultImages(this.app, () => this.renderer?.schedule());
+		this.images = new VaultImages(this.app, () => {
+			// Cached frames drawn before the image arrived show a placeholder.
+			this.renderer?.cache.clear();
+			this.renderer?.schedule();
+		});
 		this.editor.images = this.images;
 		this.scope = new Scope(this.app.scope);
 		// Every key reaches the canvas first while this view is active; keys it does not use go on to Obsidian.
@@ -188,6 +192,14 @@ export class DesignView extends TextFileView {
 	}
 
 	private setupDrop(stage: HTMLElement): void {
+		// Text in cached frames was measured with fallback fonts until web fonts finish loading.
+		const fonts = activeDocument.fonts;
+		const onFonts = () => {
+			this.renderer?.cache.clear();
+			this.renderer?.schedule();
+		};
+		fonts.addEventListener("loadingdone", onFonts);
+		this.register(() => fonts.removeEventListener("loadingdone", onFonts));
 		this.registerDomEvent(stage, "dragover", (e) => {
 			const hasFiles = e.dataTransfer?.types.includes("Files");
 			if (!hasFiles && !this.draggedVaultImages().length) return;
@@ -379,6 +391,7 @@ export class DesignView extends TextFileView {
 			handleFill: "#ffffff",
 		};
 		this.renderer.theme = theme;
+		this.renderer.cache.clear();
 		// Normalise the theme colour (it may be hsl() or a variable) so text contrast can be computed.
 		const probe = this.contentEl.createDiv();
 		probe.setCssStyles({ color: theme.canvas, display: "none" });

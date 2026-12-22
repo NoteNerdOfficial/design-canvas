@@ -28,6 +28,8 @@ export function lineHeightOf(style: TextStyle): number {
 export class CanvasTextMeasurer implements TextMeasurer {
 	private ctx: CanvasRenderingContext2D | null = null;
 	private cache = new Map<string, number>();
+	private font = "";
+	private spacing = "";
 
 	measure(text: string, style: TextStyle): number {
 		const key = `${fontString(style)}|${style.letterSpacing}|${text}`;
@@ -36,10 +38,13 @@ export class CanvasTextMeasurer implements TextMeasurer {
 		if (!this.ctx) this.ctx = document.createElement("canvas").getContext("2d");
 		const ctx = this.ctx;
 		if (!ctx) return text.length * style.fontSize * 0.5;
-		ctx.font = fontString(style);
-		ctx.letterSpacing = `${style.letterSpacing}px`;
+		// Setting the font is slow, so only when it changes.
+		const font = fontString(style);
+		const spacing = `${style.letterSpacing}px`;
+		if (font !== this.font) ctx.font = this.font = font;
+		if (spacing !== this.spacing) ctx.letterSpacing = this.spacing = spacing;
 		const w = ctx.measureText(text).width;
-		if (this.cache.size > 5000) this.cache.clear();
+		if (this.cache.size > 100000) this.cache.clear();
 		this.cache.set(key, w);
 		return w;
 	}
@@ -84,10 +89,24 @@ export function layoutText(text: string, style: TextStyle, measurer: TextMeasure
 	return { lines, lineHeight: lh, width, height: lines.length * lh };
 }
 
+/** Laid-out text by measurer, so each draw does not measure every word again. */
+const layoutCache = new WeakMap<TextMeasurer, Map<string, TextLayout>>();
+const LAYOUT_CACHE_LIMIT = 20000;
+
 export function layoutNodeText(node: DNode, measurer: TextMeasurer): TextLayout | null {
 	if (node.type !== "text" || !node.textStyle) return null;
 	const wrap = node.textResize === "width" ? null : node.width;
-	return layoutText(node.text ?? "", node.textStyle, measurer, wrap);
+	const style = node.textStyle;
+	const key = `${fontString(style)}|${style.letterSpacing}|${style.lineHeight}|${wrap}|${node.text ?? ""}`;
+	let cache = layoutCache.get(measurer);
+	if (!cache) layoutCache.set(measurer, (cache = new Map<string, TextLayout>()));
+	const hit = cache.get(key);
+	if (hit) return hit;
+	const layout = layoutText(node.text ?? "", style, measurer, wrap);
+	// Oldest entries go first once the cache is full.
+	if (cache.size >= LAYOUT_CACHE_LIMIT) for (const k of [...cache.keys()].slice(0, LAYOUT_CACHE_LIMIT / 4)) cache.delete(k);
+	cache.set(key, layout);
+	return layout;
 }
 
 /** The size a text node should have for its resize mode, or null if fixed. */

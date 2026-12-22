@@ -1,4 +1,5 @@
 import { Doc } from "./document";
+import { FrameCache } from "./frame-cache";
 import { Editor } from "./editor";
 import { Point, Rect, apply, rectCorners } from "./geometry";
 import { TextMeasurer, fontString, layoutNodeText } from "./text";
@@ -94,10 +95,25 @@ function shapePath(ctx: CanvasRenderingContext2D, n: DNode): boolean {
 	}
 }
 
-function drawText(ctx: CanvasRenderingContext2D, n: DNode, measurer: TextMeasurer, color: string): void {
+function drawText(ctx: CanvasRenderingContext2D, n: DNode, measurer: TextMeasurer, color: string, scale: number): void {
 	const layout = layoutNodeText(n, measurer);
 	const style = n.textStyle;
 	if (!layout || !style) return;
+	const boxW = n.textResize === "width" ? layout.width : n.width;
+	// Text too small to read is drawn as soft bars where its lines are: much faster, and looks the same.
+	if (style.fontSize * scale < 3) {
+		ctx.save();
+		ctx.globalAlpha *= 0.35;
+		ctx.fillStyle = color;
+		const barH = Math.max(style.fontSize * 0.55, 1 / scale);
+		layout.lines.forEach((line, i) => {
+			const w = Math.min(line.width, boxW);
+			const x = style.align === "left" ? 0 : style.align === "center" ? (boxW - w) / 2 : boxW - w;
+			ctx.fillRect(x, i * layout.lineHeight + (layout.lineHeight - barH) / 2, w, barH);
+		});
+		ctx.restore();
+		return;
+	}
 	ctx.font = fontString(style);
 	ctx.letterSpacing = `${style.letterSpacing}px`;
 	ctx.textBaseline = "middle";
@@ -126,7 +142,7 @@ function paintShape(ctx: CanvasRenderingContext2D, n: DNode, opts: DrawOptions):
 		ctx.shadowOffsetY = s.y * opts.scale;
 		const solid = rgba(s.color, s.opacity);
 		if (isText) {
-			if (n.id !== opts.skipTextId) drawText(ctx, n, opts.measurer, solid);
+			if (n.id !== opts.skipTextId) drawText(ctx, n, opts.measurer, solid, opts.scale);
 		} else if (hasPath) {
 			if (fills.length || n.type !== "line") {
 				ctx.fillStyle = solid;
@@ -143,7 +159,7 @@ function paintShape(ctx: CanvasRenderingContext2D, n: DNode, opts: DrawOptions):
 
 	if (isText) {
 		if (n.id === opts.skipTextId) return;
-		for (const f of fills) if (f.type === "solid") drawText(ctx, n, opts.measurer, rgba(f.color, f.opacity));
+		for (const f of fills) if (f.type === "solid") drawText(ctx, n, opts.measurer, rgba(f.color, f.opacity), opts.scale);
 		return;
 	}
 	if (!hasPath) return;
@@ -270,6 +286,11 @@ export class Renderer {
 	theme: Theme = DEFAULT_THEME;
 	private dpr = 1;
 	private frame = 0;
+	readonly cache = new FrameCache();
+	/** When the camera last moved; bitmaps from another zoom are stretched until it settles. */
+	private cameraKey = "";
+	private cameraMoved = 0;
+	private settleTimer = 0;
 
 	constructor(readonly canvas: HTMLCanvasElement, readonly editor: Editor) {
 		const ctx = canvas.getContext("2d");
@@ -296,6 +317,8 @@ export class Renderer {
 
 	dispose(): void {
 		if (this.frame) window.cancelAnimationFrame(this.frame);
+		window.clearTimeout(this.settleTimer);
+		this.cache.clear();
 	}
 
 	draw(): void {
@@ -308,17 +331,58 @@ export class Renderer {
 		ctx.setTransform(dpr * cam.zoom, 0, 0, dpr * cam.zoom, dpr * cam.x, dpr * cam.y);
 		const tl = editor.screenToWorld({ x: 0, y: 0 });
 		const cull = { x: tl.x, y: tl.y, width: editor.viewport.width / cam.zoom, height: editor.viewport.height / cam.zoom };
-		drawNode(ctx, editor.doc, editor.pageId, {
-			measurer: editor.measurer,
-			scale: dpr * cam.zoom,
-			skipTextId: editor.editingTextId,
-			cull,
-			images: editor.images,
-		});
+		this.drawPage(cull);
 
 		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 		this.drawPixelGrid();
 		this.drawOverlay();
+	}
+
+	/**
+	 * Draws the page's layers with the canvas in world space: top-level frames
+	 * from cached bitmaps where possible, the rest directly.
+	 */
+	private drawPage(cull: Rect): void {
+		const { ctx, editor, dpr } = this;
+		const doc = editor.doc;
+		const cam = editor.camera;
+		const scale = dpr * cam.zoom;
+		if (doc.allDirty) {
+			this.cache.clear();
+			doc.allDirty = false;
+		} else if (doc.dirty.size) {
+			this.cache.invalidate(doc, doc.dirty);
+		}
+		doc.dirty.clear();
+		const key = `${cam.zoom}`;
+		const now = performance.now();
+		if (key !== this.cameraKey) {
+			this.cameraKey = key;
+			this.cameraMoved = now;
+		}
+		const zooming = now - this.cameraMoved < 180;
+		const opts: DrawOptions = { measurer: editor.measurer, scale, skipTextId: editor.editingTextId, cull, images: editor.images };
+		const editingTop = editor.editingTextId ? doc.ancestors(editor.editingTextId).find((a) => a.parent === editor.pageId)?.id ?? editor.editingTextId : null;
+		let stale = false;
+		const page = doc.must(editor.pageId);
+		for (const id of page.children) {
+			const n = doc.get(id);
+			if (!n || !n.visible) continue;
+			const cacheable = id !== editingTop && this.cache.cacheable(doc, n);
+			const b = cacheable ? this.cache.bounds(doc, n) : doc.visualBounds(id);
+			if (b.x > cull.x + cull.width || b.y > cull.y + cull.height || b.x + b.width < cull.x || b.y + b.height < cull.y) continue;
+			if (cacheable) {
+				const r = this.cache.draw(ctx, doc, n, scale, opts, !zooming);
+				if (r === "stale") stale = true;
+				if (r !== "direct") continue;
+			}
+			drawNode(ctx, doc, id, opts);
+		}
+		// Once zooming stops, draw again with sharp bitmaps.
+		if (stale) {
+			window.clearTimeout(this.settleTimer);
+			this.settleTimer = window.setTimeout(() => this.schedule(), 200);
+		}
 	}
 
 	private drawPixelGrid(): void {
