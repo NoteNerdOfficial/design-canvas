@@ -56,7 +56,7 @@ const RELATED_PLUGINS: { name: string; desc: string; url: string; icon: string }
 	},
 	{
 		name: "Vault Publisher",
-		desc: "Publishes your vault as a static website, rendered by the app itself. Share the notes and write-ups that go with your designs.",
+		desc: "Publishes your vault as a static website, rendered by the app itself. Notes that embed a frame from a design publish with the picture in place.",
 		url: "https://community.obsidian.md/plugins/vault-publisher",
 		icon: "globe",
 	},
