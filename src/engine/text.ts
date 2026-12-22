@@ -16,8 +16,18 @@ export interface TextLayout {
 	height: number;
 }
 
+/**
+ * Fonts to use when a family isn't installed, of the same kind: a missing
+ * monospace or serif font falls back to another monospace or serif one.
+ */
+export function fallbackFonts(family: string): string {
+	if (/mono|code|courier|consol|menlo|monaco/i.test(family)) return "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+	if (/serif|garamond|georgia|times|baskerville|caslon|bodoni|merriweather|playfair|lora/i.test(family) && !/sans/i.test(family)) return "ui-serif, Georgia, serif";
+	return "system-ui, sans-serif";
+}
+
 export function fontString(style: TextStyle, scale = 1): string {
-	const family = style.fontFamily.includes(",") ? style.fontFamily : `"${style.fontFamily}", system-ui, sans-serif`;
+	const family = style.fontFamily.includes(",") ? style.fontFamily : `"${style.fontFamily}", ${fallbackFonts(style.fontFamily)}`;
 	return `${style.fontWeight} ${style.fontSize * scale}px ${family}`;
 }
 

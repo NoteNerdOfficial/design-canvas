@@ -143,6 +143,9 @@ Rebuilding from another app's tree
 - Components: build the main component first (create, then create_component), then place instances with create_instance and override their text and colours.
 - Variables: recreate colour and number variables with their modes (add_variable with values per mode), or pick the closest ready-made system with add_design_system, then bind.
 - Images: export them from the other app into the vault and use an image fill with that path.
+- Icons: ask the other app for each icon as SVG and pass it to import_svg, then move the imported frame into an empty frame the icon's size, with auto layout centring it, where the icon sat. One drawing can be reused for icons that repeat.
+- Gradients: this format has solid fills only; use the colour that shows most, and tell the user.
+- Fonts: keep the family name. When it isn't installed, text falls back to a font of the same kind (sans, serif or monospace); say which fonts the user may want to install.
 
 After importing an SVG
 - An SVG has no auto layout. Rows and columns that should flow become frames with layout; repeated pieces become components; colours that repeat become variables.

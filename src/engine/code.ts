@@ -3,6 +3,7 @@ import { hasLayout, sizingOf } from "./layout";
 import { DNode, Paint, VariableCollection } from "./types";
 import { collections, findVariable } from "./variables";
 import { isArc, mixedRadii, pathData, radiiOf } from "./shapes";
+import { fallbackFonts } from "./text";
 
 export type CodeFormat = "html" | "jsx";
 
@@ -210,7 +211,7 @@ class Writer {
 			const ts = n.textStyle;
 			const fill = n.fills.find((f) => f.visible && f.type === "solid");
 			if (ts) {
-				css.push(`font-family: ${/\s/.test(ts.fontFamily) ? `"${ts.fontFamily}"` : ts.fontFamily}, system-ui, sans-serif;`, `font-size: ${px(ts.fontSize)};`, `font-weight: ${ts.fontWeight};`);
+				css.push(`font-family: ${/\s/.test(ts.fontFamily) ? `"${ts.fontFamily}"` : ts.fontFamily}, ${fallbackFonts(ts.fontFamily)};`, `font-size: ${px(ts.fontSize)};`, `font-weight: ${ts.fontWeight};`);
 				css.push(`line-height: ${ts.lineHeight === null ? "1.2" : px(ts.lineHeight)};`);
 				if (ts.letterSpacing) css.push(`letter-spacing: ${px(ts.letterSpacing)};`);
 				if (ts.align !== "left") css.push(`text-align: ${ts.align};`);
