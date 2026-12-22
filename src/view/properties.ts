@@ -7,9 +7,9 @@ import { instanceRootOf, parseVariant, variantProperties } from "../engine/compo
 import { collections, findVariable, getPath } from "../engine/variables";
 import { hasLayout, sizingOf } from "../engine/layout";
 import { apply } from "../engine/geometry";
-import { AutoLayout, BLEND_MODES, BlendMode, BooleanOp, VariableType, DNode, DropShadow, Effect, GradientPaint, HConstraint, VConstraint, ImagePaint, ImageScaleMode, LayerBlur, LayoutAlign, LayoutDirection, Paint, ShaderPaint, SizingMode, TextResize, TextStyle } from "../engine/types";
+import { AutoLayout, BLEND_MODES, BlendMode, BooleanOp, VariableType, DNode, DropShadow, Effect, GradientPaint, HConstraint, VConstraint, ImagePaint, ImageScaleMode, LayerBlur, LayoutAlign, LayoutDirection, Paint, ShaderEffect, ShaderPaint, ShaderPlay, SizingMode, TextResize, TextStyle } from "../engine/types";
 import { gradientCss, shaderFallbackCss, sortedStops } from "../engine/paint";
-import { BUILTIN_SHADERS, builtinShader, defaultShader, isShaderFile, shaderBody, shaderParams, shaderRunner } from "../engine/shader";
+import { BUILTIN_EFFECTS, BUILTIN_SHADERS, builtinEffect, builtinShader, defaultEffect, defaultShader, isShaderFile, shaderBody, shaderParams, shaderRunner } from "../engine/shader";
 import { Field, colorField, iconButton, numberField, segmented } from "./fields";
 import { PopMenu, dropdown } from "./popover";
 
@@ -45,6 +45,8 @@ export interface PropertiesHost {
 	shaderFiles(): string[];
 	/** Makes a new shader file from a starter program; resolves to its path. */
 	newShaderFile(): Promise<string | null>;
+	/** Plays these layers' play-once shaders from the start. */
+	replayShaders(ids: string[]): void;
 	openFile(path: string): void;
 }
 
@@ -93,6 +95,19 @@ function paintPreview(p: Paint): string {
 	if (p.type === "solid") return p.color;
 	return "transparent";
 }
+
+/** Menu icons for the built-in shader effects. */
+const EFFECT_ICONS: Record<string, string> = {
+	glass: "panel-top",
+	metal: "gem",
+	holographic: "rainbow",
+	glow: "sun",
+	chromatic: "aperture",
+	pixelate: "grid-3x3",
+	dither: "grip",
+	"film-grain": "film",
+	ripple: "waves",
+};
 
 const BLEND_LABELS: Record<BlendMode, string> = {
 	normal: "Normal",
@@ -1615,25 +1630,31 @@ export class PropertiesPanel {
 
 	/** A shader fill: which program, its colours and its inputs. */
 	private renderShader(body: HTMLElement, i: number): void {
-		const ed = this.editor;
-		const shader = (n: DNode) => {
+		this.renderShaderSettings(body, `f${i}`, (n) => {
 			const f = n.fills[i];
 			return f && f.type === "shader" ? f : null;
-		};
+		}, "fill");
+	}
+
+	/** Settings for a shader fill or effect: the program, its colours, playback and inputs. */
+	private renderShaderSettings(body: HTMLElement, key: string, shader: (n: DNode) => ShaderPaint | ShaderEffect | null, kind: "fill" | "effect"): void {
+		const ed = this.editor;
+		const i = key;
 		const first = shader(this.nodes()[0]);
 		if (!first) return;
-		const edit = (fn: (s: ShaderPaint) => void, key: string) =>
+		const edit = (fn: (s: ShaderPaint | ShaderEffect) => void, k: string) =>
 			this.edit((n) => {
 				const s = shader(n);
 				if (s) fn(s);
-			}, key);
+			}, k);
+		const builtins: { id: string; name: string; hint?: string }[] = kind === "fill" ? BUILTIN_SHADERS : BUILTIN_EFFECTS;
 		const wrap = body.createDiv({ cls: "dc-shader" });
 		const NEW = "\u0000new";
 		const files = this.host.shaderFiles();
 		const pick = dropdown<string>(
 			wrap,
 			[
-				...BUILTIN_SHADERS.map((b) => ({ value: b.id, label: b.name, icon: "sparkles" })),
+				...builtins.map((b) => ({ value: b.id, label: b.name, icon: "sparkles" })),
 				...files.map((f) => ({ value: f, label: f.split("/").pop() ?? f, icon: "file-code" })),
 				{ value: NEW, label: "New shader file…", icon: "file-plus" },
 			],
@@ -1645,17 +1666,26 @@ export class PropertiesPanel {
 					});
 					return;
 				}
-				const b = builtinShader(v);
 				edit((s) => {
 					s.shader = v;
-					if (!b) return;
-					// A built-in brings its own colours and inputs; speed and seed stay.
-					s.colors = [...b.colors];
-					const keep = { speed: s.params.speed ?? 0.5, seed: s.params.seed ?? 0 };
-					s.params = { ...defaultShader(v).params, ...keep };
+					if (kind === "fill") {
+						const b = builtinShader(v);
+						if (!b) return;
+						// A built-in brings its own colours and inputs; speed and seed stay.
+						s.colors = [...b.colors];
+						const keep = { speed: s.params.speed ?? 0.5, seed: s.params.seed ?? 0 };
+						s.params = { ...defaultShader(v).params, ...keep };
+					} else if (builtinEffect(v)) {
+						// An effect's own defaults suit it best, playback included.
+						const d = defaultEffect(v);
+						s.colors = d.colors;
+						s.params = d.params;
+						if (d.play) s.play = d.play;
+						else delete s.play;
+					}
 				}, `shader-${i}`);
 			},
-			{ title: "Shader", cls: "dc-wide" },
+			{ title: kind === "fill" ? "Shader" : "Effect", cls: "dc-wide" },
 		);
 		pick.set(common(this.nodes(), (n) => shader(n)?.shader ?? null));
 
@@ -1679,6 +1709,7 @@ export class PropertiesPanel {
 		// Colours: up to four, fed to the program in order.
 		const head = wrap.createDiv({ cls: "dc-sub-head" });
 		head.createSpan({ cls: "dc-sub-label", text: "Colours" });
+		if (first.colors.length === 0) head.createSpan({ cls: "dc-hint", text: "None" });
 		if (first.colors.length < 4) iconButton(head, "plus", "Add a colour", () => edit((s) => s.colors.length < 4 && s.colors.push(s.colors[s.colors.length - 1] ?? "#ffffff"), "shader-add-color"));
 		const colors = wrap.createDiv({ cls: "dc-grid2" });
 		first.colors.forEach((_, k) => {
@@ -1706,7 +1737,24 @@ export class PropertiesPanel {
 				}),
 			);
 		};
+		// Playback: loop forever, or play one cycle and rest on the last frame.
+		const play = wrap.createDiv({ cls: "dc-prop-row dc-shader-param" });
+		setTooltip(play.createSpan({ cls: "dc-prop-label", text: "Play" }), "Loop keeps moving; Once plays a single cycle and stops");
+		const playCtl = play.createDiv({ cls: "dc-prop-control dc-row" });
+		this.add(
+			segmented<ShaderPlay>(
+				playCtl,
+				[
+					{ value: "loop", icon: "repeat", tooltip: "Loop" },
+					{ value: "once", icon: "move-right", tooltip: "Once" },
+				],
+				() => common(this.nodes(), (n) => shader(n)?.play ?? "loop"),
+				(v) => edit((s) => (s.play = v), `shader-play-${i}`),
+			),
+		);
+		if (first.play === "once") iconButton(playCtl, "rotate-ccw", "Play again", () => this.host.replayShaders(this.nodes().map((n) => n.id)));
 		param("speed", "Speed", { min: 0, max: 10, fallback: 0.5, tip: "How fast it moves; 0 holds still" });
+		param("cycle", "Cycle", { min: 0.1, max: 60, fallback: 3, precision: 1, tip: "Length of one cycle, in seconds at speed 1. Programs read their progress through it as u_cycle." });
 		param("seed", "Seed", { fallback: 0, precision: 1, tip: "Any number gives a different pattern" });
 		for (const p of src ? shaderParams(src) : []) param(p.name, p.label, { min: p.min, max: p.max, fallback: p.value });
 	}
@@ -1784,6 +1832,7 @@ export class PropertiesPanel {
 		const body = this.section("Effects", (actions) => {
 			iconButton(actions, "plus", "Add effect", (e) => {
 				const menu = new PopMenu();
+				const addShader = (id: string) => this.edit((n) => n.effects.push(defaultEffect(id)), "add-effect");
 				menu.addItem((i) =>
 					i.setTitle("Drop shadow").setIcon("copy").onClick(() =>
 						this.edit((n) => n.effects.push({ type: "drop-shadow", color: "#000000", opacity: 0.25, x: 0, y: 4, blur: 8, visible: true }), "add-effect"),
@@ -1792,6 +1841,8 @@ export class PropertiesPanel {
 				menu.addItem((i) =>
 					i.setTitle("Layer blur").setIcon("droplet").onClick(() => this.edit((n) => n.effects.push({ type: "layer-blur", radius: 4, visible: true }), "add-effect")),
 				);
+				menu.addSeparator();
+				for (const b of BUILTIN_EFFECTS) menu.addItem((i) => i.setTitle(b.name).setIcon(EFFECT_ICONS[b.id] ?? "sparkles").onClick(() => addShader(b.id)));
 				menu.showAtMouseEvent(e);
 			});
 		});
@@ -1803,10 +1854,19 @@ export class PropertiesPanel {
 		sig.forEach((type, i) => {
 			const head = body.createDiv({ cls: "dc-paint-row" });
 			const label = head.createSpan({ cls: "dc-effect-label dc-grow" });
-			setIcon(label.createSpan(), type === "drop-shadow" ? "copy" : "droplet");
-			label.createSpan({ text: type === "drop-shadow" ? "Drop shadow" : "Layer blur" });
+			const fx0 = nodes[0].effects[i];
+			const fxName = fx0?.type === "shader" ? (builtinEffect(fx0.shader)?.name ?? fx0.shader.split("/").pop() ?? "Shader") : type === "drop-shadow" ? "Drop shadow" : "Layer blur";
+			setIcon(label.createSpan(), fx0?.type === "shader" ? (EFFECT_ICONS[fx0.shader] ?? "file-code") : type === "drop-shadow" ? "copy" : "droplet");
+			label.createSpan({ text: fxName });
 			this.visibilityToggle(head, () => common(this.nodes(), (n) => n.effects[i]?.visible ?? true), (v) => this.edit((n) => n.effects[i] && (n.effects[i].visible = v), `fx-vis-${i}`));
 			iconButton(head, "minus", "Remove effect", () => this.edit((n) => n.effects.splice(i, 1), "remove-effect"));
+			if (type === "shader") {
+				this.renderShaderSettings(body, `e${i}`, (n) => {
+					const e = n.effects[i];
+					return e && e.type === "shader" ? e : null;
+				}, "effect");
+				return;
+			}
 			const grid = body.createDiv({ cls: "dc-grid2" });
 			if (type === "drop-shadow") {
 				const get = (k: keyof DropShadow) => () => common(this.nodes(), (n) => (eff<DropShadow>(i)(n)?.[k] as number | undefined) ?? null);

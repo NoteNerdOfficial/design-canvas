@@ -1,5 +1,5 @@
 import { App, TFile, WorkspaceLeaf, normalizePath } from "obsidian";
-import { shaderParams, shaderRunner } from "../engine/shader";
+import { isEffectProgram, shaderParams, shaderRunner } from "../engine/shader";
 import { AgentOp, applyAgentOps, describeVariables, summarize } from "../engine/agent";
 import { VIEWPORTS, addCapturesToDesign, captureOffscreen, normalizeUrl } from "../capture/capturer";
 import { exportBounds, exportPng } from "../engine/export";
@@ -36,12 +36,12 @@ To build the design in code, get_code returns HTML or JSX with CSS for a frame.
 
 props: name, x, y, width, height, rotation, opacity (0-1), visible, cornerRadius, cornerRadii ([top-left, top-right, bottom-right, bottom-left] or null), clipsContent,
 ellipse arcs: arcStart (degrees from 3 o'clock, clockwise), arcSweep (360 is a whole ellipse), arcInner (0-1, the hole's size: rings and donut charts),
-fill ("#rrggbb" shorthand) or fills, bottom paint first: solid {"type":"solid","color":"#rrggbb","opacity":1}; gradient {"type":"gradient","kind":"linear"|"radial"|"angular","angle":180,"stops":[{"offset":0,"color":"#7c5cff"},{"offset":1,"color":"#22d3ee","opacity":0.5}]} (angle in degrees: 0 runs upward, 90 to the right, 180 downward; angular starts its sweep there); image {"type":"image","path":"vault/path.png","mode":"fill"|"fit"}; shader {"type":"shader","shader":"mesh","colors":["#..",...up to 4],"params":{"speed":0.5,"seed":0,...}} (read guide topic "shaders"),
+fill ("#rrggbb" shorthand) or fills, bottom paint first: solid {"type":"solid","color":"#rrggbb","opacity":1}; gradient {"type":"gradient","kind":"linear"|"radial"|"angular","angle":180,"stops":[{"offset":0,"color":"#7c5cff"},{"offset":1,"color":"#22d3ee","opacity":0.5}]} (angle in degrees: 0 runs upward, 90 to the right, 180 downward; angular starts its sweep there); image {"type":"image","path":"vault/path.png","mode":"fill"|"fit"}; shader {"type":"shader","shader":"mesh","colors":["#..",...up to 4],"params":{"speed":0.5,"seed":0,...},"play":"loop"|"once"} (read guide topic "shaders"),
 stroke ({"color":"#rrggbb","width":1}) or strokes,
 blendMode ("normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity"),
 isMask (true: the layer masks the layers above it in the same group or frame, which show only where it is opaque, gradients included; the mask itself isn't drawn. Put the mask and the layers it masks in one group, mask at the bottom),
 booleanOp on groups ("union", "subtract", "intersect", "exclude", or null): the group's children combine into one shape painted with the group's own fills and strokes; subtract takes the others away from the bottom child. Create the group, its shapes inside, then set booleanOp and fills on the group,
-effects ([{"type":"drop-shadow","color":"#000000","opacity":0.2,"x":0,"y":4,"blur":12,"visible":true}]),
+effects ([{"type":"drop-shadow","color":"#000000","opacity":0.2,"x":0,"y":4,"blur":12,"visible":true}], {"type":"layer-blur","radius":4}, or a shader effect over the whole layer and its children {"type":"shader","shader":"glass"|"metal"|"holographic"|"glow"|"chromatic"|"pixelate"|"dither"|"film-grain"|"ripple","play":"loop"|"once","params":{...}}; read guide topic "shaders"),
 text, textStyle ({"fontFamily":"Inter","fontSize":16,"fontWeight":400,"lineHeight":null,"letterSpacing":0,"align":"left"}),
 textResize ("width" grows, "height" wraps at the width, "fixed"),
 layout on frames: {"direction":"vertical"|"horizontal","gap":8,"padding":16,"justify":"start"|"center"|"end"|"space-between"|"space-around","align":"start"|"center"|"end"} (null removes it; new auto-layout frames hug their content); a grid is {"direction":"grid","columns":3,"gap":16,"rowGap":16}: children fill rows of equal columns in order, justify and align place each child in its cell (start, center, end), and children with sizing fill take the whole cell (a grid of fixed height shares it between rows),
@@ -372,7 +372,7 @@ export function createTools(host: ToolHost): ToolDef[] {
 			name: "check_shader",
 			title: "Check a shader program",
 			description:
-				'Compiles a shader fill program (the body of a WebGL 1 fragment shader, as in a .glsl file) and reports errors with the program\'s own line numbers, plus the settings it declares. Give a vault path or the source. Read guide topic "shaders" first.',
+				'Compiles a shader fill or effect program (the body of a WebGL 1 fragment shader, as in a .glsl file) and reports errors with the program\'s own line numbers, plus the settings it declares. Give a vault path or the source. Read guide topic "shaders" first.',
 			inputSchema: {
 				type: "object",
 				properties: {
@@ -393,7 +393,7 @@ export function createTools(host: ToolHost): ToolDef[] {
 				const error = shaderRunner.check(source);
 				const settings = shaderParams(source).map((p) => ({ param: p.name, label: p.label, min: p.min, max: p.max, default: p.value }));
 				if (error === null && !/void\s+main\s*\(/.test(source)) return text({ ok: false, error: "No void main(): write one that sets gl_FragColor." });
-				return text(error ? { ok: false, error, settings } : { ok: true, settings, note: "Compiles. Use it as a fill: {type:'shader', shader:'<vault path>', colors:[...], params:{...}}." });
+				return text(error ? { ok: false, error, settings } : { ok: true, settings, note: isEffectProgram(source) ? "Compiles. It reads the layer or its backdrop, so use it as an effect: effects [{type:'shader', shader:'<vault path>', params:{...}}]." : "Compiles. Use it as a fill: {type:'shader', shader:'<vault path>', colors:[...], params:{...}}." });
 			},
 		},
 		{

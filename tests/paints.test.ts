@@ -5,7 +5,7 @@ import { applyAgentOps } from "../src/engine/agent";
 import { TextMeasurer } from "../src/engine/text";
 import { TextStyle } from "../src/engine/types";
 import { gradientCss, linearEnds } from "../src/engine/paint";
-import { defaultShader, programLog, shaderParams, BUILTIN_SHADERS } from "../src/engine/shader";
+import { defaultShader, defaultEffect, programLog, shaderParams, shaderClock, replayShaders, isEffectProgram, isBackdropProgram, BUILTIN_SHADERS, BUILTIN_EFFECTS } from "../src/engine/shader";
 import { booleanArea, areaBounds } from "../src/engine/boolean";
 import { exportSvg } from "../src/engine/export";
 import { toCode } from "../src/engine/code";
@@ -173,5 +173,52 @@ describe("grid layout", () => {
 		expect(css).toContain("display: grid;");
 		expect(css).toContain("grid-template-columns: repeat(3, minmax(0, 1fr));");
 		expect(css).toContain("gap: 10px 15px;");
+	});
+});
+
+describe("shader effects and playback", () => {
+	it("tells effect programs from fill programs", () => {
+		for (const b of BUILTIN_SHADERS) expect(isEffectProgram(b.source)).toBe(false);
+		for (const b of BUILTIN_EFFECTS) expect(isEffectProgram(b.source)).toBe(true);
+		expect(BUILTIN_EFFECTS.filter((b) => isBackdropProgram(b.source)).map((b) => b.id)).toEqual(["glass"]);
+	});
+
+	it("maps compile errors past the effect header", () => {
+		expect(programLog("ERROR: 0:999: 'x' : undeclared", true)).toMatch(/^Line \d+:/);
+		expect(Number(programLog("ERROR: 0:999: x", true).match(/Line (\d+)/)?.[1])).toBeLessThan(Number(programLog("ERROR: 0:999: x", false).match(/Line (\d+)/)?.[1]));
+	});
+
+	it("loops, plays once and rests, and shows stills", () => {
+		const loop = { params: { speed: 1, cycle: 2 } };
+		expect(shaderClock("a:e0", loop, 3)).toEqual({ seconds: 3, cycle: 0.5, moving: true });
+		expect(shaderClock("a:e0", loop, undefined)).toEqual({ seconds: 0, cycle: 0, moving: false });
+		const once = { params: { speed: 1, cycle: 2 }, play: "once" as const };
+		replayShaders();
+		expect(shaderClock("b:e0", once, 10).cycle).toBe(0);
+		expect(shaderClock("b:e0", once, 11)).toEqual({ seconds: 1, cycle: 0.5, moving: true });
+		expect(shaderClock("b:e0", once, 15)).toEqual({ seconds: 2, cycle: 1, moving: false });
+		replayShaders(["b"]);
+		expect(shaderClock("b:e0", once, 20).moving).toBe(true);
+		expect(shaderClock("c:e0", once, undefined)).toEqual({ seconds: 2, cycle: 1, moving: false });
+	});
+
+	it("takes shader effects from agents with a built-in's defaults", () => {
+		const ed = new Editor(emptyFile(), measurer);
+		const r = applyAgentOps(ed, [
+			{ op: "create", type: "frame", ref: "card", props: { width: 200, height: 120, effects: [{ type: "shader", shader: "metal", params: { bevel: 12 } }, { type: "shader", shader: "glass", play: "loop" }] as never } },
+		]);
+		const [metal, glass] = ed.doc.must(r.created.card).effects;
+		expect(metal).toMatchObject({ type: "shader", shader: "metal", play: "once", visible: true });
+		expect(metal.type === "shader" && metal.params).toMatchObject({ bevel: 12, shine: defaultEffect("metal").params.shine, cycle: 2.5 });
+		expect(glass).toMatchObject({ shader: "glass", play: "loop" });
+		expect(() => applyAgentOps(ed, [{ op: "update", id: r.created.card, props: { effects: [{ type: "shader", shader: "chrome" }] as never } }])).toThrow(/built-in effect/);
+		expect(() => applyAgentOps(ed, [{ op: "update", id: r.created.card, props: { effects: [{ type: "shader", shader: "metal", play: "twice" }] as never } }])).toThrow(/loop/);
+		expect(JSON.stringify(toCode(ed.doc, r.created.card))).toContain("backdrop-filter: blur(14px)");
+	});
+
+	it("leaves shader effects out of SVG filters", () => {
+		const ed = new Editor(emptyFile(), measurer);
+		const r = applyAgentOps(ed, [{ op: "create", type: "rect", ref: "r", props: { width: 10, height: 10, effects: [defaultEffect("glow")] as never } }]);
+		expect(exportSvg(ed.doc, [r.created.r], measurer)).not.toContain("<filter");
 	});
 });

@@ -7,7 +7,7 @@ import { TextMeasurer, layoutNodeText, lineHeightOf } from "./text";
 import { DNode, GradientPaint, Paint, ShaderPaint } from "./types";
 import { areaPathData, cachedBooleanArea } from "./boolean";
 import { linearEnds, sortedStops } from "./paint";
-import { ShaderSource, shaderBody, shaderRunner } from "./shader";
+import { ShaderSource, effectReach, shaderBody, shaderClock, shaderRunner } from "./shader";
 import { arcPathData, isArc, mixedRadii, pathData, radiiOf, roundRectPath } from "./shapes";
 
 function esc(s: string): string {
@@ -31,7 +31,8 @@ export function exportBounds(doc: Doc, ids: string[]): Rect {
 		for (const e of n.effects) {
 			if (!e.visible) continue;
 			if (e.type === "drop-shadow") pad = Math.max(pad, e.blur + Math.max(Math.abs(e.x), Math.abs(e.y)));
-			else pad = Math.max(pad, e.radius * 2);
+			else if (e.type === "layer-blur") pad = Math.max(pad, e.radius * 2);
+			else pad = Math.max(pad, effectReach(e));
 		}
 		const sw = Math.max(0, ...n.strokes.filter((s) => s.visible).map((s) => s.width / 2));
 		pad += sw;
@@ -92,7 +93,7 @@ export async function svgImageData(doc: Doc, ids: string[], images: ImageSource 
 /** Loads the .glsl files that shader fills in these layers use. */
 export async function loadShaders(doc: Doc, ids: string[], shaders: ShaderSource): Promise<void> {
 	const paths = new Set<string>();
-	for (const n of subtree(doc, ids)) for (const f of n.fills) if (f.type === "shader" && shaderBody(f, null) === null) paths.add(f.shader);
+	for (const n of subtree(doc, ids)) for (const f of [...n.fills, ...n.effects]) if (f.type === "shader" && shaderBody(f, null) === null) paths.add(f.shader);
 	await Promise.all([...paths].map((p) => shaders.load(p)));
 }
 
@@ -109,7 +110,7 @@ function rasterPaint(n: DNode, paint: GradientPaint | ShaderPaint, shaders: Shad
 	if (!ctx) return null;
 	if (paint.type === "shader") {
 		const body = shaderBody(paint, shaders);
-		const out = body ? shaderRunner.render(body, paint, w, h, { width: n.width, height: n.height }, 0) : null;
+		const out = body ? shaderRunner.render(body, paint, w, h, { width: n.width, height: n.height }, shaderClock(`${n.id}:raster`, paint, undefined)) : null;
 		if (!out) return null;
 		ctx.drawImage(out, 0, 0);
 	} else {
@@ -216,14 +217,16 @@ export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, image
 		const t = m ? `matrix(${m.map(num).join(" ")})` : `translate(${num(n.x)} ${num(n.y)})${n.rotation ? ` rotate(${num(n.rotation)})` : ""}`;
 		const parts: string[] = [];
 		let filter = "";
-		const fx = n.effects.filter((e) => e.visible);
+		const fx = n.effects.filter((e) => e.visible && e.type !== "shader");
 		if (fx.length) {
 			const fid = `f${uid++}`;
 			const prims = fx
 				.map((e) =>
 					e.type === "drop-shadow"
 						? `<feDropShadow dx="${num(e.x)}" dy="${num(e.y)}" stdDeviation="${num(e.blur / 2)}" flood-color="${e.color}" flood-opacity="${num(e.opacity)}"/>`
-						: `<feGaussianBlur stdDeviation="${num(e.radius / 2)}"/>`,
+						: e.type === "layer-blur"
+							? `<feGaussianBlur stdDeviation="${num(e.radius / 2)}"/>`
+							: "",
 				)
 				.join("");
 			defs.push(`<filter id="${fid}" x="-50%" y="-50%" width="200%" height="200%">${prims}</filter>`);

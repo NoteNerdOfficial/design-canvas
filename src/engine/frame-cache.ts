@@ -1,4 +1,5 @@
 import { Doc } from "./document";
+import { effectReach as shaderReach, isBackdropProgram, shaderBody } from "./shader";
 import { Rect } from "./geometry";
 import { DNode } from "./types";
 import { DrawOptions, drawNode } from "./render";
@@ -43,7 +44,7 @@ function effectReach(nodes: DNode[]): number {
 	for (const n of nodes) {
 		for (const e of n.effects) {
 			if (!e.visible) continue;
-			reach = Math.max(reach, e.type === "drop-shadow" ? e.blur + Math.max(Math.abs(e.x), Math.abs(e.y)) : e.radius * 2);
+			reach = Math.max(reach, e.type === "drop-shadow" ? e.blur + Math.max(Math.abs(e.x), Math.abs(e.y)) : e.type === "layer-blur" ? e.radius * 2 : shaderReach(e));
 		}
 	}
 	return Math.ceil(reach);
@@ -109,6 +110,8 @@ export class FrameCache {
 	/** Whether a top-level layer is worth caching. */
 	cacheable(doc: Doc, n: DNode): boolean {
 		if (n.rotation !== 0) return false;
+		// A backdrop effect reads what is under the layer on the page, which a bitmap of the layer alone can't hold.
+		if (n.effects.some((e) => e.visible && e.type === "shader" && isBackdropProgram(shaderBody(e, null) ?? "dc_backdrop"))) return false;
 		let count = 0;
 		const stack = [...n.children];
 		while (stack.length && count < MIN_DESCENDANTS) {
@@ -148,7 +151,13 @@ export class FrameCache {
 	 */
 	draw(ctx: Ctx2D, doc: Doc, n: DNode, scale: number, opts: DrawOptions, fresh: boolean): "cached" | "stale" | "direct" {
 		const e = this.entryFor(doc, n);
-		if (e.animated && opts.time !== undefined) return "direct";
+		if (e.animated && opts.time !== undefined) {
+			// Drawn directly while it moves; once a play-once shader has finished, it goes back to a bitmap.
+			let moving = false;
+			drawNode(ctx as CanvasRenderingContext2D, doc, n.id, { ...opts, onAnimated: () => { moving = true; opts.onAnimated?.(); } });
+			if (!moving) e.animated = false;
+			return "cached";
+		}
 		const step = zoomStep(scale);
 		const w = Math.ceil(e.offset.width * step);
 		const h = Math.ceil(e.offset.height * step);

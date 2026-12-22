@@ -3657,6 +3657,21 @@ button.dc-dropdown.dc-team-lean {
 	flex: none;
 }
 
+/* Loop or once, with a replay button beside it when it plays once. */
+.dc-shader-param .dc-prop-control.dc-row {
+	gap: 4px;
+	align-items: center;
+}
+
+.dc-shader-param .dc-segmented {
+	flex: 1;
+}
+
+.dc-shader-param .dc-segmented > * {
+	flex: 1;
+	justify-content: center;
+}
+
 /* Fill rows carry a kind button too: keep room for six hex digits. */
 .dc-props .dc-paint-row .dc-paint-kind.clickable-icon {
 	width: 20px;

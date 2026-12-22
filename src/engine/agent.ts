@@ -3,9 +3,9 @@ import { createInstance } from "./components";
 import { Doc, makeNode, newId } from "./document";
 import { Editor } from "./editor";
 import { defaultLayout } from "./layout";
-import { AutoLayout, BLEND_MODES, DNode, NodeType, Paint, ShaderPaint, Stroke, TextStyle, Variable, VariableType } from "./types";
+import { AutoLayout, BLEND_MODES, DNode, Effect, NodeType, Paint, ShaderPaint, ShaderPlay, Stroke, TextStyle, Variable, VariableType } from "./types";
 import { gradientCss, parseGradient } from "./paint";
-import { BUILTIN_SHADERS, builtinShader, defaultShader, isShaderFile } from "./shader";
+import { BUILTIN_EFFECTS, BUILTIN_SHADERS, builtinEffect, builtinShader, defaultEffect, defaultShader, isShaderFile } from "./shader";
 import { collections, defaultCollection, findVariable, variableHolder } from "./variables";
 
 /**
@@ -84,7 +84,36 @@ function shaderFill(p: Partial<ShaderPaint>, at: string): ShaderPaint {
 	const colors = Array.isArray(p.colors) ? p.colors.slice(0, 4).map((c, i) => hex(c, `${at}.colors.${i}`)) : base.colors;
 	const params: Record<string, number> = { ...(builtinShader(id) ? base.params : { speed: 0.5, seed: 0 }) };
 	for (const [k, v] of Object.entries(p.params ?? {})) params[k] = num(v, `${at}.params.${k}`);
-	return { type: "shader", shader: id, colors, params, opacity: p.opacity ?? 1, visible: p.visible ?? true };
+	const play = playOf(p.play, `${at}.play`);
+	return { type: "shader", shader: id, colors, params, ...(play ? { play } : {}), opacity: p.opacity ?? 1, visible: p.visible ?? true };
+}
+
+function playOf(v: unknown, at: string): ShaderPlay | undefined {
+	if (v === undefined || v === null) return undefined;
+	if (v !== "loop" && v !== "once") throw new OpError(`${at}: expected "loop" or "once"`);
+	return v;
+}
+
+/** Effects from an agent: shadows and blurs as given, shader effects on top of a built-in's defaults. */
+function parseEffects(value: unknown, at: string): Effect[] {
+	if (!Array.isArray(value)) throw new OpError(`${at}: expected a list`);
+	return (value as Record<string, unknown>[]).map((e, i): Effect => {
+		const where = `${at}.${i}`;
+		if (e.type === "drop-shadow") {
+			return { type: "drop-shadow", color: hex(e.color ?? "#000000", `${where}.color`), opacity: num(e.opacity ?? 0.25, `${where}.opacity`), x: num(e.x ?? 0, `${where}.x`), y: num(e.y ?? 4, `${where}.y`), blur: num(e.blur ?? 8, `${where}.blur`), visible: e.visible !== false };
+		}
+		if (e.type === "layer-blur") return { type: "layer-blur", radius: num(e.radius ?? 4, `${where}.radius`), visible: e.visible !== false };
+		if (e.type !== "shader") throw new OpError(`${where}.type: expected drop-shadow, layer-blur or shader`);
+		const id = typeof e.shader === "string" ? e.shader.trim() : "";
+		const ids = BUILTIN_EFFECTS.map((b) => b.id).join(", ");
+		if (!builtinEffect(id) && !isShaderFile(id)) throw new OpError(`${where}.shader: expected a built-in effect (${ids}) or the vault path of a .glsl file`);
+		const base = builtinEffect(id) ? defaultEffect(id) : { colors: ["#ffffff"], params: { speed: 0.5, seed: 0, cycle: 3 } as Record<string, number>, play: undefined };
+		const colors = Array.isArray(e.colors) ? e.colors.slice(0, 4).map((c, k) => hex(c, `${where}.colors.${k}`)) : base.colors;
+		const params = { ...base.params };
+		for (const [k, v] of Object.entries((e.params as Record<string, unknown> | undefined) ?? {})) params[k] = num(v, `${where}.params.${k}`);
+		const play = playOf(e.play, `${where}.play`) ?? base.play;
+		return { type: "shader", shader: id, colors, params, ...(play ? { play } : {}), visible: e.visible !== false };
+	});
 }
 
 function num(value: unknown, where: string): number {
@@ -123,6 +152,9 @@ function applyProps(n: DNode, props: AgentProps, where: string): void {
 					if (p.type === "shader") return shaderFill(p, `${at}.${i}`);
 					return { type: "solid", color: hex((p as { color?: unknown }).color, `${at}.${i}.color`), opacity: p.opacity ?? 1, visible: p.visible ?? true };
 				});
+				continue;
+			case "effects":
+				n.effects = parseEffects(value, at);
 				continue;
 			case "strokes":
 				if (!Array.isArray(value)) throw new OpError(`${at}: expected a list`);
@@ -386,7 +418,7 @@ export function summarize(ed: Editor, id: string, depth: number): Record<string,
 		if (n.type === "polygon") Object.assign(out, { pointCount: n.pointCount ?? 3, ...(n.innerRadius ? { innerRadius: n.innerRadius } : {}) });
 		if (n.lineStart === "arrow") out.lineStart = "arrow";
 		if (n.lineEnd === "arrow") out.lineEnd = "arrow";
-		if (n.effects.length) out.effects = n.effects.map((e) => e.type);
+		if (n.effects.length) out.effects = n.effects.map((e) => (e.type === "shader" ? `shader:${e.shader}${e.play === "once" ? " (once)" : ""}` : e.type));
 		if (n.type === "text") {
 			out.text = n.text;
 			const s = n.textStyle;

@@ -264,6 +264,9 @@ class Writer {
 		if (n.blendMode && n.blendMode !== "normal") css.push(`mix-blend-mode: ${n.blendMode};`);
 		const blur = n.effects.find((e) => e.visible && e.type === "layer-blur");
 		if (blur && blur.type === "layer-blur") css.push(`filter: blur(${px(blur.radius)});`);
+		// Glass is the one shader effect CSS can come close to: a blurred backdrop.
+		const glass = n.effects.find((e) => e.visible && e.type === "shader" && e.shader === "glass");
+		if (glass && glass.type === "shader") css.push(`backdrop-filter: blur(${px(glass.params.blur ?? 14)}) saturate(1.4);`);
 		if (n.children.length || n.type === "frame" || n.type === "group") {
 			const l = n.layout;
 			if (l && l.direction === "grid") {

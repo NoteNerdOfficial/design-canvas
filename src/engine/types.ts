@@ -53,11 +53,15 @@ export interface ShaderPaint {
 	shader: string;
 	/** Up to four colours, as #rrggbb. */
 	colors: string[];
-	/** Named inputs, such as scale, speed and seed, plus any the file declares. */
+	/** Named inputs, such as scale, speed, seed and cycle, plus any the file declares. */
 	params: Record<string, number>;
+	/** loop repeats; once plays one cycle and then rests on its last frame. Default loop. */
+	play?: ShaderPlay;
 	opacity: number;
 	visible: boolean;
 }
+
+export type ShaderPlay = "loop" | "once";
 
 export type Paint = SolidPaint | ImagePaint | GradientPaint | ShaderPaint;
 
@@ -109,7 +113,22 @@ export interface LayerBlur {
 	visible: boolean;
 }
 
-export type Effect = DropShadow | LayerBlur;
+/**
+ * A shader program run on the layer: a layer effect reworks the drawn layer
+ * (children included); a backdrop effect, whose program reads the backdrop,
+ * reworks what is behind the layer inside its shape, under its own paint.
+ */
+export interface ShaderEffect {
+	type: "shader";
+	/** A built-in effect's id, such as "metal", or the vault path of a .glsl file. */
+	shader: string;
+	colors: string[];
+	params: Record<string, number>;
+	play?: ShaderPlay;
+	visible: boolean;
+}
+
+export type Effect = DropShadow | LayerBlur | ShaderEffect;
 
 export type TextAlign = "left" | "center" | "right";
 /** width: grows horizontally; height: fixed width, grows vertically; fixed: both fixed. */

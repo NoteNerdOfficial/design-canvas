@@ -6,11 +6,12 @@ import { Point, Rect, apply, rectCorners } from "./geometry";
 import { TextMeasurer, fontString, layoutNodeText } from "./text";
 import { ImageSource, imageRect } from "./images";
 import { Measure } from "./snap";
-import { DNode, GradientPaint, ImagePaint, Paint, PathPoint, ShaderPaint } from "./types";
+import { DNode, GradientPaint, ImagePaint, Paint, PathPoint, ShaderEffect, ShaderPaint } from "./types";
 import { shapePath, tracePath } from "./shapes";
 import { cachedBooleanArea, traceArea } from "./boolean";
 import { linearEnds, sortedStops } from "./paint";
-import { ShaderSource, isAnimated, shaderBody, shaderRunner } from "./shader";
+import { ShaderSource, effectReach, isBackdropProgram, shaderBody, shaderClock, shaderRunner } from "./shader";
+import { invert, multiply } from "./geometry";
 import type { PenOverlay } from "./pen";
 
 /** Marks main components, component sets and instances. */
@@ -62,6 +63,8 @@ export interface DrawOptions {
 	onAnimated?: () => void;
 	/** Draw a mask layer's own paints (masks are otherwise not drawn). */
 	asMask?: boolean;
+	/** The layer whose layer effect is being drawn: draw it plainly this once. */
+	plainId?: string;
 }
 
 type Ctx = CanvasRenderingContext2D;
@@ -123,12 +126,13 @@ function fillGradient(ctx: Ctx, n: DNode, g: GradientPaint): void {
 }
 
 /** Fills the current path with a shader, or its colours as a gradient where it can't run. */
-function fillShader(ctx: Ctx, n: DNode, f: ShaderPaint, opts: DrawOptions): void {
+function fillShader(ctx: Ctx, n: DNode, f: ShaderPaint, opts: DrawOptions, index: number): void {
 	const w = n.width;
 	const h = n.height;
 	if (w <= 0 || h <= 0) return;
 	const body = shaderBody(f, opts.shaders);
-	const animated = opts.time !== undefined && isAnimated(f);
+	const clock = shaderClock(`${n.id}:f${index}`, f, opts.time);
+	const animated = clock.moving;
 	if (animated) opts.onAnimated?.();
 	if (body) {
 		const cap = animated ? 1024 : 2048;
@@ -137,7 +141,7 @@ function fillShader(ctx: Ctx, n: DNode, f: ShaderPaint, opts: DrawOptions): void
 		const k = Math.min(1, cap / Math.max(pw, ph));
 		pw = Math.max(1, Math.round(pw * k));
 		ph = Math.max(1, Math.round(ph * k));
-		const out = shaderRunner.render(body, f, pw, ph, { width: w, height: h }, opts.time ?? 0);
+		const out = shaderRunner.render(body, f, pw, ph, { width: w, height: h }, clock);
 		if (out) {
 			ctx.save();
 			ctx.clip(ruleOf(n));
@@ -152,14 +156,14 @@ function fillShader(ctx: Ctx, n: DNode, f: ShaderPaint, opts: DrawOptions): void
 }
 
 /** Fills the current path with one paint. */
-function fillPaint(ctx: Ctx, n: DNode, f: Paint, opts: DrawOptions): void {
+function fillPaint(ctx: Ctx, n: DNode, f: Paint, opts: DrawOptions, index: number): void {
 	switch (f.type) {
 		case "image":
 			return drawImageFill(ctx, n, f, opts);
 		case "gradient":
 			return fillGradient(ctx, n, f);
 		case "shader":
-			return fillShader(ctx, n, f, opts);
+			return fillShader(ctx, n, f, opts, index);
 		default:
 			ctx.fillStyle = rgba(f.color, f.opacity);
 			ctx.fill(ruleOf(n));
@@ -309,7 +313,7 @@ function paintShape(ctx: CanvasRenderingContext2D, doc: Doc, n: DNode, opts: Dra
 		return;
 	}
 	if (!hasPath) return;
-	if (n.type !== "line") for (const f of fills) fillPaint(ctx, n, f, opts);
+	if (n.type !== "line") for (const f of fills) fillPaint(ctx, n, f, opts, n.fills.indexOf(f));
 }
 
 function strokeShape(ctx: CanvasRenderingContext2D, doc: Doc, n: DNode): void {
@@ -404,6 +408,124 @@ function drawChildren(ctx: Ctx, doc: Doc, ids: string[], opts: DrawOptions): voi
 	}
 }
 
+/** Offscreen canvases for shader effects, one pair per nesting level. */
+const effectLayers: { image: HTMLCanvasElement; backdrop: HTMLCanvasElement }[] = [];
+let effectDepth = 0;
+
+function pageCanvas(): HTMLCanvasElement {
+	return document.createElement("canvas");
+}
+
+function fitCanvas(c: HTMLCanvasElement, w: number, h: number): CanvasRenderingContext2D | null {
+	if (c.width !== w || c.height !== h) {
+		c.width = w;
+		c.height = h;
+	}
+	const x = c.getContext("2d");
+	if (!x) return null;
+	x.setTransform(1, 0, 0, 1, 0, 0);
+	x.globalCompositeOperation = "source-over";
+	x.globalAlpha = 1;
+	x.filter = "none";
+	x.clearRect(0, 0, w, h);
+	return x;
+}
+
+/** A layer's visible shader effects, split into the one that reworks the layer and the one that reworks its backdrop. */
+function shaderEffects(n: DNode, opts: DrawOptions): { layer: [ShaderEffect, number, string] | null; backdrop: [ShaderEffect, number, string] | null } {
+	let layer: [ShaderEffect, number, string] | null = null;
+	let backdrop: [ShaderEffect, number, string] | null = null;
+	n.effects.forEach((e, i) => {
+		if (e.type !== "shader" || !e.visible) return;
+		const body = shaderBody(e, opts.shaders);
+		if (!body) return;
+		if (isBackdropProgram(body)) backdrop ??= [e, i, body];
+		else layer ??= [e, i, body];
+	});
+	return { layer, backdrop };
+}
+
+/** Device pixels per design pixel for a transform, and the size of a box in it, kept under a cap. */
+function pixelBox(m: DOMMatrix, w: number, h: number, cap: number): { pw: number; ph: number } {
+	const s = Math.sqrt(Math.abs(m.a * m.d - m.b * m.c)) || 1;
+	let pw = Math.max(1, Math.ceil(w * s));
+	let ph = Math.max(1, Math.ceil(h * s));
+	const k = Math.min(1, cap / Math.max(pw, ph));
+	pw = Math.max(1, Math.round(pw * k));
+	ph = Math.max(1, Math.round(ph * k));
+	return { pw, ph };
+}
+
+/**
+ * A layer effect: draws the layer (children included) into a canvas of its
+ * own box plus the effect's reach, runs the program over it, and draws the
+ * result where the layer is. The canvas is in the parent's space.
+ */
+function drawLayerEffect(ctx: Ctx, doc: Doc, n: DNode, [e, index, body]: [ShaderEffect, number, string], opts: DrawOptions): void {
+	const reach = effectReach(e);
+	const W = n.width + reach * 2;
+	const H = n.height + reach * 2;
+	const L = doc.localMatrix(n);
+	const plain = () => drawNode(ctx, doc, n.id, { ...opts, plainId: n.id });
+	if (W <= 0 || H <= 0 || effectDepth > 4 || typeof document === "undefined") return plain();
+	const clock = shaderClock(`${n.id}:e${index}`, e, opts.time);
+	if (clock.moving) opts.onAnimated?.();
+	const full = ctx.getTransform().multiply(new DOMMatrix(L));
+	const { pw, ph } = pixelBox(full, W, H, clock.moving ? 1400 : 2400);
+	const pair = (effectLayers[effectDepth] ??= { image: pageCanvas(), backdrop: pageCanvas() });
+	const ic = fitCanvas(pair.image, pw, ph);
+	if (!ic) return plain();
+	const sx = pw / W;
+	const sy = ph / H;
+	// Local (x, y) lands at ((x + reach) × sx, (y + reach) × sy); drawNode applies the layer's own transform, so undo it first.
+	const m = multiply([sx, 0, 0, sy, reach * sx, reach * sy], invert(L));
+	ic.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
+	effectDepth++;
+	try {
+		drawNode(ic, doc, n.id, { ...opts, plainId: n.id, cull: null, scale: Math.sqrt(sx * sy) });
+	} finally {
+		effectDepth--;
+	}
+	const out = shaderRunner.render(body, e, pw, ph, { width: W, height: H }, clock, { image: pair.image });
+	ctx.save();
+	ctx.transform(L[0], L[1], L[2], L[3], L[4], L[5]);
+	if (n.blendMode && n.blendMode !== "normal") ctx.globalCompositeOperation = n.blendMode;
+	ctx.drawImage(out ?? pair.image, -reach, -reach, W, H);
+	ctx.restore();
+}
+
+/**
+ * A backdrop effect, with the canvas in the layer's own space: reads what is
+ * already drawn under the layer, runs the program over it inside the layer's
+ * shape, and draws the result there, under the layer's own paint.
+ */
+function drawBackdropEffect(ctx: Ctx, doc: Doc, n: DNode, [e, index, body]: [ShaderEffect, number, string], opts: DrawOptions): void {
+	const W = n.width;
+	const H = n.height;
+	if (W <= 0 || H <= 0 || typeof document === "undefined") return;
+	const clock = shaderClock(`${n.id}:e${index}`, e, opts.time);
+	if (clock.moving) opts.onAnimated?.();
+	const M = ctx.getTransform();
+	const { pw, ph } = pixelBox(M, W, H, clock.moving ? 1400 : 2400);
+	const pair = (effectLayers[effectDepth] ??= { image: pageCanvas(), backdrop: pageCanvas() });
+	const sil = fitCanvas(pair.image, pw, ph);
+	const back = fitCanvas(pair.backdrop, pw, ph);
+	if (!sil || !back) return;
+	const sx = pw / W;
+	const sy = ph / H;
+	// The layer's shape, in white, tells the program where the layer is.
+	sil.setTransform(sx, 0, 0, sy, 0, 0);
+	sil.fillStyle = "#ffffff";
+	if (outline(sil, doc, n)) sil.fill(ruleOf(n));
+	else sil.fillRect(0, 0, W, H);
+	// What is behind, mapped from the canvas's pixels into the layer's box.
+	const toBox = new DOMMatrix([sx, 0, 0, sy, 0, 0]).multiply(M.inverse());
+	back.setTransform(toBox);
+	back.drawImage(ctx.canvas, 0, 0);
+	const out = shaderRunner.render(body, e, pw, ph, { width: W, height: H }, clock, { image: pair.image, backdrop: pair.backdrop });
+	if (out) ctx.drawImage(out, 0, 0, W, H);
+}
+
 /** Draws a node and its children with the canvas already in the parent's space. */
 export function drawNode(ctx: CanvasRenderingContext2D, doc: Doc, id: string, opts: DrawOptions): void {
 	const n = doc.get(id);
@@ -415,7 +537,9 @@ export function drawNode(ctx: CanvasRenderingContext2D, doc: Doc, id: string, op
 		const c = opts.cull;
 		if (b.x > c.x + c.width || b.y > c.y + c.height || b.x + b.width < c.x || b.y + b.height < c.y) return;
 	}
-	const inner = opts.asMask ? { ...opts, asMask: false } : opts;
+	const fx = n.effects.length ? shaderEffects(n, opts) : { layer: null, backdrop: null };
+	if (fx.layer && opts.plainId !== n.id) return drawLayerEffect(ctx, doc, n, fx.layer, opts);
+	const inner = opts.asMask || opts.plainId ? { ...opts, asMask: false, plainId: undefined } : opts;
 	ctx.save();
 	if (n.type !== "page") {
 		const m = doc.localMatrix(n);
@@ -426,6 +550,12 @@ export function drawNode(ctx: CanvasRenderingContext2D, doc: Doc, id: string, op
 	const blur = n.effects.find((e) => e.visible && e.type === "layer-blur");
 	if (blur && blur.type === "layer-blur" && blur.radius > 0) ctx.filter = `blur(${blur.radius * opts.scale}px)`;
 
+	if (fx.backdrop) {
+		ctx.save();
+		ctx.filter = "none";
+		drawBackdropEffect(ctx, doc, n, fx.backdrop, inner);
+		ctx.restore();
+	}
 	paintShape(ctx, doc, n, inner);
 
 	// A boolean group's children only lend their shapes.

@@ -1,4 +1,4 @@
-import { ShaderPaint } from "./types";
+import { ShaderEffect, ShaderPaint, ShaderPlay } from "./types";
 
 /**
  * Shader fills: small fragment programs drawn with WebGL into the layer's
@@ -9,6 +9,7 @@ export const SHADER_HEADER = `precision highp float;
 varying vec2 v_uv;
 uniform vec2 u_resolution;
 uniform float u_time;
+uniform float u_cycle;
 uniform float u_seed;
 uniform vec3 u_color0;
 uniform vec3 u_color1;
@@ -23,6 +24,7 @@ float dc_noise(vec2 p) {
 	return mix(mix(dc_lattice(i), dc_lattice(i + vec2(1.0, 0.0)), u.x), mix(dc_lattice(i + vec2(0.0, 1.0)), dc_lattice(i + vec2(1.0, 1.0)), u.x), u.y);
 }
 float dc_fbm(vec2 p) { float v = 0.0; float a = 0.5; for (int i = 0; i < 5; i++) { v += a * dc_noise(p); p = p * 2.03 + 11.7; a *= 0.5; } return v; }
+float dc_ease(float t) { t = clamp(t, 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
 vec3 dc_ramp(float t) {
 	t = clamp(t, 0.0, 1.0) * (u_colorCount - 1.0);
 	if (t < 1.0) return mix(u_color0, u_color1, t);
@@ -31,8 +33,55 @@ vec3 dc_ramp(float t) {
 }
 `;
 
+/**
+ * More inputs for effects: the layer as drawn, what is behind it, and helpers
+ * that read them. Distances are in the design's pixels.
+ */
+export const EFFECT_HEADER = `uniform sampler2D u_image;
+uniform sampler2D u_backdrop;
+vec2 dc_px() { return 1.0 / u_resolution; }
+vec4 dc_image(vec2 uv) { return texture2D(u_image, uv); }
+vec4 dc_backdrop(vec2 uv) { return texture2D(u_backdrop, uv); }
+float dc_alpha_blur(vec2 uv, float r) {
+	float a = texture2D(u_image, uv).a;
+	for (int i = 0; i < 24; i++) {
+		float k = float(i);
+		vec2 d = vec2(cos(k * 2.39996), sin(k * 2.39996)) * sqrt((k + 0.5) / 24.0) * r;
+		a += texture2D(u_image, uv + d * dc_px()).a;
+	}
+	return a / 25.0;
+}
+vec4 dc_backdrop_blur(vec2 uv, float r) {
+	vec4 c = texture2D(u_backdrop, uv);
+	for (int i = 0; i < 32; i++) {
+		float k = float(i);
+		vec2 d = vec2(cos(k * 2.39996), sin(k * 2.39996)) * sqrt((k + 0.5) / 32.0) * r;
+		c += texture2D(u_backdrop, uv + d * dc_px());
+	}
+	return c / 33.0;
+}
+float dc_luma(vec2 uv) { vec4 c = texture2D(u_image, uv); return dot(c.rgb, vec3(0.299, 0.587, 0.114)) * c.a; }
+float dc_luma_blur(vec2 uv, float r) {
+	float l = dc_luma(uv);
+	for (int i = 0; i < 12; i++) {
+		float k = float(i);
+		l += dc_luma(uv + vec2(cos(k * 2.39996), sin(k * 2.39996)) * sqrt((k + 0.5) / 12.0) * r * dc_px());
+	}
+	return l / 13.0;
+}
+vec3 dc_bevel_normal(vec2 uv, float r) {
+	vec2 e = dc_px() * max(r * 0.5, 1.0);
+	float l = dc_alpha_blur(uv - vec2(e.x, 0.0), r);
+	float rr = dc_alpha_blur(uv + vec2(e.x, 0.0), r);
+	float u = dc_alpha_blur(uv - vec2(0.0, e.y), r);
+	float d = dc_alpha_blur(uv + vec2(0.0, e.y), r);
+	return normalize(vec3(l - rr, u - d, 0.35));
+}
+`;
+
 /** Lines of the header, so compile errors can point at the program's own lines. */
 const HEADER_LINES = SHADER_HEADER.split("\n").length - 1;
+const EFFECT_LINES = EFFECT_HEADER.split("\n").length - 1;
 
 export interface ShaderParam {
 	name: string;
@@ -154,10 +203,214 @@ void main() {
 	},
 ];
 
+export interface BuiltinEffect extends BuiltinShader {
+	/** What it is for, in a few words, for menus. */
+	hint: string;
+	/** Plays once by default (a shine), rather than looping. */
+	once?: boolean;
+	speed?: number;
+}
+
+export const BUILTIN_EFFECTS: BuiltinEffect[] = [
+	{
+		id: "glass",
+		name: "Glass",
+		hint: "Blurs and bends what is behind",
+		colors: ["#ffffff"],
+		speed: 0,
+		source: `uniform float u_blur; // 0..40 = 14 Blur
+uniform float u_refraction; // 0..2 = 1 Refraction
+uniform float u_depth; // 2..60 = 18 Edge depth
+uniform float u_light; // 0..1 = 0.5 Edge light
+uniform float u_tint; // 0..1 = 0.12 Tint
+void main() {
+	float a = dc_image(v_uv).a;
+	if (a < 0.002) { gl_FragColor = vec4(0.0); return; }
+	float h = dc_alpha_blur(v_uv, u_depth);
+	vec3 n = dc_bevel_normal(v_uv, u_depth);
+	float edge = 1.0 - smoothstep(0.5, 1.0, h);
+	vec2 bend = -n.xy * edge * u_refraction * u_depth * 1.5 * dc_px();
+	vec3 col = dc_backdrop_blur(v_uv + bend, u_blur).rgb;
+	col = mix(col, u_color0, u_tint);
+	vec2 dir = normalize(n.xy + 1e-5);
+	float rim = edge * edge * (0.35 + 0.65 * max(dot(dir, normalize(vec2(-0.6, -0.8))), 0.0));
+	col += u_light * (rim + edge * 0.1);
+	gl_FragColor = vec4(col, a);
+}
+`,
+	},
+	{
+		id: "metal",
+		name: "Metal",
+		hint: "Polished chrome with a shine",
+		colors: ["#24272d", "#f4f6f9", "#9aa1ab"],
+		once: true,
+		speed: 1,
+		source: `uniform float u_bevel; // 1..40 = 8 Bevel
+uniform float u_shine; // 0..2 = 1 Shine
+uniform float u_emboss; // 0..2 = 1 Emboss
+uniform float u_tint; // 0..1 = 0 Keep colour
+void main() {
+	vec4 src = dc_image(v_uv);
+	if (src.a < 0.002) { gl_FragColor = vec4(0.0); return; }
+	vec3 n = dc_bevel_normal(v_uv, u_bevel);
+	// What the layer holds (text, icons) is pressed into the metal by its brightness.
+	vec2 e = dc_px() * 1.5;
+	float lx = dc_luma(v_uv + vec2(e.x, 0.0)) - dc_luma(v_uv - vec2(e.x, 0.0));
+	float ly = dc_luma(v_uv + vec2(0.0, e.y)) - dc_luma(v_uv - vec2(0.0, e.y));
+	n = normalize(n + vec3(-lx, -ly, 0.0) * u_emboss * 2.0);
+	float inset = dc_luma(v_uv) - dc_luma_blur(v_uv, 6.0);
+	float t = clamp(v_uv.y + n.y * 0.7 + n.x * 0.15 - inset * u_emboss * 0.6, 0.0, 1.0);
+	vec3 env = mix(u_color1, u_color2, smoothstep(0.0, 0.47, t));
+	env = mix(env, u_color0, smoothstep(0.47, 0.53, t));
+	env = mix(env, u_color2, smoothstep(0.56, 1.0, t));
+	float sweep = mix(-0.4, 1.6, dc_ease(u_cycle));
+	float band = exp(-pow((v_uv.x * 0.8 + v_uv.y * 0.4 - sweep) * 9.0, 2.0));
+	float spec = pow(max(dot(n, normalize(vec3(-0.4, -0.6, 0.7))), 0.0), 24.0);
+	vec3 col = env + (spec * 0.6 + band * 0.55) * u_shine;
+	col = mix(col, col * src.rgb * 1.6, u_tint);
+	gl_FragColor = vec4(col, src.a);
+}
+`,
+	},
+	{
+		id: "holographic",
+		name: "Holographic",
+		hint: "Rainbow foil that shifts",
+		colors: ["#ffffff"],
+		source: `uniform float u_bevel; // 1..40 = 6 Bevel
+uniform float u_bands; // 0.2..5 = 1.5 Bands
+uniform float u_strength; // 0..1 = 0.75 Strength
+void main() {
+	vec4 src = dc_image(v_uv);
+	if (src.a < 0.002) { gl_FragColor = vec4(0.0); return; }
+	vec3 n = dc_bevel_normal(v_uv, u_bevel);
+	float h = dot(n.xy, vec2(0.8, 0.6)) * 0.6 + (v_uv.x + v_uv.y) * u_bands + u_time * 0.15 + u_seed;
+	vec3 foil = 0.55 + 0.45 * cos(6.2832 * (h + vec3(0.0, 0.33, 0.67)));
+	float spec = pow(max(dot(n, normalize(vec3(-0.4, -0.6, 0.7))), 0.0), 20.0);
+	vec3 col = mix(src.rgb, foil * (0.55 + 0.6 * src.rgb), u_strength) + spec * 0.5;
+	gl_FragColor = vec4(col, src.a);
+}
+`,
+	},
+	{
+		id: "glow",
+		name: "Glow",
+		hint: "A soft neon light around the layer",
+		colors: ["#7c5cff"],
+		speed: 0,
+		source: `uniform float u_reach; // 0..80 = 18 Radius
+uniform float u_intensity; // 0..4 = 1.6 Intensity
+void main() {
+	vec4 src = dc_image(v_uv);
+	float g = (dc_alpha_blur(v_uv, u_reach) + dc_alpha_blur(v_uv, u_reach * 0.45)) * 0.5;
+	float glow = clamp(g * u_intensity, 0.0, 1.0) * (1.0 - src.a);
+	float a = src.a + glow;
+	vec3 col = (src.rgb * src.a + u_color0 * glow) / max(a, 0.0001);
+	gl_FragColor = vec4(col, a);
+}
+`,
+	},
+	{
+		id: "chromatic",
+		name: "RGB split",
+		hint: "Colour fringes, like a lens",
+		colors: [],
+		speed: 0,
+		source: `uniform float u_reach; // 0..30 = 4 Offset
+uniform float u_angle; // 0..360 = 0 Angle
+void main() {
+	vec2 d = vec2(cos(radians(u_angle)), sin(radians(u_angle))) * u_reach * dc_px();
+	vec4 r = dc_image(v_uv - d);
+	vec4 g = dc_image(v_uv);
+	vec4 b = dc_image(v_uv + d);
+	float a = max(max(r.a, g.a), b.a);
+	vec3 col = vec3(r.r * r.a, g.g * g.a, b.b * b.a) / max(a, 0.0001);
+	gl_FragColor = vec4(col, a);
+}
+`,
+	},
+	{
+		id: "pixelate",
+		name: "Pixelate",
+		hint: "Big square pixels",
+		colors: [],
+		speed: 0,
+		source: `uniform float u_size; // 2..64 = 8 Block size
+void main() {
+	vec2 cell = u_size * dc_px();
+	gl_FragColor = dc_image((floor(v_uv / cell) + 0.5) * cell);
+}
+`,
+	},
+	{
+		id: "dither",
+		name: "Dither",
+		hint: "Two-colour ordered dots",
+		colors: ["#1b1b1f", "#f2efe6"],
+		speed: 0,
+		source: `uniform float u_size; // 1..8 = 2 Pixel size
+uniform float u_contrast; // 0.5..3 = 1.2 Contrast
+float bayer2(vec2 a) { a = floor(a); return fract(dot(a, vec2(0.5, a.y * 0.75))); }
+float bayer8(vec2 a) { return (bayer2(0.25 * a) * 0.25 + bayer2(0.5 * a)) * 0.25 + bayer2(a); }
+void main() {
+	vec2 p = floor(v_uv * u_resolution / u_size);
+	vec4 src = dc_image((p + 0.5) * u_size / u_resolution);
+	float lum = (dot(src.rgb, vec3(0.299, 0.587, 0.114)) - 0.5) * u_contrast + 0.5;
+	float on = step(bayer8(p), lum);
+	gl_FragColor = vec4(mix(u_color0, u_color1, on), src.a);
+}
+`,
+	},
+	{
+		id: "film-grain",
+		name: "Film grain",
+		hint: "Moving noise over the layer",
+		colors: [],
+		source: `uniform float u_amount; // 0..1 = 0.25 Amount
+void main() {
+	vec4 src = dc_image(v_uv);
+	float g = dc_hash(gl_FragCoord.xy + floor(u_time * 24.0) * 17.0 + u_seed) - 0.5;
+	gl_FragColor = vec4(src.rgb + g * u_amount, src.a);
+}
+`,
+	},
+	{
+		id: "ripple",
+		name: "Ripple",
+		hint: "Wavy, like under water",
+		colors: [],
+		source: `uniform float u_reach; // 0..40 = 5 Amplitude
+uniform float u_waves; // 1..20 = 5 Waves
+void main() {
+	vec2 off = vec2(sin(v_uv.y * u_waves * 6.2832 + u_time * 2.0), cos(v_uv.x * u_waves * 6.2832 + u_time * 1.7)) * u_reach * dc_px();
+	gl_FragColor = dc_image(v_uv + off);
+}
+`,
+	},
+];
+
+export function builtinEffect(id: string): BuiltinEffect | null {
+	return BUILTIN_EFFECTS.find((s) => s.id === id) ?? null;
+}
+
+/** A fresh shader effect using a built-in program. */
+export function defaultEffect(id = "glass"): ShaderEffect {
+	const b = builtinEffect(id) ?? BUILTIN_EFFECTS[0];
+	const params: Record<string, number> = { speed: b.speed ?? 0.5, seed: 0, cycle: b.once ? 2.5 : 3 };
+	for (const p of shaderParams(b.source)) params[p.name] = p.value;
+	return { type: "shader", shader: b.id, colors: [...b.colors], params, ...(b.once ? { play: "once" as const } : {}), visible: true };
+}
+
+/** How far an effect draws outside its layer, in design pixels: its reach setting. */
+export function effectReach(e: { params: Record<string, number> }): number {
+	return Math.max(0, e.params.reach ?? 0);
+}
+
 /** A fresh shader fill using a built-in program. */
 export function defaultShader(id = "mesh"): ShaderPaint {
 	const b = BUILTIN_SHADERS.find((s) => s.id === id) ?? BUILTIN_SHADERS[0];
-	const params: Record<string, number> = { speed: 0.5, seed: 0 };
+	const params: Record<string, number> = { speed: 0.5, seed: 0, cycle: 3 };
 	for (const p of shaderParams(b.source)) params[p.name] = p.value;
 	return { type: "shader", shader: b.id, colors: [...b.colors], params, opacity: 1, visible: true };
 }
@@ -182,21 +435,32 @@ export function shaderParams(source: string): ShaderParam[] {
 		const max = Number(m[3]);
 		const value = m[4] !== undefined ? Number(m[4]) : min;
 		const name = m[1];
-		if (name === "speed" || name === "seed") continue;
+		if (name === "speed" || name === "seed" || name === "cycle") continue;
 		const label = m[5]?.trim() || name.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 		if ([min, max, value].every(Number.isFinite)) out.push({ name, label, min, max, value });
 	}
 	return out;
 }
 
+/** True when a program reads the layer or its backdrop: it is an effect, not a fill. */
+export function isEffectProgram(body: string): boolean {
+	return /\b(dc_image|dc_backdrop|dc_alpha_blur|dc_backdrop_blur|dc_bevel_normal|dc_luma|dc_luma_blur|u_image|u_backdrop)\b/.test(body);
+}
+
+/** True when an effect program reads what is behind the layer. */
+export function isBackdropProgram(body: string): boolean {
+	return /\b(dc_backdrop|dc_backdrop_blur|u_backdrop)\b/.test(body);
+}
+
 /** The full fragment shader for a program body. */
-export function fragmentSource(body: string): string {
-	return SHADER_HEADER + body;
+export function fragmentSource(body: string, effect = isEffectProgram(body)): string {
+	return SHADER_HEADER + (effect ? EFFECT_HEADER : "") + body;
 }
 
 /** Turns a compile log's line numbers into the program's own. */
-export function programLog(log: string): string {
-	return log.replace(/\0/g, "").replace(/ERROR:\s*\d+:(\d+):/g, (_, line: string) => `Line ${Math.max(1, Number(line) - HEADER_LINES)}:`).trim();
+export function programLog(log: string, effect = false): string {
+	const skip = HEADER_LINES + (effect ? EFFECT_LINES : 0);
+	return log.replace(/\0/g, "").replace(/ERROR:\s*\d+:(\d+):/g, (_, line: string) => `Line ${Math.max(1, Number(line) - skip)}:`).trim();
 }
 
 /** Colours padded to four by repeating, as floats. */
@@ -228,6 +492,49 @@ varying vec2 v_uv;
 void main() { v_uv = vec2(a_pos.x * 0.5 + 0.5, 0.5 - a_pos.y * 0.5); gl_Position = vec4(a_pos, 0.0, 1.0); }
 `;
 
+/** Where a shader is in its playback: seconds for u_time, the cycle's progress 0..1, and whether it is still moving. */
+export interface ShaderClock {
+	seconds: number;
+	cycle: number;
+	moving: boolean;
+}
+
+/** Shaders that play once: when each started, by a key for the layer and the paint or effect. */
+const starts = new Map<string, number>();
+
+/** Starts every play-once shader again (all of them, or those of these layers). */
+export function replayShaders(ids?: string[]): void {
+	if (!ids) return starts.clear();
+	for (const key of [...starts.keys()]) if (ids.some((id) => key.startsWith(`${id}:`))) starts.delete(key);
+}
+
+/**
+ * The clock for one shader. time is the canvas's clock in seconds, or
+ * undefined for a still picture (exports, thumbnails): a looping shader
+ * shows its first frame then, and a play-once shader its resting last one.
+ */
+export function shaderClock(key: string, p: { params: Record<string, number>; play?: ShaderPlay; visible?: boolean }, time: number | undefined): ShaderClock {
+	const speed = Math.max(0, p.params.speed ?? 0.5);
+	const period = Math.max(0.1, p.params.cycle ?? 3);
+	const once = p.play === "once";
+	if (time === undefined) return once ? { seconds: period, cycle: 1, moving: false } : { seconds: 0, cycle: 0, moving: false };
+	if (once) {
+		let start = starts.get(key);
+		if (start === undefined) starts.set(key, (start = time));
+		const local = (time - start) * Math.max(speed, 0.0001);
+		const done = local >= period || speed === 0;
+		return { seconds: Math.min(local, period), cycle: speed === 0 ? 1 : Math.min(1, local / period), moving: !done && p.visible !== false };
+	}
+	const seconds = time * speed;
+	return { seconds, cycle: (seconds / period) % 1, moving: speed > 0 && p.visible !== false };
+}
+
+/** Textures an effect reads: the layer, and what is behind it. */
+export interface EffectInputs {
+	image: TexImageSource;
+	backdrop?: TexImageSource | null;
+}
+
 /**
  * Draws shader programs with one shared WebGL canvas. Results are copied out
  * by drawImage straight away, so one canvas serves every layer.
@@ -237,6 +544,7 @@ class ShaderRunner {
 	private gl: WebGLRenderingContext | null = null;
 	private failed = false;
 	private programs = new Map<string, Program | null>();
+	private textures: WebGLTexture[] = [];
 	/** Compile errors by program body. */
 	readonly errors = new Map<string, string>();
 
@@ -253,6 +561,18 @@ class ShaderRunner {
 			const buf = gl.createBuffer();
 			gl.bindBuffer(gl.ARRAY_BUFFER, buf);
 			gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+			for (let i = 0; i < 2; i++) {
+				const t = gl.createTexture();
+				if (!t) continue;
+				gl.activeTexture(gl.TEXTURE0 + i);
+				gl.bindTexture(gl.TEXTURE_2D, t);
+				gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+				gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+				gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+				gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+				gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+				this.textures.push(t);
+			}
 			this.canvas = canvas;
 			this.gl = gl;
 		} catch {
@@ -263,6 +583,7 @@ class ShaderRunner {
 
 	private compile(gl: WebGLRenderingContext, body: string): Program | null {
 		if (this.programs.has(body)) return this.programs.get(body) ?? null;
+		const effect = isEffectProgram(body);
 		const shader = (type: number, src: string): WebGLShader | string => {
 			const s = gl.createShader(type);
 			if (!s) return "Could not create a shader";
@@ -276,10 +597,10 @@ class ShaderRunner {
 			return s;
 		};
 		const vs = shader(gl.VERTEX_SHADER, VERTEX);
-		const fs = shader(gl.FRAGMENT_SHADER, fragmentSource(body));
+		const fs = shader(gl.FRAGMENT_SHADER, fragmentSource(body, effect));
 		let result: Program | null = null;
 		if (typeof fs === "string" || typeof vs === "string") {
-			this.errors.set(body, programLog(typeof fs === "string" ? fs : typeof vs === "string" ? vs : "Compile failed"));
+			this.errors.set(body, programLog(typeof fs === "string" ? fs : typeof vs === "string" ? vs : "Compile failed", effect));
 		} else {
 			const program = gl.createProgram();
 			if (program) {
@@ -298,7 +619,7 @@ class ShaderRunner {
 					result = { program, uniforms };
 					this.errors.delete(body);
 				} else {
-					this.errors.set(body, programLog(gl.getProgramInfoLog(program) ?? "Link failed"));
+					this.errors.set(body, programLog(gl.getProgramInfoLog(program) ?? "Link failed", effect));
 				}
 			}
 		}
@@ -314,8 +635,12 @@ class ShaderRunner {
 		return this.errors.get(body) ?? null;
 	}
 
-	/** Renders the program at w × h device pixels; null when it cannot (no WebGL, or the program fails). */
-	render(body: string, paint: ShaderPaint, w: number, h: number, size: { width: number; height: number }, seconds: number): HTMLCanvasElement | OffscreenCanvas | null {
+	/**
+	 * Renders the program at w × h device pixels over a box of the given size
+	 * (in design pixels); effects also get their input textures. Null when it
+	 * cannot (no WebGL, or the program fails).
+	 */
+	render(body: string, paint: { colors: string[]; params: Record<string, number> }, w: number, h: number, size: { width: number; height: number }, clock: ShaderClock, inputs: EffectInputs | null = null): HTMLCanvasElement | null {
 		const gl = this.context();
 		if (!gl || !this.canvas) return null;
 		const prog = this.compile(gl, body);
@@ -336,7 +661,8 @@ class ShaderRunner {
 		const res = u.get("u_resolution");
 		if (res) gl.uniform2f(res, size.width, size.height);
 		const params = paint.params ?? {};
-		set1("u_time", seconds * (params.speed ?? 0.5));
+		set1("u_time", clock.seconds);
+		set1("u_cycle", clock.cycle);
 		set1("u_seed", params.seed ?? 0);
 		const { rgb, count } = shaderColors(paint.colors);
 		rgb.forEach((c, i) => {
@@ -345,6 +671,21 @@ class ShaderRunner {
 		});
 		set1("u_colorCount", count);
 		for (const p of shaderParams(body)) set1(`u_${p.name}`, params[p.name] ?? p.value);
+		if (inputs) {
+			const sources: [string, TexImageSource | null | undefined][] = [
+				["u_image", inputs.image],
+				["u_backdrop", inputs.backdrop],
+			];
+			gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+			sources.forEach(([name, src], i) => {
+				gl.activeTexture(gl.TEXTURE0 + i);
+				gl.bindTexture(gl.TEXTURE_2D, this.textures[i] ?? null);
+				if (src) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+				else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+				const loc = u.get(name);
+				if (loc) gl.uniform1i(loc, i);
+			});
+		}
 		gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 		return this.canvas;
 	}
@@ -352,9 +693,10 @@ class ShaderRunner {
 
 export const shaderRunner = new ShaderRunner();
 
-/** The program body of a shader fill: a built-in's, or a vault file's once loaded. */
-export function shaderBody(paint: ShaderPaint, files: ShaderSource | null | undefined): string | null {
-	const b = builtinShader(paint.shader);
+/** The program body of a shader fill or effect: a built-in's, or a vault file's once loaded. */
+export function shaderBody(paint: { type: string; shader: string }, files: ShaderSource | null | undefined): string | null {
+	// Fills carry an opacity and effects do not; their built-ins are looked up in their own lists.
+	const b = "opacity" in paint ? builtinShader(paint.shader) : builtinEffect(paint.shader);
 	if (b) return b.source;
 	if (!files) return null;
 	const src = files.get(paint.shader);

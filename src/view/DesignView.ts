@@ -40,7 +40,7 @@ import { AssetsPanel, COMPONENT_DRAG_TYPE } from "./assets";
 import { LinkSuggest } from "./link-suggest";
 import { VaultImages, isImageFile, naturalSize, pickImage, saveAttachment } from "./images";
 import { VaultShaders } from "./shaders";
-import { STARTER_SHADER, isShaderFile } from "../engine/shader";
+import { STARTER_SHADER, isShaderFile, replayShaders } from "../engine/shader";
 import type { BooleanOp } from "../engine/types";
 import { LayersPanel } from "./layers";
 import { VariablesModal } from "./variables-modal";
@@ -494,6 +494,7 @@ export class DesignView extends TextFileView {
 			chooseImage: async () => (await pickImage(this.app))?.path ?? null,
 			shaderFiles: () => this.app.vault.getFiles().filter((f) => isShaderFile(f.path)).map((f) => f.path).sort(),
 			newShaderFile: () => this.newShaderFile(),
+			replayShaders: (ids) => this.replayShaders(ids),
 			openFile: (path) => {
 				const file = this.app.vault.getAbstractFileByPath(path);
 				if (file instanceof TFile) void this.app.workspace.getLeaf("split").openFile(file);
@@ -592,6 +593,26 @@ export class DesignView extends TextFileView {
 	}
 
 	/** Makes a shader file in a Shaders folder next to this design, opens it beside the design, and returns its path. */
+	/** Plays play-once shaders from the start: these layers', or every one. */
+	replayShaders(ids?: string[]): void {
+		if (!this.renderer) return;
+		if (ids) {
+			// The layers' top-level frames hold their bitmaps.
+			const tops = new Set<string>();
+			for (const id of ids) {
+				let n = this.editor.doc.get(id);
+				while (n?.parent && this.editor.doc.get(n.parent)?.type !== "page") n = this.editor.doc.get(n.parent);
+				if (n) tops.add(n.id);
+			}
+			replayShaders([...ids, ...tops]);
+			this.renderer.cache.invalidate(this.editor.doc, tops);
+		} else {
+			replayShaders();
+			this.renderer.cache.clear();
+		}
+		this.renderer.schedule();
+	}
+
 	private async newShaderFile(): Promise<string | null> {
 		const dir = this.file?.parent?.path && this.file.parent.path !== "/" ? `${this.file.parent.path}/Shaders` : "Shaders";
 		try {
@@ -1174,6 +1195,7 @@ export class DesignView extends TextFileView {
 			menu.addItem((i) => i.setTitle("Snap to pixels").setChecked(v.snapToPixels).onClick(() => set({ snapToPixels: !v.snapToPixels })));
 			menu.addItem((i) => i.setTitle("Show pixel grid").setChecked(v.showPixelGrid).onClick(() => set({ showPixelGrid: !v.showPixelGrid })));
 			menu.addItem((i) => i.setTitle("Play shaders").setChecked(v.animateShaders).onClick(() => set({ animateShaders: !v.animateShaders })));
+			menu.addItem((i) => i.setTitle("Replay shaders").onClick(() => this.replayShaders()));
 			menu.showAt(z, "above");
 			void e;
 		});

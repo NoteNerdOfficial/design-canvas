@@ -1,5 +1,5 @@
 import { DESIGN_SYSTEMS, describeDesignSystem } from "../engine/design-systems";
-import { BUILTIN_SHADERS, shaderParams } from "../engine/shader";
+import { BUILTIN_EFFECTS, BUILTIN_SHADERS, shaderParams } from "../engine/shader";
 
 /**
  * Design guidance for agents, read through the guide tool. Each topic is
@@ -155,22 +155,30 @@ After importing an SVG
 Finish with the "review" steps: screenshot each screen and compare it with the original.`,
 	},
 	shaders: {
-		title: "Shader fills",
-		text: () => `Fills drawn by a small graphics program that runs for every pixel: moving gradients, grain, aurora light, liquid noise, halftone. Use one for a hero background, a card's glow or a brand moment, not for every surface.
+		title: "Shader fills and effects",
+		text: () => `Small graphics programs that run for every pixel. A shader fill paints a shape: moving gradients, grain, aurora light, liquid noise, halftone. A shader effect reworks a whole layer, children included: glass, metal, foil. Use them for a hero background, a card or a brand moment, not for every surface.
 
 Using one
 - A fill {"type":"shader","shader":"<id or path>","colors":[...],"params":{...}} on a rect, ellipse, frame or any shape. Text can't take one.
 - Built-in programs, with their settings (params) and ranges:
 ${BUILTIN_SHADERS.map((b) => `  - ${b.id} (${b.name}): ${shaderParams(b.source).map((p) => `${p.name} ${p.min}..${p.max}, default ${p.value}`).join("; ")}. Default colours ${b.colors.join(", ")}.`).join("\n")}
-- Every shader also takes speed (0 holds still; 0.5 is calm, 2 is lively) and seed (any number: a different pattern).
+- Every shader also takes speed (0 holds still; 0.5 is calm, 2 is lively), seed (any number: a different pattern) and cycle (seconds at speed 1 for one cycle; default 3).
+- "play":"once" plays one cycle and rests on its last frame, such as a single shine across metal; "loop" (the default) keeps going. Programs read the progress through a cycle as u_cycle (0 to 1); dc_ease(t) smooths it.
+
+Effects
+- An effect {"type":"shader","shader":"<id or path>","params":{...},"play":"loop"|"once"} in a layer's effects. It applies to the layer as drawn, children included, so put it on a frame or group to treat a whole card or screen.
+- Built-in effects:
+${BUILTIN_EFFECTS.map((b) => `  - ${b.id} (${b.name}: ${b.hint.toLowerCase()}${b.once ? "; plays once" : ""}): ${shaderParams(b.source).map((p) => `${p.name} ${p.min}..${p.max}, default ${p.value}`).join("; ") || "no settings"}.${b.colors.length ? ` Colours ${b.colors.join(", ")}.` : ""}`).join("\n")}
+- Glass reads what is behind the layer: give the layer a light, mostly transparent fill (or none) and put something colourful under it. Effects with a reach setting (glow, RGB split, ripple) draw that far outside the layer.
 - Up to four colours. Pick them from the design's palette so the shader belongs to the page; dark-to-light ramps read best.
 
 Writing your own
 - A shader file is a .glsl file in the vault, holding the body of a WebGL 1 fragment shader (GLSL ES 1.0). Put it in a Shaders folder next to the design, then use its vault path as "shader".
 - These are declared for you; don't declare them again: varying vec2 v_uv (0,0 top left to 1,1); uniform vec2 u_resolution (the layer's size); uniform float u_time (seconds times speed); uniform float u_seed; uniform vec3 u_color0 to u_color3; uniform float u_colorCount; and helpers float dc_hash(vec2), float dc_noise(vec2) (smooth, 0..1), float dc_fbm(vec2) (layered noise), vec3 dc_ramp(float t) (the colours as a gradient, t from 0 to 1).
+- An effect program also gets: uniform sampler2D u_image (the layer as drawn; read it with vec4 dc_image(vec2 uv)), what is behind the layer (vec4 dc_backdrop(vec2 uv), vec4 dc_backdrop_blur(vec2 uv, float radius)), float dc_alpha_blur(vec2 uv, float radius), float dc_luma(vec2 uv) and float dc_luma_blur(vec2 uv, float radius) (brightness of the layer), vec3 dc_bevel_normal(vec2 uv, float radius) (a surface normal from the layer's edges, for lighting) and vec2 dc_px() (one pixel in uv). Using any of these makes the program an effect; using a backdrop one makes it work on what is behind, inside the layer's shape. A setting named reach sets how far it draws outside the layer.
 - Write void main() and set gl_FragColor. Declare settings as "uniform float u_name; // min..max = default Label"; each becomes a field in the fill's settings and a key in params ("name").
 - Check a program with check_shader before using it: it compiles the code and reports errors with the program's own line numbers, and lists the settings it found.
-- After you save a change to the file, every design using it redraws straight away. Screenshot to see it; shaders show their first frame in screenshots and exports.
+- After you save a change to the file, every design using it redraws straight away. Screenshot to see it; looping shaders show their first frame in screenshots and exports, play-once shaders their last.
 
 Code and export
 - PNG and SVG exports include the shader as a picture. Code export uses its colours as a CSS gradient, so tell the user a shader needs its own canvas code on a real site.`,
