@@ -838,6 +838,7 @@ export class DesignView extends TextFileView {
 	private buildPanels(root: HTMLElement, stage: HTMLElement): { layersEl: HTMLElement; propsEl: HTMLElement } {
 		const state = this.plugin.settings.panels;
 		const left = root.createDiv({ cls: "dc-float dc-float-left" });
+		this.buildPanelResizer(left, root);
 		// Header: the open panel's title (and its own buttons) on the left, the panel icons on the right.
 		const head = left.createDiv({ cls: "dc-float-head" });
 		const title = head.createDiv({ cls: "dc-float-title" });
@@ -1027,6 +1028,63 @@ export class DesignView extends TextFileView {
 			void this.plugin.saveSettings();
 		}
 		this.updateInsets();
+	}
+
+	/**
+	 * The left panel's right edge drags to change its width, remembered for
+	 * every design. Double-click the edge to go back to the usual width;
+	 * with the edge focused, the arrow keys change it too.
+	 */
+	private buildPanelResizer(panel: HTMLElement, root: HTMLElement): void {
+		const DEFAULT = 240;
+		const MIN = 200;
+		// At most half the view (before the view has a size, the largest allowed).
+		const max = () => {
+			const w = root.getBoundingClientRect().width;
+			return w > 0 ? Math.max(MIN, Math.min(560, w * 0.5)) : 560;
+		};
+		const apply = (w: number) => {
+			const width = Math.round(Math.max(MIN, Math.min(max(), w)));
+			root.style.setProperty("--dc-left-width", `${width}px`);
+			handle.setAttr("aria-valuenow", String(width));
+			this.updateInsets();
+			return width;
+		};
+		const save = (w: number) => {
+			this.plugin.settings.panels.leftWidth = w === DEFAULT ? undefined : w;
+			void this.plugin.saveSettings();
+		};
+		const handle = panel.createDiv({ cls: "dc-float-resize", attr: { role: "separator", "aria-orientation": "vertical", "aria-label": "Panel width", "aria-valuemin": String(MIN), tabindex: "0" } });
+		setTooltip(handle, "Drag to resize. Double-click to reset.", { placement: "right", delay: 600 });
+		window.requestAnimationFrame(() => apply(this.plugin.settings.panels.leftWidth ?? DEFAULT));
+		handle.addEventListener("pointerdown", (e) => {
+			if (e.button !== 0) return;
+			e.preventDefault();
+			handle.setPointerCapture(e.pointerId);
+			const startX = e.clientX;
+			const start = panel.getBoundingClientRect().width;
+			root.addClass("is-resizing-panel");
+			let width = start;
+			const move = (ev: PointerEvent) => (width = apply(start + ev.clientX - startX));
+			const up = () => {
+				handle.removeEventListener("pointermove", move);
+				handle.removeEventListener("pointerup", up);
+				handle.removeEventListener("lostpointercapture", up);
+				root.removeClass("is-resizing-panel");
+				save(width);
+			};
+			handle.addEventListener("pointermove", move);
+			handle.addEventListener("pointerup", up);
+			handle.addEventListener("lostpointercapture", up);
+		});
+		handle.addEventListener("dblclick", () => save(apply(DEFAULT)));
+		handle.addEventListener("keydown", (e) => {
+			if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+			e.preventDefault();
+			e.stopPropagation();
+			const step = e.shiftKey ? 48 : 16;
+			save(apply(panel.getBoundingClientRect().width + (e.key === "ArrowRight" ? step : -step)));
+		});
 	}
 
 	/** Tells the editor which parts of the canvas the panels cover, and keeps the toolbar centred in the rest. */

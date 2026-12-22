@@ -9,7 +9,7 @@ export interface DesignCanvasSettings {
 	mcpToken: string;
 	templateFolder: string;
 	/** Floating panels the user collapsed, and the left panel's open tab. */
-	panels: { left: boolean; right: boolean; tab: string };
+	panels: { left: boolean; right: boolean; tab: string; leftWidth?: number };
 	/** Show a character on the canvas that follows what an agent is doing. */
 	agentCompanion: boolean;
 	/** Vault folder of imported icons: SVG files, one subfolder per set. */
