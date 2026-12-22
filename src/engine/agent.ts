@@ -4,6 +4,7 @@ import { Doc, makeNode, newId } from "./document";
 import { Editor } from "./editor";
 import { defaultLayout } from "./layout";
 import { TRANSITIONS } from "./prototype";
+import { applyStyleIn, createStyleIn, sharedStyles } from "./styles";
 import { AutoLayout, BLEND_MODES, DNode, Effect, Interaction, NodeType, Transition, Paint, ShaderPaint, ShaderPlay, Stroke, TextStyle, Variable, VariableType } from "./types";
 import { gradientCss, parseGradient } from "./paint";
 import { BUILTIN_EFFECTS, BUILTIN_SHADERS, builtinEffect, builtinShader, defaultEffect, defaultShader, isShaderFile } from "./shader";
@@ -28,7 +29,9 @@ export type AgentOp =
 	| { op: "select"; ids: string[] }
 	| { op: "add_page"; name?: string; ref?: string }
 	| { op: "show_page"; id: string }
-	| { op: "add_design_system"; name: string; ref?: string };
+	| { op: "add_design_system"; name: string; ref?: string }
+	| { op: "create_style"; kind: "text" | "effect"; from: string; name?: string; ref?: string }
+	| { op: "apply_style"; ids: string[]; style: string };
 
 /** What an agent may set on a page with update. */
 const PAGE_PROPS = new Set(["name", "fill", "fills"]);
@@ -347,6 +350,22 @@ export function applyAgentOps(ed: Editor, ops: AgentOp[]): AgentResult {
 					tx.reparent(n.id, parent.id, op.index);
 					break;
 				}
+				case "create_style": {
+					if (op.kind !== "text" && op.kind !== "effect") throw new OpError(`${where}: kind is "text" or "effect"`);
+					const n = node(op.from, where);
+					if (op.kind === "text" && n.type !== "text") throw new OpError(`${where}: a text style comes from a text layer`);
+					const st = createStyleIn(ed, tx, op.kind, n.id, op.name);
+					remember(op.ref, st.id);
+					break;
+				}
+				case "apply_style": {
+					const id = op.style?.startsWith("$") ? refs.get(op.style.slice(1)) : op.style;
+					const st = sharedStyles(doc).find((x) => x.id === id || x.name.toLowerCase() === String(op.style).toLowerCase());
+					if (!st) throw new OpError(`${where}: no style ${op.style}; styles are ${sharedStyles(doc).map((x) => x.name).join(", ") || "none yet"}`);
+					if (!Array.isArray(op.ids)) throw new OpError(`${where}: ids is a list of layers`);
+					applyStyleIn(ed, tx, op.ids.map((x) => node(x, where).id), st);
+					break;
+				}
 				case "create_component": {
 					const n = node(op.id, where);
 					if (n.type !== "frame" || n.instanceOf) throw new OpError(`${where}: only a frame that is not an instance can become a component`);
@@ -488,6 +507,8 @@ export function summarize(ed: Editor, id: string, depth: number): Record<string,
 			if (s) out.font = `${s.fontWeight} ${s.fontSize}px ${s.fontFamily}${s.align !== "left" ? ` ${s.align}` : ""}`;
 		}
 		if (n.link) out.link = n.link;
+		if (n.textStyleId) out.textStyleName = sharedStyles(doc).find((x) => x.id === n.textStyleId)?.name ?? "(missing style)";
+		if (n.effectStyleId) out.effectStyleName = sharedStyles(doc).find((x) => x.id === n.effectStyleId)?.name ?? "(missing style)";
 		if (n.interaction) out.interaction = n.interaction.action === "navigate" ? { ...n.interaction, targetName: doc.get(n.interaction.target)?.name ?? "(missing frame)" } : n.interaction;
 		if (n.layout) out.layout = n.layout;
 		if (n.sizing && (n.sizing.h !== "fixed" || n.sizing.v !== "fixed")) out.sizing = n.sizing;

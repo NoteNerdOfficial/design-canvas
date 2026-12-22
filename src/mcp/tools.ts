@@ -28,6 +28,7 @@ edit operations (ids may be "$ref" to use something created earlier in the same 
 - {"op":"delete","id":"..."}
 - {"op":"move","id":"...","parent":"...","index":0}
 - {"op":"create_component","id":"<frame>"} and {"op":"create_instance","main":"<component>","parent":"...","x":0,"y":0,"ref":"..."}
+- {"op":"create_style","kind":"text"|"effect","from":"<layer>","name":"Heading / L","ref":"h"} saves the layer's text style or effects as a shared style; {"op":"apply_style","ids":["..."],"style":"<name, id or $ref>"} gives layers that style. Prefer shared text styles over setting the same font on many layers.
 - {"op":"add_variable","type":"color"|"number","name":"accent","values":{"Light":"#7c5cff","Dark":"#a78bfa"},"ref":"accent"}
 - {"op":"set_variable","id":"...","values":{"Dark":"#000000"}}
 - {"op":"bind","id":"...","path":"fills.0.color","variable":"$accent"} (paths: fills.N.color, strokes.N.color, cornerRadius, layout.gap, layout.padding.top, ...)
@@ -382,7 +383,7 @@ export function createTools(host: ToolHost): ToolDef[] {
 			name: "edit",
 			title: "Edit the design",
 			description:
-				"Applies a list of operations as one undo step: create, update, delete, move, create_component, create_instance, add_variable, set_variable, bind, set_mode, select. Nothing changes if any operation fails. Read the guide tool for properties. Returns the ids of created layers by ref.",
+				"Applies a list of operations as one undo step: create, update, delete, move, create_component, create_instance, create_style, apply_style, add_variable, set_variable, bind, set_mode, select. Nothing changes if any operation fails. Read the guide tool for properties. Returns the ids of created layers by ref.",
 			inputSchema: {
 				type: "object",
 				properties: {

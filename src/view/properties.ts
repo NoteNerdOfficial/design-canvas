@@ -10,6 +10,8 @@ import { apply } from "../engine/geometry";
 import { describeFrom } from "./copy-link";
 import { AutoLayout, BLEND_MODES, BlendMode, BooleanOp, VariableType, DNode, BackgroundBlur, DropShadow, Effect, InnerShadow, GradientPaint, HConstraint, VConstraint, ImagePaint, ImageScaleMode, LayerBlur, LayoutAlign, LayoutDirection, Paint, ShaderEffect, ShaderPaint, ShaderPlay, SizingMode, TextFrom, TextResize, TextStyle, Transition } from "../engine/types";
 import { TRANSITIONS, flowFrames, topFrameOf } from "../engine/prototype";
+import { applyStyle, createStyle, deleteStyle, detachStyle, findStyle, matchesStyle, nextStyleName, renameStyle, resetToStyle, sharedStyles, styleIdOf, updateStyleFrom, type StyleKind } from "../engine/styles";
+import { promptName } from "./prompt";
 import { gradientCss, shaderFallbackCss, sortedStops } from "../engine/paint";
 import { BUILTIN_EFFECTS, BUILTIN_SHADERS, builtinEffect, builtinShader, defaultEffect, defaultShader, isShaderFile, shaderBody, shaderParams, shaderRunner } from "../engine/shader";
 import { Field, colorField, iconButton, numberField, segmented } from "./fields";
@@ -1341,6 +1343,80 @@ export class PropertiesPanel {
 		btn.addEventListener("click", () => this.host.editPath(n.id));
 	}
 
+	/**
+	 * The shared style the selection uses: pick one, make one from this layer,
+	 * or, once the layer differs from its style, update the style or reset.
+	 */
+	private styleRow(body: HTMLElement, kind: StyleKind): void {
+		const ed = this.editor;
+		const row = body.createDiv({ cls: "dc-style-row" });
+		const btn = row.createEl("button", { cls: "dc-dropdown dc-grow dc-style-pick", attr: { "aria-label": kind === "text" ? "Text style" : "Effect style" } });
+		setIcon(btn.createSpan({ cls: "dc-style-icon" }), kind === "text" ? "type" : "sparkles");
+		const label = btn.createSpan({ cls: "dc-dropdown-label" });
+		const changed = btn.createSpan({ cls: "dc-style-changed", text: "Changed" });
+		setIcon(btn.createSpan({ cls: "dc-dropdown-chevron" }), "chevron-down");
+		const state = () => {
+			const nodes = this.nodes();
+			const id = common(nodes, (n) => styleIdOf(n, kind) ?? "");
+			const style = id ? findStyle(ed.doc, id) : undefined;
+			return { nodes, id, style, differs: !!style && nodes.some((n) => !matchesStyle(n, style)) };
+		};
+		btn.addEventListener("click", (e) => {
+			e.preventDefault();
+			const { nodes, id, style, differs } = state();
+			const ids = nodes.map((n) => n.id);
+			const menu = new PopMenu();
+			const styles = sharedStyles(ed.doc, kind);
+			if (styles.length) menu.addHeading(kind === "text" ? "Text styles" : "Effect styles");
+			for (const s of styles) {
+				menu.addItem((i) => {
+					i.setTitle(s.name).setChecked(s.id === id).onClick(() => applyStyle(ed, ids, s.id));
+					if (s.text) i.setHint(`${s.text.fontSize} · ${s.text.fontWeight}`);
+					else if (s.effects) i.setHint(`${s.effects.length} effect${s.effects.length === 1 ? "" : "s"}`);
+				});
+			}
+			menu.addSeparator();
+			const single = nodes.length === 1 ? nodes[0] : null;
+			if (style && differs && single) menu.addItem((i) => i.setTitle(`Update ${style.name} to match`).setIcon("refresh-cw").onClick(() => updateStyleFrom(ed, single.id, kind)));
+			if (style && differs) menu.addItem((i) => i.setTitle("Reset to style").setIcon("rotate-ccw").onClick(() => resetToStyle(ed, ids, kind)));
+			if (single && (kind === "text" || single.effects.length)) {
+				menu.addItem((i) =>
+					i.setTitle("Create style from this layer…").setIcon("plus").onClick(() => {
+						void promptName(this.host.app, kind === "text" ? "New text style" : "New effect style", nextStyleName(ed.doc, kind), "Create").then((name) => {
+							if (name && ed.doc.get(single.id)) createStyle(ed, kind, single.id, name);
+						});
+					}),
+				);
+			}
+			if (style) {
+				menu.addItem((i) =>
+					i.setTitle("Rename style…").setIcon("pencil").onClick(() => {
+						void promptName(this.host.app, "Rename style", style.name, "Rename").then((name) => {
+							if (name) renameStyle(ed, style.id, name);
+						});
+					}),
+				);
+				menu.addItem((i) => i.setTitle("Detach from style").setIcon("unlink").onClick(() => detachStyle(ed, ids, kind)));
+				menu.addItem((i) => i.setTitle(`Delete ${style.name}`).setIcon("trash-2").onClick(() => deleteStyle(ed, style.id)));
+			}
+			btn.addClass("is-open");
+			menu.onClose(() => btn.removeClass("is-open"));
+			menu.showAt(btn, "below", true);
+		});
+		const f: Field = {
+			el: row,
+			update: () => {
+				const { nodes, id, style, differs } = state();
+				label.setText(id === null ? "Mixed styles" : style ? style.name : kind === "text" ? "No text style" : "No effect style");
+				label.toggleClass("is-mixed", !style);
+				changed.toggle(differs);
+				row.toggle(!!style || id === null || sharedStyles(ed.doc, kind).length > 0 || (kind === "text" ? nodes.length === 1 : nodes.length === 1 && nodes[0].effects.length > 0));
+			},
+		};
+		f.update();
+		this.add(f);
+	}
+
 	/** What clicking these layers does when the design plays. */
 	private renderPrototype(nodes: DNode[]): void {
 		const ed = this.editor;
@@ -1566,6 +1642,7 @@ export class PropertiesPanel {
 	private renderText(nodes: DNode[]): void {
 		const ed = this.editor;
 		const body = this.section("Text");
+		this.styleRow(body, "text");
 		const style = <K extends keyof TextStyle>(k: K) => common(this.nodes(), (n) => (n.textStyle as TextStyle)[k]);
 		const setStyle = <K extends keyof TextStyle>(k: K, v: TextStyle[K], key: string) =>
 			this.edit((n) => {
@@ -2062,6 +2139,7 @@ export class PropertiesPanel {
 				menu.showAtMouseEvent(e);
 			});
 		});
+		this.styleRow(body, "effect");
 		if (sig === null) {
 			body.createDiv({ cls: "dc-hint", text: "Layers have different effects." });
 			return;

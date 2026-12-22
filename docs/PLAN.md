@@ -110,7 +110,7 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 
 ### Phase 9: Show, discuss and compare
 - [x] Prototypes: click actions (go to a frame, back, open a note or link) with transitions, arrows on the canvas, full-screen play, playable embeds in notes, agent support
-- [ ] Text and effect styles
+- [x] Text and effect styles: shared, with changed-state, update, reset, detach; in Assets; agent ops
 - [ ] Select matching layers and batch rename
 - [ ] Inspect for developers
 - [ ] Image crop, paste to replace, minimap

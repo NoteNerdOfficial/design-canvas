@@ -231,6 +231,15 @@ export interface Interaction {
 	transition?: Transition;
 }
 
+/** A named text style or set of effects that layers share: change it once and they all follow. */
+export interface SharedStyle {
+	id: string;
+	name: string;
+	kind: "text" | "effect";
+	text?: TextStyle;
+	effects?: Effect[];
+}
+
 export interface DNode {
 	id: string;
 	type: NodeType;
@@ -286,6 +295,12 @@ export interface DNode {
 	modes?: Record<string, string>;
 	/** A link to a note or other file, as link text such as "Folder/Note" or "Note#Heading". */
 	link?: string;
+	/** Pages only (the first page): the file's shared text and effect styles. */
+	styles?: SharedStyle[];
+	/** Text layers: the shared text style they use. */
+	textStyleId?: string;
+	/** The shared effect style the layer uses. */
+	effectStyleId?: string;
 	/** Prototypes: what clicking this layer does while the design plays. */
 	interaction?: Interaction;
 	/** Text layers: their words come from a note (a section, a block or a property) and follow it as it changes. */

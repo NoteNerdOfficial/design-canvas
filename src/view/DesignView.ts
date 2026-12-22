@@ -1016,7 +1016,7 @@ export class DesignView extends TextFileView {
 		this.panelEls = { left, right, title, actions, tabs, bodies: new Map([["layers", layersEl]]), labels: new Map() };
 		this.addPanelTab("layers", "Layers", "layers");
 		const assetsEl = left.createDiv({ cls: "dc-float-body is-hidden" });
-		this.assets = new AssetsPanel(assetsEl, this.editor, { measurer: this.measurer, images: this.images, openVariables: () => this.openVariables(), openDesignSystems: () => this.openDesignSystems() });
+		this.assets = new AssetsPanel(assetsEl, this.editor, { app: this.app, measurer: this.measurer, images: this.images, openVariables: () => this.openVariables(), openDesignSystems: () => this.openDesignSystems() });
 		this.addPanelTab("assets", "Assets", "shapes", assetsEl);
 		const notesEl = left.createDiv({ cls: "dc-float-body is-hidden" });
 		this.notes = new NotesPanel(notesEl, this.app, this.editor, () => this.file, this, (frame) => this.file && startDecision(this.app, this.file, frame, this.plugin.decisionTemplateFolder()), () => this.plugin.decisionTemplateFolder());

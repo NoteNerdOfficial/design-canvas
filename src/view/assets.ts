@@ -1,4 +1,7 @@
-import { Notice, setIcon } from "obsidian";
+import { App, Notice, setIcon } from "obsidian";
+import { applyStyle, deleteStyle, renameStyle, sharedStyles, styleUsers } from "../engine/styles";
+import { PopMenu } from "./popover";
+import { promptName } from "./prompt";
 import { assetMatches, componentAssets, tokenAssets } from "../engine/assets";
 import { Editor } from "../engine/editor";
 import { drawThumbnail } from "../engine/export";
@@ -10,6 +13,7 @@ import { collections } from "../engine/variables";
 export const COMPONENT_DRAG_TYPE = "application/x-design-canvas-component";
 
 export interface AssetsHost {
+	app: App;
 	measurer: TextMeasurer;
 	images: ImageSource | null;
 	openVariables(): void;
@@ -68,7 +72,8 @@ export class AssetsPanel {
 		const q = this.search.value;
 		const comps = componentAssets(ed.doc).filter((c) => assetMatches(c.name, q));
 		const tokens = tokenAssets(ed.doc).filter((t) => assetMatches(`${t.collection.name} ${t.variable.name}`, q));
-		const sig = JSON.stringify([q, comps, tokens.map((t) => [t.variable.id, t.variable.name, t.variable.values, t.collection.modes])]);
+		const styles = sharedStyles(ed.doc).filter((st) => assetMatches(st.name, q));
+		const sig = JSON.stringify([q, comps, tokens.map((t) => [t.variable.id, t.variable.name, t.variable.values, t.collection.modes]), styles]);
 		if (sig === this.signature) {
 			// Same list: only the previews may need redrawing.
 			this.body.querySelectorAll<HTMLCanvasElement>("canvas[data-id]").forEach((c) => this.drawThumb(c, c.dataset.id ?? ""));
@@ -107,6 +112,40 @@ export class AssetsPanel {
 			item.addEventListener("dragstart", (e) => {
 				e.dataTransfer?.setData(COMPONENT_DRAG_TYPE, c.mainId);
 				if (e.dataTransfer) e.dataTransfer.effectAllowed = "copy";
+			});
+		}
+
+		const styleSec = this.section("Styles", styles.length);
+		if (!styles.length) {
+			styleSec.createDiv({
+				cls: "dc-hint",
+				text: q ? "No styles match." : "Save a text style or a set of effects to reuse: select a layer, open the style menu in Text or Effects, and choose Create style.",
+			});
+		}
+		for (const st of styles) {
+			const row = styleSec.createDiv({ cls: "dc-token-row dc-style-asset is-clickable", attr: { "aria-label": `Apply ${st.name}` } });
+			if (st.text) {
+				const sample = row.createSpan({ cls: "dc-style-sample", text: "Ag" });
+				sample.setCssStyles({ fontFamily: st.text.fontFamily, fontWeight: String(st.text.fontWeight) });
+			} else setIcon(row.createSpan({ cls: "dc-token-icon" }), "sparkles");
+			row.createSpan({ cls: "dc-token-name", text: st.name });
+			row.createSpan({ cls: "dc-token-value", text: st.text ? `${st.text.fontFamily} ${st.text.fontSize}` : `${st.effects?.length ?? 0} effect${st.effects?.length === 1 ? "" : "s"}` });
+			row.addEventListener("click", () => {
+				const ids = ed.selectedNodes().filter((n) => st.kind === "effect" || n.type === "text").map((n) => n.id);
+				if (!ids.length) return void new Notice(st.kind === "text" ? `Select text layers to give them ${st.name}.` : `Select layers to give them ${st.name}.`);
+				applyStyle(ed, ids, st.id);
+			});
+			row.addEventListener("contextmenu", (e) => {
+				e.preventDefault();
+				const menu = new PopMenu();
+				menu.addItem((i) => i.setTitle("Select layers using it").setIcon("mouse-pointer-2").onClick(() => ed.select(styleUsers(ed.doc, st.id).filter((n) => ed.doc.pageOf(n.id)?.id === ed.pageId).map((n) => n.id))));
+				menu.addItem((i) =>
+					i.setTitle("Rename…").setIcon("pencil").onClick(() => {
+						void promptName(this.host.app, "Rename style", st.name, "Rename").then((name) => name && renameStyle(ed, st.id, name));
+					}),
+				);
+				menu.addItem((i) => i.setTitle("Delete").setIcon("trash-2").onClick(() => deleteStyle(ed, st.id)));
+				menu.showAtMouseEvent(e);
 			});
 		}
 
