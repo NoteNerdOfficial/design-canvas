@@ -3,7 +3,9 @@ import { createInstance } from "./components";
 import { Doc, makeNode, newId } from "./document";
 import { Editor } from "./editor";
 import { defaultLayout } from "./layout";
-import { AutoLayout, DNode, NodeType, Paint, Stroke, TextStyle, Variable, VariableType } from "./types";
+import { AutoLayout, BLEND_MODES, DNode, NodeType, Paint, ShaderPaint, Stroke, TextStyle, Variable, VariableType } from "./types";
+import { gradientCss, parseGradient } from "./paint";
+import { BUILTIN_SHADERS, builtinShader, defaultShader, isShaderFile } from "./shader";
 import { collections, defaultCollection, findVariable, variableHolder } from "./variables";
 
 /**
@@ -46,6 +48,7 @@ export interface AgentResult {
 const ALLOWED = new Set([
 	"name", "x", "y", "width", "height", "rotation", "visible", "locked", "opacity", "fills", "strokes", "effects", "cornerRadius",
 	"clipsContent", "text", "textResize", "sizing", "absolute", "constraints", "bindings", "link", "pointCount", "innerRadius", "lineStart", "lineEnd", "points", "closed", "cornerRadii", "arcStart", "arcSweep", "arcInner", "icon", "iconSet", "iconStroke",
+	"blendMode", "isMask", "booleanOp",
 ]);
 function checkPoints(value: unknown, at: string): void {
 	const isXY = (v: unknown): boolean => !!v && typeof v === "object" && Number.isFinite((v as { x: unknown }).x) && Number.isFinite((v as { y: unknown }).y);
@@ -72,6 +75,18 @@ function hex(value: unknown, where: string): string {
 	return v.toLowerCase();
 }
 
+/** A shader fill from an agent: a built-in id or a .glsl path, with colours and params on top of its defaults. */
+function shaderFill(p: Partial<ShaderPaint>, at: string): ShaderPaint {
+	const id = typeof p.shader === "string" ? p.shader.trim() : "";
+	if (!id) throw new OpError(`${at}.shader: expected a built-in shader (${BUILTIN_SHADERS.map((b) => b.id).join(", ")}) or the vault path of a .glsl file`);
+	if (!builtinShader(id) && !isShaderFile(id)) throw new OpError(`${at}.shader: no built-in shader ${id}; use one of ${BUILTIN_SHADERS.map((b) => b.id).join(", ")} or a path ending in .glsl`);
+	const base = defaultShader(builtinShader(id) ? id : "mesh");
+	const colors = Array.isArray(p.colors) ? p.colors.slice(0, 4).map((c, i) => hex(c, `${at}.colors.${i}`)) : base.colors;
+	const params: Record<string, number> = { ...(builtinShader(id) ? base.params : { speed: 0.5, seed: 0 }) };
+	for (const [k, v] of Object.entries(p.params ?? {})) params[k] = num(v, `${at}.params.${k}`);
+	return { type: "shader", shader: id, colors, params, opacity: p.opacity ?? 1, visible: p.visible ?? true };
+}
+
 function num(value: unknown, where: string): number {
 	if (typeof value !== "number" || !Number.isFinite(value)) throw new OpError(`${where}: expected a number`);
 	return value;
@@ -96,11 +111,18 @@ function applyProps(n: DNode, props: AgentProps, where: string): void {
 			}
 			case "fills":
 				if (!Array.isArray(value)) throw new OpError(`${at}: expected a list`);
-				n.fills = (value as Paint[]).map((p, i): Paint =>
-					p.type === "image"
-						? { type: "image", path: String(p.path), mode: p.mode === "fit" ? "fit" : "fill", opacity: p.opacity ?? 1, visible: p.visible ?? true }
-						: { type: "solid", color: hex(p.color, `${at}.${i}.color`), opacity: p.opacity ?? 1, visible: p.visible ?? true },
-				);
+				n.fills = (value as Paint[]).map((p, i): Paint => {
+					if (p.type === "image") return { type: "image", path: String(p.path), mode: p.mode === "fit" ? "fit" : "fill", opacity: p.opacity ?? 1, visible: p.visible ?? true };
+					if (p.type === "gradient") {
+						try {
+							return parseGradient(p as unknown as Record<string, unknown>, hex, `${at}.${i}`);
+						} catch (e) {
+							throw new OpError(e instanceof Error ? e.message : String(e));
+						}
+					}
+					if (p.type === "shader") return shaderFill(p, `${at}.${i}`);
+					return { type: "solid", color: hex((p as { color?: unknown }).color, `${at}.${i}.color`), opacity: p.opacity ?? 1, visible: p.visible ?? true };
+				});
 				continue;
 			case "strokes":
 				if (!Array.isArray(value)) throw new OpError(`${at}: expected a list`);
@@ -132,7 +154,16 @@ function applyProps(n: DNode, props: AgentProps, where: string): void {
 				if ((key === "icon" || key === "iconSet") && (typeof value !== "string" || !value.trim())) throw new OpError(`${at}: expected an icon name, such as "heart"`);
 				if (key === "cornerRadii" && value !== null && !(Array.isArray(value) && value.length === 4 && (value as unknown[]).every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0))) throw new OpError(`${at}: expected four radii [top-left, top-right, bottom-right, bottom-left], or null`);
 				if ((key === "lineStart" || key === "lineEnd") && value !== "none" && value !== "arrow") throw new OpError(`${at}: expected "none" or "arrow"`);
-				if (key === "closed" && typeof value !== "boolean") throw new OpError(`${at}: expected true or false`);
+				if ((key === "closed" || key === "isMask") && typeof value !== "boolean") throw new OpError(`${at}: expected true or false`);
+				if (key === "blendMode" && !BLEND_MODES.includes(value as never)) throw new OpError(`${at}: expected one of ${BLEND_MODES.join(", ")}`);
+				if (key === "booleanOp") {
+					if (value !== null && !["union", "subtract", "intersect", "exclude"].includes(value as string)) throw new OpError(`${at}: expected "union", "subtract", "intersect", "exclude" or null`);
+					if (n.type !== "group") throw new OpError(`${at}: only groups combine shapes; group the shapes first`);
+					if (value === null) {
+						delete n.booleanOp;
+						continue;
+					}
+				}
 				if (key === "points") checkPoints(value, at);
 				if (key === "cornerRadii" && value === null) {
 					delete n.cornerRadii;
@@ -342,11 +373,14 @@ export function summarize(ed: Editor, id: string, depth: number): Record<string,
 		if (n.rotation) out.rotation = n.rotation;
 		if (!n.visible) out.visible = false;
 		if (n.opacity !== 1) out.opacity = n.opacity;
-		const fills = n.fills.filter((f) => f.visible).map((f) => (f.type === "solid" ? (f.opacity === 1 ? f.color : `${f.color} ${Math.round(f.opacity * 100)}%`) : `image:${f.path}`));
+		const fills = n.fills.filter((f) => f.visible).map((f) => (f.type === "solid" ? (f.opacity === 1 ? f.color : `${f.color} ${Math.round(f.opacity * 100)}%`) : f.type === "gradient" ? gradientCss(f) : f.type === "shader" ? `shader:${f.shader}` : `image:${f.path}`));
 		if (fills.length) out.fills = fills;
 		const strokes = n.strokes.filter((s) => s.visible).map((s) => `${s.width}px ${s.color}`);
 		if (strokes.length) out.strokes = strokes;
 		if (n.cornerRadius) out.cornerRadius = n.cornerRadius;
+		if (n.blendMode && n.blendMode !== "normal") out.blendMode = n.blendMode;
+		if (n.isMask) out.isMask = true;
+		if (n.booleanOp) out.booleanOp = n.booleanOp;
 		if (n.type === "path") Object.assign(out, { points: n.points ?? [], ...(n.closed ? { closed: true } : {}) });
 		if (n.type === "icon") Object.assign(out, { icon: n.icon, iconSet: n.iconSet ?? "lucide", ...(n.iconStroke !== undefined ? { iconStroke: n.iconStroke } : {}) });
 		if (n.type === "polygon") Object.assign(out, { pointCount: n.pointCount ?? 3, ...(n.innerRadius ? { innerRadius: n.innerRadius } : {}) });

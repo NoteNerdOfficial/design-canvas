@@ -303,3 +303,64 @@ export function pointInArc(p: Point, n: Pick<DNode, "width" | "height" | "arcSta
 	const angle = (((Math.atan2(dy, dx) * 180) / Math.PI - (n.arcStart ?? 0)) % 360 + 360) % 360;
 	return angle <= sweep;
 }
+
+/** Canvas-style path methods, so shapes can be traced onto a canvas or recorded as polygons. */
+export interface PathSink {
+	beginPath(): void;
+	moveTo(x: number, y: number): void;
+	lineTo(x: number, y: number): void;
+	bezierCurveTo(a: number, b: number, c: number, d: number, e: number, f: number): void;
+	ellipse(x: number, y: number, rx: number, ry: number, rotation: number, start: number, end: number, ccw?: boolean): void;
+	roundRect(x: number, y: number, w: number, h: number, radii?: number | number[]): void;
+	rect(x: number, y: number, w: number, h: number): void;
+	closePath(): void;
+}
+
+/** Traces a layer's own outline as the current path; false when it has none (text, groups, icons). */
+export function shapePath(ctx: PathSink, n: DNode): boolean {
+	ctx.beginPath();
+	switch (n.type) {
+		case "ellipse":
+			if (isArc(n)) {
+				traceArc(ctx, n);
+				return true;
+			}
+			ctx.ellipse(n.width / 2, n.height / 2, Math.max(0, n.width / 2), Math.max(0, n.height / 2), 0, 0, Math.PI * 2);
+			return true;
+		case "line":
+			ctx.moveTo(0, 0);
+			ctx.lineTo(n.width, 0);
+			for (const end of ["start", "end"] as const) {
+				if ((end === "end" ? n.lineEnd : n.lineStart) !== "arrow") continue;
+				const [a, tip, b] = arrowHead(n, end);
+				ctx.moveTo(a.x, a.y);
+				ctx.lineTo(tip.x, tip.y);
+				ctx.lineTo(b.x, b.y);
+			}
+			return true;
+		case "path":
+			if ((n.points?.length ?? 0) < 2) return false;
+			tracePath(ctx, fittedPoints(n), !!n.closed);
+			return true;
+		case "polygon": {
+			const pts = polygonPoints(n);
+			ctx.moveTo(pts[0].x, pts[0].y);
+			for (const p of pts.slice(1)) ctx.lineTo(p.x, p.y);
+			ctx.closePath();
+			return true;
+		}
+		case "rect":
+		case "frame": {
+			if (mixedRadii(n)) {
+				ctx.roundRect(0, 0, n.width, n.height, radiiOf(n));
+				return true;
+			}
+			const r = radiiOf(n)[0];
+			if (r > 0) ctx.roundRect(0, 0, n.width, n.height, r);
+			else ctx.rect(0, 0, n.width, n.height);
+			return true;
+		}
+		default:
+			return false;
+	}
+}

@@ -16,6 +16,8 @@ interface Entry {
 	key: string;
 	/** Visual bounds relative to the layer's position, including shadows. */
 	offset: Rect;
+	/** Holds a moving shader: drawn directly every frame instead. */
+	animated?: boolean;
 	/** Bitmaps by zoom step. */
 	bitmaps: Map<number, { canvas: HTMLCanvasElement | OffscreenCanvas; used: number }>;
 }
@@ -146,6 +148,7 @@ export class FrameCache {
 	 */
 	draw(ctx: Ctx2D, doc: Doc, n: DNode, scale: number, opts: DrawOptions, fresh: boolean): "cached" | "stale" | "direct" {
 		const e = this.entryFor(doc, n);
+		if (e.animated && opts.time !== undefined) return "direct";
 		const step = zoomStep(scale);
 		const w = Math.ceil(e.offset.width * step);
 		const h = Math.ceil(e.offset.height * step);
@@ -164,7 +167,13 @@ export class FrameCache {
 			const c = canvas.getContext("2d");
 			if (!c) return "direct";
 			c.setTransform(step, 0, 0, step, -(n.x + e.offset.x) * step, -(n.y + e.offset.y) * step);
-			drawNode(c as CanvasRenderingContext2D, doc, n.id, { ...opts, scale: step, cull: null });
+			let moving = false;
+			drawNode(c as CanvasRenderingContext2D, doc, n.id, { ...opts, scale: step, cull: null, onAnimated: () => (moving = true) });
+			if (moving) {
+				e.animated = true;
+				opts.onAnimated?.();
+				return "direct";
+			}
 			bmp = { canvas, used: 0 };
 			e.bitmaps.set(step, bmp);
 			this.pixels += w * h;

@@ -65,6 +65,16 @@ export default class DesignCanvasPlugin extends Plugin {
 
 		this.registerView(VIEW_TYPE_DESIGN, (leaf) => new DesignView(leaf, this));
 		this.registerExtensions([DESIGN_EXTENSION], VIEW_TYPE_DESIGN);
+		// Shader programs open as plain text, so they can be edited beside the design.
+		const registry = (this.app as unknown as { viewRegistry?: { isExtensionRegistered?(ext: string): boolean } }).viewRegistry;
+		const free = ["glsl", "frag"].filter((ext) => !registry?.isExtensionRegistered?.(ext));
+		if (free.length) {
+			try {
+				this.registerExtensions(free, "markdown");
+			} catch {
+				// Another plugin took them first; the files still work as shaders.
+			}
+		}
 
 		this.addRibbonIcon("pen-tool", "New design", () => void this.createDesign());
 		registerDesignEmbeds(this);

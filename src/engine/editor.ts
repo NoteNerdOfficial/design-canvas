@@ -19,6 +19,7 @@ import { createInstance, detachInstance, findVariant, instanceRootOf, parseVaria
 import { applyConstraints } from "./constraints";
 import { applyVariables, unbindEdited, collections, defaultCollection, findVariable, variableHolder } from "./variables";
 import { ImageSource } from "./images";
+import { ShaderSource } from "./shader";
 import { LayoutSlot, defaultLayout, hasLayout, settleLayout, sizingOf } from "./layout";
 import { TextMeasurer, fittedTextSize } from "./text";
 import type { PenOverlay } from "./pen";
@@ -29,7 +30,7 @@ function normalizeDeg(d: number): number {
 	return Math.round((v === -180 ? 180 : v) * 100) / 100;
 }
 import { distanceToPolyline, fittedPoints, flattenPath, isArc, pointInArc, pointInPolygon, polygonPoints } from "./shapes";
-import { DesignFile, DNode, NodeType, isContainer, VariableCollection, VariableType, PathPoint } from "./types";
+import { BooleanOp, DesignFile, DNode, NodeType, isContainer, VariableCollection, VariableType, PathPoint } from "./types";
 
 export type Tool = "move" | "scale" | "hand" | "frame" | "rect" | "ellipse" | "polygon" | "star" | "line" | "arrow" | "text" | "note" | "pen" | "icon";
 
@@ -63,6 +64,8 @@ export interface ViewOptions {
 	snapToObjects: boolean;
 	showPixelGrid: boolean;
 	grid: { show: boolean; snap: boolean; size: number };
+	/** Play moving shader fills on the canvas. */
+	animateShaders: boolean;
 }
 
 export const DEFAULT_VIEW_OPTIONS: ViewOptions = {
@@ -70,6 +73,7 @@ export const DEFAULT_VIEW_OPTIONS: ViewOptions = {
 	snapToObjects: true,
 	showPixelGrid: true,
 	grid: { show: false, snap: false, size: 8 },
+	animateShaders: true,
 };
 
 /** screen = world × zoom + (x, y), in CSS pixels of the canvas. */
@@ -154,6 +158,7 @@ export class Editor {
 		this.snapToPixels = o.snapToPixels;
 		this.snapToObjects = o.snapToObjects;
 		this.showPixelGrid = o.showPixelGrid;
+		this.animateShaders = o.animateShaders;
 		this.grid = { ...o.grid, size: Math.max(1, Math.round(o.grid.size)) };
 		this.emit("overlay");
 	}
@@ -181,6 +186,10 @@ export class Editor {
 	dropLine: { x1: number; y1: number; x2: number; y2: number } | null = null;
 	/** Decoded vault images, provided by the host. */
 	images: ImageSource | null = null;
+	/** Programs of .glsl shader files, provided by the host. */
+	shaders: ShaderSource | null = null;
+	/** Whether moving shaders play on the canvas. */
+	animateShaders = DEFAULT_VIEW_OPTIONS.animateShaders;
 	/** Canvas colour from the app theme, used when the page sets none. */
 	themeCanvas = "#f0f0f0";
 
@@ -992,10 +1001,10 @@ export class Editor {
 		return [...ids].sort((a, b) => (rank.get(a) ?? 0) - (rank.get(b) ?? 0));
 	}
 
-	private wrap(type: "group" | "frame"): void {
+	private wrap(type: "group" | "frame", label?: string, then?: (tx: Transaction, wrapper: string, ids: string[]) => void): void {
 		const ids = this.inPaintOrder(this.topSelection());
 		if (!ids.length) return;
-		this.transact(type === "group" ? "Group" : "Frame selection", (tx) => {
+		this.transact(label ?? (type === "group" ? "Group" : "Frame selection"), (tx) => {
 			const topmost = this.doc.must(ids[ids.length - 1]);
 			const parentId = topmost.parent as string;
 			const parent = this.doc.must(parentId);
@@ -1017,10 +1026,67 @@ export class Editor {
 			if (type === "frame") wrapper.clipsContent = false;
 			tx.insert(wrapper, parentId, index);
 			for (const id of ids) tx.reparent(id, wrapper.id);
+			then?.(tx, wrapper.id, ids);
 			if (type === "group") fitGroup(tx, wrapper.id);
 			this.refitGroups(tx, [parentId]);
 			this.selection = [wrapper.id];
 		});
+	}
+
+	/**
+	 * Combines the selected shapes into one (a boolean group painted with the
+	 * bottom shape's fill and stroke), or changes how a selected boolean group
+	 * combines. False when there is nothing to combine.
+	 */
+	combineSelection(op: BooleanOp): boolean {
+		const sel = this.topSelection().map((id) => this.doc.must(id));
+		const names: Record<BooleanOp, string> = { union: "Union", subtract: "Subtract", intersect: "Intersect", exclude: "Exclude" };
+		if (sel.length === 1 && sel[0].type === "group") {
+			const g = sel[0];
+			this.updateNodes([g.id], (n) => {
+				if (!n.booleanOp || n.name === names[n.booleanOp]) n.name = names[op];
+				n.booleanOp = op;
+				if (!n.fills.length) {
+					const bottom = this.doc.get(n.children[0]);
+					n.fills = clone(bottom?.fills.length ? bottom.fills : [{ type: "solid", color: "#d9d9d9", opacity: 1, visible: true }]);
+					n.strokes = clone(bottom?.strokes ?? []);
+				}
+			}, "boolean-op", "Combine shapes");
+			return true;
+		}
+		if (sel.length < 2) return false;
+		this.wrap("group", "Combine shapes", (tx, wrapper, ids) => {
+			const bottom = this.doc.must(ids[0]);
+			const fills = bottom.fills;
+			tx.update(wrapper, {
+				name: names[op],
+				booleanOp: op,
+				fills: clone(fills.length ? fills : [{ type: "solid", color: "#d9d9d9", opacity: 1, visible: true }]),
+				strokes: clone(bottom.strokes),
+			});
+		});
+		return true;
+	}
+
+	/**
+	 * Masks with the bottom selected layer: several layers are grouped and the
+	 * bottom one masks the rest; one layer inside a group or frame turns its
+	 * mask on or off. False when one top-level layer has nothing to mask.
+	 */
+	maskSelection(): boolean {
+		const ids = this.inPaintOrder(this.topSelection());
+		if (!ids.length) return false;
+		if (ids.length === 1) {
+			const n = this.doc.must(ids[0]);
+			if (this.doc.get(n.parent)?.type === "page") return false;
+			this.updateNodes([n.id], (m) => (m.isMask ? delete m.isMask : (m.isMask = true)), "mask", n.isMask ? "Stop masking" : "Use as mask");
+			return true;
+		}
+		this.wrap("group", "Mask", (tx, wrapper, inner) => {
+			tx.update(inner[0], { isMask: true });
+			tx.update(wrapper, { name: "Mask group" });
+		});
+		return true;
 	}
 
 	// ---------------------------------------------------------- auto layout
@@ -1697,6 +1763,7 @@ export class Editor {
 			tx.mutate(id, (m) => {
 				if (!m.layout) return;
 				if (l.direction === "horizontal") m.children = [...m.children].reverse();
+				else if (l.direction === "grid") m.layout.justify = swap(m.layout.justify);
 				else m.layout.align = swap(m.layout.align);
 				const p = m.layout.padding;
 				m.layout.padding = { ...p, left: p.right, right: p.left };

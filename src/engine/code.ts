@@ -5,6 +5,8 @@ import { collections, findVariable } from "./variables";
 import { isArc, mixedRadii, pathData, radiiOf } from "./shapes";
 import { fallbackFonts } from "./text";
 import { iconSvgBody } from "./icons";
+import { areaPathData, cachedBooleanArea } from "./boolean";
+import { gradientCss, representativeColor, shaderFallbackCss } from "./paint";
 
 export type CodeFormat = "html" | "jsx";
 
@@ -93,6 +95,9 @@ class Writer {
 				const url = this.opts.assetUrl?.(f.path) ?? f.path;
 				return { image: `url("${encodeURI(url)}")`, size: f.mode === "fit" ? "contain" : "cover" };
 			}
+			// A shader runs only in the design; its colours stand in as a gradient.
+			if (f.type === "gradient") return { image: gradientCss(f), size: "100% 100%" };
+			if (f.type === "shader") return { image: shaderFallbackCss(f), size: "100% 100%" };
 			const c = this.bound(n, `fills.${i}.color`, color(f.color, f.opacity));
 			return { image: null, size: "auto", color: c };
 		});
@@ -116,6 +121,14 @@ class Writer {
 		const s = sizingOf(n, parent);
 		const inFlow = !!parent && hasLayout(parent) && !n.absolute;
 		const textAuto = n.type === "text" && n.textResize === "width";
+		if (inFlow && parent?.layout?.direction === "grid") {
+			// Grid cells place their layer; fill stretches it across the cell.
+			if (s.h === "fill") css.push("justify-self: stretch;", "min-width: 0;");
+			else if (!textAuto) css.push(`width: ${px(n.width)};`);
+			if (s.v === "fill") css.push("align-self: stretch;");
+			else if (n.type !== "text") css.push(`height: ${px(n.height)};`);
+			return css;
+		}
 		if (inFlow && parent?.layout) {
 			const horizontal = parent.layout.direction === "horizontal";
 			const main = horizontal ? s.h : s.v;
@@ -178,7 +191,7 @@ class Writer {
 
 	/** Polygons, stars and lines with arrowheads are drawn as inline SVG. */
 	private isSvg(n: DNode): boolean {
-		return n.type === "icon" || n.type === "polygon" || n.type === "path" || isArc(n) || (n.type === "line" && (n.lineStart === "arrow" || n.lineEnd === "arrow"));
+		return (n.type === "group" && !!n.booleanOp) || n.type === "icon" || n.type === "polygon" || n.type === "path" || isArc(n) || (n.type === "line" && (n.lineStart === "arrow" || n.lineEnd === "arrow"));
 	}
 
 	private svgMarkup(n: DNode, attr: string, pad: string): string {
@@ -187,14 +200,16 @@ class Writer {
 			const c = f && f.type === "solid" ? this.bound(n, `fills.${n.fills.indexOf(f)}.color`, color(f.color, f.opacity)) : "currentColor";
 			return `${pad}<svg ${attr} viewBox="0 0 ${num(n.width)} ${num(n.height)}" aria-hidden="true">${iconSvgBody(n, c)}</svg>`;
 		}
-		const fill = n.type === "polygon" || n.type === "path" || isArc(n) ? n.fills.find((f) => f.visible && f.type === "solid") : undefined;
+		const boolean = n.type === "group" && !!n.booleanOp;
+		const fill = n.type === "polygon" || n.type === "path" || isArc(n) || boolean ? n.fills.find((f) => f.visible && f.type !== "image") : undefined;
+		const fillColor = fill ? (fill.type === "solid" ? this.bound(n, `fills.${n.fills.indexOf(fill)}.color`, color(fill.color, fill.opacity)) : color(representativeColor(fill) ?? "#000000", fill.opacity)) : "none";
 		const stroke = n.strokes.find((s) => s.visible && s.width > 0);
 		const sw = stroke?.width ?? 0;
 		// Lines have no height, so the box grows by the arrowhead's reach.
 		const reach = n.type === "line" ? Math.max(8, sw * 4) : sw / 2;
 		const attrs = [
-			`d="${pathData(n)}"`,
-			`fill="${fill && fill.type === "solid" ? this.bound(n, `fills.${n.fills.indexOf(fill)}.color`, color(fill.color, fill.opacity)) : "none"}"`,
+			boolean ? `d="${areaPathData(cachedBooleanArea(this.doc, n))}" fill-rule="evenodd"` : `d="${pathData(n)}"`,
+			`fill="${fillColor}"`,
 			...(stroke ? [`stroke="${this.bound(n, `strokes.${n.strokes.indexOf(stroke)}.color`, color(stroke.color, stroke.opacity))}"`, `stroke-width="${num(sw)}"`, `stroke-linejoin="round"`, `stroke-linecap="round"`] : []),
 		];
 		const vb = `${num(-reach)} ${num(-reach)} ${num(n.width + reach * 2)} ${num(n.height + reach * 2)}`;
@@ -210,6 +225,7 @@ class Writer {
 			css.push(`margin: ${px(-reach)};`, `width: ${px(n.width + reach * 2)};`, `height: ${px(n.height + reach * 2)};`, "overflow: visible;");
 			if (n.opacity < 1) css.push(`opacity: ${num(n.opacity)};`);
 			if (n.rotation) css.push(`rotate: ${num(n.rotation)}deg;`);
+			if (n.blendMode && n.blendMode !== "normal") css.push(`mix-blend-mode: ${n.blendMode};`);
 			return css;
 		}
 		const strokes = n.strokes.filter((s) => s.visible && s.width > 0);
@@ -222,7 +238,10 @@ class Writer {
 				if (ts.letterSpacing) css.push(`letter-spacing: ${px(ts.letterSpacing)};`);
 				if (ts.align !== "left") css.push(`text-align: ${ts.align};`);
 			}
+			const grad = n.fills.find((f) => f.visible && (f.type === "gradient" || f.type === "shader"));
 			if (fill && fill.type === "solid") css.push(`color: ${this.bound(n, `fills.${n.fills.indexOf(fill)}.color`, color(fill.color, fill.opacity))};`);
+			else if (grad && grad.type === "gradient") css.push(`background: ${gradientCss(grad)};`, "background-clip: text;", "-webkit-background-clip: text;", "color: transparent;");
+			else if (grad && grad.type === "shader") css.push(`background: ${shaderFallbackCss(grad)};`, "background-clip: text;", "-webkit-background-clip: text;", "color: transparent;");
 			css.push("margin: 0;");
 			if (n.textResize === "width") css.push("white-space: pre;");
 			else css.push("white-space: pre-wrap;", "overflow-wrap: break-word;");
@@ -242,11 +261,21 @@ class Writer {
 		}
 		if (n.opacity < 1) css.push(`opacity: ${num(n.opacity)};`);
 		if (n.rotation) css.push(`rotate: ${num(n.rotation)}deg;`);
+		if (n.blendMode && n.blendMode !== "normal") css.push(`mix-blend-mode: ${n.blendMode};`);
 		const blur = n.effects.find((e) => e.visible && e.type === "layer-blur");
 		if (blur && blur.type === "layer-blur") css.push(`filter: blur(${px(blur.radius)});`);
 		if (n.children.length || n.type === "frame" || n.type === "group") {
 			const l = n.layout;
-			if (l) {
+			if (l && l.direction === "grid") {
+				const cols = Math.max(1, Math.round(l.columns ?? 2));
+				css.push("display: grid;", `grid-template-columns: repeat(${cols}, minmax(0, 1fr));`);
+				const rowGap = l.rowGap ?? l.gap;
+				css.push(rowGap === l.gap ? `gap: ${px(l.gap)};` : `gap: ${px(rowGap)} ${px(l.gap)};`);
+				css.push(`justify-items: ${l.justify === "center" || l.justify === "end" ? l.justify : "start"};`, `align-items: ${l.align};`);
+				const p = l.padding;
+				if (p.top || p.right || p.bottom || p.left) css.push(`padding: ${[p.top, p.right, p.bottom, p.left].map(px).join(" ")};`);
+				css.push("box-sizing: border-box;");
+			} else if (l) {
 				css.push("display: flex;", `flex-direction: ${l.direction === "horizontal" ? "row" : "column"};`);
 				if (l.justify !== "start") css.push(`justify-content: ${JUSTIFY[l.justify]};`);
 				css.push(`align-items: ${ALIGN[l.align]};`);
@@ -275,7 +304,8 @@ class Writer {
 
 	node(id: string, parent: DNode | null, depth: number, jsx: boolean): string {
 		const n = this.doc.get(id);
-		if (!n || !n.visible) return "";
+		// Masks shape what the design shows; the code leaves them out and shows the layers whole.
+		if (!n || !n.visible || n.isMask) return "";
 		const cls = this.className(n);
 		const css = [...this.boxCss(n, parent), ...this.ownCss(n)];
 		this.rules.push(`.${cls} {\n${css.map((l) => `\t${l}`).join("\n")}\n}`);

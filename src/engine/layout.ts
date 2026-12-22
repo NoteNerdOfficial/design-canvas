@@ -91,6 +91,12 @@ export class LayoutEngine {
 				const round = (v: number) => Math.ceil(v * 100) / 100;
 				size = { w: sizing.h === "hug" ? round(Math.max(1, t.width)) : n.width, h: sizing.v === "hug" ? round(t.height) : n.height };
 			}
+		} else if (hasLayout(n) && n.layout.direction === "grid") {
+			const g = this.gridMetrics(n, this.items(n));
+			const l = n.layout;
+			const hugW = g.cols * g.colW + l.gap * Math.max(0, g.cols - 1) + l.padding.left + l.padding.right;
+			const hugH = g.rowH.reduce((a, b) => a + b, 0) + g.rowGap * Math.max(0, g.rowH.length - 1) + l.padding.top + l.padding.bottom;
+			size = { w: sizing.h === "hug" ? hugW : n.width, h: sizing.v === "hug" ? hugH : n.height };
 		} else if (hasLayout(n)) {
 			const { layout: l } = n;
 			const kids = this.items(n);
@@ -106,6 +112,47 @@ export class LayoutEngine {
 		return size;
 	}
 
+	/** A grid's columns, widest cell and each row's tallest cell, from its items' wanted sizes. */
+	private gridMetrics(n: LayoutFrame, kids: Item[]): { cols: number; colW: number; rowH: number[]; rowGap: number } {
+		const l = n.layout;
+		const cols = Math.max(1, Math.round(l.columns ?? 2));
+		const rows = Math.ceil(kids.length / cols);
+		const rowH = Array.from({ length: rows }, (_, r) => kids.slice(r * cols, r * cols + cols).reduce((m, k) => Math.max(m, k.h), 0));
+		const colW = kids.reduce((m, k) => Math.max(m, k.w), 0);
+		return { cols, colW, rowH, rowGap: l.rowGap ?? l.gap };
+	}
+
+	/** Places a grid's children in rows of equal columns; fill takes the whole cell. */
+	private placeGrid(n: LayoutFrame, w: number, h: number): void {
+		const l = n.layout;
+		const pad = l.padding;
+		const kids = this.items(n);
+		const g = this.gridMetrics(n, kids);
+		const sizing = sizingOf(n, this.doc.get(n.parent));
+		const innerW = w - pad.left - pad.right;
+		const innerH = h - pad.top - pad.bottom;
+		const cellW = sizing.h === "hug" ? g.colW : Math.max(1, (innerW - l.gap * (g.cols - 1)) / g.cols);
+		// A grid of fixed height shares it between its rows; one that hugs gives each row its tallest cell.
+		const rowH = sizing.v === "hug" || !g.rowH.length ? g.rowH : g.rowH.map(() => Math.max(1, (innerH - g.rowGap * (g.rowH.length - 1)) / g.rowH.length));
+		let top = pad.top;
+		kids.forEach((k, i) => {
+			const r = Math.floor(i / g.cols);
+			const c = i % g.cols;
+			if (c === 0 && r > 0) top += rowH[r - 1] + g.rowGap;
+			if (!k.node) return;
+			const s = sizingOf(k.node, n);
+			const cw = s.h === "fill" ? cellW : k.w;
+			const ch = s.v === "fill" ? rowH[r] : k.h;
+			const left = pad.left + c * (cellW + l.gap);
+			const dx = l.justify === "center" ? (cellW - cw) / 2 : l.justify === "end" ? cellW - cw : 0;
+			const dy = l.align === "center" ? (rowH[r] - ch) / 2 : l.align === "end" ? rowH[r] - ch : 0;
+			const x = left + dx;
+			const y = top + dy;
+			if (k.node.x !== x || k.node.y !== y || k.node.rotation !== 0) this.tx.update(k.node.id, { x, y, rotation: 0 });
+			this.place(this.doc.must(k.node.id), cw, ch);
+		});
+	}
+
 	/** Gives a node its final size and, for auto-layout frames, places its children. */
 	place(n: DNode, w: number, h: number): void {
 		if (n.width !== w || n.height !== h) {
@@ -115,6 +162,7 @@ export class LayoutEngine {
 			this.tx.update(n.id, patch);
 		}
 		if (!hasLayout(n)) return;
+		if (n.layout.direction === "grid") return this.placeGrid(n, w, h);
 		const l = n.layout;
 		const horizontal = l.direction === "horizontal";
 		const pad = l.padding;
@@ -216,6 +264,7 @@ export function dropTarget(doc: Doc, frame: LayoutFrame, world: Point, exclude: 
 	const horizontal = l.direction === "horizontal";
 	const p = doc.toLocal(frame.id, world);
 	const flow = frame.children.map((id) => doc.must(id)).filter((c) => c.visible && !c.absolute && !exclude.has(c.id));
+	if (l.direction === "grid") return gridDropTarget(doc, frame, p, flow);
 	const start = (c: DNode) => (horizontal ? c.x : c.y);
 	const end = (c: DNode) => (horizontal ? c.x + c.width : c.y + c.height);
 	const at = horizontal ? p.x : p.y;
@@ -236,5 +285,34 @@ export function dropTarget(doc: Doc, frame: LayoutFrame, world: Point, exclude: 
 	const m = doc.worldMatrix(frame.id);
 	const a = apply(m, horizontal ? { x: pos, y: c0 } : { x: c0, y: pos });
 	const b = apply(m, horizontal ? { x: pos, y: c1 } : { x: c1, y: pos });
+	return { index, flowIndex: k, line: { x1: a.x, y1: a.y, x2: b.x, y2: b.y } };
+}
+
+/** Where a point would drop into a grid: before or after the nearest cell, marked by a line at that cell's side. */
+function gridDropTarget(doc: Doc, frame: LayoutFrame, p: Point, flow: DNode[]): { index: number; flowIndex: number; line: { x1: number; y1: number; x2: number; y2: number } } {
+	const m = doc.worldMatrix(frame.id);
+	const l = frame.layout;
+	if (!flow.length) {
+		const a = apply(m, { x: l.padding.left, y: l.padding.top });
+		const b = apply(m, { x: l.padding.left, y: frame.height - l.padding.bottom });
+		return { index: frame.children.length, flowIndex: 0, line: { x1: a.x, y1: a.y, x2: b.x, y2: b.y } };
+	}
+	let best = 0;
+	let dist = Infinity;
+	flow.forEach((c, i) => {
+		const d = Math.hypot(c.x + c.width / 2 - p.x, c.y + c.height / 2 - p.y);
+		if (d < dist) {
+			dist = d;
+			best = i;
+		}
+	});
+	const c = flow[best];
+	const after = p.x > c.x + c.width / 2;
+	const k = after ? best + 1 : best;
+	const next = flow[k];
+	const index = next ? frame.children.indexOf(next.id) : frame.children.indexOf(flow[flow.length - 1].id) + 1;
+	const x = after ? c.x + c.width + Math.min(l.gap, 8) / 2 : c.x - Math.min(l.gap, 8) / 2;
+	const a = apply(m, { x, y: c.y });
+	const b = apply(m, { x, y: c.y + c.height });
 	return { index, flowIndex: k, line: { x1: a.x, y1: a.y, x2: b.x, y2: b.y } };
 }

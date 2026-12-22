@@ -22,7 +22,67 @@ export interface ImagePaint {
 	visible: boolean;
 }
 
-export type Paint = SolidPaint | ImagePaint;
+export interface GradientStop {
+	/** Where the colour sits along the gradient, 0..1. */
+	offset: number;
+	color: string;
+	opacity: number;
+}
+
+/** linear runs along a direction; radial spreads from the centre; angular sweeps around it. */
+export type GradientKind = "linear" | "radial" | "angular";
+
+export interface GradientPaint {
+	type: "gradient";
+	kind: GradientKind;
+	/** At least two stops, in offset order. */
+	stops: GradientStop[];
+	/** Degrees. Linear: the direction it runs, 0 up and 90 right. Angular: where the sweep starts. */
+	angle: number;
+	opacity: number;
+	visible: boolean;
+}
+
+/**
+ * A fill drawn by a small graphics program: a built-in one, or a .glsl
+ * file in the vault. Colours and params feed the program's inputs.
+ */
+export interface ShaderPaint {
+	type: "shader";
+	/** A built-in shader's id, such as "mesh", or the vault path of a .glsl file. */
+	shader: string;
+	/** Up to four colours, as #rrggbb. */
+	colors: string[];
+	/** Named inputs, such as scale, speed and seed, plus any the file declares. */
+	params: Record<string, number>;
+	opacity: number;
+	visible: boolean;
+}
+
+export type Paint = SolidPaint | ImagePaint | GradientPaint | ShaderPaint;
+
+export type BlendMode =
+	| "normal"
+	| "multiply"
+	| "screen"
+	| "overlay"
+	| "darken"
+	| "lighten"
+	| "color-dodge"
+	| "color-burn"
+	| "hard-light"
+	| "soft-light"
+	| "difference"
+	| "exclusion"
+	| "hue"
+	| "saturation"
+	| "color"
+	| "luminosity";
+
+export const BLEND_MODES: BlendMode[] = ["normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity"];
+
+/** How a boolean group combines its children's shapes into one. */
+export type BooleanOp = "union" | "subtract" | "intersect" | "exclude";
 
 export const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif"];
 
@@ -78,7 +138,8 @@ export interface PathPoint {
 	out?: { x: number; y: number };
 }
 
-export type LayoutDirection = "horizontal" | "vertical";
+/** grid places children in rows of equal columns. */
+export type LayoutDirection = "horizontal" | "vertical" | "grid";
 export type LayoutAlign = "start" | "center" | "end";
 export type LayoutJustify = LayoutAlign | "space-between" | "space-around";
 
@@ -89,8 +150,12 @@ export interface AutoLayout {
 	padding: { top: number; right: number; bottom: number; left: number };
 	/** Placement along the direction. */
 	justify: LayoutJustify;
-	/** Placement across the direction. */
+	/** Placement across the direction. In a grid: vertical placement inside each cell, with justify horizontal. */
 	align: LayoutAlign;
+	/** Grid only: how many columns; default 2. */
+	columns?: number;
+	/** Grid only: space between rows; default the gap. */
+	rowGap?: number;
 }
 
 /** fixed keeps the size; hug fits the content; fill takes the space left in an auto-layout parent. */
@@ -118,6 +183,12 @@ export interface DNode {
 	visible: boolean;
 	locked: boolean;
 	opacity: number;
+	/** How the layer mixes with what is under it; default normal. */
+	blendMode?: BlendMode;
+	/** This layer masks the layers above it in the same parent: they show only where it is opaque. It isn't drawn itself. */
+	isMask?: boolean;
+	/** Groups only: combine the children's shapes into one, drawn with the group's own fills and strokes. */
+	booleanOp?: BooleanOp;
 	fills: Paint[];
 	strokes: Stroke[];
 	effects: Effect[];

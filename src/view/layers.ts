@@ -85,7 +85,7 @@ export class LayersPanel {
 		return JSON.stringify(
 			this.visibleRows().map((id) => {
 				const n = ed.doc.must(id);
-				return [id, n.name, n.type, n.visible, n.locked, n.children.length, this.expanded.has(id), !!n.link, !!n.isComponent, !!n.isComponentSet, !!n.instanceOf, !!n.sourceId];
+				return [id, n.name, n.type, n.visible, n.locked, n.children.length, this.expanded.has(id), !!n.link, !!n.isComponent, !!n.isComponentSet, !!n.instanceOf, !!n.sourceId, n.booleanOp ?? "", !!n.isMask];
 			}),
 		);
 	}
@@ -150,7 +150,8 @@ export class LayersPanel {
 				this.render();
 			});
 		}
-		const icon = n.isComponentSet ? "boxes" : n.isComponent ? "component" : n.instanceOf ? "diamond" : n.type === "polygon" && n.innerRadius ? "star" : (ICONS[n.type] ?? "square");
+		const booleanIcons = { union: "squares-unite", subtract: "squares-subtract", intersect: "squares-intersect", exclude: "squares-exclude" } as const;
+		const icon = n.isMask ? "venetian-mask" : n.booleanOp ? booleanIcons[n.booleanOp] : n.isComponentSet ? "boxes" : n.isComponent ? "component" : n.instanceOf ? "diamond" : n.type === "polygon" && n.innerRadius ? "star" : (ICONS[n.type] ?? "square");
 		setIcon(row.createSpan({ cls: "dc-layer-icon" }), icon);
 		if (n.isComponent || n.isComponentSet || n.instanceOf) row.addClass("is-component");
 		else if (n.sourceId) row.addClass("in-instance");

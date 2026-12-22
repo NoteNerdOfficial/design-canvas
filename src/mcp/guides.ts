@@ -1,4 +1,5 @@
 import { DESIGN_SYSTEMS, describeDesignSystem } from "../engine/design-systems";
+import { BUILTIN_SHADERS, shaderParams } from "../engine/shader";
 
 /**
  * Design guidance for agents, read through the guide tool. Each topic is
@@ -144,14 +145,35 @@ Rebuilding from another app's tree
 - Variables: recreate colour and number variables with their modes (add_variable with values per mode), or pick the closest ready-made system with add_design_system, then bind.
 - Images: export them from the other app into the vault and use an image fill with that path.
 - Icons: when the other app names its icons from the Lucide set, make icon layers with the same name, size and colour. For icons from other sets, ask the other app for each icon as SVG and pass it to import_svg, then move the imported frame where the icon sat.
-- Gradients: this format has solid fills only; use the colour that shows most, and tell the user.
+- Gradients: linear, radial and angular gradients map to gradient fills; a mesh or noise fill can become a shader fill (see the "shaders" topic). Masks map to isMask, boolean shapes to a group with booleanOp, and blend modes to blendMode.
 - Fonts: keep the family name. When it isn't installed, text falls back to a font of the same kind (sans, serif or monospace); say which fonts the user may want to install.
 
 After importing an SVG
 - An SVG has no auto layout. Rows and columns that should flow become frames with layout; repeated pieces become components; colours that repeat become variables.
-- Gradients come in as their first colour; filters, masks and clip paths are dropped; shapes with holes are kept as small images. Mention these to the user if the drawing used them.
+- Gradients come in as their first colour; filters, masks and clip paths are dropped; shapes with holes are kept as small images. Mention these to the user if the drawing used them, and rebuild them with gradient fills, isMask or booleanOp where it matters.
 
 Finish with the "review" steps: screenshot each screen and compare it with the original.`,
+	},
+	shaders: {
+		title: "Shader fills",
+		text: () => `Fills drawn by a small graphics program that runs for every pixel: moving gradients, grain, aurora light, liquid noise, halftone. Use one for a hero background, a card's glow or a brand moment, not for every surface.
+
+Using one
+- A fill {"type":"shader","shader":"<id or path>","colors":[...],"params":{...}} on a rect, ellipse, frame or any shape. Text can't take one.
+- Built-in programs, with their settings (params) and ranges:
+${BUILTIN_SHADERS.map((b) => `  - ${b.id} (${b.name}): ${shaderParams(b.source).map((p) => `${p.name} ${p.min}..${p.max}, default ${p.value}`).join("; ")}. Default colours ${b.colors.join(", ")}.`).join("\n")}
+- Every shader also takes speed (0 holds still; 0.5 is calm, 2 is lively) and seed (any number: a different pattern).
+- Up to four colours. Pick them from the design's palette so the shader belongs to the page; dark-to-light ramps read best.
+
+Writing your own
+- A shader file is a .glsl file in the vault, holding the body of a WebGL 1 fragment shader (GLSL ES 1.0). Put it in a Shaders folder next to the design, then use its vault path as "shader".
+- These are declared for you; don't declare them again: varying vec2 v_uv (0,0 top left to 1,1); uniform vec2 u_resolution (the layer's size); uniform float u_time (seconds times speed); uniform float u_seed; uniform vec3 u_color0 to u_color3; uniform float u_colorCount; and helpers float dc_hash(vec2), float dc_noise(vec2) (smooth, 0..1), float dc_fbm(vec2) (layered noise), vec3 dc_ramp(float t) (the colours as a gradient, t from 0 to 1).
+- Write void main() and set gl_FragColor. Declare settings as "uniform float u_name; // min..max = default Label"; each becomes a field in the fill's settings and a key in params ("name").
+- Check a program with check_shader before using it: it compiles the code and reports errors with the program's own line numbers, and lists the settings it found.
+- After you save a change to the file, every design using it redraws straight away. Screenshot to see it; shaders show their first frame in screenshots and exports.
+
+Code and export
+- PNG and SVG exports include the shader as a picture. Code export uses its colours as a CSS gradient, so tell the user a shader needs its own canvas code on a real site.`,
 	},
 	review: {
 		title: "Checking your work",

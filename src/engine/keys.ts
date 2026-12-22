@@ -88,6 +88,7 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 		if (key === "d") return run(() => editor.duplicateSelection());
 		if (key === "a") return run(() => editor.selectAll());
 		if (code === "KeyG" && e.altKey) return run(() => editor.frameSelection());
+		if (code === "KeyM" && e.ctrlKey && e.metaKey) return run(() => void editor.maskSelection());
 		if (code === "KeyK" && e.altKey && !e.shiftKey) return run(() => editor.createComponent());
 		if (code === "KeyB" && e.altKey) return run(() => editor.detachSelection());
 		if (code === "KeyG" && e.shiftKey) return run(() => editor.ungroupSelection());

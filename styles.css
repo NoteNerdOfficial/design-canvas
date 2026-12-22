@@ -3510,3 +3510,169 @@ button.dc-dropdown.dc-team-lean {
 		align-items: stretch;
 	}
 }
+
+/* Fill kinds: gradients and shaders */
+.dc-paint-kind {
+	flex: none;
+	color: var(--text-muted);
+}
+
+.dc-paint-chip {
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	height: 28px;
+	padding: 0 6px 0 4px;
+	border-radius: 6px;
+	background: var(--background-modifier-form-field);
+}
+
+.dc-paint-chip-swatch {
+	--dc-paint: transparent;
+	flex: none;
+	width: 18px;
+	height: 18px;
+	border-radius: 4px;
+	background: var(--dc-paint);
+	box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15);
+}
+
+.dc-paint-chip-label {
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	font-size: var(--font-ui-smaller);
+}
+
+.dc-gradient,
+.dc-shader {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin: 2px 0 8px;
+}
+
+.dc-gradient-bar {
+	--dc-paint: transparent;
+	position: relative;
+	height: 20px;
+	margin: 4px 7px 8px;
+	border-radius: 5px;
+	background: var(--dc-paint), repeating-conic-gradient(#d4d4d4 0 25%, #f4f4f4 0 50%) 0 0 / 10px 10px;
+	box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+	cursor: copy;
+}
+
+.dc-gradient-markers {
+	position: absolute;
+	inset: 0;
+}
+
+.dc-gradient-stop {
+	--dc-at: 0%;
+	--dc-stop: #000000;
+	position: absolute;
+	top: 50%;
+	left: var(--dc-at);
+	width: 14px;
+	height: 26px;
+	transform: translate(-50%, -50%);
+	border-radius: 4px;
+	background: var(--dc-stop);
+	box-shadow: 0 0 0 2px #ffffff, 0 1px 4px rgba(0, 0, 0, 0.35);
+	cursor: ew-resize;
+	touch-action: none;
+}
+
+.dc-gradient-stop:hover {
+	box-shadow: 0 0 0 2px var(--interactive-accent), 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.dc-gradient-actions {
+	justify-content: flex-end;
+	gap: 2px;
+}
+
+.dc-gradient-stops {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.dc-gradient-stops .dc-paint-row .dc-num {
+	width: 54px;
+}
+
+.dc-gradient-stops .dc-color {
+	min-width: 0;
+}
+
+.dc-shader-color {
+	gap: 2px;
+	min-width: 0;
+}
+
+.dc-shader-color .dc-color {
+	flex: 1;
+	min-width: 0;
+}
+
+.dc-shader-error {
+	display: flex;
+	gap: 6px;
+	padding: 6px 8px;
+	border-radius: 6px;
+	background: rgba(var(--color-red-rgb), 0.1);
+	color: var(--text-error);
+	font-family: var(--font-monospace);
+	font-size: var(--font-ui-smaller);
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.dc-shader-error-icon {
+	flex: none;
+	display: flex;
+}
+
+.dc-shader-error-icon svg {
+	width: 14px;
+	height: 14px;
+}
+
+.dc-blend {
+	margin-top: 6px;
+}
+
+.dc-al-grid {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.dc-shader-param .dc-prop-control {
+	width: 112px;
+	flex: none;
+}
+
+/* Fill rows carry a kind button too: keep room for six hex digits. */
+.dc-props .dc-paint-row .dc-paint-kind.clickable-icon {
+	width: 20px;
+	padding: 4px 0;
+	justify-content: center;
+}
+
+.dc-paint-row:has(.dc-paint-kind) {
+	gap: 3px;
+}
+
+.dc-paint-row:has(.dc-paint-kind) > .dc-num {
+	width: 52px;
+}
+
+.dc-paint-row:has(.dc-paint-kind) .dc-color {
+	gap: 4px;
+	padding-right: 4px;
+}

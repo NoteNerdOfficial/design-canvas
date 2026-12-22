@@ -173,7 +173,7 @@ export class AssetsPanel {
 	}
 
 	private drawThumb(canvas: HTMLCanvasElement, id: string): void {
-		drawThumbnail(canvas, this.editor.doc, id, this.host.measurer, this.host.images, 6 * (window.devicePixelRatio || 1));
+		drawThumbnail(canvas, this.editor.doc, id, this.host.measurer, this.host.images, 6 * (window.devicePixelRatio || 1), this.editor.shaders);
 	}
 
 	/** Selects a component and brings it into view. */

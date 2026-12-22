@@ -1,4 +1,5 @@
 import { App, TFile, WorkspaceLeaf, normalizePath } from "obsidian";
+import { shaderParams, shaderRunner } from "../engine/shader";
 import { AgentOp, applyAgentOps, describeVariables, summarize } from "../engine/agent";
 import { VIEWPORTS, addCapturesToDesign, captureOffscreen, normalizeUrl } from "../capture/capturer";
 import { exportBounds, exportPng } from "../engine/export";
@@ -35,11 +36,15 @@ To build the design in code, get_code returns HTML or JSX with CSS for a frame.
 
 props: name, x, y, width, height, rotation, opacity (0-1), visible, cornerRadius, cornerRadii ([top-left, top-right, bottom-right, bottom-left] or null), clipsContent,
 ellipse arcs: arcStart (degrees from 3 o'clock, clockwise), arcSweep (360 is a whole ellipse), arcInner (0-1, the hole's size: rings and donut charts),
-fill ("#rrggbb" shorthand) or fills ([{"type":"solid","color":"#rrggbb","opacity":1}]), stroke ({"color":"#rrggbb","width":1}) or strokes,
+fill ("#rrggbb" shorthand) or fills, bottom paint first: solid {"type":"solid","color":"#rrggbb","opacity":1}; gradient {"type":"gradient","kind":"linear"|"radial"|"angular","angle":180,"stops":[{"offset":0,"color":"#7c5cff"},{"offset":1,"color":"#22d3ee","opacity":0.5}]} (angle in degrees: 0 runs upward, 90 to the right, 180 downward; angular starts its sweep there); image {"type":"image","path":"vault/path.png","mode":"fill"|"fit"}; shader {"type":"shader","shader":"mesh","colors":["#..",...up to 4],"params":{"speed":0.5,"seed":0,...}} (read guide topic "shaders"),
+stroke ({"color":"#rrggbb","width":1}) or strokes,
+blendMode ("normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity"),
+isMask (true: the layer masks the layers above it in the same group or frame, which show only where it is opaque, gradients included; the mask itself isn't drawn. Put the mask and the layers it masks in one group, mask at the bottom),
+booleanOp on groups ("union", "subtract", "intersect", "exclude", or null): the group's children combine into one shape painted with the group's own fills and strokes; subtract takes the others away from the bottom child. Create the group, its shapes inside, then set booleanOp and fills on the group,
 effects ([{"type":"drop-shadow","color":"#000000","opacity":0.2,"x":0,"y":4,"blur":12,"visible":true}]),
 text, textStyle ({"fontFamily":"Inter","fontSize":16,"fontWeight":400,"lineHeight":null,"letterSpacing":0,"align":"left"}),
 textResize ("width" grows, "height" wraps at the width, "fixed"),
-layout on frames: {"direction":"vertical"|"horizontal","gap":8,"padding":16,"justify":"start"|"center"|"end"|"space-between"|"space-around","align":"start"|"center"|"end"} (null removes it; new auto-layout frames hug their content),
+layout on frames: {"direction":"vertical"|"horizontal","gap":8,"padding":16,"justify":"start"|"center"|"end"|"space-between"|"space-around","align":"start"|"center"|"end"} (null removes it; new auto-layout frames hug their content); a grid is {"direction":"grid","columns":3,"gap":16,"rowGap":16}: children fill rows of equal columns in order, justify and align place each child in its cell (start, center, end), and children with sizing fill take the whole cell (a grid of fixed height shares it between rows),
 sizing: {"h":"fixed"|"hug"|"fill","v":...} (fill takes the space left in an auto-layout parent), absolute (ignore parent auto layout),
 link: a note in the vault as link text ("Folder/Note", "Note#Heading"), or null to remove it,
 constraints for children of normal frames: {"h":"left"|"right"|"left-right"|"center"|"scale","v":"top"|"bottom"|"top-bottom"|"center"|"scale"}.
@@ -364,6 +369,34 @@ export function createTools(host: ToolHost): ToolDef[] {
 			},
 		},
 		{
+			name: "check_shader",
+			title: "Check a shader program",
+			description:
+				'Compiles a shader fill program (the body of a WebGL 1 fragment shader, as in a .glsl file) and reports errors with the program\'s own line numbers, plus the settings it declares. Give a vault path or the source. Read guide topic "shaders" first.',
+			inputSchema: {
+				type: "object",
+				properties: {
+					path: { type: "string", description: "Vault path of a .glsl file." },
+					source: { type: "string", description: "The program itself, instead of a path." },
+				},
+			},
+			annotations: { readOnlyHint: true },
+			run: async (args) => {
+				const path = str(args, "path");
+				let source = str(args, "source");
+				if (!source && path) {
+					const file = host.app.vault.getAbstractFileByPath(path);
+					if (!(file instanceof TFile)) throw new Error(`No file ${path}`);
+					source = await host.app.vault.read(file);
+				}
+				if (!source) throw new Error("Give path or source");
+				const error = shaderRunner.check(source);
+				const settings = shaderParams(source).map((p) => ({ param: p.name, label: p.label, min: p.min, max: p.max, default: p.value }));
+				if (error === null && !/void\s+main\s*\(/.test(source)) return text({ ok: false, error: "No void main(): write one that sets gl_FragColor." });
+				return text(error ? { ok: false, error, settings } : { ok: true, settings, note: "Compiles. Use it as a fill: {type:'shader', shader:'<vault path>', colors:[...], params:{...}}." });
+			},
+		},
+		{
 			name: "get_code",
 			title: "Get code for a layer",
 			description:
@@ -406,7 +439,7 @@ export function createTools(host: ToolHost): ToolDef[] {
 				const b = exportBounds(ed.doc, ids);
 				const wanted = typeof args.scale === "number" && args.scale > 0 ? args.scale : 1;
 				const scale = Math.min(wanted, 1600 / Math.max(1, b.width, b.height));
-				const png = await exportPng(ed.doc, ids, view.measurer, scale, view.images);
+				const png = await exportPng(ed.doc, ids, view.measurer, scale, view.images, "image/png", view.shaders);
 				const bytes = new Uint8Array(png);
 				let bin = "";
 				for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));

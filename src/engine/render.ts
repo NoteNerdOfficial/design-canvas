@@ -6,8 +6,11 @@ import { Point, Rect, apply, rectCorners } from "./geometry";
 import { TextMeasurer, fontString, layoutNodeText } from "./text";
 import { ImageSource, imageRect } from "./images";
 import { Measure } from "./snap";
-import { DNode, ImagePaint, PathPoint } from "./types";
-import { arrowHead, fittedPoints, isArc, mixedRadii, polygonPoints, radiiOf, traceArc, tracePath } from "./shapes";
+import { DNode, GradientPaint, ImagePaint, Paint, PathPoint, ShaderPaint } from "./types";
+import { shapePath, tracePath } from "./shapes";
+import { cachedBooleanArea, traceArea } from "./boolean";
+import { linearEnds, sortedStops } from "./paint";
+import { ShaderSource, isAnimated, shaderBody, shaderRunner } from "./shader";
 import type { PenOverlay } from "./pen";
 
 /** Marks main components, component sets and instances. */
@@ -51,13 +54,28 @@ export interface DrawOptions {
 	cull?: Rect | null;
 	/** Decoded images for image fills. */
 	images?: ImageSource | null;
+	/** Programs of shader fills that come from .glsl files. */
+	shaders?: ShaderSource | null;
+	/** Seconds on the shader clock; leave out to draw shaders still. */
+	time?: number;
+	/** Called when a moving shader was drawn, so the caller draws again soon. */
+	onAnimated?: () => void;
+	/** Draw a mask layer's own paints (masks are otherwise not drawn). */
+	asMask?: boolean;
+}
+
+type Ctx = CanvasRenderingContext2D;
+
+/** The current path's fill rule: boolean shapes keep their holes with even-odd. */
+function ruleOf(n: DNode): CanvasFillRule {
+	return n.type === "group" && n.booleanOp ? "evenodd" : "nonzero";
 }
 
 /** Draws an image fill clipped to the shape that is already the current path. */
 function drawImageFill(ctx: CanvasRenderingContext2D, n: DNode, f: ImagePaint, opts: DrawOptions): void {
 	const img = opts.images?.get(f.path) ?? null;
 	ctx.save();
-	ctx.clip();
+	ctx.clip(ruleOf(n));
 	if (f.opacity < 1) ctx.globalAlpha *= Math.max(0, f.opacity);
 	if (img && img.naturalWidth > 0) {
 		const r = imageRect(img.naturalWidth, img.naturalHeight, n.width, n.height, f.mode);
@@ -76,55 +94,97 @@ function drawImageFill(ctx: CanvasRenderingContext2D, n: DNode, f: ImagePaint, o
 	ctx.restore();
 }
 
-function shapePath(ctx: CanvasRenderingContext2D, n: DNode): boolean {
-	ctx.beginPath();
-	switch (n.type) {
-		case "ellipse":
-			if (isArc(n)) {
-				traceArc(ctx, n);
-				return true;
-			}
-			ctx.ellipse(n.width / 2, n.height / 2, Math.max(0, n.width / 2), Math.max(0, n.height / 2), 0, 0, Math.PI * 2);
-			return true;
-		case "line":
-			ctx.moveTo(0, 0);
-			ctx.lineTo(n.width, 0);
-			for (const end of ["start", "end"] as const) {
-				if ((end === "end" ? n.lineEnd : n.lineStart) !== "arrow") continue;
-				const [a, tip, b] = arrowHead(n, end);
-				ctx.moveTo(a.x, a.y);
-				ctx.lineTo(tip.x, tip.y);
-				ctx.lineTo(b.x, b.y);
-			}
-			return true;
-		case "path":
-			if ((n.points?.length ?? 0) < 2) return false;
-			tracePath(ctx, fittedPoints(n), !!n.closed);
-			return true;
-		case "polygon": {
-			const pts = polygonPoints(n);
-			ctx.moveTo(pts[0].x, pts[0].y);
-			for (const p of pts.slice(1)) ctx.lineTo(p.x, p.y);
-			ctx.closePath();
-			return true;
+/** A canvas gradient for the layer's box; radial ones are made in a unit box, so pair them with unitBox. */
+function gradientStyle(ctx: Ctx, g: GradientPaint, w: number, h: number, alpha = 1): CanvasGradient {
+	let grad: CanvasGradient;
+	if (g.kind === "radial") grad = ctx.createRadialGradient(0.5, 0.5, 0, 0.5, 0.5, 0.5);
+	else if (g.kind === "angular") grad = ctx.createConicGradient(((g.angle - 90) * Math.PI) / 180, w / 2, h / 2);
+	else {
+		const e = linearEnds(g.angle, w, h);
+		grad = ctx.createLinearGradient(e.x0, e.y0, e.x1, e.y1);
+	}
+	for (const s of sortedStops(g.stops)) grad.addColorStop(Math.max(0, Math.min(1, s.offset)), rgba(s.color, s.opacity * g.opacity * alpha));
+	return grad;
+}
+
+/** Fills the current path with a gradient. */
+function fillGradient(ctx: Ctx, n: DNode, g: GradientPaint): void {
+	const w = n.width;
+	const h = n.height;
+	ctx.save();
+	if (g.kind === "radial") {
+		if (w <= 0 || h <= 0) return ctx.restore();
+		// The path is already set; the gradient is read in the transform current when filling.
+		ctx.transform(w, 0, 0, h, 0, 0);
+	}
+	ctx.fillStyle = gradientStyle(ctx, g, w, h);
+	ctx.fill(ruleOf(n));
+	ctx.restore();
+}
+
+/** Fills the current path with a shader, or its colours as a gradient where it can't run. */
+function fillShader(ctx: Ctx, n: DNode, f: ShaderPaint, opts: DrawOptions): void {
+	const w = n.width;
+	const h = n.height;
+	if (w <= 0 || h <= 0) return;
+	const body = shaderBody(f, opts.shaders);
+	const animated = opts.time !== undefined && isAnimated(f);
+	if (animated) opts.onAnimated?.();
+	if (body) {
+		const cap = animated ? 1024 : 2048;
+		let pw = Math.max(1, Math.ceil(w * opts.scale));
+		let ph = Math.max(1, Math.ceil(h * opts.scale));
+		const k = Math.min(1, cap / Math.max(pw, ph));
+		pw = Math.max(1, Math.round(pw * k));
+		ph = Math.max(1, Math.round(ph * k));
+		const out = shaderRunner.render(body, f, pw, ph, { width: w, height: h }, opts.time ?? 0);
+		if (out) {
+			ctx.save();
+			ctx.clip(ruleOf(n));
+			ctx.globalAlpha *= Math.max(0, f.opacity);
+			ctx.drawImage(out, 0, 0, w, h);
+			ctx.restore();
+			return;
 		}
-		case "rect":
-		case "frame": {
-			if (mixedRadii(n)) {
-				ctx.roundRect(0, 0, n.width, n.height, radiiOf(n));
-				return true;
-			}
-			const r = radiiOf(n)[0];
-			if (r > 0) ctx.roundRect(0, 0, n.width, n.height, r);
-			else ctx.rect(0, 0, n.width, n.height);
-			return true;
-		}
+	}
+	const colors = f.colors.length ? f.colors : ["#888888"];
+	fillGradient(ctx, n, { type: "gradient", kind: "linear", angle: 135, opacity: f.opacity, visible: true, stops: colors.map((c, i) => ({ offset: colors.length > 1 ? i / (colors.length - 1) : 0, color: c, opacity: 1 })) });
+}
+
+/** Fills the current path with one paint. */
+function fillPaint(ctx: Ctx, n: DNode, f: Paint, opts: DrawOptions): void {
+	switch (f.type) {
+		case "image":
+			return drawImageFill(ctx, n, f, opts);
+		case "gradient":
+			return fillGradient(ctx, n, f);
+		case "shader":
+			return fillShader(ctx, n, f, opts);
 		default:
-			return false;
+			ctx.fillStyle = rgba(f.color, f.opacity);
+			ctx.fill(ruleOf(n));
 	}
 }
 
-function drawText(ctx: CanvasRenderingContext2D, n: DNode, measurer: TextMeasurer, color: string, scale: number): void {
+/** A text fill's style: solids and gradients as they are, other paints as their first colour. */
+function textStyleOf(ctx: Ctx, n: DNode, f: Paint, width: number, height: number): string | CanvasGradient | null {
+	if (f.type === "solid") return rgba(f.color, f.opacity);
+	if (f.type === "gradient" && f.kind !== "radial") return gradientStyle(ctx, f, width, height);
+	if (f.type === "gradient") return rgba(sortedStops(f.stops)[0]?.color ?? "#000000", f.opacity);
+	if (f.type === "shader") return rgba(f.colors[0] ?? "#000000", f.opacity);
+	return null;
+}
+
+/** Traces a layer's outline: its shape, or a boolean group's combined area. */
+function outline(ctx: Ctx, doc: Doc, n: DNode): boolean {
+	if (n.type === "group" && n.booleanOp) {
+		traceArea(ctx, cachedBooleanArea(doc, n));
+		return true;
+	}
+	return shapePath(ctx, n);
+}
+
+function drawText(ctx: CanvasRenderingContext2D, n: DNode, measurer: TextMeasurer, color: string | CanvasGradient, scale: number): void {
 	const layout = layoutNodeText(n, measurer);
 	const style = n.textStyle;
 	if (!layout || !style) return;
@@ -192,7 +252,7 @@ function drawIcon(ctx: CanvasRenderingContext2D, n: DNode, color: string | null)
 	ctx.restore();
 }
 
-function paintShape(ctx: CanvasRenderingContext2D, n: DNode, opts: DrawOptions): void {
+function paintShape(ctx: CanvasRenderingContext2D, doc: Doc, n: DNode, opts: DrawOptions): void {
 	if (n.type === "icon") {
 		for (const s of n.effects) {
 			if (!s.visible || s.type !== "drop-shadow") continue;
@@ -210,10 +270,11 @@ function paintShape(ctx: CanvasRenderingContext2D, n: DNode, opts: DrawOptions):
 		return;
 	}
 	const isText = n.type === "text";
-	const hasPath = !isText && shapePath(ctx, n);
+	const hasPath = !isText && outline(ctx, doc, n);
 	const shadows = n.effects.filter((e) => e.visible && e.type === "drop-shadow");
 	const fills = n.fills.filter((f) => f.visible);
 	const strokes = n.strokes.filter((s) => s.visible && s.width > 0);
+	const rule = ruleOf(n);
 
 	for (const s of shadows) {
 		if (s.type !== "drop-shadow") continue;
@@ -228,7 +289,7 @@ function paintShape(ctx: CanvasRenderingContext2D, n: DNode, opts: DrawOptions):
 		} else if (hasPath) {
 			if (fills.length || n.type !== "line") {
 				ctx.fillStyle = solid;
-				if (n.type !== "line") ctx.fill();
+				if (n.type !== "line") ctx.fill(rule);
 			}
 			if (strokes.length) {
 				ctx.strokeStyle = solid;
@@ -241,29 +302,23 @@ function paintShape(ctx: CanvasRenderingContext2D, n: DNode, opts: DrawOptions):
 
 	if (isText) {
 		if (n.id === opts.skipTextId) return;
-		for (const f of fills) if (f.type === "solid") drawText(ctx, n, opts.measurer, rgba(f.color, f.opacity), opts.scale);
+		for (const f of fills) {
+			const style = textStyleOf(ctx, n, f, n.width, n.height);
+			if (style) drawText(ctx, n, opts.measurer, style, opts.scale);
+		}
 		return;
 	}
 	if (!hasPath) return;
-	if (n.type !== "line") {
-		for (const f of fills) {
-			if (f.type === "image") {
-				drawImageFill(ctx, n, f, opts);
-				continue;
-			}
-			ctx.fillStyle = rgba(f.color, f.opacity);
-			ctx.fill();
-		}
-	}
+	if (n.type !== "line") for (const f of fills) fillPaint(ctx, n, f, opts);
 }
 
-function strokeShape(ctx: CanvasRenderingContext2D, n: DNode): void {
+function strokeShape(ctx: CanvasRenderingContext2D, doc: Doc, n: DNode): void {
 	const strokes = n.strokes.filter((s) => s.visible && s.width > 0);
-	if (!strokes.length || n.type === "text" || n.type === "group") return;
-	if (!shapePath(ctx, n)) return;
+	if (!strokes.length || n.type === "text" || (n.type === "group" && !n.booleanOp)) return;
+	if (!outline(ctx, doc, n)) return;
 	ctx.save();
-	if (n.type === "line" || n.type === "polygon" || n.type === "path") {
-		// Arrowheads and star points look right with rounded joins.
+	if (n.type === "line" || n.type === "polygon" || n.type === "path" || n.type === "group") {
+		// Arrowheads, star points and combined shapes look right with rounded joins.
 		ctx.lineJoin = "round";
 		ctx.lineCap = n.lineStart === "arrow" || n.lineEnd === "arrow" ? "round" : "butt";
 	}
@@ -275,36 +330,115 @@ function strokeShape(ctx: CanvasRenderingContext2D, n: DNode): void {
 	ctx.restore();
 }
 
+/** Offscreen layers for masks, one pair per nesting level. */
+const maskLayers: { content: HTMLCanvasElement | OffscreenCanvas; mask: HTMLCanvasElement | OffscreenCanvas }[] = [];
+let maskDepth = 0;
+
+function layerCanvas(w: number, h: number): HTMLCanvasElement | OffscreenCanvas {
+	if (typeof OffscreenCanvas !== "undefined") return new OffscreenCanvas(w, h);
+	const c = document.createElement("canvas");
+	c.width = w;
+	c.height = h;
+	return c;
+}
+
+function fitLayer(c: HTMLCanvasElement | OffscreenCanvas, w: number, h: number): Ctx | null {
+	if (c.width !== w || c.height !== h) {
+		c.width = w;
+		c.height = h;
+	}
+	const x = c.getContext("2d") as Ctx | null;
+	if (!x) return null;
+	x.setTransform(1, 0, 0, 1, 0, 0);
+	x.globalCompositeOperation = "source-over";
+	x.globalAlpha = 1;
+	x.filter = "none";
+	x.clearRect(0, 0, w, h);
+	return x;
+}
+
+/** Draws layers so they show only where the mask layer is opaque. */
+function drawMasked(ctx: Ctx, doc: Doc, mask: DNode, ids: string[], opts: DrawOptions): void {
+	if (!ids.length) return;
+	const W = ctx.canvas.width;
+	const H = ctx.canvas.height;
+	if (W < 1 || H < 1 || maskDepth > 6) {
+		for (const id of ids) drawNode(ctx, doc, id, opts);
+		return;
+	}
+	const pair = (maskLayers[maskDepth] ??= { content: layerCanvas(W, H), mask: layerCanvas(W, H) });
+	const content = fitLayer(pair.content, W, H);
+	const alpha = fitLayer(pair.mask, W, H);
+	if (!content || !alpha) return;
+	const t = ctx.getTransform();
+	maskDepth++;
+	try {
+		content.setTransform(t);
+		for (const id of ids) drawNode(content, doc, id, opts);
+		alpha.setTransform(t);
+		drawNode(alpha, doc, mask.id, { ...opts, asMask: true });
+	} finally {
+		maskDepth--;
+	}
+	content.setTransform(1, 0, 0, 1, 0, 0);
+	content.globalCompositeOperation = "destination-in";
+	content.drawImage(pair.mask, 0, 0);
+	ctx.save();
+	ctx.setTransform(1, 0, 0, 1, 0, 0);
+	ctx.drawImage(pair.content, 0, 0);
+	ctx.restore();
+}
+
+/** Draws children in order; a mask child masks the siblings above it, up to the next mask. */
+function drawChildren(ctx: Ctx, doc: Doc, ids: string[], opts: DrawOptions): void {
+	for (let i = 0; i < ids.length; i++) {
+		const c = doc.get(ids[i]);
+		if (c?.isMask && c.visible) {
+			let j = i + 1;
+			while (j < ids.length && !doc.get(ids[j])?.isMask) j++;
+			drawMasked(ctx, doc, c, ids.slice(i + 1, j), opts);
+			i = j - 1;
+			continue;
+		}
+		drawNode(ctx, doc, ids[i], opts);
+	}
+}
+
 /** Draws a node and its children with the canvas already in the parent's space. */
 export function drawNode(ctx: CanvasRenderingContext2D, doc: Doc, id: string, opts: DrawOptions): void {
 	const n = doc.get(id);
 	if (!n || !n.visible) return;
+	// A mask shapes the layers above it and isn't drawn itself.
+	if (n.isMask && !opts.asMask) return;
 	if (opts.cull && n.type !== "page" && n.parent === doc.pageOf(id)?.id) {
 		const b = doc.visualBounds(id);
 		const c = opts.cull;
 		if (b.x > c.x + c.width || b.y > c.y + c.height || b.x + b.width < c.x || b.y + b.height < c.y) return;
 	}
+	const inner = opts.asMask ? { ...opts, asMask: false } : opts;
 	ctx.save();
 	if (n.type !== "page") {
 		const m = doc.localMatrix(n);
 		ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
 	}
 	if (n.opacity < 1) ctx.globalAlpha *= Math.max(0, n.opacity);
+	if (n.blendMode && n.blendMode !== "normal") ctx.globalCompositeOperation = n.blendMode;
 	const blur = n.effects.find((e) => e.visible && e.type === "layer-blur");
 	if (blur && blur.type === "layer-blur" && blur.radius > 0) ctx.filter = `blur(${blur.radius * opts.scale}px)`;
 
-	paintShape(ctx, n, opts);
+	paintShape(ctx, doc, n, inner);
 
-	if (n.children.length) {
+	// A boolean group's children only lend their shapes.
+	if (n.children.length && !(n.type === "group" && n.booleanOp)) {
 		ctx.save();
 		if (n.type === "frame" && n.clipsContent) {
 			shapePath(ctx, n);
 			ctx.clip();
 		}
-		for (const c of n.children) drawNode(ctx, doc, c, opts);
+		drawChildren(ctx, doc, n.children, inner);
 		ctx.restore();
 	}
-	strokeShape(ctx, n);
+	strokeShape(ctx, doc, n);
 	ctx.restore();
 }
 
@@ -380,6 +514,7 @@ export class Renderer {
 	private cameraKey = "";
 	private cameraMoved = 0;
 	private settleTimer = 0;
+	private animTimer = 0;
 
 	constructor(readonly canvas: HTMLCanvasElement, readonly editor: Editor) {
 		const ctx = canvas.getContext("2d");
@@ -407,6 +542,7 @@ export class Renderer {
 	dispose(): void {
 		if (this.frame) window.cancelAnimationFrame(this.frame);
 		window.clearTimeout(this.settleTimer);
+		window.clearTimeout(this.animTimer);
 		this.cache.clear();
 	}
 
@@ -451,7 +587,17 @@ export class Renderer {
 			this.cameraMoved = now;
 		}
 		const zooming = now - this.cameraMoved < 180;
-		const opts: DrawOptions = { measurer: editor.measurer, scale, skipTextId: editor.editingTextId, cull, images: editor.images };
+		let animated = false;
+		const opts: DrawOptions = {
+			measurer: editor.measurer,
+			scale,
+			skipTextId: editor.editingTextId,
+			cull,
+			images: editor.images,
+			shaders: editor.shaders,
+			time: editor.animateShaders ? now / 1000 : undefined,
+			onAnimated: () => (animated = true),
+		};
 		const editingTop = editor.editingTextId ? doc.ancestors(editor.editingTextId).find((a) => a.parent === editor.pageId)?.id ?? editor.editingTextId : null;
 		let stale = false;
 		const page = doc.must(editor.pageId);
@@ -462,11 +608,23 @@ export class Renderer {
 			const b = cacheable ? this.cache.bounds(doc, n) : doc.visualBounds(id);
 			if (b.x > cull.x + cull.width || b.y > cull.y + cull.height || b.x + b.width < cull.x || b.y + b.height < cull.y) continue;
 			if (cacheable) {
+				// The bitmap holds the layer as drawn alone; its blend mode applies when it lands on the page.
+				const blend = n.blendMode && n.blendMode !== "normal" ? n.blendMode : null;
+				if (blend) {
+					ctx.save();
+					ctx.globalCompositeOperation = blend;
+				}
 				const r = this.cache.draw(ctx, doc, n, scale, opts, !zooming);
+				if (blend) ctx.restore();
 				if (r === "stale") stale = true;
 				if (r !== "direct") continue;
 			}
 			drawNode(ctx, doc, id, opts);
+		}
+		// Moving shaders: draw again on the next frame, about 30 times a second.
+		if (animated && this.canvas.offsetParent !== null) {
+			window.clearTimeout(this.animTimer);
+			this.animTimer = window.setTimeout(() => this.schedule(), 33);
 		}
 		// Once zooming stops, draw again with sharp bitmaps.
 		if (stale) {

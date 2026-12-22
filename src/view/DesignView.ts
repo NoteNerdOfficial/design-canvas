@@ -39,6 +39,9 @@ function agentName(): string {
 import { AssetsPanel, COMPONENT_DRAG_TYPE } from "./assets";
 import { LinkSuggest } from "./link-suggest";
 import { VaultImages, isImageFile, naturalSize, pickImage, saveAttachment } from "./images";
+import { VaultShaders } from "./shaders";
+import { STARTER_SHADER, isShaderFile } from "../engine/shader";
+import type { BooleanOp } from "../engine/types";
 import { LayersPanel } from "./layers";
 import { VariablesModal } from "./variables-modal";
 import { PropertiesPanel } from "./properties";
@@ -134,6 +137,7 @@ export class DesignView extends TextFileView {
 	private placedCamera = false;
 	private pendingFrame: string | null = null;
 	readonly images: VaultImages;
+	readonly shaders: VaultShaders;
 	private loaded = false;
 
 	/** True once the file's contents are in the editor. */
@@ -151,6 +155,11 @@ export class DesignView extends TextFileView {
 			this.renderer?.schedule();
 		});
 		this.editor.images = this.images;
+		this.shaders = new VaultShaders(this.app, () => {
+			this.renderer?.cache.clear();
+			this.renderer?.schedule();
+		});
+		this.editor.shaders = this.shaders;
 		this.scope = new Scope(this.app.scope);
 		// Every key reaches the canvas first while this view is active; keys it does not use go on to Obsidian.
 		// A catch-all handler passes a key on to Obsidian's own hotkeys (such as the command palette) only by returning nothing.
@@ -483,6 +492,12 @@ export class DesignView extends TextFileView {
 				this.canvasEl?.focus({ preventScroll: true });
 			},
 			chooseImage: async () => (await pickImage(this.app))?.path ?? null,
+			shaderFiles: () => this.app.vault.getFiles().filter((f) => isShaderFile(f.path)).map((f) => f.path).sort(),
+			newShaderFile: () => this.newShaderFile(),
+			openFile: (path) => {
+				const file = this.app.vault.getAbstractFileByPath(path);
+				if (file instanceof TFile) void this.app.workspace.getLeaf("split").openFile(file);
+			},
 			attachLinkSuggest: (input, onChoose) => new LinkSuggest(this.app, input, () => this.file?.path ?? "", onChoose),
 			openLink: (link, split) => this.openLink(link, split),
 			linkResolves: (link) => /^[a-z][a-z0-9+.-]*:\/\//i.test(link) || !!this.app.metadataCache.getFirstLinkpathDest(splitLink(link).path, this.file?.path ?? ""),
@@ -560,6 +575,11 @@ export class DesignView extends TextFileView {
 					this.images.forget(file.path);
 					redraw();
 				}
+				// A shader file saved by hand or by an agent shows straight away.
+				if (file instanceof TFile && this.shaders.uses(file.path)) {
+					this.shaders.forget(file.path);
+					redraw();
+				}
 			}),
 		);
 		this.applyTheme();
@@ -569,6 +589,22 @@ export class DesignView extends TextFileView {
 			this.measurer.reset();
 			redraw();
 		});
+	}
+
+	/** Makes a shader file in a Shaders folder next to this design, opens it beside the design, and returns its path. */
+	private async newShaderFile(): Promise<string | null> {
+		const dir = this.file?.parent?.path && this.file.parent.path !== "/" ? `${this.file.parent.path}/Shaders` : "Shaders";
+		try {
+			if (!this.app.vault.getAbstractFileByPath(dir)) await this.app.vault.createFolder(dir);
+			let path = normalizePath(`${dir}/Shader.glsl`);
+			for (let k = 2; this.app.vault.getAbstractFileByPath(path); k++) path = normalizePath(`${dir}/Shader ${k}.glsl`);
+			const file = await this.app.vault.create(path, STARTER_SHADER);
+			void this.app.workspace.getLeaf("split").openFile(file);
+			return file.path;
+		} catch (err) {
+			new Notice(`Could not make the shader file: ${err instanceof Error ? err.message : String(err)}`);
+			return null;
+		}
 	}
 
 	async onClose(): Promise<void> {
@@ -1137,6 +1173,7 @@ export class DesignView extends TextFileView {
 			menu.addItem((i) => i.setTitle("Snap to layers").setChecked(v.snapToObjects).onClick(() => set({ snapToObjects: !v.snapToObjects })));
 			menu.addItem((i) => i.setTitle("Snap to pixels").setChecked(v.snapToPixels).onClick(() => set({ snapToPixels: !v.snapToPixels })));
 			menu.addItem((i) => i.setTitle("Show pixel grid").setChecked(v.showPixelGrid).onClick(() => set({ showPixelGrid: !v.showPixelGrid })));
+			menu.addItem((i) => i.setTitle("Play shaders").setChecked(v.animateShaders).onClick(() => set({ animateShaders: !v.animateShaders })));
 			menu.showAt(z, "above");
 			void e;
 		});
@@ -1180,6 +1217,28 @@ export class DesignView extends TextFileView {
 			menu.addSeparator();
 			menu.addItem((i) => i.setTitle("Group selection").setHint("⌘G").setIcon("group").onClick(() => ed.groupSelection()));
 			menu.addItem((i) => i.setTitle("Frame selection").setHint("⌘⌥G").setIcon("frame").onClick(() => ed.frameSelection()));
+			const maskOne = nodes.length === 1 && ed.doc.get(nodes[0].parent)?.type !== "page";
+			if (nodes.length > 1 || maskOne)
+				menu.addItem((i) =>
+					i
+						.setTitle(maskOne && nodes[0].isMask ? "Stop masking" : "Use as mask")
+						.setHint("⌃⌘M")
+						.setIcon("venetian-mask")
+						.onClick(() => ed.maskSelection()),
+				);
+			const shapes = nodes.every((n) => n.type !== "text" && n.type !== "line");
+			if (shapes && (nodes.length > 1 || (nodes.length === 1 && nodes[0].type === "group"))) {
+				const ops: [BooleanOp, string, string][] = [
+					["union", "Union", "squares-unite"],
+					["subtract", "Subtract", "squares-subtract"],
+					["intersect", "Intersect", "squares-intersect"],
+					["exclude", "Exclude", "squares-exclude"],
+				];
+				for (const [op, title, icon] of ops) {
+					const current = nodes.length === 1 && nodes[0].booleanOp === op;
+					menu.addItem((i) => i.setTitle(`${title} shapes`).setIcon(icon).setChecked(current).onClick(() => ed.combineSelection(op)));
+				}
+			}
 			menu.addSeparator();
 			const one = nodes.length === 1 ? nodes[0] : null;
 			if (one?.isComponent) menu.addItem((i) => i.setTitle("Create instance").setIcon("diamond").onClick(() => ed.createInstanceOf(one.id)));
@@ -1228,9 +1287,9 @@ export class DesignView extends TextFileView {
 		try {
 			const path = await this.app.fileManager.getAvailablePathForAttachment(`${base}.${format}`, this.file?.path);
 			if (format === "png") {
-				await this.app.vault.createBinary(normalizePath(path), await exportPng(ed.doc, ids, this.measurer, 2, this.images));
+				await this.app.vault.createBinary(normalizePath(path), await exportPng(ed.doc, ids, this.measurer, 2, this.images, "image/png", this.shaders));
 			} else {
-				await this.app.vault.create(normalizePath(path), exportSvg(ed.doc, ids, this.measurer, await svgImageData(ed.doc, ids, this.images)));
+				await this.app.vault.create(normalizePath(path), exportSvg(ed.doc, ids, this.measurer, await svgImageData(ed.doc, ids, this.images), { shaders: this.shaders }));
 			}
 			new Notice(`Exported ${path}`);
 		} catch (err) {
@@ -1262,8 +1321,8 @@ export class DesignView extends TextFileView {
 				const base = ed.doc.must(id).name.replace(/[\\/:*?"<>|#^[\]]/g, "-").trim() || "layer";
 				const suffix = format !== "svg" && scale !== 1 ? `@${scale}x` : "";
 				const path = normalizePath(await this.app.fileManager.getAvailablePathForAttachment(`${base}${suffix}.${format}`, this.file?.path));
-				if (format === "svg") await this.app.vault.create(path, exportSvg(ed.doc, [id], this.measurer, await svgImageData(ed.doc, [id], this.images)));
-				else await this.app.vault.createBinary(path, await exportPng(ed.doc, [id], this.measurer, scale, this.images, format === "jpg" ? "image/jpeg" : "image/png"));
+				if (format === "svg") await this.app.vault.create(path, exportSvg(ed.doc, [id], this.measurer, await svgImageData(ed.doc, [id], this.images), { shaders: this.shaders }));
+				else await this.app.vault.createBinary(path, await exportPng(ed.doc, [id], this.measurer, scale, this.images, format === "jpg" ? "image/jpeg" : "image/png", this.shaders));
 				saved.push(path);
 			}
 			new Notice(saved.length === 1 ? `Exported ${saved[0]}` : `Exported ${saved.length} files next to ${saved[0].split("/").slice(0, -1).join("/") || "the vault root"}`);

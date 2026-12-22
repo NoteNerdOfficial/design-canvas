@@ -98,6 +98,12 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Scale tool (K): handles scale a layer with everything in it, strokes, corners, text and spacing included
 - [x] Nothing-selected panel: the page (name, background, snapping), its token sets, and shortcuts by group
 - [x] Layers list: nesting guides, lighter weights, accent icon on the selection
+- [x] Gradient fills: linear, radial and angular, with a stop bar, angle and per-stop opacity; in SVG, PNG and CSS
+- [x] Shader fills: built-in programs (mesh, aurora, grain, liquid, halftone) and .glsl files in the vault with declared settings, playing on the canvas; agents check programs with check_shader
+- [x] Boolean shapes: union, subtract, intersect and exclude as a group setting that keeps its shapes editable
+- [x] Masks: a layer masks the layers above it in its group by its alpha (⌃⌘M)
+- [x] Blend modes per layer
+- [x] Grid layout: auto layout in rows of equal columns, with row and column gaps; CSS grid in code
 
 ## How we work
 

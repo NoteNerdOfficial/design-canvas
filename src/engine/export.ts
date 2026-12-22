@@ -4,7 +4,10 @@ import { Rect, multiply } from "./geometry";
 import { ImageSource, imagePathsIn, imageRect } from "./images";
 import { drawNode } from "./render";
 import { TextMeasurer, layoutNodeText, lineHeightOf } from "./text";
-import { DNode } from "./types";
+import { DNode, GradientPaint, Paint, ShaderPaint } from "./types";
+import { areaPathData, cachedBooleanArea } from "./boolean";
+import { linearEnds, sortedStops } from "./paint";
+import { ShaderSource, shaderBody, shaderRunner } from "./shader";
 import { arcPathData, isArc, mixedRadii, pathData, radiiOf, roundRectPath } from "./shapes";
 
 function esc(s: string): string {
@@ -46,8 +49,9 @@ function subtree(doc: Doc, ids: string[]): DNode[] {
 }
 
 /** Renders nodes to a PNG at the given scale, after their images have loaded. */
-export async function exportPng(doc: Doc, ids: string[], measurer: TextMeasurer, scale = 2, images: ImageSource | null = null, type: "image/png" | "image/jpeg" = "image/png"): Promise<ArrayBuffer> {
+export async function exportPng(doc: Doc, ids: string[], measurer: TextMeasurer, scale = 2, images: ImageSource | null = null, type: "image/png" | "image/jpeg" = "image/png", shaders: ShaderSource | null = null): Promise<ArrayBuffer> {
 	if (images) await Promise.all(imagePathsIn(subtree(doc, ids)).map((p) => images.load(p)));
+	if (shaders) await loadShaders(doc, ids, shaders);
 	const b = exportBounds(doc, ids);
 	const canvas = document.createElement("canvas");
 	canvas.width = Math.max(1, Math.round(b.width * scale));
@@ -63,7 +67,7 @@ export async function exportPng(doc: Doc, ids: string[], measurer: TextMeasurer,
 		const pm = doc.parentMatrix(id);
 		const m = multiply([scale, 0, 0, scale, -b.x * scale, -b.y * scale], pm);
 		ctx.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
-		drawNode(ctx, doc, id, { measurer, scale, images });
+		drawNode(ctx, doc, id, { measurer, scale, images, shaders });
 	}
 	const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, 0.92));
 	if (!blob) throw new Error("Could not encode the image");
@@ -85,13 +89,50 @@ export async function svgImageData(doc: Doc, ids: string[], images: ImageSource 
 	return out;
 }
 
+/** Loads the .glsl files that shader fills in these layers use. */
+export async function loadShaders(doc: Doc, ids: string[], shaders: ShaderSource): Promise<void> {
+	const paths = new Set<string>();
+	for (const n of subtree(doc, ids)) for (const f of n.fills) if (f.type === "shader" && shaderBody(f, null) === null) paths.add(f.shader);
+	await Promise.all([...paths].map((p) => shaders.load(p)));
+}
+
+/** A paint SVG can't express drawn as a PNG data URL the size of the layer, or null without a canvas. */
+function rasterPaint(n: DNode, paint: GradientPaint | ShaderPaint, shaders: ShaderSource | null): string | null {
+	if (typeof document === "undefined" || n.width <= 0 || n.height <= 0) return null;
+	const scale = Math.min(2, 2048 / Math.max(n.width, n.height));
+	const w = Math.max(1, Math.round(n.width * scale));
+	const h = Math.max(1, Math.round(n.height * scale));
+	const canvas = document.createElement("canvas");
+	canvas.width = w;
+	canvas.height = h;
+	const ctx = canvas.getContext("2d");
+	if (!ctx) return null;
+	if (paint.type === "shader") {
+		const body = shaderBody(paint, shaders);
+		const out = body ? shaderRunner.render(body, paint, w, h, { width: n.width, height: n.height }, 0) : null;
+		if (!out) return null;
+		ctx.drawImage(out, 0, 0);
+	} else {
+		const grad = ctx.createConicGradient(((paint.angle - 90) * Math.PI) / 180, w / 2, h / 2);
+		for (const st of sortedStops(paint.stops)) grad.addColorStop(st.offset, `rgba(${parseInt(st.color.slice(1, 3), 16)}, ${parseInt(st.color.slice(3, 5), 16)}, ${parseInt(st.color.slice(5, 7), 16)}, ${st.opacity})`);
+		ctx.fillStyle = grad;
+		ctx.fillRect(0, 0, w, h);
+	}
+	return canvas.toDataURL("image/png");
+}
+
+export interface SvgOptions {
+	shaders?: ShaderSource | null;
+}
+
 /** Builds an SVG of nodes, keeping layers as groups so it opens editable elsewhere. */
-export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, imageData: Map<string, { url: string; w: number; h: number }> = new Map()): string {
+export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, imageData: Map<string, { url: string; w: number; h: number }> = new Map(), svgOpts: SvgOptions = {}): string {
 	const b = exportBounds(doc, ids);
 	const defs: string[] = [];
 	let uid = 0;
 
 	const shape = (n: DNode, attrs: string): string => {
+		if (n.type === "group" && n.booleanOp) return `<path d="${areaPathData(cachedBooleanArea(doc, n))}" fill-rule="evenodd" stroke-linejoin="round" ${attrs}/>`;
 		switch (n.type) {
 			case "ellipse":
 				if (isArc(n)) return `<path d="${arcPathData(n)}" ${attrs}/>`;
@@ -111,9 +152,67 @@ export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, image
 		}
 	};
 
-	const visit = (id: string, m: number[] | null): string => {
+	/** A gradient as an SVG paint server, returning its fill attribute. */
+	const gradientFill = (n: DNode, g: GradientPaint): string => {
+		const gid = `g${uid++}`;
+		const stops = sortedStops(g.stops)
+			.map((st) => `<stop offset="${num(st.offset)}" stop-color="${st.color}"${st.opacity < 1 ? ` stop-opacity="${num(st.opacity)}"` : ""}/>`)
+			.join("");
+		if (g.kind === "radial") defs.push(`<radialGradient id="${gid}" cx="0.5" cy="0.5" r="0.5">${stops}</radialGradient>`);
+		else {
+			const e = linearEnds(g.angle, n.width, n.height);
+			defs.push(`<linearGradient id="${gid}" gradientUnits="userSpaceOnUse" x1="${num(e.x0)}" y1="${num(e.y0)}" x2="${num(e.x1)}" y2="${num(e.y1)}">${stops}</linearGradient>`);
+		}
+		return `fill="url(#${gid})"${g.opacity < 1 ? ` fill-opacity="${num(g.opacity)}"` : ""}`;
+	};
+
+	/** One fill of a shape as SVG. */
+	const fillPart = (n: DNode, f: Paint): string => {
+		if (f.type === "solid") return shape(n, paintAttr(f.color, f.opacity, "fill"));
+		if (f.type === "gradient" && f.kind !== "angular") return shape(n, gradientFill(n, f));
+		const clipped = (inner: string) => {
+			const cid = `c${uid++}`;
+			defs.push(`<clipPath id="${cid}">${shape(n, "")}</clipPath>`);
+			return `<g clip-path="url(#${cid})">${inner}</g>`;
+		};
+		if (f.type === "gradient" || f.type === "shader") {
+			const url = rasterPaint(n, f, svgOpts.shaders ?? null);
+			if (!url) {
+				const first = f.type === "shader" ? f.colors[0] : sortedStops(f.stops)[0]?.color;
+				return first ? shape(n, paintAttr(first, f.opacity, "fill")) : "";
+			}
+			const op = f.opacity < 1 ? ` opacity="${num(f.opacity)}"` : "";
+			return clipped(`<image href="${url}" width="${num(n.width)}" height="${num(n.height)}" preserveAspectRatio="none"${op}/>`);
+		}
+		const data = imageData.get(f.path);
+		if (!data) return "";
+		const r = imageRect(data.w, data.h, n.width, n.height, f.mode);
+		const op = f.opacity < 1 ? ` opacity="${num(f.opacity)}"` : "";
+		return clipped(`<image href="${data.url}" x="${num(r.x)}" y="${num(r.y)}" width="${num(r.width)}" height="${num(r.height)}" preserveAspectRatio="none"${op}/>`);
+	};
+
+	/** Children in order, the layers above a mask wrapped in an SVG mask of it. */
+	const visitChildren = (kids: string[]): string => {
+		let out = "";
+		for (let i = 0; i < kids.length; i++) {
+			const c = doc.get(kids[i]);
+			if (c?.isMask && c.visible) {
+				let j = i + 1;
+				while (j < kids.length && !doc.get(kids[j])?.isMask) j++;
+				const mid = `m${uid++}`;
+				defs.push(`<mask id="${mid}" maskUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000" style="mask-type:alpha">${visit(c.id, null, true)}</mask>`);
+				out += `<g mask="url(#${mid})">${kids.slice(i + 1, j).map((k) => visit(k, null)).join("")}</g>`;
+				i = j - 1;
+				continue;
+			}
+			out += visit(kids[i], null);
+		}
+		return out;
+	};
+
+	const visit = (id: string, m: number[] | null, asMask = false): string => {
 		const n = doc.get(id);
-		if (!n || !n.visible) return "";
+		if (!n || !n.visible || (n.isMask && !asMask)) return "";
 		const t = m ? `matrix(${m.map(num).join(" ")})` : `translate(${num(n.x)} ${num(n.y)})${n.rotation ? ` rotate(${num(n.rotation)})` : ""}`;
 		const parts: string[] = [];
 		let filter = "";
@@ -144,41 +243,31 @@ export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, image
 			const w = n.textResize === "width" ? layout?.width ?? n.width : n.width;
 			const x = s.align === "left" ? 0 : s.align === "center" ? w / 2 : w;
 			const lh = lineHeightOf(s);
-			const fill = fills.find((f) => f.type === "solid");
+			const solid = fills.find((f) => f.type === "solid");
+			const grad = fills.find((f) => f.type === "gradient" && f.kind !== "angular");
+			const fillAttr = solid && solid.type === "solid" ? paintAttr(solid.color, solid.opacity, "fill") : grad && grad.type === "gradient" ? gradientFill(n, grad) : 'fill="none"';
 			const spans = (layout?.lines ?? [])
 				.map((l, i) => `<tspan x="${num(x)}" y="${num(i * lh + lh / 2)}">${esc(l.text) || " "}</tspan>`)
 				.join("");
 			parts.push(
-				`<text font-family="${esc(s.fontFamily)}" font-size="${num(s.fontSize)}" font-weight="${s.fontWeight}"${s.letterSpacing ? ` letter-spacing="${num(s.letterSpacing)}"` : ""} text-anchor="${anchor}" dominant-baseline="central" ${fill && fill.type === "solid" ? paintAttr(fill.color, fill.opacity, "fill") : 'fill="none"'}>${spans}</text>`,
+				`<text font-family="${esc(s.fontFamily)}" font-size="${num(s.fontSize)}" font-weight="${s.fontWeight}"${s.letterSpacing ? ` letter-spacing="${num(s.letterSpacing)}"` : ""} text-anchor="${anchor}" dominant-baseline="central" ${fillAttr}>${spans}</text>`,
 			);
-		} else if (n.type !== "group") {
-			for (const f of fills) {
-				if (n.type === "line") continue;
-				if (f.type === "solid") {
-					parts.push(shape(n, paintAttr(f.color, f.opacity, "fill")));
-					continue;
-				}
-				const data = imageData.get(f.path);
-				if (!data) continue;
-				const cid = `c${uid++}`;
-				defs.push(`<clipPath id="${cid}">${shape(n, "")}</clipPath>`);
-				const r = imageRect(data.w, data.h, n.width, n.height, f.mode);
-				const op = f.opacity < 1 ? ` opacity="${num(f.opacity)}"` : "";
-				parts.push(`<g clip-path="url(#${cid})"><image href="${data.url}" x="${num(r.x)}" y="${num(r.y)}" width="${num(r.width)}" height="${num(r.height)}" preserveAspectRatio="none"${op}/></g>`);
-			}
+		} else if (n.type !== "group" || n.booleanOp) {
+			if (n.type !== "line") for (const f of fills) parts.push(fillPart(n, f));
 		}
-		let children = n.children.map((c) => visit(c, null)).join("");
+		let children = n.type === "group" && n.booleanOp ? "" : visitChildren(n.children);
 		if (children && n.type === "frame" && n.clipsContent) {
 			const cid = `c${uid++}`;
 			defs.push(`<clipPath id="${cid}">${shape(n, "")}</clipPath>`);
 			children = `<g clip-path="url(#${cid})">${children}</g>`;
 		}
 		parts.push(children);
-		if (n.type !== "text" && n.type !== "group") {
+		if (n.type !== "text" && (n.type !== "group" || n.booleanOp)) {
 			for (const s of strokes) parts.push(shape(n, `fill="none" ${paintAttr(s.color, s.opacity, "stroke")} stroke-width="${num(s.width)}"`));
 		}
 		const op = n.opacity < 1 ? ` opacity="${num(n.opacity)}"` : "";
-		return `<g id="${esc(n.name)}" transform="${t}"${op}${filter}>${parts.join("")}</g>`;
+		const blend = n.blendMode && n.blendMode !== "normal" ? ` style="mix-blend-mode:${n.blendMode}"` : "";
+		return `<g id="${esc(n.name)}" transform="${t}"${op}${blend}${filter}>${parts.join("")}</g>`;
 	};
 
 	const body = ids
@@ -195,7 +284,7 @@ export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, image
 
 
 /** Draws a layer scaled to fit a small canvas, centred, for previews such as the assets list. */
-export function drawThumbnail(canvas: HTMLCanvasElement, doc: Doc, id: string, measurer: TextMeasurer, images: ImageSource | null = null, pad = 4): void {
+export function drawThumbnail(canvas: HTMLCanvasElement, doc: Doc, id: string, measurer: TextMeasurer, images: ImageSource | null = null, pad = 4, shaders: ShaderSource | null = null): void {
 	const ctx = canvas.getContext("2d");
 	if (!ctx || !doc.get(id)) return;
 	const b = exportBounds(doc, [id]);
@@ -208,5 +297,5 @@ export function drawThumbnail(canvas: HTMLCanvasElement, doc: Doc, id: string, m
 	ctx.clearRect(0, 0, canvas.width, canvas.height);
 	const m = multiply([scale, 0, 0, scale, ox - b.x * scale, oy - b.y * scale], doc.parentMatrix(id));
 	ctx.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
-	drawNode(ctx, doc, id, { measurer, scale, images });
+	drawNode(ctx, doc, id, { measurer, scale, images, shaders });
 }
