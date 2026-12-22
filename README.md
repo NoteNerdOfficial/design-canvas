@@ -4,6 +4,54 @@ Design interfaces on an infinite canvas inside Obsidian. Frames, shapes, text, a
 
 ![The Design Canvas editor: layers on the left, a liquid glass card selected on the canvas, its effects in the properties panel](docs/media/editor.png)
 
+## Install
+
+Design Canvas is in Obsidian's community plugins:
+
+1. Open **Settings › Community plugins** and choose **Browse**.
+2. Search for **Design Canvas**, then choose **Install** and **Enable**.
+
+Or open [Design Canvas in the community plugin directory](https://community.obsidian.md/plugins/design-canvas).
+
+The first time it runs, Design Canvas offers a welcome design: a page each for layout, components and tokens, effects, shader fills, shadows and blurs, agents and your vault, with sticky notes of things to try. It is only added to your vault if you open it, at the top as `Welcome to Design Canvas.design`. Open it later with the **Open welcome design** command or from the plugin's settings.
+
+Create a design of your own with the **Create new design** command or the ribbon icon.
+
+## Design on the canvas
+
+An infinite canvas with pages, frames and the tools you would expect, laid out with smart guides and snapping. Everything is a real layer you can select, edit and take apart.
+
+**Canvas and tools**
+- Move, scale, frame, rectangle, ellipse, polygon, star, line, arrow, pen, text, icon, image and sticky note tools
+- Smart guides, equal-spacing guides, distance measuring, pixel grid and snapping
+- Pages, a layers panel with drag to reorder, find, align and distribute
+
+### Auto layout
+
+Stack a frame's children in a row, a column or a grid, and they stay in place as content changes. Set the gap and padding, and let each child hug its content, fill the space left or keep a fixed size.
+
+![Auto layout samples: a stack of three items, a row and a grid of coloured squares, and a fixed child beside one that fills the space left](docs/media/layout.png)
+
+- Auto layout with direction, gap, padding, alignment, and hug, fill or fixed sizing
+- Grid layout in rows of equal columns
+- Resizing constraints for layers in ordinary frames
+
+### Components and tokens
+
+Build a part once and reuse it: edit the main component and every instance follows, while instances keep the labels and colours you changed. Name your colours as tokens and switch a frame, or the whole design, between light and dark.
+
+![The same card in light and dark modes using shared tokens, beside a Button component and three instances labelled Save, Share and Continue](docs/media/components-tokens.png)
+
+- Components, instances with overrides, and variants
+- Variables and tokens with light and dark modes, and dozens of starter design systems
+- Icon sets you can download or import
+
+### Paint and shapes
+
+- Solid, linear, radial and angular gradient, image and shader fills
+- Boolean shapes (union, subtract, intersect, exclude) that stay editable
+- Masks, including gradient masks, and blend modes per layer
+
 ## Effects
 
 Every layer can carry a stack of effects. The classics are here, and a set of live shader effects turns any layer, frame or group into glass, chrome, foil or light.
@@ -94,38 +142,17 @@ Design Canvas doesn't open other apps' own file formats, but most design apps ca
 - **Ask an agent** when the other app has its own agent tools connected. The agent reads the design there, then rebuilds it here with auto layout, components and variables, following the built-in guide for bringing in designs.
 - **Place a PNG** as an image to trace over when neither is available.
 
-## Features
+### Export
 
-**Canvas and tools**
-- Move, scale, frame, rectangle, ellipse, polygon, star, line, arrow, pen, text, icon, image and sticky note tools
-- Smart guides, equal-spacing guides, distance measuring, pixel grid and snapping
-- Pages, a layers panel with drag to reorder, find, align and distribute
-
-**Layout**
-- Auto layout with direction, gap, padding, alignment, and hug, fill or fixed sizing
-- Grid layout in rows of equal columns
-- Resizing constraints for layers in ordinary frames
-
-**Paint and shapes**
-- Solid, linear, radial and angular gradient, image and shader fills
-- Boolean shapes (union, subtract, intersect, exclude) that stay editable
-- Masks, including gradient masks, and blend modes per layer
-
-**Systems**
-- Components, instances with overrides, and variants
-- Variables and tokens with light and dark modes, and starter design systems
-- Icon sets you can download or import
-
-**In your vault**
-- Embed a design or a single frame in a note: `![[App.design#Sign in]]`
-- Link layers to notes, keep templates, turn a note into a design
-- Capture a website at several widths as editable layers, with its colours and type sizes as tokens
-- A read-only viewer on mobile
-
-**Export**
 - PNG with every fill and effect
 - SVG with gradients, shadows, inner shadows and blurs; shader fills come in as pictures
 - HTML or JSX with CSS: flexbox from auto layout, CSS grid from grid layout, custom properties from tokens
+
+### Also in your vault
+
+- Link layers to notes, keep templates, and turn a note into a design
+- A read-only viewer on mobile
+- With [Vault Publisher](https://community.obsidian.md/plugins/vault-publisher), notes that embed a frame publish with the picture in place
 
 ## Working with agents
 
@@ -143,7 +170,7 @@ A pixel character walks to whatever an agent is working on and says what it is d
 
 ### With Terminus
 
-With the Terminus plugin, one design can have a team of agents. Right-click a frame, or several, and choose **Send to agents in Terminus…** (also the command **Send selected frames to agents in Terminus**).
+With the [Terminus](https://community.obsidian.md/plugins/terminus) plugin, one design can have a team of agents. Right-click a frame, or several, and choose **Send to agents in Terminus…** (also the command **Send selected frames to agents in Terminus**).
 
 <p>
 <img src="docs/media/terminus-menu.png" width="330" alt="The canvas menu for a selected frame, with Send to agents in Terminus near the bottom">
@@ -172,18 +199,6 @@ The agents start as Claude Code sessions in a new Terminus group. Each gets a co
 | Pen | `P` | Find | `⌘ F` | Hide agent character | `⇧ ⌘ \` |
 
 With nothing selected, the properties panel lists every shortcut.
-
-## Install
-
-Design Canvas isn't in the community plugin list yet. To install it by hand:
-
-1. Download `main.js`, `manifest.json` and `styles.css` from the latest release.
-2. Put them in `<your vault>/.obsidian/plugins/design-canvas/`.
-3. Reload Obsidian and turn on **Design Canvas** under **Settings › Community plugins**.
-
-Create a design with the **Create new design** command or the ribbon icon.
-
-The first time it runs, Design Canvas offers a welcome design: a page each for effects, shader fills, shadows and blurs, layout, components and tokens, agents and your vault, with sticky notes of things to try. It is only added to your vault if you open it, at the top as `Welcome to Design Canvas.design`. Open it later with the **Open welcome design** command or from the plugin's settings.
 
 ## Privacy and network use
 
