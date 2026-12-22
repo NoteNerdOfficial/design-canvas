@@ -14,7 +14,13 @@ export function scaledStyle(n: DNode, k: number): Partial<DNode> {
 	if (n.cornerRadius) patch.cornerRadius = r(n.cornerRadius);
 	if (n.cornerRadii) patch.cornerRadii = n.cornerRadii.map(r) as DNode["cornerRadii"];
 	if (n.effects.length) {
-		patch.effects = n.effects.map((e) => (e.type === "drop-shadow" ? { ...e, x: r(e.x), y: r(e.y), blur: r(e.blur) } : e.type === "layer-blur" ? { ...e, radius: r(e.radius) } : e));
+		patch.effects = n.effects.map((e) =>
+			e.type === "drop-shadow" || e.type === "inner-shadow"
+				? { ...e, x: r(e.x), y: r(e.y), blur: r(e.blur), ...(e.spread ? { spread: r(e.spread) } : {}) }
+				: e.type === "layer-blur" || e.type === "background-blur"
+					? { ...e, radius: r(e.radius) }
+					: e,
+		);
 	}
 	if (n.textStyle) {
 		const t = n.textStyle;

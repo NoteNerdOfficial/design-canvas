@@ -108,8 +108,13 @@ class Writer {
 
 	private shadowCss(n: DNode, inner: string[]): string[] {
 		const out = [...inner];
+		const text = n.type === "text";
 		for (const e of n.effects) {
-			if (e.visible && e.type === "drop-shadow") out.push(`${px(e.x)} ${px(e.y)} ${px(e.blur)} ${color(e.color, e.opacity)}`);
+			if (!e.visible) continue;
+			// Text shadows have no spread and no inset.
+			const spread = !text && e.type !== "layer-blur" && e.type !== "background-blur" && e.type !== "shader" && e.spread ? ` ${px(e.spread)}` : "";
+			if (e.type === "drop-shadow") out.push(`${px(e.x)} ${px(e.y)} ${px(e.blur)}${spread} ${color(e.color, e.opacity)}`);
+			else if (e.type === "inner-shadow" && !text) out.push(`inset ${px(e.x)} ${px(e.y)} ${px(e.blur)}${spread} ${color(e.color, e.opacity)}`);
 		}
 		if (!out.length) return [];
 		return [n.type === "text" ? `text-shadow: ${out.join(", ")};` : `box-shadow: ${out.join(", ")};`];
@@ -265,8 +270,10 @@ class Writer {
 		const blur = n.effects.find((e) => e.visible && e.type === "layer-blur");
 		if (blur && blur.type === "layer-blur") css.push(`filter: blur(${px(blur.radius)});`);
 		// Glass and frosted glass are the shader effects CSS can come close to: a blurred backdrop.
+		const bg = n.effects.find((e) => e.visible && e.type === "background-blur");
 		const glass = n.effects.find((e) => e.visible && e.type === "shader" && (e.shader === "glass" || e.shader === "frosted"));
-		if (glass && glass.type === "shader") css.push(`backdrop-filter: blur(${px(glass.params.blur ?? 14)}) saturate(1.4);`);
+		if (bg && bg.type === "background-blur") css.push(`backdrop-filter: blur(${px(bg.radius)});`);
+		else if (glass && glass.type === "shader") css.push(`backdrop-filter: blur(${px(glass.params.blur ?? 14)}) saturate(1.4);`);
 		if (n.children.length || n.type === "frame" || n.type === "group") {
 			const l = n.layout;
 			if (l && l.direction === "grid") {

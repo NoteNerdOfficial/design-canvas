@@ -180,7 +180,7 @@ describe("shader effects and playback", () => {
 	it("tells effect programs from fill programs", () => {
 		for (const b of BUILTIN_SHADERS) expect(isEffectProgram(b.source)).toBe(false);
 		for (const b of BUILTIN_EFFECTS) expect(isEffectProgram(b.source)).toBe(true);
-		expect(BUILTIN_EFFECTS.filter((b) => isBackdropProgram(b.source)).map((b) => b.id)).toEqual(["glass", "frosted"]);
+		expect(BUILTIN_EFFECTS.filter((b) => isBackdropProgram(b.source)).map((b) => b.id)).toEqual(["glass", "frosted", "progressive-background-blur"]);
 	});
 
 	it("maps compile errors past the effect header", () => {
@@ -220,5 +220,38 @@ describe("shader effects and playback", () => {
 		const ed = new Editor(emptyFile(), measurer);
 		const r = applyAgentOps(ed, [{ op: "create", type: "rect", ref: "r", props: { width: 10, height: 10, effects: [defaultEffect("glow")] as never } }]);
 		expect(exportSvg(ed.doc, [r.created.r], measurer)).not.toContain("<filter");
+	});
+});
+
+describe("shadows and blurs", () => {
+	function card(effects: unknown[]) {
+		const ed = new Editor(emptyFile(), measurer);
+		const r = applyAgentOps(ed, [{ op: "create", type: "rect", ref: "r", props: { width: 100, height: 60, fill: "#ffffff", effects: effects as never } }]);
+		return { ed, id: r.created.r };
+	}
+
+	it("takes inner shadows, spread and background blur from agents", () => {
+		const { ed, id } = card([{ type: "inner-shadow", color: "#112233", y: 3, spread: 2 }, { type: "background-blur" }, { type: "drop-shadow", spread: -4 }]);
+		expect(ed.doc.must(id).effects).toEqual([
+			{ type: "inner-shadow", color: "#112233", opacity: 0.25, x: 0, y: 3, blur: 4, spread: 2, visible: true },
+			{ type: "background-blur", radius: 16, visible: true },
+			{ type: "drop-shadow", color: "#000000", opacity: 0.25, x: 0, y: 4, blur: 8, spread: -4, visible: true },
+		]);
+		expect(() => card([{ type: "glow" }])).toThrow(/inner-shadow/);
+	});
+
+	it("exports them to CSS", () => {
+		const { ed, id } = card([{ type: "drop-shadow", y: 8, blur: 24, spread: -4 }, { type: "inner-shadow", y: 1, blur: 0 }, { type: "background-blur", radius: 12 }]);
+		const css = JSON.stringify(toCode(ed.doc, id));
+		expect(css).toContain("box-shadow: 0px 8px 24px -4px rgba(0, 0, 0, 0.25), inset 0px 1px 0px rgba(0, 0, 0, 0.25)");
+		expect(css).toContain("backdrop-filter: blur(12px)");
+	});
+
+	it("exports them to SVG filters in order", () => {
+		const { ed, id } = card([{ type: "drop-shadow", spread: 3 }, { type: "inner-shadow" }]);
+		const svg = exportSvg(ed.doc, [id], measurer);
+		expect(svg).toContain('operator="dilate" radius="3"');
+		expect(svg).toContain('tableValues="1 0"');
+		expect(svg.indexOf('result="r1"')).toBeLessThan(svg.indexOf('result="r2"'));
 	});
 });

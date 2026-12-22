@@ -6,7 +6,7 @@ import { Point, Rect, apply, rectCorners } from "./geometry";
 import { TextMeasurer, fontString, layoutNodeText } from "./text";
 import { ImageSource, imageRect } from "./images";
 import { Measure } from "./snap";
-import { DNode, GradientPaint, ImagePaint, Paint, PathPoint, ShaderEffect, ShaderPaint } from "./types";
+import { DNode, GradientPaint, ImagePaint, InnerShadow, Paint, PathPoint, ShaderEffect, ShaderPaint } from "./types";
 import { shapePath, tracePath } from "./shapes";
 import { cachedBooleanArea, traceArea } from "./boolean";
 import { linearEnds, sortedStops } from "./paint";
@@ -291,15 +291,29 @@ function paintShape(ctx: CanvasRenderingContext2D, doc: Doc, n: DNode, opts: Dra
 		if (isText) {
 			if (n.id !== opts.skipTextId) drawText(ctx, n, opts.measurer, solid, opts.scale);
 		} else if (hasPath) {
+			const spread = s.spread ?? 0;
+			if (spread < 0 && n.type !== "line") {
+				// A negative spread shrinks the shape about its centre.
+				scaleAbout(ctx, n, spread);
+				outline(ctx, doc, n);
+			}
 			if (fills.length || n.type !== "line") {
 				ctx.fillStyle = solid;
 				if (n.type !== "line") ctx.fill(rule);
 			}
-			if (strokes.length) {
+			if (spread > 0 && n.type !== "line") {
+				// A positive spread grows it by stroking the outline.
 				ctx.strokeStyle = solid;
-				ctx.lineWidth = strokes[0].width;
+				ctx.lineJoin = "round";
+				ctx.lineWidth = spread * 2;
 				ctx.stroke();
 			}
+			if (strokes.length) {
+				ctx.strokeStyle = solid;
+				ctx.lineWidth = strokes[0].width + Math.max(0, spread) * 2;
+				ctx.stroke();
+			}
+			if (spread < 0) outline(ctx, doc, n);
 		}
 		ctx.restore();
 	}
@@ -314,6 +328,75 @@ function paintShape(ctx: CanvasRenderingContext2D, doc: Doc, n: DNode, opts: Dra
 	}
 	if (!hasPath) return;
 	if (n.type !== "line") for (const f of fills) fillPaint(ctx, n, f, opts, n.fills.indexOf(f));
+	if (n.type !== "line") for (const e of n.effects) if (e.visible && e.type === "inner-shadow") innerShadow(ctx, doc, n, e, opts);
+}
+
+/** Scales the canvas about the layer's centre so its box grows by d on every side (shrinks, for d below 0). */
+function scaleAbout(ctx: Ctx, n: DNode, d: number): void {
+	const cx = n.width / 2;
+	const cy = n.height / 2;
+	const sx = n.width > 0 ? Math.max(0, (n.width + d * 2) / n.width) : 1;
+	const sy = n.height > 0 ? Math.max(0, (n.height + d * 2) / n.height) : 1;
+	ctx.translate(cx, cy);
+	ctx.scale(sx, sy);
+	ctx.translate(-cx, -cy);
+}
+
+/**
+ * An inner shadow: inside the shape, fills everything outside a copy of the
+ * shape (moved by the offset, shrunk by the spread) and lets its shadow fall
+ * inward. Only the shadow shows; the fill itself lands outside the clip.
+ */
+function innerShadow(ctx: Ctx, doc: Doc, n: DNode, e: InnerShadow, opts: DrawOptions): void {
+	ctx.save();
+	outline(ctx, doc, n);
+	ctx.clip(ruleOf(n));
+	const far = Math.max(n.width, n.height) * 4 + e.blur * 4 + 1000;
+	// Move the hole far off, and the shadow back by the same amount: only the shadow is drawn where the shape is.
+	const m = ctx.getTransform();
+	const away = far * 2;
+	ctx.shadowColor = rgba(e.color, e.opacity);
+	ctx.shadowBlur = e.blur * opts.scale;
+	const dx = (e.x + away) * m.a + e.y * m.c;
+	const dy = (e.x + away) * m.b + e.y * m.d;
+	ctx.shadowOffsetX = dx;
+	ctx.shadowOffsetY = dy;
+	ctx.translate(-away, 0);
+	ctx.save();
+	scaleAbout(ctx, n, -(e.spread ?? 0));
+	outline(ctx, doc, n);
+	ctx.restore();
+	ctx.rect(-far, -far, n.width + far * 2, n.height + far * 2);
+	ctx.fillStyle = "#000000";
+	ctx.fill("evenodd");
+	ctx.restore();
+}
+
+/**
+ * A background blur, with the canvas in the layer's own space: blurs what is
+ * already drawn under the layer, inside its shape.
+ */
+function backgroundBlur(ctx: Ctx, doc: Doc, n: DNode, radius: number, opts: DrawOptions): void {
+	if (radius <= 0 || !("canvas" in ctx)) return;
+	const m = ctx.getTransform();
+	const corners = [m.transformPoint(new DOMPoint(0, 0)), m.transformPoint(new DOMPoint(n.width, 0)), m.transformPoint(new DOMPoint(0, n.height)), m.transformPoint(new DOMPoint(n.width, n.height))];
+	const r = radius * opts.scale;
+	const W = ctx.canvas.width;
+	const H = ctx.canvas.height;
+	const x0 = Math.max(0, Math.floor(Math.min(...corners.map((p) => p.x)) - r * 2));
+	const y0 = Math.max(0, Math.floor(Math.min(...corners.map((p) => p.y)) - r * 2));
+	const x1 = Math.min(W, Math.ceil(Math.max(...corners.map((p) => p.x)) + r * 2));
+	const y1 = Math.min(H, Math.ceil(Math.max(...corners.map((p) => p.y)) + r * 2));
+	if (x1 <= x0 || y1 <= y0) return;
+	ctx.save();
+	outline(ctx, doc, n) || ctx.rect(0, 0, n.width, n.height);
+	ctx.clip(ruleOf(n));
+	ctx.setTransform(1, 0, 0, 1, 0, 0);
+	ctx.filter = `blur(${r}px)`;
+	ctx.globalAlpha = 1;
+	ctx.globalCompositeOperation = "source-over";
+	ctx.drawImage(ctx.canvas, x0, y0, x1 - x0, y1 - y0, x0, y0, x1 - x0, y1 - y0);
+	ctx.restore();
 }
 
 function strokeShape(ctx: CanvasRenderingContext2D, doc: Doc, n: DNode): void {
@@ -550,6 +633,13 @@ export function drawNode(ctx: CanvasRenderingContext2D, doc: Doc, id: string, op
 	const blur = n.effects.find((e) => e.visible && e.type === "layer-blur");
 	if (blur && blur.type === "layer-blur" && blur.radius > 0) ctx.filter = `blur(${blur.radius * opts.scale}px)`;
 
+	for (const e of n.effects) {
+		if (!e.visible || e.type !== "background-blur") continue;
+		ctx.save();
+		ctx.filter = "none";
+		backgroundBlur(ctx, doc, n, e.radius, inner);
+		ctx.restore();
+	}
 	if (fx.backdrop) {
 		ctx.save();
 		ctx.filter = "none";

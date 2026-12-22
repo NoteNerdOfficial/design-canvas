@@ -44,7 +44,7 @@ function effectReach(nodes: DNode[]): number {
 	for (const n of nodes) {
 		for (const e of n.effects) {
 			if (!e.visible) continue;
-			reach = Math.max(reach, e.type === "drop-shadow" ? e.blur + Math.max(Math.abs(e.x), Math.abs(e.y)) : e.type === "layer-blur" ? e.radius * 2 : shaderReach(e));
+			reach = Math.max(reach, e.type === "drop-shadow" ? e.blur + Math.max(0, e.spread ?? 0) + Math.max(Math.abs(e.x), Math.abs(e.y)) : e.type === "layer-blur" ? e.radius * 2 : e.type === "shader" ? shaderReach(e) : 0);
 		}
 	}
 	return Math.ceil(reach);
@@ -111,7 +111,7 @@ export class FrameCache {
 	cacheable(doc: Doc, n: DNode): boolean {
 		if (n.rotation !== 0) return false;
 		// A backdrop effect reads what is under the layer on the page, which a bitmap of the layer alone can't hold.
-		if (n.effects.some((e) => e.visible && e.type === "shader" && isBackdropProgram(shaderBody(e, null) ?? "dc_backdrop"))) return false;
+		if (n.effects.some((e) => e.visible && (e.type === "background-blur" || (e.type === "shader" && isBackdropProgram(shaderBody(e, null) ?? "dc_backdrop"))))) return false;
 		let count = 0;
 		const stack = [...n.children];
 		while (stack.length && count < MIN_DESCENDANTS) {

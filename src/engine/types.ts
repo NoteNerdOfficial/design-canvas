@@ -104,6 +104,27 @@ export interface DropShadow {
 	x: number;
 	y: number;
 	blur: number;
+	/** Grows (or, below 0, shrinks) the shadow's shape before blurring. Default 0. */
+	spread?: number;
+	visible: boolean;
+}
+
+/** A shadow cast inside the layer's shape, as if its edges were raised. */
+export interface InnerShadow {
+	type: "inner-shadow";
+	color: string;
+	opacity: number;
+	x: number;
+	y: number;
+	blur: number;
+	spread?: number;
+	visible: boolean;
+}
+
+/** Blurs what is behind the layer, inside its shape. */
+export interface BackgroundBlur {
+	type: "background-blur";
+	radius: number;
 	visible: boolean;
 }
 
@@ -128,7 +149,7 @@ export interface ShaderEffect {
 	visible: boolean;
 }
 
-export type Effect = DropShadow | LayerBlur | ShaderEffect;
+export type Effect = DropShadow | InnerShadow | LayerBlur | BackgroundBlur | ShaderEffect;
 
 export type TextAlign = "left" | "center" | "right";
 /** width: grows horizontally; height: fixed width, grows vertically; fixed: both fixed. */

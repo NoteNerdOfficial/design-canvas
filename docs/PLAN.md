@@ -102,6 +102,7 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Shader fills: built-in programs (mesh, aurora, grain, liquid, halftone) and .glsl files in the vault with declared settings, playing on the canvas; agents check programs with check_shader
 - [x] Shader effects on whole layers and frames: glass and frosted glass (read the backdrop), metal, holographic, glow, outline glow, bloom, soft focus, shimmer, RGB split, pixelate, dither, duotone, CRT screen, heat haze, film grain, ripple, and .glsl effect programs that read the layer or its backdrop
 - [x] Shader playback: loop, or play once and rest on the last frame (a single shine), with replay
+- [x] Inner shadows, shadow spread and background blur; progressive layer and background blur, noise and texture effects
 - [x] Boolean shapes: union, subtract, intersect and exclude as a group setting that keeps its shapes editable
 - [x] Masks: a layer masks the layers above it in its group by its alpha (⌃⌘M)
 - [x] Blend modes per layer

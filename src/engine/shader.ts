@@ -40,24 +40,30 @@ vec3 dc_ramp(float t) {
 export const EFFECT_HEADER = `uniform sampler2D u_image;
 uniform sampler2D u_backdrop;
 vec2 dc_px() { return 1.0 / u_resolution; }
-vec4 dc_image(vec2 uv) { return texture2D(u_image, uv); }
+// The layer is empty outside its box: samples there are transparent, not the edge repeated.
+vec4 dc_image(vec2 uv) { return (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) ? vec4(0.0) : texture2D(u_image, uv); }
 vec4 dc_backdrop(vec2 uv) { return texture2D(u_backdrop, uv); }
 float dc_alpha_blur(vec2 uv, float r) {
-	float a = texture2D(u_image, uv).a;
-	for (int i = 0; i < 24; i++) {
-		float k = float(i);
-		vec2 d = vec2(cos(k * 2.39996), sin(k * 2.39996)) * sqrt((k + 0.5) / 24.0) * r;
-		a += texture2D(u_image, uv + d * dc_px()).a;
+	// A weighted 7 × 7 grid: smooth enough for lighting, which a spiral of samples is not.
+	float a = 0.0;
+	float wsum = 0.0;
+	for (int y = -3; y <= 3; y++) {
+		for (int x = -3; x <= 3; x++) {
+			vec2 d = vec2(float(x), float(y)) / 3.0;
+			float w = exp(-2.0 * dot(d, d));
+			a += dc_image(uv + d * r * dc_px()).a * w;
+			wsum += w;
+		}
 	}
-	return a / 25.0;
+	return a / wsum;
 }
 vec4 dc_image_blur(vec2 uv, float r) {
-	vec4 c = texture2D(u_image, uv);
+	vec4 c = dc_image(uv);
 	vec4 sum = vec4(c.rgb * c.a, c.a);
 	for (int i = 0; i < 32; i++) {
 		float k = float(i);
 		vec2 d = vec2(cos(k * 2.39996), sin(k * 2.39996)) * sqrt((k + 0.5) / 32.0) * r;
-		vec4 t = texture2D(u_image, uv + d * dc_px());
+		vec4 t = dc_image(uv + d * dc_px());
 		sum += vec4(t.rgb * t.a, t.a);
 	}
 	sum /= 33.0;
@@ -72,7 +78,7 @@ vec4 dc_backdrop_blur(vec2 uv, float r) {
 	}
 	return c / 33.0;
 }
-float dc_luma(vec2 uv) { vec4 c = texture2D(u_image, uv); return dot(c.rgb, vec3(0.299, 0.587, 0.114)) * c.a; }
+float dc_luma(vec2 uv) { vec4 c = dc_image(uv); return dot(c.rgb, vec3(0.299, 0.587, 0.114)) * c.a; }
 float dc_luma_blur(vec2 uv, float r) {
 	float l = dc_luma(uv);
 	for (int i = 0; i < 12; i++) {
@@ -556,6 +562,83 @@ void main() {
 	float g = clamp(ring * u_intensity * pulse, 0.0, 1.0);
 	float a = src.a + g;
 	gl_FragColor = vec4((src.rgb * src.a + tone * g) / max(a, 0.0001), a);
+}
+`,
+	},
+	{
+		id: "progressive-blur",
+		name: "Progressive blur",
+		hint: "Blur that fades in across the layer",
+		colors: [],
+		speed: 0,
+		source: `uniform float u_blur; // 0..60 = 20 Blur
+uniform float u_angle; // 0..360 = 90 Direction
+uniform float u_start; // 0..1 = 0.3 Start
+uniform float u_end; // 0..1 = 1 End
+void main() {
+	vec2 dir = vec2(cos(radians(u_angle)), sin(radians(u_angle)));
+	float t = dot(v_uv - 0.5, dir) + 0.5;
+	float r = u_blur * smoothstep(u_start, max(u_end, u_start + 0.001), t);
+	gl_FragColor = r < 0.5 ? dc_image(v_uv) : dc_image_blur(v_uv, r);
+}
+`,
+	},
+	{
+		id: "progressive-background-blur",
+		name: "Progressive background blur",
+		hint: "Blur of what is behind, fading in",
+		colors: ["#ffffff"],
+		speed: 0,
+		source: `uniform float u_blur; // 0..60 = 24 Blur
+uniform float u_angle; // 0..360 = 90 Direction
+uniform float u_start; // 0..1 = 0 Start
+uniform float u_end; // 0..1 = 1 End
+uniform float u_tint; // 0..1 = 0 Tint
+void main() {
+	float a = dc_image(v_uv).a;
+	if (a < 0.002) { gl_FragColor = vec4(0.0); return; }
+	vec2 dir = vec2(cos(radians(u_angle)), sin(radians(u_angle)));
+	float k = smoothstep(u_start, max(u_end, u_start + 0.001), dot(v_uv - 0.5, dir) + 0.5);
+	vec3 col = k * u_blur < 0.5 ? dc_backdrop(v_uv).rgb : dc_backdrop_blur(v_uv, k * u_blur).rgb;
+	gl_FragColor = vec4(mix(col, u_color0, u_tint * k), a);
+}
+`,
+	},
+	{
+		id: "noise",
+		name: "Noise",
+		hint: "Still specks in one colour, two, or many",
+		colors: ["#000000"],
+		speed: 0,
+		source: `uniform float u_size; // 0.5..20 = 1.5 Size
+uniform float u_density; // 0..1 = 0.5 Density
+uniform float u_amount; // 0..1 = 0.3 Opacity
+void main() {
+	vec4 src = dc_image(v_uv);
+	vec2 cell = floor(v_uv * u_resolution / u_size) + u_seed * 17.0;
+	float on = step(1.0 - u_density, dc_hash(cell));
+	vec3 speck = u_colorCount < 0.5
+		? vec3(dc_hash(cell + 1.3), dc_hash(cell + 2.1), dc_hash(cell + 3.7))
+		: (u_colorCount < 1.5 ? u_color0 : mix(u_color0, u_color1, step(0.5, dc_hash(cell + 7.0))));
+	gl_FragColor = vec4(mix(src.rgb, speck, on * u_amount), src.a);
+}
+`,
+	},
+	{
+		id: "texture",
+		name: "Texture",
+		hint: "Grainy, scattered edges",
+		colors: [],
+		speed: 0,
+		source: `uniform float u_size; // 0.5..20 = 2 Grain size
+uniform float u_reach; // 0..20 = 3 Radius
+uniform float u_clip; // 0..1 = 0 Clip to shape
+void main() {
+	vec2 cell = floor(v_uv * u_resolution / u_size) + u_seed * 17.0;
+	vec2 off = (vec2(dc_hash(cell), dc_hash(cell + 5.1)) - 0.5) * 2.0 * u_reach * dc_px();
+	vec4 c = dc_image(v_uv + off);
+	c.a *= mix(1.0, dc_image(v_uv).a, u_clip);
+	gl_FragColor = c;
 }
 `,
 	},

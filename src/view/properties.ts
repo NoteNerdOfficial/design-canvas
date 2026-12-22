@@ -7,7 +7,7 @@ import { instanceRootOf, parseVariant, variantProperties } from "../engine/compo
 import { collections, findVariable, getPath } from "../engine/variables";
 import { hasLayout, sizingOf } from "../engine/layout";
 import { apply } from "../engine/geometry";
-import { AutoLayout, BLEND_MODES, BlendMode, BooleanOp, VariableType, DNode, DropShadow, Effect, GradientPaint, HConstraint, VConstraint, ImagePaint, ImageScaleMode, LayerBlur, LayoutAlign, LayoutDirection, Paint, ShaderEffect, ShaderPaint, ShaderPlay, SizingMode, TextResize, TextStyle } from "../engine/types";
+import { AutoLayout, BLEND_MODES, BlendMode, BooleanOp, VariableType, DNode, BackgroundBlur, DropShadow, Effect, InnerShadow, GradientPaint, HConstraint, VConstraint, ImagePaint, ImageScaleMode, LayerBlur, LayoutAlign, LayoutDirection, Paint, ShaderEffect, ShaderPaint, ShaderPlay, SizingMode, TextResize, TextStyle } from "../engine/types";
 import { gradientCss, shaderFallbackCss, sortedStops } from "../engine/paint";
 import { BUILTIN_EFFECTS, BUILTIN_SHADERS, builtinEffect, builtinShader, defaultEffect, defaultShader, isShaderFile, shaderBody, shaderParams, shaderRunner } from "../engine/shader";
 import { Field, colorField, iconButton, numberField, segmented } from "./fields";
@@ -96,6 +96,14 @@ function paintPreview(p: Paint): string {
 	return "transparent";
 }
 
+/** Effects that aren't shader programs, in menu order. */
+const PLAIN_EFFECTS: { type: Effect["type"]; name: string; icon: string; make: () => Effect }[] = [
+	{ type: "drop-shadow", name: "Drop shadow", icon: "copy", make: () => ({ type: "drop-shadow", color: "#000000", opacity: 0.25, x: 0, y: 4, blur: 8, visible: true }) },
+	{ type: "inner-shadow", name: "Inner shadow", icon: "square-dashed-bottom", make: () => ({ type: "inner-shadow", color: "#000000", opacity: 0.25, x: 0, y: 2, blur: 4, visible: true }) },
+	{ type: "layer-blur", name: "Layer blur", icon: "droplet", make: () => ({ type: "layer-blur", radius: 4, visible: true }) },
+	{ type: "background-blur", name: "Background blur", icon: "droplets", make: () => ({ type: "background-blur", radius: 16, visible: true }) },
+];
+
 /** Menu icons for the built-in shader effects. */
 const EFFECT_ICONS: Record<string, string> = {
 	glass: "panel-top",
@@ -115,6 +123,10 @@ const EFFECT_ICONS: Record<string, string> = {
 	duotone: "contrast",
 	shimmer: "wand-sparkles",
 	"outline-glow": "circle-dashed",
+	"progressive-blur": "align-vertical-justify-end",
+	"progressive-background-blur": "blinds",
+	noise: "sparkles",
+	texture: "brush",
 };
 
 const BLEND_LABELS: Record<BlendMode, string> = {
@@ -1745,25 +1757,30 @@ export class PropertiesPanel {
 				}),
 			);
 		};
+		// Playback only for programs that move; a seed only where the program reads one.
+		const moves = src === null || /\bu_(time|cycle)\b/.test(src);
+		const seeded = src === null || /\bu_seed\b/.test(src);
 		// Playback: loop forever, or play one cycle and rest on the last frame.
-		const play = wrap.createDiv({ cls: "dc-prop-row dc-shader-param" });
-		setTooltip(play.createSpan({ cls: "dc-prop-label", text: "Play" }), "Loop keeps moving; Once plays a single cycle and stops");
-		const playCtl = play.createDiv({ cls: "dc-prop-control dc-row" });
-		this.add(
-			segmented<ShaderPlay>(
-				playCtl,
-				[
-					{ value: "loop", icon: "repeat", tooltip: "Loop" },
-					{ value: "once", icon: "move-right", tooltip: "Once" },
-				],
-				() => common(this.nodes(), (n) => shader(n)?.play ?? "loop"),
-				(v) => edit((s) => (s.play = v), `shader-play-${i}`),
-			),
-		);
-		if (first.play === "once") iconButton(playCtl, "rotate-ccw", "Play again", () => this.host.replayShaders(this.nodes().map((n) => n.id)));
-		param("speed", "Speed", { min: 0, max: 10, fallback: 0.5, tip: "How fast it moves; 0 holds still" });
-		param("cycle", "Cycle", { min: 0.1, max: 60, fallback: 3, precision: 1, tip: "Length of one cycle, in seconds at speed 1. Programs read their progress through it as u_cycle." });
-		param("seed", "Seed", { fallback: 0, precision: 1, tip: "Any number gives a different pattern" });
+		const play = moves ? wrap.createDiv({ cls: "dc-prop-row dc-shader-param" }) : null;
+		if (play) {
+			setTooltip(play.createSpan({ cls: "dc-prop-label", text: "Play" }), "Loop keeps moving; Once plays a single cycle and stops");
+			const playCtl = play.createDiv({ cls: "dc-prop-control dc-row" });
+			this.add(
+				segmented<ShaderPlay>(
+					playCtl,
+					[
+						{ value: "loop", icon: "repeat", tooltip: "Loop" },
+						{ value: "once", icon: "move-right", tooltip: "Once" },
+					],
+					() => common(this.nodes(), (n) => shader(n)?.play ?? "loop"),
+					(v) => edit((s) => (s.play = v), `shader-play-${i}`),
+				),
+			);
+			if (first.play === "once") iconButton(playCtl, "rotate-ccw", "Play again", () => this.host.replayShaders(this.nodes().map((n) => n.id)));
+			param("speed", "Speed", { min: 0, max: 10, fallback: 0.5, tip: "How fast it moves; 0 holds still" });
+			param("cycle", "Cycle", { min: 0.1, max: 60, fallback: 3, precision: 1, tip: "Length of one cycle, in seconds at speed 1. Programs read their progress through it as u_cycle." });
+		}
+		if (seeded) param("seed", "Seed", { fallback: 0, precision: 1, tip: "Any number gives a different pattern" });
 		for (const p of src ? shaderParams(src) : []) param(p.name, p.label, { min: p.min, max: p.max, fallback: p.value });
 	}
 
@@ -1841,14 +1858,8 @@ export class PropertiesPanel {
 			iconButton(actions, "plus", "Add effect", (e) => {
 				const menu = new PopMenu();
 				const addShader = (id: string) => this.edit((n) => n.effects.push(defaultEffect(id)), "add-effect");
-				menu.addItem((i) =>
-					i.setTitle("Drop shadow").setIcon("copy").onClick(() =>
-						this.edit((n) => n.effects.push({ type: "drop-shadow", color: "#000000", opacity: 0.25, x: 0, y: 4, blur: 8, visible: true }), "add-effect"),
-					),
-				);
-				menu.addItem((i) =>
-					i.setTitle("Layer blur").setIcon("droplet").onClick(() => this.edit((n) => n.effects.push({ type: "layer-blur", radius: 4, visible: true }), "add-effect")),
-				);
+				const add = (fx: Effect) => this.edit((n) => n.effects.push({ ...fx }), "add-effect");
+				for (const kind of PLAIN_EFFECTS) menu.addItem((i) => i.setTitle(kind.name).setIcon(kind.icon).onClick(() => add(kind.make())));
 				menu.addSeparator();
 				for (const b of BUILTIN_EFFECTS) menu.addItem((i) => i.setTitle(b.name).setHint(b.hint).setIcon(EFFECT_ICONS[b.id] ?? "sparkles").onClick(() => addShader(b.id)));
 				menu.showAtMouseEvent(e);
@@ -1863,8 +1874,9 @@ export class PropertiesPanel {
 			const head = body.createDiv({ cls: "dc-paint-row" });
 			const label = head.createSpan({ cls: "dc-effect-label dc-grow" });
 			const fx0 = nodes[0].effects[i];
-			const fxName = fx0?.type === "shader" ? (builtinEffect(fx0.shader)?.name ?? fx0.shader.split("/").pop() ?? "Shader") : type === "drop-shadow" ? "Drop shadow" : "Layer blur";
-			setIcon(label.createSpan(), fx0?.type === "shader" ? (EFFECT_ICONS[fx0.shader] ?? "file-code") : type === "drop-shadow" ? "copy" : "droplet");
+			const plain = PLAIN_EFFECTS.find((k) => k.type === type);
+			const fxName = fx0?.type === "shader" ? (builtinEffect(fx0.shader)?.name ?? fx0.shader.split("/").pop() ?? "Shader") : (plain?.name ?? type);
+			setIcon(label.createSpan(), fx0?.type === "shader" ? (EFFECT_ICONS[fx0.shader] ?? "file-code") : (plain?.icon ?? "sparkles"));
 			label.createSpan({ text: fxName });
 			this.visibilityToggle(head, () => common(this.nodes(), (n) => n.effects[i]?.visible ?? true), (v) => this.edit((n) => n.effects[i] && (n.effects[i].visible = v), `fx-vis-${i}`));
 			iconButton(head, "minus", "Remove effect", () => this.edit((n) => n.effects.splice(i, 1), "remove-effect"));
@@ -1876,42 +1888,50 @@ export class PropertiesPanel {
 				return;
 			}
 			const grid = body.createDiv({ cls: "dc-grid2" });
-			if (type === "drop-shadow") {
-				const get = (k: keyof DropShadow) => () => common(this.nodes(), (n) => (eff<DropShadow>(i)(n)?.[k] as number | undefined) ?? null);
-				const set = (k: "x" | "y" | "blur" | "opacity") => (v: number) =>
+			if (type === "drop-shadow" || type === "inner-shadow") {
+				type Shadow = DropShadow | InnerShadow;
+				const get = (k: "x" | "y" | "blur" | "opacity" | "spread") => () => common(this.nodes(), (n) => (k === "spread" ? (eff<Shadow>(i)(n)?.spread ?? 0) : (eff<Shadow>(i)(n)?.[k] ?? null)));
+				const set = (k: "x" | "y" | "blur" | "opacity" | "spread") => (v: number) =>
 					this.edit((n) => {
-						const e = eff<DropShadow>(i)(n);
-						if (e) e[k] = v;
+						const e = eff<Shadow>(i)(n);
+						if (!e) return;
+						if (k === "spread" && v === 0) delete e.spread;
+						else e[k] = v;
 					}, `fx-${k}-${i}`);
 				this.add(numberField(grid, ed, { label: "X", get: get("x"), set: set("x") }));
 				this.add(numberField(grid, ed, { label: "Y", get: get("y"), set: set("y") }));
 				this.add(numberField(grid, ed, { label: "icon:droplet", tooltip: "Blur", min: 0, get: get("blur"), set: set("blur") }));
-				this.add(numberField(grid, ed, { label: "icon:blend", tooltip: "Opacity", suffix: "%", scale: 100, min: 0, max: 1, precision: 0, get: get("opacity"), set: set("opacity") }));
+				this.add(numberField(grid, ed, { label: "icon:maximize-2", tooltip: "Spread: grows the shadow's shape, or shrinks it below 0", get: get("spread"), set: set("spread") }));
 				const crow = body.createDiv({ cls: "dc-paint-row" });
 				this.add(
 					colorField(crow, {
-						get: () => common(this.nodes(), (n) => eff<DropShadow>(i)(n)?.color ?? null),
+						get: () => common(this.nodes(), (n) => eff<Shadow>(i)(n)?.color ?? null),
 						set: (hex) =>
 							this.edit((n) => {
-								const e = eff<DropShadow>(i)(n);
+								const e = eff<Shadow>(i)(n);
 								if (e) e.color = hex;
 							}, `fx-color-${i}`),
 					}),
 				);
+				this.add(numberField(crow, ed, { label: "", tooltip: "Opacity", suffix: "%", scale: 100, min: 0, max: 1, precision: 0, get: get("opacity"), set: set("opacity") }));
 			} else {
+				type Blur = LayerBlur | BackgroundBlur;
 				this.add(
 					numberField(grid, ed, {
 						label: "icon:droplet",
-						tooltip: "Blur radius",
+						tooltip: type === "background-blur" ? "Blur radius of what is behind" : "Blur radius",
 						min: 0,
-						get: () => common(this.nodes(), (n) => eff<LayerBlur>(i)(n)?.radius ?? null),
+						get: () => common(this.nodes(), (n) => eff<Blur>(i)(n)?.radius ?? null),
 						set: (v) =>
 							this.edit((n) => {
-								const e = eff<LayerBlur>(i)(n);
+								const e = eff<Blur>(i)(n);
 								if (e) e.radius = v;
 							}, `fx-r-${i}`),
 					}),
 				);
+				if (type === "background-blur" && this.nodes().some((n) => n.fills.some((f) => f.visible && f.type === "solid" && f.opacity >= 1))) {
+					body.createDiv({ cls: "dc-hint", text: "Lower the fill's opacity to see the blur through it." });
+				}
 			}
 		});
 	}

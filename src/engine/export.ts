@@ -30,9 +30,9 @@ export function exportBounds(doc: Doc, ids: string[]): Rect {
 		let pad = 0;
 		for (const e of n.effects) {
 			if (!e.visible) continue;
-			if (e.type === "drop-shadow") pad = Math.max(pad, e.blur + Math.max(Math.abs(e.x), Math.abs(e.y)));
+			if (e.type === "drop-shadow") pad = Math.max(pad, e.blur + Math.max(0, e.spread ?? 0) + Math.max(Math.abs(e.x), Math.abs(e.y)));
 			else if (e.type === "layer-blur") pad = Math.max(pad, e.radius * 2);
-			else pad = Math.max(pad, effectReach(e));
+			else if (e.type === "shader") pad = Math.max(pad, effectReach(e));
 		}
 		const sw = Math.max(0, ...n.strokes.filter((s) => s.visible).map((s) => s.width / 2));
 		pad += sw;
@@ -217,19 +217,44 @@ export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, image
 		const t = m ? `matrix(${m.map(num).join(" ")})` : `translate(${num(n.x)} ${num(n.y)})${n.rotation ? ` rotate(${num(n.rotation)})` : ""}`;
 		const parts: string[] = [];
 		let filter = "";
-		const fx = n.effects.filter((e) => e.visible && e.type !== "shader");
+		const fx = n.effects.filter((e) => e.visible && (e.type === "drop-shadow" || e.type === "layer-blur" || e.type === "inner-shadow"));
 		if (fx.length) {
 			const fid = `f${uid++}`;
-			const prims = fx
-				.map((e) =>
-					e.type === "drop-shadow"
-						? `<feDropShadow dx="${num(e.x)}" dy="${num(e.y)}" stdDeviation="${num(e.blur / 2)}" flood-color="${e.color}" flood-opacity="${num(e.opacity)}"/>`
-						: e.type === "layer-blur"
-							? `<feGaussianBlur stdDeviation="${num(e.radius / 2)}"/>`
-							: "",
-				)
-				.join("");
-			defs.push(`<filter id="${fid}" x="-50%" y="-50%" width="200%" height="200%">${prims}</filter>`);
+			// Each step builds on the result so far (r0, r1, …): shadows go under it, inner shadows over it, a blur over all.
+			const prims = [`<feMerge result="r0"><feMergeNode in="SourceGraphic"/></feMerge>`];
+			fx.forEach((e, i) => {
+				const prev = `r${i}`;
+				const next = `r${i + 1}`;
+				const spread = e.type === "drop-shadow" || e.type === "inner-shadow" ? (e.spread ?? 0) : 0;
+				if (e.type === "drop-shadow") {
+					const alpha = spread ? `${next}a` : "SourceAlpha";
+					if (spread) prims.push(`<feMorphology in="SourceAlpha" operator="${spread > 0 ? "dilate" : "erode"}" radius="${num(Math.abs(spread))}" result="${alpha}"/>`);
+					prims.push(
+						`<feGaussianBlur in="${alpha}" stdDeviation="${num(e.blur / 2)}"/>`,
+						`<feOffset dx="${num(e.x)}" dy="${num(e.y)}" result="${next}s"/>`,
+						`<feFlood flood-color="${e.color}" flood-opacity="${num(e.opacity)}"/>`,
+						`<feComposite operator="in" in2="${next}s"/>`,
+						`<feMerge result="${next}"><feMergeNode/><feMergeNode in="${prev}"/></feMerge>`,
+					);
+				} else if (e.type === "inner-shadow") {
+					const alpha = spread > 0 ? `${next}a` : "SourceAlpha";
+					if (spread > 0) prims.push(`<feMorphology in="SourceAlpha" operator="erode" radius="${num(spread)}" result="${alpha}"/>`);
+					prims.push(
+						// The shape's outside, blurred and moved, kept where the shape is.
+						`<feComponentTransfer in="${alpha}"><feFuncA type="table" tableValues="1 0"/></feComponentTransfer>`,
+						`<feGaussianBlur stdDeviation="${num(e.blur / 2)}"/>`,
+						`<feOffset dx="${num(e.x)}" dy="${num(e.y)}"/>`,
+						`<feComposite operator="in" in2="SourceAlpha" result="${next}s"/>`,
+						`<feFlood flood-color="${e.color}" flood-opacity="${num(e.opacity)}"/>`,
+						`<feComposite operator="in" in2="${next}s"/>`,
+						`<feMerge result="${next}"><feMergeNode in="${prev}"/><feMergeNode/></feMerge>`,
+					);
+				} else if (e.type === "layer-blur") {
+					prims.push(`<feGaussianBlur in="${prev}" stdDeviation="${num(e.radius / 2)}" result="${next}"/>`);
+				}
+			});
+			const body = prims.join("");
+			defs.push(`<filter id="${fid}" x="-50%" y="-50%" width="200%" height="200%">${body}</filter>`);
 			filter = ` filter="url(#${fid})"`;
 		}
 		const fills = n.fills.filter((f) => f.visible);

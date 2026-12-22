@@ -99,11 +99,22 @@ function parseEffects(value: unknown, at: string): Effect[] {
 	if (!Array.isArray(value)) throw new OpError(`${at}: expected a list`);
 	return (value as Record<string, unknown>[]).map((e, i): Effect => {
 		const where = `${at}.${i}`;
-		if (e.type === "drop-shadow") {
-			return { type: "drop-shadow", color: hex(e.color ?? "#000000", `${where}.color`), opacity: num(e.opacity ?? 0.25, `${where}.opacity`), x: num(e.x ?? 0, `${where}.x`), y: num(e.y ?? 4, `${where}.y`), blur: num(e.blur ?? 8, `${where}.blur`), visible: e.visible !== false };
+		if (e.type === "drop-shadow" || e.type === "inner-shadow") {
+			const inner = e.type === "inner-shadow";
+			const spread = e.spread === undefined || e.spread === null ? 0 : num(e.spread, `${where}.spread`);
+			return {
+				type: inner ? "inner-shadow" : "drop-shadow",
+				color: hex(e.color ?? "#000000", `${where}.color`),
+				opacity: num(e.opacity ?? 0.25, `${where}.opacity`),
+				x: num(e.x ?? 0, `${where}.x`),
+				y: num(e.y ?? (inner ? 2 : 4), `${where}.y`),
+				blur: num(e.blur ?? (inner ? 4 : 8), `${where}.blur`),
+				...(spread ? { spread } : {}),
+				visible: e.visible !== false,
+			};
 		}
-		if (e.type === "layer-blur") return { type: "layer-blur", radius: num(e.radius ?? 4, `${where}.radius`), visible: e.visible !== false };
-		if (e.type !== "shader") throw new OpError(`${where}.type: expected drop-shadow, layer-blur or shader`);
+		if (e.type === "layer-blur" || e.type === "background-blur") return { type: e.type, radius: num(e.radius ?? (e.type === "layer-blur" ? 4 : 16), `${where}.radius`), visible: e.visible !== false };
+		if (e.type !== "shader") throw new OpError(`${where}.type: expected drop-shadow, inner-shadow, layer-blur, background-blur or shader`);
 		const id = typeof e.shader === "string" ? e.shader.trim() : "";
 		const ids = BUILTIN_EFFECTS.map((b) => b.id).join(", ");
 		if (!builtinEffect(id) && !isShaderFile(id)) throw new OpError(`${where}.shader: expected a built-in effect (${ids}) or the vault path of a .glsl file`);
