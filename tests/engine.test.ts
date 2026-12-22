@@ -3,6 +3,7 @@ import { Doc, emptyFile, makeNode } from "../src/engine/document";
 import { Editor, luminance } from "../src/engine/editor";
 import { apply, invert, multiply, translateRotate } from "../src/engine/geometry";
 import { measureBetween, snapRect } from "../src/engine/snap";
+import { collections } from "../src/engine/variables";
 import { TextMeasurer, layoutText } from "../src/engine/text";
 import { DNode, TextStyle } from "../src/engine/types";
 
@@ -508,5 +509,65 @@ describe("components", () => {
 		expect(swapped.instanceOf).toBe(b.id);
 		expect(swapped.fills[0]).toMatchObject({ color: "#00ff00" });
 		expect(kids(ed, inst.id)[0].text).toBe("Buy");
+	});
+});
+
+describe("variables", () => {
+	const setup = () => {
+		const ed = new Editor(emptyFile(), measurer);
+		const frame = ed.createNode("frame", { x: 0, y: 0, width: 100, height: 100 });
+		const card = ed.createNode("rect", { x: 10, y: 10, width: 50, height: 50 }, {}, frame.id);
+		const bg = ed.addVariable("color", "surface");
+		const col = collections(ed.doc)[0];
+		const [light, dark] = col.modes;
+		ed.setVariableValue(bg, light.id, "#ffffff");
+		ed.setVariableValue(bg, dark.id, "#111111");
+		return { ed, frame, card, bg, light, dark };
+	};
+
+	it("writes a bound variable's value into the layer", () => {
+		const { ed, card, bg } = setup();
+		ed.bindVariable([card.id], "fills.0.color", bg);
+		expect(ed.doc.must(card.id).fills[0]).toMatchObject({ color: "#ffffff" });
+	});
+
+	it("follows value changes and mode switches, and undoes them", () => {
+		const { ed, frame, card, bg, light, dark } = setup();
+		ed.bindVariable([card.id], "fills.0.color", bg);
+		ed.setMode([frame.id], dark.id);
+		expect(ed.doc.must(card.id).fills[0]).toMatchObject({ color: "#111111" });
+		ed.setVariableValue(bg, dark.id, "#222222");
+		expect(ed.doc.must(card.id).fills[0]).toMatchObject({ color: "#222222" });
+		ed.undo();
+		expect(ed.doc.must(card.id).fills[0]).toMatchObject({ color: "#111111" });
+		ed.setMode([frame.id], null);
+		expect(ed.doc.must(card.id).fills[0]).toMatchObject({ color: "#ffffff" });
+		void light;
+	});
+
+	it("drives layout numbers too", () => {
+		const { ed, frame } = setup();
+		const gap = ed.addVariable("number", "space");
+		ed.updateNodes([frame.id], (n) => {
+			n.layout = { direction: "vertical", gap: 0, padding: { top: 0, right: 0, bottom: 0, left: 0 }, justify: "start", align: "start" };
+		});
+		ed.createNode("rect", { x: 10, y: 70, width: 20, height: 20 }, {}, frame.id);
+		ed.bindVariable([frame.id], "layout.gap", gap);
+		const kids = ed.doc.must(frame.id).children.map((id) => ed.doc.must(id));
+		expect(ed.doc.must(frame.id).layout?.gap).toBe(8);
+		expect(kids[1].y).toBe(50 + 8);
+	});
+
+	it("unbinds when the value is set by hand, and survives deleting the variable", () => {
+		const { ed, card, bg } = setup();
+		ed.bindVariable([card.id], "fills.0.color", bg);
+		ed.select([card.id]);
+		ed.updateNodes([card.id], (n) => n.fills[0].type === "solid" && (n.fills[0].color = "#ff0000"));
+		expect(ed.doc.must(card.id).bindings).toBeUndefined();
+		expect(ed.doc.must(card.id).fills[0]).toMatchObject({ color: "#ff0000" });
+		ed.bindVariable([card.id], "fills.0.color", bg);
+		ed.deleteVariable(bg);
+		expect(ed.doc.must(card.id).bindings).toBeUndefined();
+		expect(ed.doc.must(card.id).fills[0]).toMatchObject({ color: "#ffffff" });
 	});
 });

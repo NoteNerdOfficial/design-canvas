@@ -11,6 +11,7 @@ import { DesignFile } from "../engine/types";
 import type DesignCanvasPlugin from "../main";
 import { VaultImages, isImageFile, naturalSize, pickImage, saveAttachment } from "./images";
 import { LayersPanel } from "./layers";
+import { VariablesModal } from "./variables-modal";
 import { PropertiesPanel } from "./properties";
 
 export const VIEW_TYPE_DESIGN = "design-canvas-view";
@@ -90,6 +91,14 @@ export class DesignView extends TextFileView {
 		exportSelection: (format: "png" | "svg") => void this.exportSelection(format),
 		placeImage: () => void this.placeImage(),
 	};
+
+	private variablesModal: VariablesModal | null = null;
+
+	openVariables(): void {
+		this.variablesModal?.close();
+		this.variablesModal = new VariablesModal(this.app, this.editor);
+		this.variablesModal.open();
+	}
 
 	/** Pastes layers copied from a design, else an image, else plain text. */
 	async paste(): Promise<void> {
@@ -206,6 +215,7 @@ export class DesignView extends TextFileView {
 		this.layers = new LayersPanel(layersEl, this.editor);
 		this.props = new PropertiesPanel(propsEl, this.editor, {
 			exportSelection: (f) => void this.exportSelection(f),
+			openVariables: () => this.openVariables(),
 			chooseImage: async () => (await pickImage(this.app))?.path ?? null,
 			imageUrl: (path) => {
 				const file = this.app.vault.getAbstractFileByPath(path);
@@ -277,6 +287,9 @@ export class DesignView extends TextFileView {
 		this.layers?.dispose();
 		this.props?.dispose();
 		this.images.dispose();
+		// The window edits this view's design, so it goes with the view.
+		this.variablesModal?.close();
+		this.variablesModal = null;
 	}
 
 	private resize(): void {

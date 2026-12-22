@@ -15,10 +15,11 @@ import {
 import { Guide, Measure } from "./snap";
 import { createInstance, detachInstance, findVariant, instanceRootOf, parseVariant, resetInstance, settleComponents, swapInstance, syncInstance, variantName } from "./components";
 import { applyConstraints } from "./constraints";
+import { applyVariables, unbindEdited, collections, defaultCollection, findVariable, variableHolder } from "./variables";
 import { ImageSource } from "./images";
 import { LayoutSlot, defaultLayout, hasLayout, settleLayout, sizingOf } from "./layout";
 import { TextMeasurer, fittedTextSize } from "./text";
-import { DesignFile, DNode, NodeType, isContainer } from "./types";
+import { DesignFile, DNode, NodeType, isContainer, VariableCollection, VariableType } from "./types";
 
 export type Tool = "move" | "hand" | "frame" | "rect" | "ellipse" | "line" | "text";
 
@@ -213,13 +214,16 @@ export class Editor {
 	private settle(tx: Transaction): void {
 		const pinned = new Set(this.selection);
 		if (this.editingTextId) pinned.add(this.editingTextId);
+		unbindEdited(tx, pinned);
 		settleComponents(tx, pinned, this.measurer);
+		applyVariables(tx);
 		applyConstraints(tx, pinned);
 		settleLayout(tx, this.measurer, this.floating, this.slot);
 		// Frames that auto layout resized pass the change on to their children.
 		applyConstraints(tx, pinned);
 		// Layout can resize a main component; its instances follow, then lay out.
 		settleComponents(tx, new Set(), this.measurer);
+		applyVariables(tx);
 		settleLayout(tx, this.measurer, this.floating, this.slot);
 	}
 
@@ -817,6 +821,146 @@ export class Editor {
 				}
 			},
 		);
+	}
+
+	// ------------------------------------------------------------ variables
+
+	/** Changes the file's variables through a callback, creating the default collection first if needed. */
+	editVariables(label: string, fn: (cols: VariableCollection[]) => void, key?: string): void {
+		const holder = variableHolder(this.doc);
+		if (!holder) return;
+		this.transact(
+			label,
+			(tx) =>
+				tx.mutate(holder.id, (n) => {
+					if (!n.variables?.length) n.variables = [defaultCollection()];
+					fn(n.variables);
+				}),
+			key,
+		);
+	}
+
+	addVariable(type: VariableType, name?: string): string {
+		const id = newId();
+		this.editVariables("Add variable", (cols) => {
+			const c = cols[0];
+			const base = name ?? (type === "color" ? "color" : "number");
+			let k = c.variables.length + 1;
+			let final = name ?? `${base}-${k}`;
+			while (c.variables.some((v) => v.name === final)) final = `${base}-${++k}`;
+			const values: Record<string, string | number> = {};
+			c.modes.forEach((m, i) => (values[m.id] = type === "color" ? (i === 0 ? "#000000" : "#ffffff") : 8));
+			c.variables.push({ id, name: final, type, values });
+		});
+		return id;
+	}
+
+	setVariableValue(variableId: string, modeId: string, value: string | number, key?: string): void {
+		this.editVariables(
+			"Variable value",
+			(cols) => {
+				for (const c of cols) {
+					const v = c.variables.find((x) => x.id === variableId);
+					if (v) v.values[modeId] = value;
+				}
+			},
+			key,
+		);
+	}
+
+	renameVariable(variableId: string, name: string): void {
+		this.editVariables("Rename variable", (cols) => {
+			for (const c of cols) {
+				const v = c.variables.find((x) => x.id === variableId);
+				if (v) v.name = name;
+			}
+		});
+	}
+
+	/** Deletes a variable; layers bound to it keep their current values. */
+	deleteVariable(variableId: string): void {
+		const holder = variableHolder(this.doc);
+		if (!holder) return;
+		this.transact("Delete variable", (tx) => {
+			tx.mutate(holder.id, (n) => {
+				for (const c of n.variables ?? []) c.variables = c.variables.filter((v) => v.id !== variableId);
+			});
+			for (const n of this.doc.nodes.values()) {
+				if (!n.bindings || !Object.values(n.bindings).includes(variableId)) continue;
+				tx.mutate(n.id, (m) => {
+					for (const [p, v] of Object.entries(m.bindings ?? {})) if (v === variableId) delete m.bindings?.[p];
+					if (m.bindings && !Object.keys(m.bindings).length) delete m.bindings;
+				});
+			}
+		});
+	}
+
+	addMode(name?: string): void {
+		this.editVariables("Add mode", (cols) => {
+			const c = cols[0];
+			const mode = { id: newId(), name: name ?? `Mode ${c.modes.length + 1}` };
+			const from = c.modes[c.modes.length - 1]?.id;
+			c.modes.push(mode);
+			for (const v of c.variables) v.values[mode.id] = from !== undefined ? v.values[from] : v.type === "color" ? "#000000" : 0;
+		});
+	}
+
+	renameMode(modeId: string, name: string): void {
+		this.editVariables("Rename mode", (cols) => {
+			for (const c of cols) {
+				const m = c.modes.find((x) => x.id === modeId);
+				if (m) m.name = name;
+			}
+		});
+	}
+
+	removeMode(modeId: string): void {
+		this.editVariables("Remove mode", (cols) => {
+			for (const c of cols) {
+				if (c.modes.length < 2 || !c.modes.some((m) => m.id === modeId)) continue;
+				c.modes = c.modes.filter((m) => m.id !== modeId);
+				for (const v of c.variables) delete v.values[modeId];
+			}
+		});
+	}
+
+	/** Binds a property of the selected layers to a variable, or unbinds with null. */
+	bindVariable(ids: string[], path: string, variableId: string | null): void {
+		this.transact("Bind variable", (tx) => {
+			for (const id of ids) {
+				tx.mutate(id, (n) => {
+					if (variableId) n.bindings = { ...n.bindings, [path]: variableId };
+					else if (n.bindings) {
+						delete n.bindings[path];
+						if (!Object.keys(n.bindings).length) delete n.bindings;
+					}
+				});
+			}
+		});
+	}
+
+	/** Picks the mode a frame or page shows its variables in; null goes back to inheriting. */
+	setMode(ids: string[], modeId: string | null): void {
+		const c = collections(this.doc)[0];
+		if (!c) return;
+		this.transact("Variable mode", (tx) => {
+			for (const id of ids) {
+				tx.mutate(id, (n) => {
+					if (modeId) n.modes = { ...n.modes, [c.id]: modeId };
+					else if (n.modes) {
+						delete n.modes[c.id];
+						if (!Object.keys(n.modes).length) delete n.modes;
+					}
+				});
+			}
+		});
+	}
+
+	/** The variable a property is bound to on all the given layers, if they agree. */
+	boundVariable(ids: string[], path: string): string | null {
+		const vals = new Set(ids.map((id) => this.doc.get(id)?.bindings?.[path] ?? null));
+		const only = vals.size === 1 ? [...vals][0] : null;
+		return only && findVariable(this.doc, only) ? only : null;
 	}
 
 	// ----------------------------------------------------------- components

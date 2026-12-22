@@ -131,6 +131,35 @@ export interface DNode {
 	sourceId?: string;
 	/** Nodes in an instance: properties changed here, which the main no longer updates. */
 	overrides?: string[];
+	/** Pages only (the first page): the file's variables. */
+	variables?: VariableCollection[];
+	/** Property paths (like "fills.0.color") that take their value from a variable id. */
+	bindings?: Record<string, string>;
+	/** Frames and pages: which mode of each collection applies inside. */
+	modes?: Record<string, string>;
+}
+
+export interface VariableMode {
+	id: string;
+	name: string;
+}
+
+export type VariableType = "color" | "number";
+
+export interface Variable {
+	id: string;
+	name: string;
+	type: VariableType;
+	/** Value per mode id: #rrggbb for colours. */
+	values: Record<string, string | number>;
+}
+
+/** Named values with one column per mode, such as Light and Dark. */
+export interface VariableCollection {
+	id: string;
+	name: string;
+	modes: VariableMode[];
+	variables: Variable[];
 }
 
 export interface DesignFile {

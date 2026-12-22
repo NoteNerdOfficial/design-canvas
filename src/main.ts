@@ -46,6 +46,11 @@ export default class DesignCanvasPlugin extends Plugin {
 			}),
 		);
 		this.addCommand({
+			id: "edit-variables",
+			name: "Edit variables",
+			checkCallback: (checking) => this.withView(checking, (v) => v.openVariables()),
+		});
+		this.addCommand({
 			id: "place-image",
 			name: "Place image from vault",
 			checkCallback: (checking) => this.withView(checking, (v) => void v.placeImage()),

@@ -1,9 +1,10 @@
 import { Menu, setIcon } from "obsidian";
 import { Editor } from "../engine/editor";
 import { instanceRootOf, parseVariant, variantProperties } from "../engine/components";
+import { collections, findVariable, getPath } from "../engine/variables";
 import { hasLayout, sizingOf } from "../engine/layout";
 import { apply } from "../engine/geometry";
-import { AutoLayout, DNode, DropShadow, Effect, HConstraint, VConstraint, ImagePaint, ImageScaleMode, LayerBlur, LayoutAlign, LayoutDirection, SizingMode, TextResize, TextStyle } from "../engine/types";
+import { AutoLayout, VariableType, DNode, DropShadow, Effect, HConstraint, VConstraint, ImagePaint, ImageScaleMode, LayerBlur, LayoutAlign, LayoutDirection, SizingMode, TextResize, TextStyle } from "../engine/types";
 import { Field, colorField, iconButton, numberField, segmented } from "./fields";
 
 export interface PropertiesHost {
@@ -12,6 +13,7 @@ export interface PropertiesHost {
 	chooseImage(): Promise<string | null>;
 	/** A URL the panel can show as a thumbnail. */
 	imageUrl(path: string): string | null;
+	openVariables(): void;
 }
 
 const FONT_SUGGESTIONS = ["Inter", "system-ui", "Helvetica Neue", "Arial", "Georgia", "Times New Roman", "Menlo", "SF Pro Display", "Roboto", "Segoe UI"];
@@ -172,6 +174,13 @@ export class PropertiesPanel {
 		const ed = this.editor;
 		const body = this.section("Canvas");
 		body.createDiv({ cls: "dc-hint", text: "Select a layer to edit it, or pick a tool from the toolbar to draw." });
+		const vars = body.createDiv({ cls: "dc-row" });
+		const vb = vars.createEl("button", { cls: "dc-btn dc-grow" });
+		setIcon(vb.createSpan({ cls: "dc-instance-icon" }), "variable");
+		const count = collections(ed.doc)[0]?.variables.length ?? 0;
+		vb.createSpan({ text: count ? `Variables (${count})` : "Variables" });
+		vb.addEventListener("click", () => this.host.openVariables());
+		this.modeRow(body, () => [ed.pageId]);
 		const bg = body.createDiv({ cls: "dc-paint-row" });
 		bg.createSpan({ cls: "dc-grow", text: "Background" });
 		const page = () => ed.page;
@@ -237,9 +246,12 @@ export class PropertiesPanel {
 		}
 		this.add(numberField(grid, ed, { label: "icon:rotate-cw", tooltip: "Rotation", suffix: "°", precision: 1, get: () => common(this.nodes(), (n) => n.rotation), set: (v) => ed.setRotation(ids(), v, "rot") }));
 		if (nodes.every((n) => n.type === "rect" || n.type === "frame")) {
-			this.add(numberField(grid, ed, { label: "icon:square-dashed", tooltip: "Corner radius", min: 0, get: () => common(this.nodes(), (n) => n.cornerRadius), set: (v) => this.edit((n) => (n.cornerRadius = v), "radius") }));
+			const radius = grid.createDiv({ cls: "dc-bindable" });
+			this.add(numberField(radius, ed, { label: "icon:square-dashed", tooltip: "Corner radius", min: 0, get: () => common(this.nodes(), (n) => n.cornerRadius), set: (v) => this.edit((n) => (n.cornerRadius = v), "radius") }));
+			this.bindButton(radius, "cornerRadius", "number");
 		}
 		this.renderSizing(body, nodes);
+		if (nodes.every((n) => n.type === "frame")) this.modeRow(body, () => this.ids());
 		if (nodes.every((n) => n.type === "frame")) {
 			const row = body.createDiv({ cls: "dc-row dc-check-row" });
 			const cb = row.createEl("input", { type: "checkbox" });
@@ -321,6 +333,7 @@ export class PropertiesPanel {
 			),
 		);
 		this.add(numberField(row, ed, { label: "icon:space", tooltip: "Gap between items", min: 0, get: () => get((l) => l.gap), set: (v) => set((l) => (l.gap = v), "al-gap") }));
+		this.bindButton(row, "layout.gap", "number");
 		const between = iconButton(row, "align-horizontal-space-between", "Space between", () =>
 			set((l) => (l.justify = l.justify === "space-between" ? "start" : "space-between"), "al-justify"),
 		);
@@ -366,6 +379,74 @@ export class PropertiesPanel {
 		side("right", "R", "Right padding");
 		side("bottom", "B", "Bottom padding");
 		side("left", "L", "Left padding");
+	}
+
+	/**
+	 * A button that binds a property to a variable. Bound, it shows the
+	 * variable's name; the menu picks another, makes one or unbinds.
+	 */
+	private bindButton(row: HTMLElement, path: string, type: VariableType): void {
+		const ed = this.editor;
+		const b = row.createEl("button", { cls: "dc-bind clickable-icon" });
+		const icon = b.createSpan({ cls: "dc-bind-icon" });
+		setIcon(icon, "variable");
+		const label = b.createSpan({ cls: "dc-bind-name" });
+		const bound = () => {
+			const id = ed.boundVariable(this.ids(), path);
+			return id ? findVariable(ed.doc, id)?.variable ?? null : null;
+		};
+		b.addEventListener("click", (e) => {
+			const menu = new Menu();
+			const c = collections(ed.doc)[0];
+			const vars = (c?.variables ?? []).filter((v) => v.type === type);
+			const cur = bound();
+			for (const v of vars) menu.addItem((i) => i.setTitle(v.name).setChecked(cur?.id === v.id).onClick(() => ed.bindVariable(this.ids(), path, v.id)));
+			if (vars.length) menu.addSeparator();
+			menu.addItem((i) =>
+				i
+					.setTitle(type === "color" ? "New colour variable" : "New number variable")
+					.setIcon("plus")
+					.onClick(() => {
+						const first = this.nodes()[0];
+						const value = first ? getPath(first, path) : undefined;
+						const id = ed.addVariable(type);
+						const col = collections(ed.doc)[0];
+						if (value !== undefined) for (const m of col.modes) ed.setVariableValue(id, m.id, value as string | number);
+						ed.bindVariable(this.ids(), path, id);
+					}),
+			);
+			if (cur) menu.addItem((i) => i.setTitle("Detach variable").setIcon("unlink").onClick(() => ed.bindVariable(this.ids(), path, null)));
+			menu.addItem((i) => i.setTitle("Edit variables").setIcon("settings-2").onClick(() => this.host.openVariables()));
+			menu.showAtMouseEvent(e);
+		});
+		const f: Field = {
+			el: b,
+			update: () => {
+				const v = bound();
+				b.toggleClass("is-bound", !!v);
+				row.toggleClass("is-bound", !!v);
+				label.setText(v ? v.name : "");
+				b.setAttr("aria-label", v ? `Bound to ${v.name}` : "Bind to a variable");
+			},
+		};
+		f.update();
+		this.add(f);
+	}
+
+	/** Picks which mode of the variables applies inside these frames or the page. */
+	private modeRow(body: HTMLElement, ids: () => string[]): void {
+		const ed = this.editor;
+		const c = collections(ed.doc)[0];
+		if (!c || c.modes.length < 2) return;
+		const row = body.createDiv({ cls: "dc-sizing-field dc-mode-row" });
+		row.createSpan({ cls: "dc-variant-key", text: "Mode" });
+		const sel = row.createEl("select", { cls: "dropdown" });
+		sel.createEl("option", { value: "", text: "Auto" });
+		for (const m of c.modes) sel.createEl("option", { value: m.id, text: m.name });
+		sel.addEventListener("change", () => ed.setMode(ids(), sel.value || null));
+		const f: Field = { el: row, update: () => (sel.value = common(ids().map((id) => ed.doc.must(id)), (n) => n.modes?.[c.id] ?? "") ?? "") };
+		f.update();
+		this.add(f);
 	}
 
 	/** Component, component set and instance controls. */
@@ -619,6 +700,7 @@ export class PropertiesPanel {
 							}, `fill-color-${i}`),
 					}),
 				);
+				this.bindButton(row, `fills.${i}.color`, "color");
 			}
 			this.add(numberField(row, ed, { label: "", suffix: "%", scale: 100, min: 0, max: 1, precision: 0, get: () => common(this.nodes(), (n) => n.fills[i]?.opacity ?? null), set: (v) => this.edit((n) => n.fills[i] && (n.fills[i].opacity = v), `fill-op-${i}`) }));
 			this.visibilityToggle(row, () => common(this.nodes(), (n) => n.fills[i]?.visible ?? true), (v) => this.edit((n) => n.fills[i] && (n.fills[i].visible = v), `fill-vis-${i}`));
@@ -684,6 +766,7 @@ export class PropertiesPanel {
 		for (let i = count - 1; i >= 0; i--) {
 			const row = body.createDiv({ cls: "dc-paint-row" });
 			this.add(colorField(row, { get: () => common(this.nodes(), (n) => n.strokes[i]?.color ?? null), set: (hex) => this.edit((n) => n.strokes[i] && (n.strokes[i].color = hex), `stroke-color-${i}`) }));
+			this.bindButton(row, `strokes.${i}.color`, "color");
 			this.add(numberField(row, ed, { label: "", suffix: "%", scale: 100, min: 0, max: 1, precision: 0, get: () => common(this.nodes(), (n) => n.strokes[i]?.opacity ?? null), set: (v) => this.edit((n) => n.strokes[i] && (n.strokes[i].opacity = v), `stroke-op-${i}`) }));
 			this.visibilityToggle(row, () => common(this.nodes(), (n) => n.strokes[i]?.visible ?? true), (v) => this.edit((n) => n.strokes[i] && (n.strokes[i].visible = v), `stroke-vis-${i}`));
 			iconButton(row, "minus", "Remove stroke", () => this.edit((n) => n.strokes.splice(i, 1), "remove-stroke"));

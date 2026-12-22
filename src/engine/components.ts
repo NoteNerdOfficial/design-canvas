@@ -12,7 +12,7 @@ function derived(n: DNode): Set<string> {
 }
 
 /** Properties an instance root keeps for itself. */
-const ROOT_OWN = new Set(["id", "parent", "children", "x", "y", "rotation", "name", "constraints", "sizing", "absolute", "locked", "visible", "instanceOf", "sourceId", "overrides", "isComponent", "isComponentSet"]);
+const ROOT_OWN = new Set(["id", "parent", "children", "x", "y", "rotation", "name", "constraints", "sizing", "absolute", "locked", "visible", "instanceOf", "sourceId", "overrides", "isComponent", "isComponentSet", "modes"]);
 /** Properties a node inside an instance keeps for itself. */
 const CHILD_OWN = new Set(["id", "parent", "children", "locked", "instanceOf", "sourceId", "overrides", "isComponent", "isComponentSet"]);
 const GEOMETRY = ["x", "y", "width", "height"] as const;

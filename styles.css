@@ -702,3 +702,150 @@ body.dc-scrubbing * {
 	opacity: 0.5;
 	pointer-events: none;
 }
+
+/* --------------------------------------------------------- variables */
+
+.dc-bind {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	height: 24px;
+	padding: 0 4px;
+	max-width: 96px;
+	color: var(--text-faint);
+	background: transparent;
+	box-shadow: none;
+}
+
+.dc-bind .dc-bind-icon {
+	display: flex;
+}
+
+.dc-bind svg {
+	width: 14px;
+	height: 14px;
+}
+
+.dc-bind.is-bound {
+	color: #8b5cf6;
+	background: rgba(139, 92, 246, 0.12);
+	border-radius: 4px;
+}
+
+.dc-bind-name {
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	font-size: var(--font-ui-smaller);
+}
+
+.dc-bind-name:empty {
+	display: none;
+}
+
+.dc-bindable {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	min-width: 0;
+}
+
+.dc-bindable .dc-number {
+	flex: 1;
+	min-width: 0;
+}
+
+.dc-mode-row {
+	margin-top: 6px;
+}
+
+.dc-variables-modal {
+	width: min(720px, 92vw);
+}
+
+.dc-var-table {
+	width: 100%;
+	border-collapse: collapse;
+	margin-bottom: 12px;
+}
+
+.dc-var-table th,
+.dc-var-table td {
+	padding: 4px 6px;
+	border-bottom: 1px solid var(--background-modifier-border);
+	text-align: left;
+	vertical-align: middle;
+}
+
+.dc-var-table th {
+	font-weight: 500;
+	color: var(--text-muted);
+	white-space: nowrap;
+}
+
+.dc-var-table input[type="text"],
+.dc-var-table input[type="number"] {
+	width: 100%;
+	min-width: 60px;
+}
+
+.dc-var-mode {
+	width: calc(100% - 22px) !important;
+	font-weight: 500;
+}
+
+.dc-var-name {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.dc-var-type {
+	display: flex;
+	color: var(--text-faint);
+}
+
+.dc-var-color {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.dc-var-color input[type="color"] {
+	flex: none;
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	border: none;
+	background: none;
+}
+
+.dc-var-remove {
+	display: inline-flex;
+	vertical-align: middle;
+}
+
+.dc-var-add-col {
+	width: 28px;
+}
+
+.dc-var-actions {
+	display: flex;
+	gap: 8px;
+}
+
+/* A bound colour shows the variable's name instead of its hex. */
+.dc-paint-row.is-bound .dc-hex {
+	display: none;
+}
+
+.dc-paint-row.is-bound .dc-color {
+	flex: none;
+}
+
+.dc-paint-row.is-bound .dc-bind {
+	flex: 1;
+	max-width: none;
+	justify-content: flex-start;
+}
