@@ -332,6 +332,11 @@ export default class DesignCanvasPlugin extends Plugin {
 					this.settings.agents.push(...agents);
 					await this.saveSettings();
 				},
+				model: this.settings.teamModel,
+				setModel: async (model) => {
+					this.settings.teamModel = model;
+					await this.saveSettings();
+				},
 			},
 			view.editor,
 			view.file,

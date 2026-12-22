@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { teamBrief, type TeamMember } from "../src/mcp/team-brief";
+import { TEAM_MODELS, modelArgs, teamBrief, type TeamMember } from "../src/mcp/team-brief";
 
 const members: TeamMember[] = [
 	{ name: "Variation 1", frameId: "f1", frameName: "Home · Variation 1" },
@@ -29,5 +29,19 @@ describe("variation directions", () => {
 	it("uses the direction picked for a variation", () => {
 		const s = teamBrief({ mode: "variations", file: "a.design", brief: "x", member: members[0], index: 0, members, lean: 3 });
 		expect(s).toContain("Simplify");
+	});
+});
+
+describe("agent model", () => {
+	it("starts on a picked model, or leaves Claude Code's default", () => {
+		expect(modelArgs("sonnet")).toEqual(["--model", "sonnet"]);
+		expect(modelArgs("claude-opus-5-6[1m]")).toEqual(["--model", "claude-opus-5-6[1m]"]);
+		expect(modelArgs("")).toEqual([]);
+		expect(modelArgs(undefined)).toEqual([]);
+		expect(modelArgs("opus; rm -rf ~")).toEqual([]);
+	});
+
+	it("offers the default first", () => {
+		expect(TEAM_MODELS[0].value).toBe("");
 	});
 });

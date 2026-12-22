@@ -3698,3 +3698,39 @@ button.dc-dropdown.dc-team-lean {
 	gap: var(--size-4-2);
 	margin-top: var(--size-4-2);
 }
+
+/* Settings: related plugins, each with an icon tile in front. */
+.dc-related-plugin {
+	gap: 14px;
+}
+
+.dc-related-plugin-icon {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex: 0 0 auto;
+	align-self: flex-start;
+	width: 40px;
+	height: 40px;
+	margin-top: 2px;
+	border-radius: 10px;
+	color: var(--interactive-accent);
+	background: color-mix(in srgb, var(--interactive-accent) 10%, var(--background-primary));
+	border: 1px solid color-mix(in srgb, var(--interactive-accent) 22%, transparent);
+}
+
+.theme-dark .dc-related-plugin-icon {
+	background: linear-gradient(180deg, #232323, #161616);
+	border-color: rgba(255, 255, 255, 0.08);
+	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+.dc-related-plugin-icon .svg-icon {
+	width: 20px;
+	height: 20px;
+	stroke-width: 2.25;
+}
+
+.dc-team-head.dc-team-model {
+	margin-bottom: 0;
+}

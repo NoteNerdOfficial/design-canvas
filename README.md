@@ -153,6 +153,7 @@ With the Terminus plugin, one design can have a team of agents. Right-click a fr
 - **Variations:** copies of the frame go beside it, one per agent, and each agent takes its own direction: refine, bolder, new layout, simpler, playful, denser, or its own call.
 - **Split the work:** each selected frame goes to its own agent, which keeps it consistent with the others through the design's tokens, components and text styles.
 - **One brief** for all of them, and up to six agents.
+- **A model** for all of them: Claude Code's default, or Fable, Opus, Sonnet or Haiku. The dialog remembers your choice.
 
 The agents start as Claude Code sessions in a new Terminus group. Each gets a colour, its own character on the canvas and its own connection, and can change only its own frames. Design tools run without asking; anything else waits for you in the Terminus agent inbox. Click an agent's character to show its terminal.
 

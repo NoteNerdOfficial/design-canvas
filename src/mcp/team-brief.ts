@@ -54,3 +54,18 @@ export function teamBrief(o: { mode: TeamMode; file: string; brief: string; memb
 	lines.push("", `The brief: ${o.brief.trim() || "Improve this design."}`, "", "When you're done, say in a few lines what you changed.");
 	return lines.join("\n");
 }
+
+/** Models offered for agents, as Claude Code's aliases for the latest of each. Empty leaves Claude Code's own default. */
+export const TEAM_MODELS: { value: string; label: string }[] = [
+	{ value: "", label: "Default" },
+	{ value: "fable", label: "Fable" },
+	{ value: "opus", label: "Opus" },
+	{ value: "sonnet", label: "Sonnet" },
+	{ value: "haiku", label: "Haiku" },
+];
+
+/** Arguments that start Claude Code on a model, or none for its default. */
+export function modelArgs(model: string | undefined): string[] {
+	const m = (model ?? "").trim();
+	return m && /^[\w.:[\]-]+$/.test(m) ? ["--model", m] : [];
+}

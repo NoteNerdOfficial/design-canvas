@@ -1,4 +1,4 @@
-import { App, Notice, Platform, PluginSettingTab, Setting } from "obsidian";
+import { App, Notice, Platform, PluginSettingTab, Setting, setIcon } from "obsidian";
 import type DesignCanvasPlugin from "./main";
 import { showConnectionCheck } from "./connection-check";
 import { DEFAULT_VIEW_OPTIONS, ViewOptions } from "./engine/editor";
@@ -22,6 +22,8 @@ export interface DesignCanvasSettings {
 	agents: StoredAgent[];
 	/** The welcome design was offered once, after install. */
 	welcomeOffered: boolean;
+	/** Model for agents started in Terminus, as a Claude Code alias; empty uses Claude Code's own default. */
+	teamModel: string;
 }
 
 export const DEFAULT_SETTINGS: DesignCanvasSettings = {
@@ -35,7 +37,36 @@ export const DEFAULT_SETTINGS: DesignCanvasSettings = {
 	iconFolder: "Design icons",
 	agents: [],
 	welcomeOffered: false,
+	teamModel: "",
 };
+
+/** The author's other plugins, shown at the bottom of the settings. `icon` matches the plugin's own where it has one. */
+const RELATED_PLUGINS: { name: string; desc: string; url: string; icon: string }[] = [
+	{
+		name: "Terminus",
+		desc: "A real terminal with Claude Code support and an agent inbox. Send frames to several agents at once from a design's right-click menu, each in its own terminal, and review what they changed.",
+		url: "https://community.obsidian.md/plugins/terminus",
+		icon: "square-terminal",
+	},
+	{
+		name: "AI Skills Manager",
+		desc: "Browse, tag and turn on or off the skills, agents and commands your AI tools use. Keep the design skills your agents follow in one place.",
+		url: "https://community.obsidian.md/plugins/ai-skills-manager",
+		icon: "sparkles",
+	},
+	{
+		name: "Vault Publisher",
+		desc: "Publishes your vault as a static website, rendered by the app itself. Share the notes and write-ups that go with your designs.",
+		url: "https://community.obsidian.md/plugins/vault-publisher",
+		icon: "globe",
+	},
+	{
+		name: "Linked Workspaces",
+		desc: "Links outside folders, such as a project's code or a shared drive, into your vault and keeps them fresh, so designs sit next to the work they are for.",
+		url: "https://community.obsidian.md/plugins/linked-workspaces",
+		icon: "link",
+	},
+];
 
 /** A random token for the agent server: 32 hex characters. */
 export function newToken(): string {
@@ -88,7 +119,13 @@ export class DesignCanvasSettingTab extends PluginSettingTab {
 					}),
 			);
 
-		if (!Platform.isDesktopApp) return;
+		if (Platform.isDesktopApp) this.displayAgentServer(containerEl);
+		this.displaySupport(containerEl);
+	}
+
+	/** The agent server: on or off, its port and token, and how to connect an agent. */
+	private displayAgentServer(containerEl: HTMLElement): void {
+		const s = this.plugin.settings;
 		new Setting(containerEl).setName("Agent server").setHeading();
 		containerEl.createEl("p", {
 			cls: "setting-item-description",
@@ -188,5 +225,27 @@ export class DesignCanvasSettingTab extends PluginSettingTab {
 				}),
 			);
 		const results = containerEl.createDiv({ cls: "dc-check-results" });
+	}
+
+	/** Buy me a coffee, then the author's other plugins that go well with this one. */
+	private displaySupport(containerEl: HTMLElement): void {
+		new Setting(containerEl).setName("Support").setHeading();
+		new Setting(containerEl)
+			.setName("Buy me a coffee")
+			.setDesc("Design Canvas is free and built by one person. If it saves you time, a coffee helps keep it going.")
+			.addButton((b) => b.setButtonText("Buy me a coffee").onClick(() => window.open("https://buymeacoffee.com/notenerd", "_blank")));
+
+		new Setting(containerEl).setName("Related plugins").setHeading();
+		containerEl.createEl("p", { cls: "setting-item-description", text: "Other community plugins that pair well with Design Canvas." });
+		for (const p of RELATED_PLUGINS) {
+			const row = new Setting(containerEl)
+				.setName(p.name)
+				.setDesc(p.desc)
+				.addButton((b) => b.setButtonText("View plugin").onClick(() => window.open(p.url, "_blank")));
+			row.settingEl.addClass("dc-related-plugin");
+			const tile = createDiv({ cls: "dc-related-plugin-icon", attr: { "aria-hidden": "true" } });
+			setIcon(tile, p.icon);
+			row.settingEl.prepend(tile);
+		}
 	}
 }

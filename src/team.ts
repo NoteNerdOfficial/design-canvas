@@ -1,7 +1,7 @@
 import { App, FileSystemAdapter, Modal, Notice, TFile, normalizePath, setIcon } from "obsidian";
 import { dropdown } from "./view/popover";
 import type { AgentIdentity } from "./mcp/protocol";
-import { MAX_TEAM, TEAM_COLORS, type TeamMember, type TeamMode, VARIATION_LEANS, teamBrief } from "./mcp/team-brief";
+import { MAX_TEAM, TEAM_COLORS, TEAM_MODELS, type TeamMember, type TeamMode, VARIATION_LEANS, modelArgs, teamBrief } from "./mcp/team-brief";
 import type { Editor } from "./engine/editor";
 
 /**
@@ -44,6 +44,9 @@ export interface TeamHost {
 	/** Turns the agent server on if it's off; resolves to whether it's running. */
 	ensureServer(): Promise<boolean>;
 	addAgents(agents: StoredAgent[]): Promise<void>;
+	/** The model picked last time, as a Claude Code alias; empty for Claude Code's default. */
+	readonly model: string;
+	setModel(model: string): Promise<void>;
 }
 
 function randomId(): string {
@@ -81,7 +84,7 @@ function makeVariationFrames(ed: Editor, frameId: string, count: number): string
 	return copies;
 }
 
-export async function startTeam(host: TeamHost, ed: Editor, file: TFile, o: { mode: TeamMode; count: number; brief: string; frames: string[]; leans?: number[] }): Promise<void> {
+export async function startTeam(host: TeamHost, ed: Editor, file: TFile, o: { mode: TeamMode; count: number; brief: string; frames: string[]; leans?: number[]; model?: string }): Promise<void> {
 	const api = terminusApi(host.app);
 	if (!api) throw new Error("Terminus isn't installed, turned on, or new enough.");
 	if (!(await host.ensureServer())) throw new Error("The agent server couldn't start. Check its port in settings.");
@@ -110,7 +113,7 @@ export async function startTeam(host: TeamHost, ed: Editor, file: TFile, o: { mo
 			name: m.name,
 			color: color.name,
 			prompt: teamBrief({ mode: o.mode, file: file.path, brief: o.brief, member: m, index: i, members, lean: o.mode === "variations" ? o.leans?.[i] : undefined }),
-			args: ["--mcp-config", adapter.getFullPath(rel), "--allowedTools", "mcp__design-canvas"],
+			args: [...modelArgs(o.model), "--mcp-config", adapter.getFullPath(rel), "--allowedTools", "mcp__design-canvas"],
 		});
 	}
 	await host.addAgents(agents);
@@ -128,6 +131,7 @@ export class TeamModal extends Modal {
 	/** The direction picked for each variation, by index into VARIATION_LEANS. */
 	private leans: number[] = Array.from({ length: MAX_TEAM }, (_, i) => i % (VARIATION_LEANS.length - 1));
 	private starting = false;
+	private model: string;
 
 	constructor(
 		private readonly host: TeamHost,
@@ -135,6 +139,7 @@ export class TeamModal extends Modal {
 		private readonly file: TFile,
 	) {
 		super(host.app);
+		this.model = TEAM_MODELS.some((m) => m.value === host.model) ? host.model : "";
 		this.mode = teamFrames(ed).length > 1 ? "split" : "variations";
 	}
 
@@ -220,6 +225,21 @@ export class TeamModal extends Modal {
 			}
 		}
 
+		// The model they run on, remembered for next time.
+		const modelRow = contentEl.createDiv({ cls: "dc-team-head dc-team-model" });
+		modelRow.createSpan({ cls: "dc-team-label", text: "Model" });
+		const pick = dropdown<string>(
+			modelRow,
+			TEAM_MODELS,
+			(v) => {
+				this.model = v;
+				void this.host.setModel(v);
+				this.render();
+			},
+			{ title: "Model for every agent. Default uses the model Claude Code is set to.", cls: "dc-team-lean" },
+		);
+		pick.set(this.model);
+
 		// The brief.
 		contentEl.createEl("label", { cls: "dc-team-label", text: "Brief", attr: { for: "dc-team-brief" } });
 		const briefEl = contentEl.createEl("textarea", {
@@ -234,7 +254,8 @@ export class TeamModal extends Modal {
 		foot.empty();
 		const where = foot.createDiv({ cls: "dc-team-where" });
 		where.createSpan({ cls: "dc-team-ready" });
-		where.createSpan({ text: `${n} Claude Code session${n === 1 ? "" : "s"} in a new Terminus group. Design tools run without asking; anything else asks in the agent inbox.` });
+		const on = TEAM_MODELS.find((m) => m.value === this.model && m.value);
+		where.createSpan({ text: `${n} Claude Code session${n === 1 ? "" : "s"}${on ? ` on ${on.label}` : ""} in a new Terminus group. Design tools run without asking; anything else asks in the agent inbox.` });
 		const buttons = foot.createDiv({ cls: "dc-team-buttons" });
 		buttons.createEl("button", { text: "Cancel" }).addEventListener("click", () => this.close());
 		const go = buttons.createEl("button", { cls: "mod-cta", text: this.starting ? "Starting…" : `Start ${n} agent${n === 1 ? "" : "s"}` });
@@ -245,7 +266,7 @@ export class TeamModal extends Modal {
 			go.disabled = true;
 			go.setText("Starting…");
 			try {
-				await startTeam(this.host, this.ed, this.file, { mode: this.mode, count: this.count, brief: this.brief, frames, leans: this.leans });
+				await startTeam(this.host, this.ed, this.file, { mode: this.mode, count: this.count, brief: this.brief, frames, leans: this.leans, model: this.model });
 				this.close();
 			} catch (err) {
 				new Notice(`Couldn't start the agents: ${err instanceof Error ? err.message : String(err)}`);
