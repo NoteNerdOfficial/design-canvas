@@ -119,11 +119,11 @@ Programs get the layer's size, the time, a seed, your colours and helpers for no
 
 ### The notes behind every design
 
-The **Notes** tab in the left panel shows what a design, or the selected frame, is connected to: the decisions about it, the notes that embed or link it, and the notes its layers point to. Click one to open it.
+The **Notes** tab in the left panel shows what a design, or the selected frame, is connected to: the decisions about it, the notes that embed or link it, and the notes its layers point to. Click one to open it in a tab, ⌘-click to open it to the right, or right-click to open it in a new tab, below or in a new window.
 
 ![The Notes tab for a Cart frame: one decision, a sprint review note that embeds the frame, and three notes linked from its layers, beside the Cart frame on the canvas with a decision mark next to its name](docs/media/notes-tab.png)
 
-- **Decisions.** Choose **New decision for this frame** to start a note beside the design, linked to the frame, with room for what you decided, why, and what you considered. Frames with decisions show a small mark next to their name.
+- **Decisions.** Choose **New decision for this frame** to start a note beside the design, linked to the frame. Frames with decisions show a small mark next to their name. Decisions start from your own templates: put notes in the decision templates folder (in settings, with **Add a template** to begin from the built-in one), and choose between them when there are several. Templates can use `{{frame}}`, `{{design}}`, `{{designLink}}`, `{{title}}` and `{{date}}`.
 - **Text from notes.** Under **Text from note**, point a text layer at a note: a section (`Copy deck#Hero`), a block (`Copy deck#^tagline`) or a property. Write and edit the copy in the note, and every design that uses it follows.
 - **Agents read them too.** Before designing, agents get the same notes: the brief, the copy and the decisions.
 

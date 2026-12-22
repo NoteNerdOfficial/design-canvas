@@ -390,6 +390,11 @@ export default class DesignCanvasPlugin extends Plugin {
 		new NoteDesignModal(this.teamHost(), note).open();
 	}
 
+	/** Folder of decision templates: the setting, else a Decisions folder inside the template folder. */
+	decisionTemplateFolder(): string {
+		return this.settings.decisionTemplateFolder.trim() || `${this.templateFolder()}/Decisions`;
+	}
+
 	/** Folder of design templates: the plugin setting, else the core Templates folder, else "Templates". */
 	templateFolder(): string {
 		if (this.settings.templateFolder.trim()) return this.settings.templateFolder.trim();

@@ -1,4 +1,5 @@
-import { App, Keymap, TFile, normalizePath, setIcon, setTooltip } from "obsidian";
+import { App, FuzzySuggestModal, Keymap, Menu, Notice, PaneType, TFile, TFolder, WorkspaceLeaf, normalizePath, setIcon, setTooltip } from "obsidian";
+import { DEFAULT_DECISION_TEMPLATE, fillDecisionTemplate } from "../engine/decision-template";
 import type { Editor } from "../engine/editor";
 import { type NoteRef, designContext, topFrameOf } from "../notes-context";
 import { availablePath } from "./notes";
@@ -19,6 +20,8 @@ export class NotesPanel {
 		private readonly editor: Editor,
 		private readonly file: () => TFile | null,
 		private readonly hoverParent: unknown,
+		/** Starts a decision about a frame (or the whole design), from a template. */
+		private readonly onNewDecision: (frame: string | null) => void,
 	) {
 		el.addClass("dc-notes");
 	}
@@ -65,7 +68,7 @@ export class NotesPanel {
 		const add = head.createEl("button", { cls: "dc-notes-decide" });
 		setIcon(add.createSpan(), "scale");
 		add.createSpan({ text: scope ? "New decision for this frame" : "New decision" });
-		add.addEventListener("click", () => void newDecision(this.app, file, scope ? ed.doc.must(scope).name : null));
+		add.addEventListener("click", () => this.onNewDecision(scope ? ed.doc.must(scope).name : null));
 
 		const total = ctx.decisions.length + ctx.usedIn.length + ctx.fromLayers.length;
 		if (!total) return this.renderEmpty();
@@ -87,20 +90,66 @@ export class NotesPanel {
 			t.createDiv({ cls: "dc-notes-row-title", text: r.subpath ? `${r.title} › ${r.subpath.replace(/^\^/, "")}` : r.title });
 			const sub = this.describe(r);
 			if (sub) t.createDiv({ cls: "dc-notes-row-sub", text: sub });
-			setTooltip(row, `${r.path}\nClick to open, ⌘-click for a new tab`);
-			const open = (e: MouseEvent | KeyboardEvent) => void this.app.workspace.openLinkText(r.path + (r.subpath ? `#${r.subpath}` : ""), "", Keymap.isModEvent(e) ? "tab" : false);
-			row.addEventListener("click", open);
+			setTooltip(row, `${r.path}\nClick to open · ⌘-click to open to the right · right-click for more`);
+			row.addEventListener("click", (e) => void this.open(r, Keymap.isModEvent(e) ? "split" : null));
+			row.addEventListener("auxclick", (e) => {
+				if (e.button === 1) void this.open(r, "tab");
+			});
 			row.addEventListener("keydown", (e) => {
 				if (e.key === "Enter" || e.key === " ") {
 					e.preventDefault();
-					open(e);
+					void this.open(r, Keymap.isModEvent(e) ? "split" : null);
 				}
+			});
+			row.addEventListener("contextmenu", (e) => {
+				e.preventDefault();
+				this.menu(r).showAtMouseEvent(e);
 			});
 			row.addEventListener("mouseover", (e) => this.app.workspace.trigger("hover-link", { event: e, source: "design-canvas", hoverParent: this.hoverParent, targetEl: row, linktext: r.path }));
 			// Shows the layer the note is linked from.
 			const layer = r.layerId;
 			if (layer) row.addEventListener("dblclick", () => this.editor.doc.get(layer) && this.editor.select([layer]));
 		}
+	}
+
+	/**
+	 * Opens a note where it can be edited. A plain click goes to the tab already
+	 * showing it, or a new tab, and never replaces the design; the menu offers the rest.
+	 */
+	private async open(r: NoteRef, where: PaneType | "below" | null): Promise<void> {
+		const file = this.app.vault.getFileByPath(r.path);
+		if (!file) return void new Notice(`${r.path} isn't in the vault any more.`);
+		let leaf: WorkspaceLeaf | null = null;
+		if (where === null) {
+			this.app.workspace.iterateAllLeaves((l) => {
+				if (!leaf && (l.view as { file?: TFile }).file?.path === file.path) leaf = l;
+			});
+			leaf ??= this.app.workspace.getLeaf("tab");
+		} else if (where === "below") leaf = this.app.workspace.getLeaf("split", "horizontal");
+		else if (where === "split") leaf = this.app.workspace.getLeaf("split", "vertical");
+		else leaf = this.app.workspace.getLeaf(where);
+		const l = leaf;
+		const subpath = r.subpath ? `#${r.subpath}` : "";
+		if ((l.view as { file?: TFile }).file?.path !== file.path || subpath) await l.openFile(file, { active: true, state: { mode: "source" }, ...(subpath ? { eState: { subpath } } : {}) });
+		this.app.workspace.setActiveLeaf(l, { focus: true });
+	}
+
+	private menu(r: NoteRef): Menu {
+		const menu = new Menu();
+		const item = (section: string, title: string, icon: string, run: () => void) => menu.addItem((i) => i.setSection(section).setTitle(title).setIcon(icon).onClick(run));
+		item("open", "Open", "file-text", () => void this.open(r, null));
+		item("open", "Open in new tab", "file-plus", () => void this.open(r, "tab"));
+		item("open", "Open to the right", "separator-vertical", () => void this.open(r, "split"));
+		item("open", "Open below", "separator-horizontal", () => void this.open(r, "below"));
+		const file = this.app.vault.getFileByPath(r.path);
+		const layer = r.layerId;
+		if (layer && this.editor.doc.get(layer)) item("action", `Select “${r.layerName}”`, "mouse-pointer-2", () => this.editor.select([layer]));
+		if (file) {
+			item("action", "Copy link", "link", () => void navigator.clipboard.writeText(this.app.fileManager.generateMarkdownLink(file, this.file()?.path ?? "", r.subpath ? `#${r.subpath}` : "")));
+			// Obsidian's own file items (new window, reveal, move, bookmark) and other plugins' join in, as in the file explorer.
+			this.app.workspace.trigger("file-menu", menu, file, "design-canvas-notes");
+		}
+		return menu;
 	}
 
 	private describe(r: NoteRef): string {
@@ -122,35 +171,57 @@ export class NotesPanel {
 	}
 }
 
-/** Starts a decision note beside the design, linked to it (or to one frame), and opens it. */
-export async function newDecision(app: App, design: TFile, frame: string | null): Promise<TFile> {
-	const folder = design.parent?.path ?? "";
-	const date = window.moment().format("YYYY-MM-DD");
-	const path = availablePath(app, folder, `${frame ?? design.basename} decision ${date}`, "md");
+/** The decision templates in a folder: every note in it, by name. */
+export function decisionTemplates(app: App, folder: string): TFile[] {
+	const f = app.vault.getAbstractFileByPath(normalizePath(folder));
+	if (!(f instanceof TFolder)) return [];
+	const out: TFile[] = [];
+	const walk = (d: TFolder) => d.children.forEach((c) => (c instanceof TFolder ? walk(c) : c instanceof TFile && c.extension === "md" && out.push(c)));
+	walk(f);
+	return out.sort((a, b) => a.basename.localeCompare(b.basename));
+}
+
+class TemplatePicker extends FuzzySuggestModal<TFile | null> {
+	constructor(app: App, private readonly templates: TFile[], private readonly choose: (t: TFile | null) => void) {
+		super(app);
+		this.setPlaceholder("Choose a decision template");
+	}
+	getItems(): (TFile | null)[] {
+		return [...this.templates, null];
+	}
+	getItemText(t: TFile | null): string {
+		return t ? t.basename : "Built-in template";
+	}
+	onChooseItem(t: TFile | null): void {
+		this.choose(t);
+	}
+}
+
+/**
+ * Starts a decision about a frame or the whole design: from the only
+ * template, or one the user picks when there are several, or the built-in one.
+ */
+export function startDecision(app: App, design: TFile, frame: string | null, folder: string): void {
+	const templates = decisionTemplates(app, folder);
+	const go = (t: TFile | null) => void newDecision(app, design, frame, t).catch((err) => new Notice(`Couldn't start the decision: ${err instanceof Error ? err.message : String(err)}`));
+	if (templates.length > 1) new TemplatePicker(app, templates, go).open();
+	else go(templates[0] ?? null);
+}
+
+/** Makes a decision note beside the design from a template, linked to it (or to one frame), and opens it. */
+export async function newDecision(app: App, design: TFile, frame: string | null, template: TFile | null): Promise<TFile> {
 	const target = `${design.path}${frame ? `#${frame}` : ""}`;
-	const body = [
-		"---",
-		"type: decision",
-		`design: "[[${target}]]"`,
-		`date: ${date}`,
-		"status: decided",
-		"---",
-		"",
-		"## What we decided",
-		"",
-		"",
-		"",
-		"## Why",
-		"",
-		"",
-		"",
-		"## What we considered",
-		"",
-		"- ",
-		"",
-	].join("\n");
-	const file = await app.vault.create(normalizePath(path), body);
+	const source = template ? await app.vault.read(template) : DEFAULT_DECISION_TEMPLATE;
+	const text = fillDecisionTemplate(source, { frame, design: design.basename, target, formatDate: (p) => window.moment().format(p) });
+	const path = availablePath(app, design.parent?.path ?? "", `${frame ?? design.basename} decision ${window.moment().format("YYYY-MM-DD")}`, "md");
+	const file = await app.vault.create(normalizePath(path), text);
+	// Whatever the template says, the note is a decision linked to the design: that's how the Notes tab finds it.
+	await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+		const tags = ([] as unknown[]).concat(fm.tags ?? []).map((t) => String(t).replace(/^#/, "").toLowerCase());
+		if ((typeof fm.type === "string" ? fm.type.toLowerCase() : "") !== "decision" && !tags.includes("decision")) fm.type = "decision";
+		fm.design = `[[${target}]]`;
+	});
 	const leaf = app.workspace.getLeaf("tab");
-	await leaf.openFile(file, { active: true, eState: { line: 8 } });
+	await leaf.openFile(file, { active: true, state: { mode: "source" } });
 	return file;
 }

@@ -1,15 +1,18 @@
-import { App, Notice, Platform, PluginSettingTab, Setting, setIcon } from "obsidian";
+import { App, Notice, Platform, PluginSettingTab, Setting, normalizePath, setIcon } from "obsidian";
 import type DesignCanvasPlugin from "./main";
 import { showConnectionCheck } from "./connection-check";
 import { DEFAULT_VIEW_OPTIONS, ViewOptions } from "./engine/editor";
 import type { StoredAgent } from "./team";
 import { openWelcome } from "./welcome";
+import { DEFAULT_DECISION_TEMPLATE } from "./engine/decision-template";
 
 export interface DesignCanvasSettings {
 	mcpEnabled: boolean;
 	mcpPort: number;
 	mcpToken: string;
 	templateFolder: string;
+	/** Folder of decision templates; empty uses a Decisions folder in the template folder. */
+	decisionTemplateFolder: string;
 	/** Floating panels the user collapsed, and the left panel's open tab. */
 	panels: { left: boolean; right: boolean; tab: string; leftWidth?: number };
 	/** Show a character on the canvas that follows what an agent is doing. */
@@ -31,6 +34,7 @@ export const DEFAULT_SETTINGS: DesignCanvasSettings = {
 	mcpPort: 7860,
 	mcpToken: "",
 	templateFolder: "",
+	decisionTemplateFolder: "",
 	panels: { left: true, right: true, tab: "layers" },
 	agentCompanion: true,
 	view: DEFAULT_VIEW_OPTIONS,
@@ -102,6 +106,27 @@ export class DesignCanvasSettingTab extends PluginSettingTab {
 						s.templateFolder = v;
 						await this.plugin.saveSettings();
 					}),
+			);
+
+		new Setting(containerEl)
+			.setName("Decision templates")
+			.setDesc(
+				"New decision starts from a note in this folder: with several, you choose one. Placeholders: {{frame}}, {{design}}, {{designLink}}, {{title}}, {{date}} and {{date:YYYY-MM-DD}}. Every decision gets type: decision and a link to its design, whatever the template says.",
+			)
+			.addText((t) =>
+				t
+					.setPlaceholder(this.plugin.decisionTemplateFolder())
+					.setValue(s.decisionTemplateFolder)
+					.onChange(async (v) => {
+						s.decisionTemplateFolder = v;
+						await this.plugin.saveSettings();
+					}),
+			)
+			.addButton((b) =>
+				b
+					.setButtonText("Add a template")
+					.setTooltip("Writes the built-in template into the folder, to change as you like")
+					.onClick(() => void this.addDecisionTemplate()),
 			);
 
 		new Setting(containerEl).setName("Icons").setHeading();
@@ -228,6 +253,20 @@ export class DesignCanvasSettingTab extends PluginSettingTab {
 	}
 
 	/** Buy me a coffee, then the author's other plugins that go well with this one. */
+	/** Writes the built-in decision template into the template folder and opens it. */
+	private async addDecisionTemplate(): Promise<void> {
+		const { app } = this.plugin;
+		const folder = normalizePath(this.plugin.decisionTemplateFolder());
+		for (let at = "", parts = folder.split("/"), k = 0; k < parts.length; k++) {
+			at = at ? `${at}/${parts[k]}` : parts[k];
+			if (!app.vault.getAbstractFileByPath(at)) await app.vault.createFolder(at);
+		}
+		let path = normalizePath(`${folder}/Decision.md`);
+		for (let i = 2; app.vault.getAbstractFileByPath(path); i++) path = normalizePath(`${folder}/Decision ${i}.md`);
+		const file = await app.vault.create(path, DEFAULT_DECISION_TEMPLATE);
+		await app.workspace.getLeaf("tab").openFile(file, { state: { mode: "source" } });
+	}
+
 	private displaySupport(containerEl: HTMLElement): void {
 		new Setting(containerEl).setName("Support").setHeading();
 		new Setting(containerEl)

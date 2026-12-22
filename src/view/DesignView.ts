@@ -43,7 +43,7 @@ import { VaultShaders } from "./shaders";
 import { STARTER_SHADER, isShaderFile, replayShaders } from "../engine/shader";
 import type { BooleanOp } from "../engine/types";
 import { LayersPanel } from "./layers";
-import { NotesPanel } from "./notes-panel";
+import { NotesPanel, startDecision } from "./notes-panel";
 import { NoteTextSync } from "./note-sync";
 import { decisionCounts } from "../notes-context";
 import { VariablesModal } from "./variables-modal";
@@ -949,7 +949,7 @@ export class DesignView extends TextFileView {
 		this.assets = new AssetsPanel(assetsEl, this.editor, { measurer: this.measurer, images: this.images, openVariables: () => this.openVariables(), openDesignSystems: () => this.openDesignSystems() });
 		this.addPanelTab("assets", "Assets", "shapes", assetsEl);
 		const notesEl = left.createDiv({ cls: "dc-float-body is-hidden" });
-		this.notes = new NotesPanel(notesEl, this.app, this.editor, () => this.file, this);
+		this.notes = new NotesPanel(notesEl, this.app, this.editor, () => this.file, this, (frame) => this.file && startDecision(this.app, this.file, frame, this.plugin.decisionTemplateFolder()));
 		this.addPanelTab("notes", "Notes", "notebook-text", notesEl);
 		this.register(this.editor.on("selection", () => this.notes?.refresh()));
 		this.register(this.editor.on("doc", (info) => !info?.live && this.notes?.refresh()));
