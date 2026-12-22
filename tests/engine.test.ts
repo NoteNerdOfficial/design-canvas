@@ -646,6 +646,10 @@ describe("MCP protocol", () => {
 		const ok = { host: "127.0.0.1:7860", authorization: "Bearer t" };
 		expect(checkRequest(ok, "t", 7860).ok).toBe(true);
 		expect(checkRequest({ ...ok, authorization: "Bearer x" }, "t", 7860).ok).toBe(false);
+		// Agents started for a job have their own tokens.
+		const agent = checkRequest({ ...ok, authorization: "Bearer job" }, "t", 7860, (b) => b === "job");
+		expect(agent).toEqual({ ok: true, bearer: "job" });
+		expect(checkRequest({ ...ok, authorization: "Bearer other" }, "t", 7860, (b) => b === "job").ok).toBe(false);
 		expect(checkRequest({ ...ok, origin: "https://example.com" }, "t", 7860).ok).toBe(false);
 		expect(checkRequest({ ...ok, host: "evil.test:7860" }, "t", 7860).ok).toBe(false);
 	});

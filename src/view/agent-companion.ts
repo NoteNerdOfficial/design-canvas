@@ -205,6 +205,12 @@ export class AgentCompanion {
 		this.nameEl.setText(name);
 	}
 
+	/** Its colour, so several agents can be told apart. */
+	setColor(color: string): void {
+		this.el.style.setProperty("--dc-agent-accent", color);
+		this.ripples.style.setProperty("--dc-agent-accent", color);
+	}
+
 	/** Acts out one thing the agent did. */
 	show(a: AgentActivity): void {
 		this.say(a.doing, a.target);

@@ -2,6 +2,7 @@ import { App, Notice, Platform, PluginSettingTab, Setting } from "obsidian";
 import type DesignCanvasPlugin from "./main";
 import { showConnectionCheck } from "./connection-check";
 import { DEFAULT_VIEW_OPTIONS, ViewOptions } from "./engine/editor";
+import type { StoredAgent } from "./team";
 
 export interface DesignCanvasSettings {
 	mcpEnabled: boolean;
@@ -16,6 +17,8 @@ export interface DesignCanvasSettings {
 	iconFolder: string;
 	/** Snapping and grids, the same in every design. */
 	view: ViewOptions;
+	/** Agents started for a job in Terminus, each with its own token. */
+	agents: StoredAgent[];
 }
 
 export const DEFAULT_SETTINGS: DesignCanvasSettings = {
@@ -27,6 +30,7 @@ export const DEFAULT_SETTINGS: DesignCanvasSettings = {
 	agentCompanion: true,
 	view: DEFAULT_VIEW_OPTIONS,
 	iconFolder: "Design icons",
+	agents: [],
 };
 
 /** A random token for the agent server: 32 hex characters. */

@@ -3241,3 +3241,11 @@ button.dc-point-done:hover {
 	cursor: col-resize !important;
 	user-select: none;
 }
+
+/* Sending frames to agents */
+.dc-team-brief {
+	width: 100%;
+	min-height: 88px;
+	margin-top: 8px;
+	resize: vertical;
+}

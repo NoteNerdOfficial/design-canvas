@@ -21,6 +21,8 @@ import { PagePopover } from "./pages";
 import { DesignSystemsModal } from "./design-systems-modal";
 import { importSvg } from "../engine/svg-import";
 import { AgentCompanion, Expression, Mood } from "./agent-companion";
+import type { AgentIdentity } from "../mcp/protocol";
+import { teamFrames } from "../team";
 import { client } from "../mcp/protocol";
 import { unionRects } from "../engine/geometry";
 
@@ -120,12 +122,11 @@ export class DesignView extends TextFileView {
 		restore?: HTMLElement;
 	} | null = null;
 	private stageEl: HTMLElement | null = null;
-	private companion: AgentCompanion | null = null;
+	/** One character per agent: "main" for one using the main token, else the agent's id. */
+	private companions = new Map<string, { c: AgentCompanion; world: { x: number; y: number } | null }>();
 	private systemsModal: DesignSystemsModal | null = null;
 	/** Each panel text field's value when it was last applied or focused, to tell typing apart from applied values. */
 	private readonly fieldValues = new WeakMap<HTMLInputElement, string>();
-	/** Where in the design the companion stands, so it can follow the view. */
-	private companionWorld: { x: number; y: number } | null = null;
 	private currentTab = "layers";
 	private resizeObserver: ResizeObserver | null = null;
 	private lastSaved = "";
@@ -496,8 +497,10 @@ export class DesignView extends TextFileView {
 		this.setupDrop(stage);
 		this.stageEl = stage;
 		// The agent companion stays over the same spot of the design as the view moves.
-		this.register(this.editor.on("camera", () => this.companion?.follow(this.companionWorld ? this.editor.worldToScreen(this.companionWorld) : null)));
-		this.register(this.editor.on("page", () => this.companion?.hide()));
+		this.register(this.editor.on("camera", () => {
+			for (const { c, world } of this.companions.values()) c.follow(world ? this.editor.worldToScreen(world) : null);
+		}));
+		this.register(this.editor.on("page", () => this.hideAgentCompanion()));
 		// Placing an icon opens the picker, so choosing which icon is the next step.
 		let lastTool = this.editor.tool;
 		this.register(
@@ -576,8 +579,8 @@ export class DesignView extends TextFileView {
 		this.layers?.dispose();
 		this.assets?.dispose();
 		PagePopover.open?.hide();
-		this.companion?.dispose();
-		this.companion = null;
+		for (const { c } of this.companions.values()) c.dispose();
+		this.companions.clear();
 		closeMenus();
 		this.props?.dispose();
 		this.images.dispose();
@@ -938,20 +941,27 @@ export class DesignView extends TextFileView {
 	 * Shows what an agent is doing: the companion walks to the layers
 	 * (on the page they are on) and says it in its bubble.
 	 */
-	agentActivity(a: { doing: string; target: string; ids?: string[]; mood?: Mood | null; expression?: Expression }): void {
+	agentActivity(a: { doing: string; target: string; ids?: string[]; mood?: Mood | null; expression?: Expression }, agent: AgentIdentity | null = null): void {
 		const stage = this.stageEl;
 		if (!stage || this.viewer || !this.plugin.settings.agentCompanion) return;
 		const ed = this.editor;
-		if (!this.companion) {
-			this.companion = new AgentCompanion(stage, agentName());
-			// Clicking the character offers to hide it.
-			this.companion.onMenu((e) => {
+		const key = agent?.id ?? "main";
+		let entry = this.companions.get(key);
+		if (!entry) {
+			const c = new AgentCompanion(stage, agent?.name ?? agentName());
+			if (agent) c.setColor(agent.color);
+			// Clicking the character offers its terminal (for an agent started in Terminus) and to hide it.
+			c.onMenu((e) => {
 				const menu = new PopMenu();
-				menu.addItem((i) => i.setTitle("Hide agent character").setHint("⇧⌘\\").setIcon("eye-off").onClick(() => void this.plugin.toggleAgentCompanion()));
+				if (agent && this.plugin.terminalOf(agent.id))
+					menu.addItem((i) => i.setTitle("Show its terminal").setIcon("terminal-square").onClick(() => void this.plugin.showAgentTerminal(agent.id)));
+				menu.addItem((i) => i.setTitle("Hide agent characters").setHint("⇧⌘\\").setIcon("eye-off").onClick(() => void this.plugin.toggleAgentCompanion()));
 				menu.showAtMouseEvent(e);
 			});
-		}
-		else this.companion.setName(agentName());
+			entry = { c, world: null };
+			this.companions.set(key, entry);
+		} else if (!agent) entry.c.setName(agentName());
+		const companion = entry;
 		const ids = (a.ids ?? []).filter((id) => ed.doc.get(id) && ed.pageOf(id) === ed.pageId);
 		let point: { x: number; y: number } | null = null;
 		if (ids.length) {
@@ -962,7 +972,8 @@ export class DesignView extends TextFileView {
 				const tl = ed.screenToWorld({ x: vis.x, y: vis.y });
 				const br = ed.screenToWorld({ x: vis.x + vis.width, y: vis.y + vis.height });
 				const seen = b.x < br.x && b.x + b.width > tl.x && b.y < br.y && b.y + b.height > tl.y;
-				if (!seen) {
+				// Agents kept to a frame never move the view: several work at once, and the user steers.
+				if (!seen && !agent) {
 					const fits = b.width * ed.camera.zoom < vis.width * 0.9 && b.height * ed.camera.zoom < vis.height * 0.9;
 					if (fits) {
 						const c = ed.worldToScreen({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
@@ -977,10 +988,10 @@ export class DesignView extends TextFileView {
 				const x = Math.max(v.x + 24, Math.min(v.x + v.width - 60, s.x + Math.min(24, (e.x - s.x) / 2)));
 				const y = Math.max(v.y + 24, Math.min(v.y + v.height - 140, s.y + Math.min(24, (e.y - s.y) / 2)));
 				point = { x, y };
-				this.companionWorld = ed.screenToWorld(point);
+				companion.world = ed.screenToWorld(point);
 			}
 		}
-		this.companion.show({ doing: a.doing, target: a.target, point, mood: a.mood ?? null, expression: a.expression });
+		companion.c.show({ doing: a.doing, target: a.target, point, mood: a.mood ?? null, expression: a.expression });
 	}
 
 	/** Draws everything again, as after icons or images change. */
@@ -991,7 +1002,7 @@ export class DesignView extends TextFileView {
 	}
 
 	hideAgentCompanion(): void {
-		this.companion?.hide();
+		for (const { c } of this.companions.values()) c.hide();
 	}
 
 	/** Adds a page after the current one and opens the switcher to name it. */
@@ -1190,6 +1201,7 @@ export class DesignView extends TextFileView {
 			menu.addItem((i) => i.setTitle(allLocked ? "Unlock" : "Lock").setIcon(allLocked ? "lock-open" : "lock").onClick(() => ed.setLocked(ed.selection, !allLocked)));
 			if (nodes.length === 1) menu.addItem((i) => i.setTitle("Rename").setIcon("text-cursor-input").onClick(() => this.renameFrame(nodes[0].id)));
 			menu.addSeparator();
+			if (teamFrames(ed).length) menu.addItem((i) => i.setTitle("Send to agents in Terminus…").setIcon("users").onClick(() => this.plugin.openTeam(this)));
 			menu.addItem((i) => i.setTitle("Export as PNG").setIcon("image").onClick(() => void this.exportSelection("png")));
 			menu.addItem((i) => i.setTitle("Export as SVG").setIcon("file-code").onClick(() => void this.exportSelection("svg")));
 		} else {

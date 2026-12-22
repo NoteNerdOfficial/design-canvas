@@ -1,5 +1,7 @@
 import { Notice, Platform, Plugin, TAbstractFile, WorkspaceLeaf, TFile, TFolder, normalizePath } from "obsidian";
 import { setIconProvider } from "./engine/icons";
+import { AGENT_LIFETIME_MS, TeamModal, terminusApi } from "./team";
+import type { AgentIdentity } from "./mcp/protocol";
 import { IconSetsModal, iconSvg, importIcons, inIconFolder, loadImportedIcons } from "./view/icon-library";
 import { emptyFile } from "./engine/document";
 import { Camera, ViewOptions } from "./engine/editor";
@@ -32,6 +34,13 @@ export default class DesignCanvasPlugin extends Plugin {
 			panels: { ...DEFAULT_SETTINGS.panels, ...saved?.panels },
 			view: { ...DEFAULT_SETTINGS.view, ...saved?.view, grid: { ...DEFAULT_SETTINGS.view.grid, ...saved?.view?.grid } },
 		};
+		// Tokens of agents started for a job stop working after a week; their configuration files go too.
+		const fresh = this.settings.agents.filter((a) => Date.now() - a.created < AGENT_LIFETIME_MS);
+		if (fresh.length !== this.settings.agents.length) {
+			for (const a of this.settings.agents.filter((x) => !fresh.includes(x))) void this.app.vault.adapter.remove(normalizePath(`${this.manifest.dir}/agents/${a.id}.json`)).catch(() => undefined);
+			this.settings.agents = fresh;
+			await this.saveSettings();
+		}
 		if (!this.settings.mcpToken) {
 			this.settings.mcpToken = newToken();
 			await this.saveSettings();
@@ -50,6 +59,7 @@ export default class DesignCanvasPlugin extends Plugin {
 		};
 		for (const ev of ["create", "modify", "delete"] as const) this.registerEvent(this.app.vault.on(ev as "create", (f) => iconsChanged(f)));
 		this.registerEvent(this.app.vault.on("rename", (f, old) => iconsChanged(f, old)));
+		this.addCommand({ id: "send-to-agents", name: "Send selected frames to agents in Terminus", checkCallback: (checking) => this.withView(checking, (v) => this.openTeam(v), true) });
 		this.addCommand({ id: "import-icons", name: "Import icons", callback: () => void importIcons(this.app) });
 		this.addCommand({ id: "icon-sets", name: "Download icon sets", callback: () => new IconSetsModal(this.app).open() });
 
@@ -254,17 +264,65 @@ export default class DesignCanvasPlugin extends Plugin {
 		this.mcpError = "";
 		// The server needs Node's http module, which only the desktop app has.
 		if (!this.settings.mcpEnabled || !Platform.isDesktopApp) return;
-		this.mcp ??= new McpHttpServer(createTools({ app: this.app, createDesign: (path) => this.createDesign(undefined, path, false) }), {
-			name: "design-canvas",
-			version: this.manifest.version,
-			instructions: AGENT_GUIDE,
-		});
+		this.mcp ??= new McpHttpServer(
+			createTools({ app: this.app, createDesign: (path) => this.createDesign(undefined, path, false) }),
+			{
+				name: "design-canvas",
+				version: this.manifest.version,
+				instructions: AGENT_GUIDE,
+			},
+			(bearer) => this.agentFor(bearer),
+		);
 		try {
 			await this.mcp.start(this.settings.mcpPort, this.settings.mcpToken);
 		} catch (err) {
 			this.mcpError = err instanceof Error ? err.message : String(err);
 			new Notice(`Design Canvas could not start the agent server: ${this.mcpError}`);
 		}
+	}
+
+	/** The agent a job token belongs to, while it's still good. */
+	agentFor(bearer: string): AgentIdentity | null {
+		const a = this.settings.agents.find((x) => x.token === bearer);
+		if (!a || Date.now() - a.created >= AGENT_LIFETIME_MS) return null;
+		return { id: a.id, name: a.name, color: a.color, file: a.file, frames: a.frames };
+	}
+
+	/** The Terminus terminal an agent runs in, if it was started there. */
+	terminalOf(agentId: string): string | null {
+		return this.settings.agents.find((a) => a.id === agentId)?.terminal ?? null;
+	}
+
+	async showAgentTerminal(agentId: string): Promise<void> {
+		const id = this.terminalOf(agentId);
+		const shown = id ? await terminusApi(this.app)?.showTerminal?.(id) : false;
+		if (!shown) new Notice("That agent's terminal is closed.");
+	}
+
+	/** Asks for a job for several agents, on the selected frames of the open design. */
+	openTeam(view: DesignView): void {
+		if (!view.file) return;
+		new TeamModal(
+			{
+				app: this.app,
+				manifestDir: this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`,
+				serverUrl: () => `http://127.0.0.1:${this.settings.mcpPort}/mcp`,
+				ensureServer: async () => {
+					if (!this.settings.mcpEnabled) {
+						this.settings.mcpEnabled = true;
+						await this.saveSettings();
+						await this.restartMcp();
+					}
+					return !!this.mcp?.running;
+				},
+				addAgents: async (agents) => {
+					this.settings.agents.push(...agents);
+					await this.saveSettings();
+				},
+			},
+			view.editor,
+			view.file,
+		).open();
 	}
 
 	/** Folder of design templates: the plugin setting, else the core Templates folder, else "Templates". */

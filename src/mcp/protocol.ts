@@ -21,8 +21,26 @@ export interface ToolDef {
 	description: string;
 	inputSchema: Record<string, unknown>;
 	annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean };
-	run(args: Record<string, unknown>): Promise<ToolResult>;
+	run(args: Record<string, unknown>, ctx: CallContext): Promise<ToolResult>;
 }
+
+/** An agent started for one job, with its own token: a name and colour for its character, and the frames it may change. */
+export interface AgentIdentity {
+	id: string;
+	name: string;
+	color: string;
+	/** The design it works on, as a vault path. */
+	file: string;
+	/** The frames it may change; everything inside them too. */
+	frames: string[];
+}
+
+/** Who is calling: null for an agent using the main token, which may change anything. */
+export interface CallContext {
+	agent: AgentIdentity | null;
+}
+
+const NOBODY: CallContext = { agent: null };
 
 interface RpcRequest {
 	jsonrpc: "2.0";
@@ -50,7 +68,7 @@ export interface ServerInfo {
 }
 
 /** Answers one JSON-RPC message; notifications (no id) get no answer. */
-export async function handleMessage(msg: unknown, tools: ToolDef[], info: ServerInfo): Promise<RpcResponse | null> {
+export async function handleMessage(msg: unknown, tools: ToolDef[], info: ServerInfo, ctx: CallContext = NOBODY): Promise<RpcResponse | null> {
 	if (!msg || typeof msg !== "object" || (msg as RpcRequest).jsonrpc !== "2.0" || typeof (msg as RpcRequest).method !== "string") {
 		return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } };
 	}
@@ -82,7 +100,7 @@ export async function handleMessage(msg: unknown, tools: ToolDef[], info: Server
 			if (!tool) return fail(-32602, `Unknown tool: ${String(name)}`);
 			const args = (req.params?.arguments ?? {}) as Record<string, unknown>;
 			try {
-				return reply(await tool.run(args));
+				return reply(await tool.run(args, ctx));
 			} catch (err) {
 				// Tool failures are results the agent can read and act on, not protocol errors.
 				return reply({ content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }], isError: true });
@@ -95,7 +113,7 @@ export async function handleMessage(msg: unknown, tools: ToolDef[], info: Server
 }
 
 /** Answers a POST body: one message or a batch. Returns null when nothing needs an answer. */
-export async function handleBody(body: string, tools: ToolDef[], info: ServerInfo): Promise<unknown> {
+export async function handleBody(body: string, tools: ToolDef[], info: ServerInfo, ctx: CallContext = NOBODY): Promise<unknown> {
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(body);
@@ -103,14 +121,20 @@ export async function handleBody(body: string, tools: ToolDef[], info: ServerInf
 		return { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } };
 	}
 	if (Array.isArray(parsed)) {
-		const out = (await Promise.all(parsed.map((m) => handleMessage(m, tools, info)))).filter((r) => r !== null);
+		const out = (await Promise.all(parsed.map((m) => handleMessage(m, tools, info, ctx)))).filter((r) => r !== null);
 		return out.length ? out : null;
 	}
-	return handleMessage(parsed, tools, info);
+	return handleMessage(parsed, tools, info, ctx);
 }
 
 /** Checks a request's headers: a matching token, a local Host, and no browser Origin. */
-export function checkRequest(headers: Record<string, string | string[] | undefined>, token: string, port: number): { ok: true } | { ok: false; status: number; message: string } {
+export function checkRequest(
+	headers: Record<string, string | string[] | undefined>,
+	token: string,
+	port: number,
+	/** Other tokens accepted, such as those of agents started for one job. */
+	accepts: (bearer: string) => boolean = () => false,
+): { ok: true; bearer: string } | { ok: false; status: number; message: string } {
 	const one = (h: string) => {
 		const v = headers[h];
 		return Array.isArray(v) ? v[0] : v;
@@ -121,6 +145,7 @@ export function checkRequest(headers: Record<string, string | string[] | undefin
 	const host = (one("host") ?? "").toLowerCase();
 	if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}` && host !== `[::1]:${port}`) return { ok: false, status: 403, message: "Unexpected Host" };
 	const auth = one("authorization") ?? "";
-	if (!token || auth !== `Bearer ${token}`) return { ok: false, status: 401, message: "Missing or wrong token" };
-	return { ok: true };
+	const bearer = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+	if (!bearer || !((token && bearer === token) || accepts(bearer))) return { ok: false, status: 401, message: "Missing or wrong token" };
+	return { ok: true, bearer };
 }

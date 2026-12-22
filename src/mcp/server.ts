@@ -1,5 +1,5 @@
 import type { IncomingMessage, Server, ServerResponse } from "http";
-import { ServerInfo, ToolDef, checkRequest, handleBody } from "./protocol";
+import { AgentIdentity, ServerInfo, ToolDef, checkRequest, handleBody } from "./protocol";
 
 const MAX_BODY = 20 * 1024 * 1024;
 
@@ -10,6 +10,8 @@ export class McpHttpServer {
 	constructor(
 		private readonly tools: ToolDef[],
 		private readonly info: ServerInfo,
+		/** The agent a token other than the main one belongs to, if any. */
+		private readonly agentFor: (bearer: string) => AgentIdentity | null = () => null,
 	) {}
 
 	get running(): boolean {
@@ -43,7 +45,7 @@ export class McpHttpServer {
 		};
 		const path = (req.url ?? "").split("?")[0];
 		if (path !== "/mcp") return send(404, { error: "Not found; the endpoint is /mcp" });
-		const check = checkRequest(req.headers, token, port);
+		const check = checkRequest(req.headers, token, port, (b) => this.agentFor(b) !== null);
 		if (!check.ok) return send(check.status, { error: check.message });
 		// No server-sent stream: every answer comes back on the POST.
 		if (req.method === "GET") return send(405, undefined, { Allow: "POST, DELETE" });
@@ -56,7 +58,8 @@ export class McpHttpServer {
 			if (size > MAX_BODY) return send(413, { error: "Request too large" });
 			chunks.push(chunk);
 		}
-		const answer = await handleBody(Buffer.concat(chunks).toString("utf8"), this.tools, this.info);
+		const agent = check.bearer === token ? null : this.agentFor(check.bearer);
+		const answer = await handleBody(Buffer.concat(chunks).toString("utf8"), this.tools, this.info, { agent });
 		if (answer === null) return send(202);
 		send(200, answer);
 	}

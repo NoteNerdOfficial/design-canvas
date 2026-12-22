@@ -5,7 +5,8 @@ import { exportBounds, exportPng } from "../engine/export";
 import { toCode } from "../engine/code";
 import { GUIDE_TOPICS, topicList, topicText } from "./guides";
 import { DESIGN_EXTENSION, DesignView, VIEW_TYPE_DESIGN } from "../view/DesignView";
-import { ToolDef, ToolResult } from "./protocol";
+import { CallContext, ToolDef, ToolResult } from "./protocol";
+import { scopeRefusal } from "../engine/agent-scope";
 
 export const AGENT_GUIDE = `Design Canvas keeps designs in .design files in the user's Obsidian vault. Each design is a tree of layers on a page.
 
@@ -109,12 +110,23 @@ async function waitLoaded(view: DesignView): Promise<DesignView> {
 const FILE = { type: "string", description: "Vault path of the .design file. Omit to use the design open in Obsidian." };
 
 /** Shows the agent's step on the canvas; never lets the display get in the way of the tool. */
-function act(view: DesignView, a: Parameters<DesignView["agentActivity"]>[0]): void {
+function act(ctx: CallContext, view: DesignView, a: Parameters<DesignView["agentActivity"]>[0]): void {
 	try {
-		view.agentActivity(a);
+		view.agentActivity(a, ctx.agent);
 	} catch {
 		// The companion is only a display.
 	}
+}
+
+/** Refuses a whole-design action to an agent kept to a frame. */
+function onlyUnlimited(ctx: CallContext, what: string): void {
+	if (ctx.agent) throw new Error(`You're working on ${ctx.agent.frames.length === 1 ? "one frame" : "some frames"} while other agents work on the rest, so you can't ${what}. Build inside your frame with the edit tool.`);
+}
+
+/** The design an agent kept to a frame works on; others name one or use the open design. */
+function fileFor(ctx: CallContext, file: string | undefined): string | undefined {
+	if (ctx.agent && file && file !== ctx.agent.file) throw new Error(`You're working on ${ctx.agent.file}, not ${file}.`);
+	return ctx.agent?.file ?? file;
 }
 
 const quote = (name: string) => `“${name.length > 40 ? `${name.slice(0, 39)}…` : name}”`;
@@ -182,7 +194,8 @@ export function createTools(host: ToolHost): ToolDef[] {
 			title: "Create a design",
 			description: "Creates an empty design file and opens it. Returns its path.",
 			inputSchema: { type: "object", properties: { path: { type: "string", description: "Vault path for the new file, such as Designs/Onboarding.design. Omit for an untitled design." } } },
-			run: async (args) => {
+			run: async (args, ctx) => {
+				onlyUnlimited(ctx, "create designs");
 				const f = await host.createDesign(str(args, "path"));
 				return text({ path: f.path });
 			},
@@ -196,14 +209,14 @@ export function createTools(host: ToolHost): ToolDef[] {
 				properties: { file: FILE, id: { type: "string", description: "Layer id to start from. Omit for the whole page." }, depth: { type: "number", description: "How many levels of children to include (default 3)." } },
 			},
 			annotations: { readOnlyHint: true },
-			run: async (args) => {
-				const view = await designViewFor(host.app, str(args, "file"));
+			run: async (args, ctx) => {
+				const view = await designViewFor(host.app, fileFor(ctx, str(args, "file")));
 				const ed = view.editor;
 				const id = str(args, "id") ?? ed.pageId;
 				if (!ed.doc.get(id)) throw new Error(`No layer ${id}`);
 				const depth = typeof args.depth === "number" ? Math.max(0, Math.min(20, args.depth)) : 3;
 				const pages = ed.pages.map((p) => ({ id: p.id, name: p.name, ...(p.id === ed.pageId ? { current: true } : {}) }));
-				act(view, { doing: "Reading", target: id === ed.pageId ? `the layers of ${quote(ed.page.name)}` : quote(ed.doc.must(id).name), ids: id === ed.pageId ? [] : [id], mood: "reading" });
+				act(ctx, view, { doing: "Reading", target: id === ed.pageId ? `the layers of ${quote(ed.page.name)}` : quote(ed.doc.must(id).name), ids: id === ed.pageId ? [] : [id], mood: "reading" });
 				return text({ file: view.file?.path, pages, tree: summarize(ed, id, depth) });
 			},
 		},
@@ -213,11 +226,11 @@ export function createTools(host: ToolHost): ToolDef[] {
 			description: "Returns the layers the user has selected in the design, with their children.",
 			inputSchema: { type: "object", properties: { file: FILE, depth: { type: "number", description: "Levels of children to include (default 2)." } } },
 			annotations: { readOnlyHint: true },
-			run: async (args) => {
-				const view = await designViewFor(host.app, str(args, "file"));
+			run: async (args, ctx) => {
+				const view = await designViewFor(host.app, fileFor(ctx, str(args, "file")));
 				const depth = typeof args.depth === "number" ? Math.max(0, Math.min(20, args.depth)) : 2;
 				const sel = view.editor.selection;
-				act(view, { doing: "Looking at", target: sel.length === 1 ? quote(view.editor.doc.must(sel[0]).name) : sel.length ? `your ${sel.length} selected layers` : "the selection", ids: sel, mood: "reading" });
+				act(ctx, view, { doing: "Looking at", target: sel.length === 1 ? quote(view.editor.doc.must(sel[0]).name) : sel.length ? `your ${sel.length} selected layers` : "the selection", ids: sel, mood: "reading" });
 				return text({ file: view.file?.path, selection: view.editor.selection.map((id) => summarize(view.editor, id, depth)) });
 			},
 		},
@@ -227,11 +240,11 @@ export function createTools(host: ToolHost): ToolDef[] {
 			description: "Returns every stored property of the given layers.",
 			inputSchema: { type: "object", properties: { file: FILE, ids: { type: "array", items: { type: "string" } } }, required: ["ids"] },
 			annotations: { readOnlyHint: true },
-			run: async (args) => {
-				const view = await designViewFor(host.app, str(args, "file"));
+			run: async (args, ctx) => {
+				const view = await designViewFor(host.app, fileFor(ctx, str(args, "file")));
 				const ids = Array.isArray(args.ids) ? (args.ids as unknown[]).map(String) : [];
 				const found = ids.filter((id) => view.editor.doc.get(id));
-				act(view, { doing: "Looking closely at", target: found.length === 1 ? quote(view.editor.doc.must(found[0]).name) : `${found.length} layers`, ids: found, mood: "reading" });
+				act(ctx, view, { doing: "Looking closely at", target: found.length === 1 ? quote(view.editor.doc.must(found[0]).name) : `${found.length} layers`, ids: found, mood: "reading" });
 				return text(ids.map((id) => view.editor.doc.get(id) ?? { id, error: "not found" }));
 			},
 		},
@@ -241,9 +254,9 @@ export function createTools(host: ToolHost): ToolDef[] {
 			description: "Returns the design's variables (colours and numbers) with a value for each mode, such as Light and Dark.",
 			inputSchema: { type: "object", properties: { file: FILE } },
 			annotations: { readOnlyHint: true },
-			run: async (args) => {
-				const view = await designViewFor(host.app, str(args, "file"));
-				act(view, { doing: "Reading", target: "the tokens", mood: "reading" });
+			run: async (args, ctx) => {
+				const view = await designViewFor(host.app, fileFor(ctx, str(args, "file")));
+				act(ctx, view, { doing: "Reading", target: "the tokens", mood: "reading" });
 				return text(describeVariables(view.editor));
 			},
 		},
@@ -261,19 +274,26 @@ export function createTools(host: ToolHost): ToolDef[] {
 				required: ["operations"],
 			},
 			annotations: { destructiveHint: true },
-			run: async (args) => {
-				const view = await designViewFor(host.app, str(args, "file"));
+			run: async (args, ctx) => {
+				const view = await designViewFor(host.app, fileFor(ctx, str(args, "file")));
 				if (!Array.isArray(args.operations) || !args.operations.length) throw new Error("operations must be a non-empty list");
 				const ops = args.operations as AgentOp[];
+				if (ctx.agent) {
+					const refusal = scopeRefusal(view.editor.doc, ops, ctx.agent.frames);
+					if (refusal) {
+						act(ctx, view, { doing: "Not mine:", target: "that's outside my frame", expression: "cross" });
+						throw new Error(refusal);
+					}
+				}
 				let result: ReturnType<typeof applyAgentOps>;
 				try {
 					result = applyAgentOps(view.editor, ops);
 				} catch (err) {
-					act(view, { doing: "That didn't work:", target: err instanceof Error ? err.message.slice(0, 80) : "an edit failed", expression: "cross" });
+					act(ctx, view, { doing: "That didn't work:", target: err instanceof Error ? err.message.slice(0, 80) : "an edit failed", expression: "cross" });
 					throw err;
 				}
 				const d = describeEdit(view, ops, result.created);
-				act(view, { ...d, mood: ops.length > 3 ? "typing" : "clicking", expression: ops.length >= 12 ? "wow" : undefined });
+				act(ctx, view, { ...d, mood: ops.length > 3 ? "typing" : "clicking", expression: ops.length >= 12 ? "wow" : undefined });
 				return text({ file: view.file?.path, ...result });
 			},
 		},
@@ -291,15 +311,16 @@ export function createTools(host: ToolHost): ToolDef[] {
 				},
 				required: ["url"],
 			},
-			run: async (args) => {
+			run: async (args, ctx) => {
+				onlyUnlimited(ctx, "capture web pages into the design");
 				const url = normalizeUrl(str(args, "url") ?? "");
 				const widths = (Array.isArray(args.widths) && args.widths.length ? (args.widths as unknown[]).map(Number) : [1440]).filter((w) => w >= 240 && w <= 3840).slice(0, 4);
 				if (!widths.length) throw new Error("widths must be between 240 and 3840");
 				const pages = await captureOffscreen(url, widths.sort((a, b) => b - a));
 				const view = await designViewFor(host.app, str(args, "file"));
-				act(view, { doing: "Bringing in", target: new URL(url).hostname, mood: "typing" });
+				act(ctx, view, { doing: "Bringing in", target: new URL(url).hostname, mood: "typing" });
 				const frames = await addCapturesToDesign(host.app, view, pages);
-				act(view, { doing: "Captured", target: new URL(url).hostname, ids: view.editor.page.children.slice(-frames.length), expression: "love" });
+				act(ctx, view, { doing: "Captured", target: new URL(url).hostname, ids: view.editor.page.children.slice(-frames.length), expression: "love" });
 				return text({ file: view.file?.path, frames, truncated: pages.some((p) => p.truncated) || undefined });
 			},
 		},
@@ -319,8 +340,9 @@ export function createTools(host: ToolHost): ToolDef[] {
 					y: { type: "number" },
 				},
 			},
-			run: async (args) => {
-				const view = await designViewFor(host.app, str(args, "file"));
+			run: async (args, ctx) => {
+				onlyUnlimited(ctx, "import SVG drawings as new frames");
+				const view = await designViewFor(host.app, fileFor(ctx, str(args, "file")));
 				let source = str(args, "svg") ?? "";
 				let name = str(args, "name") ?? "SVG";
 				const path = str(args, "path");
@@ -331,13 +353,13 @@ export function createTools(host: ToolHost): ToolDef[] {
 					if (!str(args, "name")) name = f.basename;
 				}
 				if (!source) throw new Error("Give svg (markup) or path (an .svg file in the vault)");
-				act(view, { doing: "Bringing in", target: quote(name), mood: "typing" });
+				act(ctx, view, { doing: "Bringing in", target: quote(name), mood: "typing" });
 				const at = typeof args.x === "number" && typeof args.y === "number" ? { x: args.x, y: args.y } : undefined;
 				const before = new Set(view.editor.doc.nodes.keys());
 				await view.importSvg(source, name, at);
 				const root = view.editor.selection[0];
 				if (!root || before.has(root)) throw new Error("Nothing was imported: the SVG has no drawable shapes, or could not be read.");
-				act(view, { doing: "Imported", target: quote(name), ids: [root], expression: "love" });
+				act(ctx, view, { doing: "Imported", target: quote(name), ids: [root], expression: "love" });
 				return text({ file: view.file?.path, frame: root, layers: view.editor.doc.nodes.size - before.size });
 			},
 		},
@@ -352,11 +374,11 @@ export function createTools(host: ToolHost): ToolDef[] {
 				required: ["id"],
 			},
 			annotations: { readOnlyHint: true },
-			run: async (args) => {
-				const view = await designViewFor(host.app, str(args, "file"));
+			run: async (args, ctx) => {
+				const view = await designViewFor(host.app, fileFor(ctx, str(args, "file")));
 				const id = str(args, "id") ?? "";
 				if (!view.editor.doc.get(id)) throw new Error(`No layer ${id}`);
-				act(view, { doing: "Writing code for", target: quote(view.editor.doc.must(id).name), ids: [id], mood: "typing" });
+				act(ctx, view, { doing: "Writing code for", target: quote(view.editor.doc.must(id).name), ids: [id], mood: "typing" });
 				const code = toCode(view.editor.doc, id, { format: args.format === "jsx" ? "jsx" : "html" });
 				return text(`${code.markup}\n/* CSS */\n${code.css}${code.assets.length ? `\n/* Images (vault paths): ${code.assets.join(", ")} */` : ""}`);
 			},
@@ -374,13 +396,13 @@ export function createTools(host: ToolHost): ToolDef[] {
 				},
 			},
 			annotations: { readOnlyHint: true },
-			run: async (args) => {
-				const view = await designViewFor(host.app, str(args, "file"));
+			run: async (args, ctx) => {
+				const view = await designViewFor(host.app, fileFor(ctx, str(args, "file")));
 				const ed = view.editor;
 				const ids = Array.isArray(args.ids) && args.ids.length ? (args.ids as unknown[]).map(String) : ed.page.children.filter((id) => ed.doc.must(id).visible);
 				for (const id of ids) if (!ed.doc.get(id)) throw new Error(`No layer ${id}`);
 				if (!ids.length) return text("The page is empty.");
-				act(view, { doing: "Taking a look at", target: ids.length === 1 ? quote(ed.doc.must(ids[0]).name) : quote(ed.page.name), ids, expression: "cool" });
+				act(ctx, view, { doing: "Taking a look at", target: ids.length === 1 ? quote(ed.doc.must(ids[0]).name) : quote(ed.page.name), ids, expression: "cool" });
 				const b = exportBounds(ed.doc, ids);
 				const wanted = typeof args.scale === "number" && args.scale > 0 ? args.scale : 1;
 				const scale = Math.min(wanted, 1600 / Math.max(1, b.width, b.height));
