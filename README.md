@@ -4,19 +4,6 @@ Design interfaces on an infinite canvas inside Obsidian. Frames, shapes, text, a
 
 ![The Design Canvas editor: layers on the left, a liquid glass card selected on the canvas, its effects in the properties panel](docs/media/editor.png)
 
-## Install
-
-Design Canvas is in Obsidian's community plugins:
-
-1. Open **Settings › Community plugins** and choose **Browse**.
-2. Search for **Design Canvas**, then choose **Install** and **Enable**.
-
-Or open [Design Canvas in the community plugin directory](https://community.obsidian.md/plugins/design-canvas).
-
-The first time it runs, Design Canvas offers a welcome design: a page each for layout, components and tokens, effects, shader fills, shadows and blurs, agents and your vault, with sticky notes of things to try. It is only added to your vault if you open it, at the top as `Welcome to Design Canvas.design`. Open it later with the **Open welcome design** command or from the plugin's settings.
-
-Create a design of your own with the **Create new design** command or the ribbon icon.
-
 ## Design on the canvas
 
 An infinite canvas with pages, frames and the tools you would expect, laid out with smart guides and snapping. Everything is a real layer you can select, edit and take apart.
@@ -199,6 +186,19 @@ The agents start as Claude Code sessions in a new Terminus group. Each gets a co
 | Pen | `P` | Find | `⌘ F` | Hide agent character | `⇧ ⌘ \` |
 
 With nothing selected, the properties panel lists every shortcut.
+
+## Install
+
+Design Canvas is in Obsidian's community plugins:
+
+1. Open **Settings › Community plugins** and choose **Browse**.
+2. Search for **Design Canvas**, then choose **Install** and **Enable**.
+
+Or open [Design Canvas in the community plugin directory](https://community.obsidian.md/plugins/design-canvas).
+
+The first time it runs, Design Canvas offers a welcome design: a page each for layout, components and tokens, effects, shader fills, shadows and blurs, agents and your vault, with sticky notes of things to try. It is only added to your vault if you open it, at the top as `Welcome to Design Canvas.design`. Open it later with the **Open welcome design** command or from the plugin's settings.
+
+Create a design of your own with the **Create new design** command or the ribbon icon.
 
 ## Privacy and network use
 
