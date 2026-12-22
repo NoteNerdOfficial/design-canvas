@@ -1278,7 +1278,7 @@ export class DesignView extends TextFileView {
 			{ icon: "file-code", title: "Import an SVG as layers…", run: () => void this.pickSvg() },
 		];
 		if (Platform.isDesktopApp) actions.push({ icon: "globe", title: "Capture a website…", run: () => void this.plugin.openCapture(this.file?.path) });
-		const card = new StartCard(stage, actions);
+		const card = new StartCard(stage, actions, () => void this.plugin.openGallery());
 		const update = () => card.show(!ed.page.children.length && ed.tool === "move");
 		this.register(ed.on("doc", update));
 		this.register(ed.on("page", update));

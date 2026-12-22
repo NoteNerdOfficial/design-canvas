@@ -11,6 +11,7 @@ import { AGENT_GUIDE, createTools } from "./mcp/tools";
 import { DEFAULT_SETTINGS, DesignCanvasSettingTab, DesignCanvasSettings, newToken } from "./settings";
 import { CaptureView, VIEW_TYPE_CAPTURE } from "./view/CaptureView";
 import { DESIGN_EXTENSION, DesignView, VIEW_TYPE_DESIGN } from "./view/DesignView";
+import { GalleryView, VIEW_TYPE_GALLERY } from "./view/GalleryView";
 import { closeMenus } from "./view/popover";
 import { registerDesignEmbeds } from "./view/embed";
 import { newDesignFromTemplate, noteToDesign, saveAsTemplate, updateReferences } from "./view/notes";
@@ -71,6 +72,7 @@ export default class DesignCanvasPlugin extends Plugin {
 
 		this.registerView(VIEW_TYPE_DESIGN, (leaf) => new DesignView(leaf, this));
 		this.registerExtensions([DESIGN_EXTENSION], VIEW_TYPE_DESIGN);
+		this.registerView(VIEW_TYPE_GALLERY, (leaf) => new GalleryView(leaf, this));
 		// Shader programs open as plain text, so they can be edited beside the design.
 		const registry = (this.app as unknown as { viewRegistry?: { isExtensionRegistered?(ext: string): boolean } }).viewRegistry;
 		const free = ["glsl", "frag"].filter((ext) => !registry?.isExtensionRegistered?.(ext));
@@ -116,6 +118,7 @@ export default class DesignCanvasPlugin extends Plugin {
 			name: "Create new design",
 			callback: () => void this.createDesign(),
 		});
+		this.addCommand({ id: "open-gallery", name: "Open all designs", callback: () => void this.openGallery() });
 		this.addCommand({ id: "new-design-in", name: "Create new design in…", callback: () => new NewDesignModal(this).open() });
 		this.addCommand({
 			id: "export-png",
@@ -259,6 +262,13 @@ export default class DesignCanvasPlugin extends Plugin {
 	}
 
 	/** The ribbon icon's menu: start a design, reopen a recent one, or open the welcome design. */
+	/** Shows every design in the vault, in the gallery tab if one is open. */
+	async openGallery(): Promise<void> {
+		const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_GALLERY)[0] ?? this.app.workspace.getLeaf("tab");
+		if (leaf.view.getViewType() !== VIEW_TYPE_GALLERY) await leaf.setViewState({ type: VIEW_TYPE_GALLERY, active: true });
+		this.app.workspace.setActiveLeaf(leaf, { focus: true });
+	}
+
 	/** Opens Design Canvas in Community plugins, where Obsidian checks for and installs updates. */
 	openPluginPage(): void {
 		window.open(`obsidian://show-plugin?id=${this.manifest.id}`);
@@ -286,6 +296,7 @@ export default class DesignCanvasPlugin extends Plugin {
 				);
 			}
 		}
+		menu.addItem((i) => i.setTitle("All designs").setIcon("layout-grid").onClick(() => void this.openGallery()));
 		menu.addSeparator();
 		menu.addItem((i) => i.setTitle("Open welcome design").setIcon("sparkles").onClick(() => void openWelcome(this)));
 		menu.showAtMouseEvent(evt);

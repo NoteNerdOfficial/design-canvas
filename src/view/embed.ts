@@ -178,3 +178,46 @@ export function registerDesignEmbeds(plugin: Component & { app: App; registerMar
 		}
 	});
 }
+
+/**
+ * Draws a small picture of a design's first page into a canvas, fitted inside
+ * the box and centred. Returns false when the file is empty or unreadable.
+ */
+export async function drawPreview(app: App, file: TFile, canvas: HTMLCanvasElement, box: { width: number; height: number }, images: VaultImages): Promise<boolean> {
+	let doc: Doc;
+	try {
+		doc = new Doc(parseFile(await app.vault.cachedRead(file)));
+	} catch {
+		return false;
+	}
+	const page = doc.must(doc.pages[0]);
+	const ids = page.children.filter((id) => doc.must(id).visible);
+	if (!ids.length) return false;
+	await Promise.all(imagePathsIn(ids.flatMap((id) => [doc.must(id), ...doc.descendants(id)])).map((p) => images.load(p)));
+	const b = exportBounds(doc, ids);
+	if (b.width <= 0 || b.height <= 0) return false;
+	const pad = 12;
+	const fit = Math.min((box.width - pad * 2) / b.width, (box.height - pad * 2) / b.height, 1);
+	const dpr = window.devicePixelRatio || 1;
+	canvas.width = Math.round(box.width * dpr);
+	canvas.height = Math.round(box.height * dpr);
+	canvas.setCssStyles({ width: `${box.width}px`, height: `${box.height}px` });
+	const ctx = canvas.getContext("2d");
+	if (!ctx) return false;
+	ctx.setTransform(1, 0, 0, 1, 0, 0);
+	ctx.clearRect(0, 0, canvas.width, canvas.height);
+	const bg = page.fills.find((f) => f.visible && f.type === "solid");
+	if (bg && bg.type === "solid") {
+		ctx.fillStyle = bg.color.startsWith("#") ? bg.color : `#${bg.color}`;
+		ctx.fillRect(0, 0, canvas.width, canvas.height);
+	}
+	const scale = fit * dpr;
+	const ox = (box.width - b.width * fit) / 2 - b.x * fit;
+	const oy = (box.height - b.height * fit) / 2 - b.y * fit;
+	for (const id of ids) {
+		const m = multiply([scale, 0, 0, scale, ox * dpr, oy * dpr], doc.parentMatrix(id));
+		ctx.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
+		drawNode(ctx, doc, id, { measurer, scale, images });
+	}
+	return true;
+}

@@ -16,7 +16,7 @@ export interface StartAction {
 export class StartCard {
 	private readonly el: HTMLElement;
 
-	constructor(stage: HTMLElement, actions: StartAction[]) {
+	constructor(stage: HTMLElement, actions: StartAction[], browse?: () => void) {
 		this.el = stage.createDiv({ cls: "dc-start is-hidden", attr: { role: "group", "aria-label": "Start this page" } });
 		this.el.createDiv({ cls: "dc-start-title", text: "An empty page" });
 		this.el.createDiv({ cls: "dc-start-sub", text: "Draw, or bring something in." });
@@ -29,6 +29,12 @@ export class StartCard {
 			b.addEventListener("click", () => a.run());
 		}
 		this.el.createDiv({ cls: "dc-start-foot", text: "Or drop images and SVG files here, or paste from another app." });
+		if (browse) {
+			const link = this.el.createEl("button", { cls: "dc-start-browse" });
+			setIcon(link.createSpan({ cls: "dc-start-icon" }), "layout-grid");
+			link.createSpan({ text: "Or open another design" });
+			link.addEventListener("click", browse);
+		}
 	}
 
 	show(visible: boolean): void {
