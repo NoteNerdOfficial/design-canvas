@@ -131,7 +131,24 @@ A pixel character walks to whatever an agent is working on and says what it is d
 2. Under **Connect an agent**, copy the command or configuration for your agent.
 3. Ask the agent to design something in a `.design` file.
 
-**Test the connection** in the same settings checks the server and, on networks with a proxy, whether `127.0.0.1` is left out of it. With the Terminus plugin you can also send selected frames to several agents at once from the canvas menu.
+**Test the connection** in the same settings checks the server and, on networks with a proxy, whether `127.0.0.1` is left out of it.
+
+### With Terminus
+
+With the Terminus plugin, one design can have a team of agents. Right-click a frame, or several, and choose **Send to agents in Terminus…** (also the command **Send selected frames to agents in Terminus**).
+
+<p>
+<img src="docs/media/terminus-menu.png" width="330" alt="The canvas menu for a selected frame, with Send to agents in Terminus near the bottom">
+<img src="docs/media/terminus-dialog.png" width="470" alt="The Send to agents dialog: Variations chosen, three agents with the directions Refine, Bolder and New layout, a brief, and Start 3 agents">
+</p>
+
+- **Variations:** copies of the frame go beside it, one per agent, and each agent takes its own direction: refine, bolder, new layout, simpler, playful, denser, or its own call.
+- **Split the work:** each selected frame goes to its own agent, which keeps it consistent with the others through the design's tokens, components and text styles.
+- **One brief** for all of them, and up to six agents.
+
+The agents start as Claude Code sessions in a new Terminus group. Each gets a colour, its own character on the canvas and its own connection, and can change only its own frames. Design tools run without asking; anything else waits for you in the Terminus agent inbox. Click an agent's character to show its terminal.
+
+![Three agents working on copies of a sign-up form at once, each with its own coloured character: one refines it, one makes it bolder and dark, one centres it on a soft lilac card](docs/media/terminus-agents.gif)
 
 ## Shortcuts
 

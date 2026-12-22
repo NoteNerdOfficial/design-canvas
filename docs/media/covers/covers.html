@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
   Design Canvas cover shots, 1920x1200 (docs/media/cover-*.png). Render one at a time with
-  ?cover=effects|agents|vault
+  ?cover=effects|agents|vault|terminus
   (served over http so the captures load), then screenshot the viewport.
   The images beside it are captures of a 1600x942 area of an Obsidian window, cropped to it
   (*-src.png, taken at 2x); crops and callout coordinates are in that window's CSS pixels.
@@ -129,6 +129,23 @@ const COVERS = {
     slab: { left: 1600, top: 170, width: 420, height: 1100 },
     pins: [ { n: 1, x: 32, y: 680 }, { n: 2, x: 990, y: 644 }, { n: 3, x: 974, y: 19 } ],
     rings: [ { x: 32, y: 154, w: 656, h: 526 }, { x: 990, y: 644, w: 344, h: 60 }, { x: 794, y: 6, w: 142, h: 26 } ],
+  },
+  terminus: {
+    tag: "Terminus", ver: VER,
+    title: "A team of<br>agents<i>.</i>",
+    lede: "Send a frame to several Claude Code agents at once, each in its own terminal, each trying its own direction.",
+    notesHead: "From the canvas menu",
+    notes: [
+      ["Variations or a split", "Copies of one frame, one per agent, or each selected frame to its own."],
+      ["A direction for each", "Refine, bolder, new layout and more, with one shared brief."],
+      ["Each in its own lane", "Its own colour, character and frames. Click it for its terminal."],
+    ],
+    img: "terminus-src.png",
+    // The Send to agents dialog over the canvas.
+    crop: { x: 440, y: 150, w: 780, h: 650 }, box: { left: 820, top: 250, width: 1100 },
+    slab: { left: 1600, top: 170, width: 420, height: 1100 },
+    pins: [ { n: 1, x: 590, y: 280 }, { n: 2, x: 1066, y: 420 }, { n: 3, x: 590, y: 420 } ],
+    rings: [ { x: 590, y: 280, w: 236, h: 88 }, { x: 926, y: 420, w: 140, h: 112 }, { x: 596, y: 420, w: 104, h: 112 } ],
   },
 };
 
