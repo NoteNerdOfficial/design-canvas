@@ -1,4 +1,5 @@
-import { ItemView, Notice, TFile, WorkspaceLeaf, setIcon } from "obsidian";
+import { ItemView, Notice, TFile, WorkspaceLeaf, setIcon, setTooltip } from "obsidian";
+import { Dropdown, dropdown } from "./popover";
 import { VIEWPORT_HEIGHT, VIEWPORTS, WebviewTag, addCapturesToDesign, capturePage, createWebview, loadPage, normalizeUrl, setViewport } from "../capture/capturer";
 import { designViewFor } from "../mcp/tools";
 import type DesignCanvasPlugin from "../main";
@@ -15,7 +16,9 @@ export class CaptureView extends ItemView {
 	private stage!: HTMLElement;
 	private status!: HTMLElement;
 	private captureBtn!: HTMLButtonElement;
-	private targetSelect!: HTMLSelectElement;
+	private targetDropdown!: Dropdown<string>;
+	private target = NEW_DESIGN;
+	private sizesEl: HTMLElement | null = null;
 	private preview = 1440;
 	private widths = new Set<number>([1440]);
 	private busy = false;
@@ -52,28 +55,34 @@ export class CaptureView extends ItemView {
 			void this.loadUrl();
 		});
 
+		// A size shows the page at that width and is the one captured; Shift-click adds more sizes to capture together.
 		const sizes = bar.createDiv({ cls: "dc-capture-sizes" });
+		const icons: Record<string, string> = { desktop: "monitor", tablet: "tablet", mobile: "smartphone" };
 		for (const vp of VIEWPORTS) {
-			const chip = sizes.createEl("label", { cls: "dc-capture-size" });
-			const box = chip.createEl("input", { type: "checkbox" });
-			box.checked = this.widths.has(vp.width);
-			box.addEventListener("change", () => {
-				if (box.checked) this.widths.add(vp.width);
-				else this.widths.delete(vp.width);
+			const chip = sizes.createEl("button", { cls: "dc-capture-size" });
+			setIcon(chip.createSpan({ cls: "dc-capture-size-icon" }), icons[vp.id] ?? "monitor");
+			chip.createSpan({ text: `${vp.label} ${vp.width}` });
+			setTooltip(chip, `Preview and capture at ${vp.width} px wide. Shift-click to capture several sizes at once.`);
+			chip.dataset.width = String(vp.width);
+			chip.addEventListener("click", (e) => {
+				if (e.shiftKey || e.metaKey || e.ctrlKey) {
+					if (this.widths.has(vp.width) && this.widths.size > 1) this.widths.delete(vp.width);
+					else this.widths.add(vp.width);
+				} else {
+					this.widths = new Set([vp.width]);
+				}
+				if (this.widths.has(vp.width)) void this.showWidth(vp.width);
+				this.updateSizes();
 				this.updateButton();
 			});
-			const name = chip.createSpan({ text: `${vp.label} ${vp.width}` });
-			name.addEventListener("click", (e) => {
-				// Clicking the name previews that width; the box chooses what to capture.
-				e.preventDefault();
-				void this.showWidth(vp.width);
-			});
 		}
+		this.sizesEl = sizes;
+		this.updateSizes();
 
 		const right = bar.createDiv({ cls: "dc-capture-target" });
 		right.createSpan({ text: "Into" });
-		this.targetSelect = right.createEl("select", { cls: "dropdown" });
-		this.targetSelect.addEventListener("focus", () => this.fillTargets());
+		this.targetDropdown = dropdown<string>(right, [], (v) => (this.target = v), { title: "Design to capture into", cls: "dc-capture-into" });
+		this.targetDropdown.el.addEventListener("pointerdown", () => this.fillTargets(), true);
 		this.captureBtn = right.createEl("button", { cls: "mod-cta", text: "Capture" });
 		this.captureBtn.addEventListener("click", () => void this.capture());
 
@@ -115,18 +124,29 @@ export class CaptureView extends ItemView {
 	/** Chooses the design that captures go into. */
 	setTarget(path: string): void {
 		this.fillTargets();
-		if (Array.from(this.targetSelect.options).some((o) => o.value === path)) this.targetSelect.value = path;
+		if (this.app.vault.getAbstractFileByPath(path) instanceof TFile) {
+			this.target = path;
+			this.targetDropdown.set(path);
+		}
 	}
 
 	private fillTargets(): void {
-		const current = this.targetSelect.value;
-		this.targetSelect.empty();
-		this.targetSelect.createEl("option", { value: NEW_DESIGN, text: "New design" });
+		const current = this.target;
 		const files = this.app.vault.getFiles().filter((f) => f.extension === DESIGN_EXTENSION);
 		const recent = this.plugin.lastDesignPath;
 		files.sort((a, b) => (a.path === recent ? -1 : b.path === recent ? 1 : b.stat.mtime - a.stat.mtime));
-		for (const f of files) this.targetSelect.createEl("option", { value: f.path, text: f.basename });
-		this.targetSelect.value = files.some((f) => f.path === current) ? current : files.some((f) => f.path === recent) && recent ? recent : NEW_DESIGN;
+		this.targetDropdown.setOptions([{ value: NEW_DESIGN, label: "New design", icon: "file-plus" }, ...files.map((f) => ({ value: f.path, label: f.basename, icon: "pen-tool" }))]);
+		this.target = files.some((f) => f.path === current) ? current : files.some((f) => f.path === recent) && recent ? recent : NEW_DESIGN;
+		this.targetDropdown.set(this.target);
+	}
+
+	/** Marks the sizes that will be captured, and the one shown. */
+	private updateSizes(): void {
+		for (const chip of Array.from(this.sizesEl?.children ?? []) as HTMLElement[]) {
+			const w = Number(chip.dataset.width);
+			chip.toggleClass("is-active", this.widths.has(w));
+			chip.toggleClass("is-previewing", w === this.preview);
+		}
 	}
 
 	private ensureWebview(): WebviewTag {
@@ -158,11 +178,19 @@ export class CaptureView extends ItemView {
 		frame.style.width = `${width * scale}px`;
 		frame.style.height = `${VIEWPORT_HEIGHT * scale}px`;
 		this.webview.style.transform = `scale(${scale})`;
+		// Says the real size, since a wide page is shown smaller to fit.
+		const name = VIEWPORTS.find((v) => v.width === width)?.label ?? "Custom";
+		let caption = this.stage.querySelector<HTMLElement>(".dc-capture-caption");
+		if (!caption) caption = this.stage.createDiv({ cls: "dc-capture-caption" });
+		caption.setText(`${name}: ${width} × ${VIEWPORT_HEIGHT}${scale < 0.999 ? `, shown at ${Math.round(scale * 100)}%` : ""}`);
+		caption.style.width = `${width * scale}px`;
 	}
 
 	private async showWidth(width: number): Promise<void> {
 		this.preview = width;
 		this.sizeWebview(width);
+		this.fit();
+		this.updateSizes();
 	}
 
 	private async loadUrl(): Promise<void> {
@@ -195,7 +223,7 @@ export class CaptureView extends ItemView {
 			const pages = await capturePage(wv, widths, (m) => this.setStatus(m));
 			await setViewport(wv, this.preview);
 			this.fit();
-			let path = this.targetSelect.value;
+			let path = this.target;
 			if (path === NEW_DESIGN) {
 				const f: TFile = await this.plugin.createDesign(undefined, undefined, false);
 				path = f.path;

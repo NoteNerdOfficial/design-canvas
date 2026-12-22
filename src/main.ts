@@ -84,8 +84,23 @@ export default class DesignCanvasPlugin extends Plugin {
 		});
 		this.addCommand({
 			id: "toggle-panels",
-			name: "Show or hide panels",
+			name: "Hide or show panels and toolbar",
 			checkCallback: (checking) => this.withView(checking, (v) => v.togglePanels(), true),
+		});
+		this.addCommand({
+			id: "add-page",
+			name: "Add page",
+			checkCallback: (checking) => this.withView(checking, (v) => v.addPage(), true),
+		});
+		this.addCommand({
+			id: "next-page",
+			name: "Go to next page",
+			checkCallback: (checking) => this.withView(checking, (v) => v.stepPage(1), true),
+		});
+		this.addCommand({
+			id: "previous-page",
+			name: "Go to previous page",
+			checkCallback: (checking) => this.withView(checking, (v) => v.stepPage(-1), true),
 		});
 		this.addCommand({
 			id: "zoom-to-fit",

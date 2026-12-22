@@ -1,0 +1,267 @@
+import { setIcon } from "obsidian";
+
+/**
+ * Menus and dropdowns drawn by the plugin itself, so they look the same on
+ * every system and match the panels. The calls mirror Obsidian's Menu, so a
+ * menu is built the same way: addItem, addSeparator, then show it.
+ */
+
+export class PopItem {
+	title = "";
+	icon: string | null = null;
+	hint = "";
+	checked = false;
+	disabled = false;
+	action: (() => void) | null = null;
+
+	setTitle(title: string): this {
+		this.title = title;
+		return this;
+	}
+	setIcon(icon: string | null): this {
+		this.icon = icon;
+		return this;
+	}
+	/** A shortcut or value shown on the right. */
+	setHint(hint: string): this {
+		this.hint = hint;
+		return this;
+	}
+	setChecked(checked: boolean | null): this {
+		this.checked = !!checked;
+		return this;
+	}
+	setDisabled(disabled: boolean): this {
+		this.disabled = disabled;
+		return this;
+	}
+	onClick(fn: () => void): this {
+		this.action = fn;
+		return this;
+	}
+}
+
+type Entry = PopItem | "separator";
+
+/** The one menu open at a time. */
+let openMenu: PopMenu | null = null;
+
+/** Closes any open menu, for example when the view that opened it closes. */
+export function closeMenus(): void {
+	openMenu?.hide();
+}
+
+export class PopMenu {
+	private entries: Entry[] = [];
+	private el: HTMLElement | null = null;
+	private rows: { item: PopItem; el: HTMLElement }[] = [];
+	private focus = -1;
+	private onHide: (() => void) | null = null;
+	private readonly cleanup: (() => void)[] = [];
+
+	addItem(fn: (item: PopItem) => void): this {
+		const item = new PopItem();
+		fn(item);
+		this.entries.push(item);
+		return this;
+	}
+
+	addSeparator(): this {
+		if (this.entries.length && this.entries[this.entries.length - 1] !== "separator") this.entries.push("separator");
+		return this;
+	}
+
+	onClose(fn: () => void): this {
+		this.onHide = fn;
+		return this;
+	}
+
+	showAtMouseEvent(e: MouseEvent): void {
+		this.showAtPosition({ x: e.clientX, y: e.clientY });
+	}
+
+	/** Opens with its top-left corner at a point, moved to stay on screen. */
+	showAtPosition(p: { x: number; y: number }, doc: Document = activeDocument): void {
+		const el = this.build(doc);
+		const r = el.getBoundingClientRect();
+		const vw = doc.documentElement.clientWidth;
+		const vh = doc.documentElement.clientHeight;
+		el.style.left = `${Math.max(4, Math.min(p.x, vw - r.width - 4))}px`;
+		el.style.top = `${Math.max(4, Math.min(p.y, vh - r.height - 4))}px`;
+	}
+
+	/** Opens next to an element: below it, or above when there is no room below. */
+	showAt(anchor: HTMLElement, prefer: "below" | "above" = "below", matchWidth = false): void {
+		const doc = anchor.doc;
+		const a = anchor.getBoundingClientRect();
+		const el = this.build(doc);
+		if (matchWidth) el.style.minWidth = `${a.width}px`;
+		const r = el.getBoundingClientRect();
+		const vh = doc.documentElement.clientHeight;
+		const vw = doc.documentElement.clientWidth;
+		const below = a.bottom + 4 + r.height <= vh;
+		const above = a.top - 4 - r.height >= 0;
+		const goAbove = prefer === "above" ? above || !below : !below && above;
+		el.style.left = `${Math.max(4, Math.min(a.left, vw - r.width - 4))}px`;
+		el.style.top = `${goAbove ? a.top - 4 - r.height : Math.min(a.bottom + 4, vh - r.height - 4)}px`;
+	}
+
+	hide(): void {
+		if (!this.el) return;
+		this.el.remove();
+		this.el = null;
+		for (const fn of this.cleanup.splice(0)) fn();
+		if (openMenu === this) openMenu = null;
+		this.onHide?.();
+	}
+
+	private build(doc: Document): HTMLElement {
+		openMenu?.hide();
+		openMenu = this;
+		const el = doc.body.createDiv({ cls: "dc-pop" });
+		el.setAttr("role", "menu");
+		this.el = el;
+		this.rows = [];
+		const hasChecks = this.entries.some((e) => e !== "separator" && e.checked);
+		for (const entry of this.entries) {
+			if (entry === "separator") {
+				el.createDiv({ cls: "dc-pop-sep" });
+				continue;
+			}
+			const row = el.createDiv({ cls: "dc-pop-item" });
+			row.setAttr("role", "menuitem");
+			if (entry.disabled) row.addClass("is-disabled");
+			// With checkmarks, the check column holds the tick, or the item's icon when it has no tick.
+			if (hasChecks) {
+				const check = row.createSpan({ cls: "dc-pop-check" });
+				if (entry.checked) setIcon(check, "check");
+				else if (entry.icon) {
+					check.addClass("dc-pop-icon");
+					setIcon(check, entry.icon);
+				}
+			} else if (entry.icon) setIcon(row.createSpan({ cls: "dc-pop-icon" }), entry.icon);
+			row.createSpan({ cls: "dc-pop-title", text: entry.title });
+			if (entry.hint) row.createSpan({ cls: "dc-pop-hint", text: entry.hint });
+			const index = this.rows.length;
+			this.rows.push({ item: entry, el: row });
+			row.addEventListener("mouseenter", () => this.setFocus(index));
+			row.addEventListener("click", (e) => {
+				e.stopPropagation();
+				this.choose(index);
+			});
+		}
+		// Close on a press outside, Escape, scrolling the page or losing the window.
+		const down = (e: PointerEvent) => {
+			if (!el.contains(e.target as Node)) this.hide();
+		};
+		const key = (e: KeyboardEvent) => this.key(e);
+		const blur = () => this.hide();
+		const wheel = (e: WheelEvent) => {
+			if (!el.contains(e.target as Node)) this.hide();
+		};
+		doc.addEventListener("pointerdown", down, true);
+		doc.addEventListener("keydown", key, true);
+		doc.addEventListener("wheel", wheel, true);
+		doc.defaultView?.addEventListener("blur", blur);
+		doc.defaultView?.addEventListener("resize", blur);
+		this.cleanup.push(
+			() => doc.removeEventListener("pointerdown", down, true),
+			() => doc.removeEventListener("keydown", key, true),
+			() => doc.removeEventListener("wheel", wheel, true),
+			() => doc.defaultView?.removeEventListener("blur", blur),
+			() => doc.defaultView?.removeEventListener("resize", blur),
+		);
+		const checked = this.rows.findIndex((r) => r.item.checked);
+		if (checked >= 0) this.setFocus(checked);
+		return el;
+	}
+
+	private choose(index: number): void {
+		const row = this.rows[index];
+		if (!row || row.item.disabled) return;
+		this.hide();
+		row.item.action?.();
+	}
+
+	private setFocus(index: number): void {
+		this.rows[this.focus]?.el.removeClass("is-focused");
+		this.focus = index;
+		this.rows[index]?.el.addClass("is-focused");
+	}
+
+	private key(e: KeyboardEvent): void {
+		const step = (d: number) => {
+			const n = this.rows.length;
+			for (let k = 1; k <= n; k++) {
+				const i = (((this.focus + d * k) % n) + n) % n;
+				if (!this.rows[i].item.disabled) return this.setFocus(i);
+			}
+		};
+		if (e.key === "Escape") this.hide();
+		else if (e.key === "ArrowDown") step(1);
+		else if (e.key === "ArrowUp") step(-1);
+		else if (e.key === "Enter" || e.key === " ") this.choose(this.focus);
+		else return;
+		e.preventDefault();
+		e.stopPropagation();
+	}
+}
+
+export interface DropdownOption<T extends string> {
+	value: T;
+	label: string;
+	icon?: string;
+	hint?: string;
+}
+
+export interface Dropdown<T extends string> {
+	el: HTMLButtonElement;
+	/** Shows a value; null shows "Mixed". */
+	set(value: T | null): void;
+	setOptions(options: DropdownOption<T>[]): void;
+}
+
+/** A button that shows the chosen option and opens a menu of the others. */
+export function dropdown<T extends string>(parent: HTMLElement, options: DropdownOption<T>[], onChange: (value: T) => void, opts: { title?: string; cls?: string } = {}): Dropdown<T> {
+	const el = parent.createEl("button", { cls: `dc-dropdown${opts.cls ? ` ${opts.cls}` : ""}` });
+	if (opts.title) el.setAttr("aria-label", opts.title);
+	const label = el.createSpan({ cls: "dc-dropdown-label" });
+	setIcon(el.createSpan({ cls: "dc-dropdown-chevron" }), "chevron-down");
+	let current: T | null = null;
+	let list = options;
+	const show = () => {
+		const o = list.find((x) => x.value === current);
+		label.setText(o ? o.label : "Mixed");
+		label.toggleClass("is-mixed", !o);
+	};
+	el.addEventListener("click", (e) => {
+		e.preventDefault();
+		const menu = new PopMenu();
+		for (const o of list) {
+			menu.addItem((i) => {
+				i.setTitle(o.label).setChecked(o.value === current).onClick(() => {
+					current = o.value;
+					show();
+					onChange(o.value);
+				});
+				if (o.icon) i.setIcon(o.icon);
+				if (o.hint) i.setHint(o.hint);
+			});
+		}
+		el.addClass("is-open");
+		menu.onClose(() => el.removeClass("is-open"));
+		menu.showAt(el, "below", true);
+	});
+	show();
+	return {
+		el,
+		set(value) {
+			current = value;
+			show();
+		},
+		setOptions(next) {
+			list = next;
+			show();
+		},
+	};
+}

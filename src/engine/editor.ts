@@ -51,7 +51,7 @@ export interface Camera {
 	zoom: number;
 }
 
-export type EditorEvent = "doc" | "selection" | "camera" | "tool" | "overlay";
+export type EditorEvent = "doc" | "selection" | "camera" | "tool" | "overlay" | "page";
 
 export type AlignKind = "left" | "hcenter" | "right" | "top" | "vcenter" | "bottom";
 
@@ -158,7 +158,7 @@ export class Editor {
 	load(file: DesignFile): void {
 		this.cancel();
 		this.doc.load(file);
-		this.pageId = this.doc.pages[0];
+		if (!this.doc.pages.includes(this.pageId)) this.pageId = this.doc.pages[0];
 		this.history.clear();
 		this.selection = this.selection.filter((id) => this.doc.nodes.has(id));
 		this.hover = null;
@@ -273,6 +273,7 @@ export class Editor {
 		const c = this.history.undo(this.doc);
 		if (!c) return;
 		this.selection = c.selectionBefore.filter((id) => this.doc.nodes.has(id));
+		this.followChange(c);
 		this.emit("doc", { live: false });
 		this.emit("selection");
 	}
@@ -282,8 +283,140 @@ export class Editor {
 		const c = this.history.redo(this.doc);
 		if (!c) return;
 		this.selection = c.selectionAfter.filter((id) => this.doc.nodes.has(id));
+		this.followChange(c);
 		this.emit("doc", { live: false });
 		this.emit("selection");
+	}
+
+	/** After undo or redo, shows the page the change happened on. */
+	private followChange(c: Change): void {
+		let page = this.selection.length ? this.pageOf(this.selection[0]) : null;
+		if (!page) {
+			for (const id of c.nodes.keys()) {
+				page = this.pageOf(id);
+				if (page) break;
+			}
+		}
+		if (!this.doc.pages.includes(this.pageId)) page = page ?? this.doc.pages[0];
+		if (page && page !== this.pageId) this.showPage(page, false);
+		this.selection = this.selection.filter((id) => this.pageOf(id) === this.pageId);
+	}
+
+	// ----------------------------------------------------------------- pages
+
+	/** Where each page's view was left, so switching back returns to it. */
+	private pageCameras = new Map<string, Camera>();
+
+	get pages(): DNode[] {
+		return this.doc.pages.map((id) => this.doc.must(id));
+	}
+
+	/** The page a layer is on. */
+	pageOf(id: string): string | null {
+		let n = this.doc.get(id);
+		while (n && n.type !== "page") n = n.parent ? this.doc.get(n.parent) : undefined;
+		return n?.id ?? null;
+	}
+
+	/** Shows another page, with the view it had when last left. */
+	showPage(id: string, clearSelection = true): void {
+		if (!this.doc.pages.includes(id) || id === this.pageId) return;
+		if (this.gesture) this.commit();
+		this.pageCameras.set(this.pageId, { ...this.camera });
+		this.pageId = id;
+		if (clearSelection) this.selection = [];
+		this.hover = null;
+		this.hoverLabel = null;
+		const cam = this.pageCameras.get(id);
+		if (cam) this.setCamera(cam);
+		else if (this.page.children.length) this.zoomToFit();
+		else this.setCamera({ x: this.visibleCenter().x, y: this.visibleCenter().y, zoom: 1 });
+		this.emit("page");
+		this.emit("doc", { live: false });
+		this.emit("selection");
+	}
+
+	/** A page name not used yet: "Page 2", "Page 3" ... */
+	private nextPageName(base = "Page"): string {
+		const names = new Set(this.pages.map((p) => p.name));
+		for (let k = this.doc.pages.length + 1; ; k++) if (!names.has(`${base} ${k}`)) return `${base} ${k}`;
+	}
+
+	addPage(name?: string, after = this.pageId): string {
+		const page = makeNode("page", { name: name?.trim() || this.nextPageName() });
+		this.transact("Add page", (tx) => tx.addPage(page, this.doc.pages.indexOf(after) + 1));
+		this.showPage(page.id);
+		return page.id;
+	}
+
+	renamePage(id: string, name: string): void {
+		const n = this.doc.get(id);
+		if (!n || n.type !== "page" || !name.trim() || n.name === name.trim()) return;
+		this.transact("Rename page", (tx) => tx.update(id, { name: name.trim() }));
+		this.emit("page");
+	}
+
+	/** Copies a page and everything on it; copied main components stay main components. */
+	duplicatePage(id: string): string | null {
+		const src = this.doc.get(id);
+		if (!src || src.type !== "page") return null;
+		const page = makeNode("page", { name: this.copyPageName(src.name), fills: clone(src.fills) });
+		this.transact("Duplicate page", (tx) => {
+			tx.addPage(page, this.doc.pages.indexOf(id) + 1);
+			// One id map across the page, so instances on the copy point at the copy's components.
+			// cloneTree and descendants both visit depth first, so copies line up with their originals.
+			const ids = new Map<string, string>();
+			for (const top of src.children) {
+				const nodes = this.cloneTree(top);
+				const originals = [top, ...this.doc.descendants(top).map((d) => d.id)];
+				nodes.forEach((n, i) => ids.set(originals[i], n.id));
+				this.insertTree(tx, nodes, page.id);
+			}
+			for (const nid of this.doc.descendants(page.id).map((d) => d.id)) {
+				const n = this.doc.must(nid);
+				if (n.instanceOf && ids.has(n.instanceOf)) tx.update(nid, { instanceOf: ids.get(n.instanceOf) });
+				if (n.sourceId && ids.has(n.sourceId)) tx.update(nid, { sourceId: ids.get(n.sourceId) });
+			}
+		});
+		this.showPage(page.id);
+		return page.id;
+	}
+
+	private copyPageName(name: string): string {
+		const names = new Set(this.pages.map((p) => p.name));
+		const base = `${name} copy`;
+		if (!names.has(base)) return base;
+		for (let k = 2; ; k++) if (!names.has(`${base} ${k}`)) return `${base} ${k}`;
+	}
+
+	/** Deletes a page and its layers (never the last one). Variables move to the new first page. */
+	deletePage(id: string): void {
+		if (this.doc.pages.length <= 1 || !this.doc.pages.includes(id)) return;
+		const index = this.doc.pages.indexOf(id);
+		const wasCurrent = id === this.pageId;
+		this.transact("Delete page", (tx) => {
+			const vars = id === this.doc.pages[0] ? this.doc.must(id).variables : undefined;
+			tx.removePage(id);
+			if (vars) tx.update(this.doc.pages[0], { variables: vars });
+		});
+		if (wasCurrent) this.showPage(this.doc.pages[Math.max(0, index - 1)]);
+		this.emit("page");
+	}
+
+	movePage(id: string, index: number): void {
+		if (!this.doc.pages.includes(id)) return;
+		this.transact("Move page", (tx) => {
+			const first = this.doc.pages[0];
+			tx.movePage(id, index);
+			// Variables live on the first page; they follow when another page takes its place.
+			const now = this.doc.pages[0];
+			if (now !== first) {
+				const vars = this.doc.must(first).variables;
+				tx.update(first, { variables: undefined });
+				tx.update(now, { variables: vars });
+			}
+		});
+		this.emit("page");
 	}
 
 	// -------------------------------------------------------------- queries

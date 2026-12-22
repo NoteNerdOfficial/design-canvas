@@ -1,4 +1,4 @@
-import { Menu, Notice, Platform, Scope, TFile, TextFileView, WorkspaceLeaf, normalizePath, setIcon, setTooltip } from "obsidian";
+import { Notice, Platform, Scope, TFile, TextFileView, WorkspaceLeaf, normalizePath, setIcon, setTooltip } from "obsidian";
 import { emptyFile } from "../engine/document";
 import { Camera, Editor, Tool } from "../engine/editor";
 import { exportPng, exportSvg, svgImageData } from "../engine/export";
@@ -14,6 +14,8 @@ import type DesignCanvasPlugin from "../main";
 import { findFrame } from "./embed";
 import { CodeModal } from "./code-modal";
 import { FindBox } from "./find";
+import { PopMenu, closeMenus } from "./popover";
+import { PagesPanel } from "./pages";
 import { AssetsPanel, COMPONENT_DRAG_TYPE } from "./assets";
 import { LinkSuggest } from "./link-suggest";
 import { VaultImages, isImageFile, naturalSize, pickImage, saveAttachment } from "./images";
@@ -80,7 +82,18 @@ export class DesignView extends TextFileView {
 	private findBox: FindBox | null = null;
 	private assets: AssetsPanel | null = null;
 	private zoomLabel: HTMLElement | null = null;
-	private panelEls: { left: HTMLElement; right: HTMLElement; tabs: HTMLElement; bodies: Map<string, HTMLElement>; restore?: HTMLElement } | null = null;
+	private panelEls: {
+		left: HTMLElement;
+		right: HTMLElement;
+		title: HTMLElement;
+		actions: HTMLElement;
+		tabs: HTMLElement;
+		bodies: Map<string, HTMLElement>;
+		labels: Map<string, string>;
+		restore?: HTMLElement;
+	} | null = null;
+	private pages: PagesPanel | null = null;
+	private currentTab = "layers";
 	private resizeObserver: ResizeObserver | null = null;
 	private lastSaved = "";
 	private loadError: string | null = null;
@@ -389,6 +402,8 @@ export class DesignView extends TextFileView {
 		this.renderer?.dispose();
 		this.layers?.dispose();
 		this.assets?.dispose();
+		this.pages?.dispose();
+		closeMenus();
 		this.props?.dispose();
 		this.images.dispose();
 		// The window edits this view's design, so it goes with the view.
@@ -543,11 +558,12 @@ export class DesignView extends TextFileView {
 		showShape(SHAPE_TOOLS.find((t) => t.tool === this.shapeTool) ?? SHAPE_TOOLS[0]);
 		shape.addEventListener("click", () => pick(this.shapeTool));
 		more.addEventListener("click", () => {
-			const menu = new Menu();
+			const menu = new PopMenu();
 			for (const t of SHAPE_TOOLS) {
 				menu.addItem((i) =>
 					i
-						.setTitle(tip(t))
+						.setTitle(t.label)
+						.setHint(t.key ?? "")
 						.setIcon(t.icon)
 						.setChecked(this.editor.tool === t.tool)
 						.onClick(() => {
@@ -557,8 +573,7 @@ export class DesignView extends TextFileView {
 				);
 			}
 			// Open upwards: the toolbar sits at the bottom, where a menu dropping down would be cut off.
-			const r = group.getBoundingClientRect();
-			menu.showAtPosition({ x: r.left, y: Math.max(0, r.top - SHAPE_TOOLS.length * 26 - 16) });
+			menu.showAt(group, "above");
 		});
 		this.shapeButton = { el: shape, show: (tool) => showShape(SHAPE_TOOLS.find((t) => t.tool === tool) ?? SHAPE_TOOLS[0]) };
 		this.toolButtons.set("pen", button("pen-tool", "Pen (P)", () => pick("pen")));
@@ -597,23 +612,31 @@ export class DesignView extends TextFileView {
 	private buildPanels(root: HTMLElement, stage: HTMLElement): { layersEl: HTMLElement; propsEl: HTMLElement } {
 		const state = this.plugin.settings.panels;
 		const left = root.createDiv({ cls: "dc-float dc-float-left" });
+		// Header: the open panel's title (and its own buttons) on the left, the panel icons on the right.
 		const head = left.createDiv({ cls: "dc-float-head" });
+		const title = head.createDiv({ cls: "dc-float-title" });
+		const actions = head.createDiv({ cls: "dc-float-actions" });
 		const tabs = head.createDiv({ cls: "dc-float-tabs" });
 		const layersEl = left.createDiv({ cls: "dc-float-body" });
 		const right = root.createDiv({ cls: "dc-float dc-float-right" });
 		const propsEl = right.createDiv({ cls: "dc-float-body" });
-		this.panelEls = { left, right, tabs, bodies: new Map([["layers", layersEl]]) };
-		this.addPanelTab("layers", "Layers");
+		this.panelEls = { left, right, title, actions, tabs, bodies: new Map([["layers", layersEl]]), labels: new Map() };
+		this.addPanelTab("layers", "Layers", "layers");
 		const assetsEl = left.createDiv({ cls: "dc-float-body is-hidden" });
 		this.assets = new AssetsPanel(assetsEl, this.editor, { measurer: this.measurer, images: this.images, openVariables: () => this.openVariables() });
-		this.addPanelTab("assets", "Assets", assetsEl);
+		this.addPanelTab("assets", "Assets", "shapes", assetsEl);
+		const pagesEl = left.createDiv({ cls: "dc-float-body is-hidden" });
+		this.pages = new PagesPanel(pagesEl, this.editor);
+		this.addPanelTab("pages", "Pages", "files", pagesEl);
+		this.register(this.editor.on("page", () => this.updatePanelTitle()));
+		this.register(this.editor.on("doc", () => this.updatePanelTitle()));
 		const collapse = head.createEl("button", { cls: "dc-float-collapse clickable-icon" });
 		setIcon(collapse, "panel-left-close");
-		setTooltip(collapse, "Hide panels (⌘\\)");
+		setTooltip(collapse, "Hide panels and toolbar (⌘\\)");
 		collapse.addEventListener("click", () => this.togglePanels());
 		const restore = stage.createEl("button", { cls: "dc-float-restore clickable-icon" });
 		setIcon(restore, "panel-left-open");
-		setTooltip(restore, "Show panels (⌘\\)");
+		setTooltip(restore, "Show panels and toolbar (⌘\\)");
 		restore.addEventListener("click", () => this.togglePanels());
 		this.panelEls.restore = restore;
 		this.showPanels(state.left, false);
@@ -624,15 +647,57 @@ export class DesignView extends TextFileView {
 		return { layersEl, propsEl };
 	}
 
-	/** Adds a tab to the left panel; its body shows when the tab is chosen. */
-	private addPanelTab(id: string, label: string, body?: HTMLElement): void {
+	/** Adds an icon to the left panel's header; its body shows when the icon is chosen. */
+	private addPanelTab(id: string, label: string, icon: string, body?: HTMLElement): void {
 		const p = this.panelEls;
 		if (!p) return;
 		if (body) p.bodies.set(id, body);
-		const b = p.tabs.createEl("button", { cls: "dc-float-tab", text: label });
+		p.labels.set(id, label);
+		const b = p.tabs.createEl("button", { cls: "dc-float-tab clickable-icon" });
+		setIcon(b, icon);
+		setTooltip(b, label);
+		b.setAttr("aria-label", label);
 		b.dataset.tab = id;
 		b.addEventListener("click", () => this.showTab(id));
 		this.showTab(this.plugin.settings.panels.tab, false);
+	}
+
+	/**
+	 * The header's title: the open panel's name. On Layers in a design with
+	 * several pages it names the page instead, and opens a quick page switcher.
+	 */
+	private updatePanelTitle(): void {
+		const p = this.panelEls;
+		if (!p) return;
+		const id = this.currentTab;
+		p.title.empty();
+		p.actions.empty();
+		const ed = this.editor;
+		const manyPages = ed.doc.pages.length > 1;
+		if (id === "layers" && manyPages) {
+			const b = p.title.createEl("button", { cls: "dc-float-title-button" });
+			b.createSpan({ text: ed.page.name });
+			setIcon(b.createSpan({ cls: "dc-float-title-chevron" }), "chevron-down");
+			setTooltip(b, "Switch page");
+			b.addEventListener("click", () => {
+				const menu = new PopMenu();
+				for (const page of ed.pages) menu.addItem((i) => i.setTitle(page.name).setChecked(page.id === ed.pageId).onClick(() => ed.showPage(page.id)));
+				menu.addSeparator();
+				menu.addItem((i) => i.setTitle("Add page").setIcon("plus").onClick(() => {
+					this.showTab("pages");
+					this.pages?.add();
+				}));
+				menu.showAt(b, "below");
+			});
+		} else {
+			p.title.createSpan({ text: p.labels.get(id) ?? "" });
+		}
+		if (id === "pages") {
+			const add = p.actions.createEl("button", { cls: "clickable-icon" });
+			setIcon(add, "plus");
+			setTooltip(add, "Add page");
+			add.addEventListener("click", () => this.pages?.add());
+		}
 	}
 
 	showTab(id: string, save = true): void {
@@ -641,11 +706,26 @@ export class DesignView extends TextFileView {
 		if (!p.bodies.has(id)) id = "layers";
 		for (const [k, el] of p.bodies) el.toggleClass("is-hidden", k !== id);
 		this.assets?.setVisible(id === "assets");
+		this.pages?.setVisible(id === "pages");
+		this.currentTab = id;
+		this.updatePanelTitle();
 		for (const b of Array.from(p.tabs.children) as HTMLElement[]) b.toggleClass("is-active", b.dataset.tab === id);
 		if (save && this.plugin.settings.panels.tab !== id) {
 			this.plugin.settings.panels.tab = id;
 			void this.plugin.saveSettings();
 		}
+	}
+
+	addPage(): void {
+		this.showTab("pages");
+		if (!this.plugin.settings.panels.left) this.showPanels(true);
+		this.pages?.add();
+	}
+
+	stepPage(d: number): void {
+		const pages = this.editor.doc.pages;
+		const i = pages.indexOf(this.editor.pageId);
+		this.editor.showPage(pages[(i + d + pages.length) % pages.length]);
 	}
 
 	/** Shows or hides both floating panels, for a clear view of the canvas. */
@@ -659,6 +739,8 @@ export class DesignView extends TextFileView {
 		p.left.toggleClass("is-hidden", !show);
 		p.right.toggleClass("is-hidden", !show);
 		p.restore?.toggleClass("is-hidden", show);
+		// Hidden means everything: the toolbar and zoom control too, for a clear canvas.
+		p.left.parentElement?.toggleClass("is-ui-hidden", !show);
 		if (save) {
 			this.plugin.settings.panels.left = show;
 			this.plugin.settings.panels.right = show;
@@ -691,13 +773,13 @@ export class DesignView extends TextFileView {
 		setTooltip(z, "Zoom");
 		z.addEventListener("click", (e) => {
 			const ed = this.editor;
-			const menu = new Menu();
+			const menu = new PopMenu();
 			menu.addItem((i) => i.setTitle("Zoom in").setIcon("zoom-in").onClick(() => ed.zoomStep(1)));
 			menu.addItem((i) => i.setTitle("Zoom out").setIcon("zoom-out").onClick(() => ed.zoomStep(-1)));
 			menu.addSeparator();
-			menu.addItem((i) => i.setTitle("Zoom to fit (⇧1)").onClick(() => ed.zoomToFit()));
-			menu.addItem((i) => i.setTitle("Zoom to selection (⇧2)").onClick(() => ed.zoomToSelection()));
-			menu.addItem((i) => i.setTitle("Zoom to 100% (⇧0)").onClick(() => ed.zoomAt(ed.visibleCenter(), 1)));
+			menu.addItem((i) => i.setTitle("Zoom to fit").setHint("⇧1").onClick(() => ed.zoomToFit()));
+			menu.addItem((i) => i.setTitle("Zoom to selection").setHint("⇧2").onClick(() => ed.zoomToSelection()));
+			menu.addItem((i) => i.setTitle("Zoom to 100%").setHint("⇧0").onClick(() => ed.zoomAt(ed.visibleCenter(), 1)));
 			menu.addSeparator();
 			menu.addItem((i) =>
 				i
@@ -705,7 +787,8 @@ export class DesignView extends TextFileView {
 					.setChecked(ed.snapToPixels)
 					.onClick(() => (ed.snapToPixels = !ed.snapToPixels)),
 			);
-			menu.showAtMouseEvent(e);
+			menu.showAt(z, "above");
+			void e;
 		});
 		this.updateZoomLabel();
 	}
@@ -720,15 +803,15 @@ export class DesignView extends TextFileView {
 		const ed = this.editor;
 		const has = ed.selection.length > 0;
 		const nodes = ed.selectedNodes();
-		const menu = new Menu();
+		const menu = new PopMenu();
 		if (has) {
-			menu.addItem((i) => i.setTitle("Copy").setIcon("copy").onClick(() => {
+			menu.addItem((i) => i.setTitle("Copy").setHint("⌘C").setIcon("copy").onClick(() => {
 				const t = ed.copySelection();
 				if (t) this.keyHost.copy(t);
 			}));
 		}
 		menu.addItem((i) =>
-			i.setTitle("Paste").setIcon("clipboard-paste").onClick(() => void this.paste()),
+			i.setTitle("Paste").setHint("⌘V").setIcon("clipboard-paste").onClick(() => void this.paste()),
 		);
 		menu.addItem((i) => i.setTitle("Place image…").setIcon("image").onClick(() => void this.placeImage(this.worldAt(e))));
 		if (has) {
@@ -737,16 +820,16 @@ export class DesignView extends TextFileView {
 				menu.addItem((i) => i.setTitle(`Open ${splitLink(linked).path.split("/").pop() ?? "link"}`).setIcon("arrow-up-right").onClick(() => this.openLink(linked, false)));
 				menu.addSeparator();
 			}
-			menu.addItem((i) => i.setTitle("Duplicate").setIcon("copy-plus").onClick(() => ed.duplicateSelection()));
-			menu.addItem((i) => i.setTitle("Delete").setIcon("trash-2").onClick(() => ed.deleteSelection()));
+			menu.addItem((i) => i.setTitle("Duplicate").setHint("⌘D").setIcon("copy-plus").onClick(() => ed.duplicateSelection()));
+			menu.addItem((i) => i.setTitle("Delete").setHint("⌫").setIcon("trash-2").onClick(() => ed.deleteSelection()));
 			menu.addSeparator();
-			menu.addItem((i) => i.setTitle("Bring to front").onClick(() => ed.reorder("front")));
-			menu.addItem((i) => i.setTitle("Bring forward").onClick(() => ed.reorder("forward")));
-			menu.addItem((i) => i.setTitle("Send backward").onClick(() => ed.reorder("backward")));
-			menu.addItem((i) => i.setTitle("Send to back").onClick(() => ed.reorder("back")));
+			menu.addItem((i) => i.setTitle("Bring to front").setHint("⌘⌥]").onClick(() => ed.reorder("front")));
+			menu.addItem((i) => i.setTitle("Bring forward").setHint("⌘]").onClick(() => ed.reorder("forward")));
+			menu.addItem((i) => i.setTitle("Send backward").setHint("⌘[").onClick(() => ed.reorder("backward")));
+			menu.addItem((i) => i.setTitle("Send to back").setHint("⌘⌥[").onClick(() => ed.reorder("back")));
 			menu.addSeparator();
-			menu.addItem((i) => i.setTitle("Group selection").setIcon("group").onClick(() => ed.groupSelection()));
-			menu.addItem((i) => i.setTitle("Frame selection").setIcon("frame").onClick(() => ed.frameSelection()));
+			menu.addItem((i) => i.setTitle("Group selection").setHint("⌘G").setIcon("group").onClick(() => ed.groupSelection()));
+			menu.addItem((i) => i.setTitle("Frame selection").setHint("⌘⌥G").setIcon("frame").onClick(() => ed.frameSelection()));
 			menu.addSeparator();
 			const one = nodes.length === 1 ? nodes[0] : null;
 			if (one?.isComponent) menu.addItem((i) => i.setTitle("Create instance").setIcon("diamond").onClick(() => ed.createInstanceOf(one.id)));
@@ -754,12 +837,12 @@ export class DesignView extends TextFileView {
 			if (one?.isComponentSet) menu.addItem((i) => i.setTitle("Add variant").setIcon("plus").onClick(() => ed.addVariant(one.id)));
 			if (one && (one.instanceOf || one.sourceId)) menu.addItem((i) => i.setTitle("Go to main component").setIcon("component").onClick(() => ed.goToMain()));
 			if (nodes.some((n) => n.instanceOf || n.sourceId)) menu.addItem((i) => i.setTitle("Reset instance").setIcon("rotate-ccw").onClick(() => ed.resetSelection()));
-			if (nodes.some((n) => n.instanceOf)) menu.addItem((i) => i.setTitle("Detach instance").setIcon("unlink").onClick(() => ed.detachSelection()));
-			if (!nodes.some((n) => n.isComponent || n.instanceOf || n.isComponentSet)) menu.addItem((i) => i.setTitle("Create component").setIcon("component").onClick(() => ed.createComponent()));
+			if (nodes.some((n) => n.instanceOf)) menu.addItem((i) => i.setTitle("Detach instance").setHint("⌥⌘B").setIcon("unlink").onClick(() => ed.detachSelection()));
+			if (!nodes.some((n) => n.isComponent || n.instanceOf || n.isComponentSet)) menu.addItem((i) => i.setTitle("Create component").setHint("⌥⌘K").setIcon("component").onClick(() => ed.createComponent()));
 						if (nodes.every((n) => n.type === "frame" && n.layout)) menu.addItem((i) => i.setTitle("Remove auto layout").setIcon("layout-template").onClick(() => ed.removeAutoLayout()));
-			else menu.addItem((i) => i.setTitle("Add auto layout").setIcon("layout-template").onClick(() => ed.addAutoLayout()));
+			else menu.addItem((i) => i.setTitle("Add auto layout").setHint("⇧A").setIcon("layout-template").onClick(() => ed.addAutoLayout()));
 			if (nodes.some((n) => n.type === "group" || n.type === "frame")) {
-				menu.addItem((i) => i.setTitle("Ungroup").setIcon("ungroup").onClick(() => ed.ungroupSelection()));
+				menu.addItem((i) => i.setTitle("Ungroup").setHint("⌘⇧G").setIcon("ungroup").onClick(() => ed.ungroupSelection()));
 			}
 			menu.addSeparator();
 			const allVisible = nodes.every((n) => n.visible);

@@ -26,6 +26,7 @@ edit operations (ids may be "$ref" to use something created earlier in the same 
 - {"op":"bind","id":"...","path":"fills.0.color","variable":"$accent"} (paths: fills.N.color, strokes.N.color, cornerRadius, layout.gap, layout.padding.top, ...)
 - {"op":"set_mode","id":"<frame>","mode":"Dark"} (null to inherit)
 - {"op":"select","ids":["..."]} to show the user what changed
+- {"op":"add_page","name":"Onboarding","ref":"p"} adds a page and shows it; create layers on it with "parent":"$p". {"op":"show_page","id":"<page id>"} switches to a page. get_tree lists the pages; it reads the current page unless given an id
 
 To start from an existing web page, call capture_website: it adds the page as frames of editable layers that you can then read and edit. Its repeated parts become components, and its repeated colours, font sizes, radii and spacing become variables in a "Captured styles" collection (see get_variables) that the layers are bound to.
 
@@ -163,7 +164,8 @@ export function createTools(host: ToolHost): ToolDef[] {
 				const id = str(args, "id") ?? ed.pageId;
 				if (!ed.doc.get(id)) throw new Error(`No layer ${id}`);
 				const depth = typeof args.depth === "number" ? Math.max(0, Math.min(20, args.depth)) : 3;
-				return text({ file: view.file?.path, tree: summarize(ed, id, depth) });
+				const pages = ed.pages.map((p) => ({ id: p.id, name: p.name, ...(p.id === ed.pageId ? { current: true } : {}) }));
+				return text({ file: view.file?.path, pages, tree: summarize(ed, id, depth) });
 			},
 		},
 		{

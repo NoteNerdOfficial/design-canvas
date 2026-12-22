@@ -237,7 +237,7 @@ export class PropertiesPanel {
 			["⌥ hover", "Measure distances"],
 			["⇧⌘K", "Place image"],
 			["⌘F", "Find layers and text"],
-			["⌘\\", "Show or hide panels"],
+			["⌘\\", "Hide or show panels and toolbar"],
 		];
 		for (const [k, v] of list) {
 			const r = keys.createDiv({ cls: "dc-key-row" });

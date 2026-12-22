@@ -101,6 +101,8 @@ export interface Change {
 	key?: string;
 	time?: number;
 	nodes: Map<string, NodeChange>;
+	/** The page list before and after, when the step added, removed or reordered pages. */
+	pages?: { before: string[]; after: string[] };
 	selectionBefore: string[];
 	selectionAfter: string[];
 }
@@ -311,6 +313,32 @@ export class Transaction {
 		return node;
 	}
 
+	/** Adds a page node to the page list. */
+	addPage(page: DNode, index = this.doc.pages.length): DNode {
+		this.touch(page.id);
+		page.parent = null;
+		this.doc.nodes.set(page.id, page);
+		this.doc.pages = [...this.doc.pages];
+		this.doc.pages.splice(Math.max(0, Math.min(index, this.doc.pages.length)), 0, page.id);
+		return page;
+	}
+
+	/** Removes a page and everything on it; the last page stays. */
+	removePage(id: string): void {
+		const n = this.doc.get(id);
+		if (!n || n.type !== "page" || this.doc.pages.length <= 1) return;
+		for (const c of [...n.children]) this.remove(c);
+		this.touch(id);
+		this.doc.nodes.delete(id);
+		this.doc.pages = this.doc.pages.filter((p) => p !== id);
+	}
+
+	movePage(id: string, index: number): void {
+		const pages = this.doc.pages.filter((p) => p !== id);
+		pages.splice(Math.max(0, Math.min(index, pages.length)), 0, id);
+		this.doc.pages = pages;
+	}
+
 	remove(id: string): void {
 		const n = this.doc.get(id);
 		if (!n || n.type === "page") return;
@@ -357,8 +385,11 @@ export class Transaction {
 			change.after = n ? clone(n) : null;
 			if (JSON.stringify(change.before) === JSON.stringify(change.after)) this.changes.delete(id);
 		}
-		if (this.changes.size === 0) return null;
-		return { label: this.label, nodes: this.changes, selectionBefore, selectionAfter };
+		const pagesChanged = this.pagesBefore.join() !== this.doc.pages.join();
+		if (this.changes.size === 0 && !pagesChanged) return null;
+		const change: Change = { label: this.label, nodes: this.changes, selectionBefore, selectionAfter };
+		if (pagesChanged) change.pages = { before: this.pagesBefore, after: [...this.doc.pages] };
+		return change;
 	}
 
 	/** Puts every touched node back as it was. */
@@ -398,12 +429,13 @@ export class History {
 		}
 		prev.selectionAfter = last.selectionAfter;
 		prev.label = last.label;
+		if (last.pages) prev.pages = { before: prev.pages?.before ?? last.pages.before, after: last.pages.after };
 	}
 
 	push(change: Change, key?: string): void {
 		const now = Date.now();
 		const top = this.undoStack[this.undoStack.length - 1];
-		if (key && top && top.key === key && top.time !== undefined && now - top.time < 1000 && this.redoStack.length === 0) {
+		if (key && top && top.key === key && top.time !== undefined && now - top.time < 1000 && this.redoStack.length === 0 && !change.pages && !top.pages) {
 			for (const [id, c] of change.nodes) {
 				const prev = top.nodes.get(id);
 				if (prev) prev.after = c.after;
@@ -424,6 +456,7 @@ export class History {
 		const c = this.undoStack.pop();
 		if (!c) return null;
 		applyStates(doc, c.nodes, "before");
+		if (c.pages) doc.pages = [...c.pages.before];
 		this.redoStack.push(c);
 		return c;
 	}
@@ -432,6 +465,7 @@ export class History {
 		const c = this.redoStack.pop();
 		if (!c) return null;
 		applyStates(doc, c.nodes, "after");
+		if (c.pages) doc.pages = [...c.pages.after];
 		this.undoStack.push(c);
 		return c;
 	}

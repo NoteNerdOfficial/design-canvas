@@ -21,7 +21,9 @@ export type AgentOp =
 	| { op: "set_variable"; id: string; name?: string; values: Record<string, string | number> }
 	| { op: "bind"; id: string; path: string; variable: string | null }
 	| { op: "set_mode"; id: string; mode: string | null }
-	| { op: "select"; ids: string[] };
+	| { op: "select"; ids: string[] }
+	| { op: "add_page"; name?: string; ref?: string }
+	| { op: "show_page"; id: string };
 
 /** Layer properties an agent may set, plus a few shorthands. */
 export type AgentProps = Partial<Omit<DNode, "id" | "type" | "parent" | "children" | "textStyle" | "layout">> & {
@@ -156,6 +158,7 @@ export function applyAgentOps(ed: Editor, ops: AgentOp[]): AgentResult {
 		if (!m) throw new OpError(`${where}: no mode ${name}; modes are ${c?.modes.map((x) => x.name).join(", ") ?? "none yet"}`);
 		return m.id;
 	};
+	let showAfter: string | null = null;
 	ed.transact("Agent edit", (tx) => {
 		const holder = variableHolder(doc);
 		const withVariables = (fn: (n: DNode) => void) => {
@@ -278,11 +281,28 @@ export function applyAgentOps(ed: Editor, ops: AgentOp[]): AgentResult {
 				case "select":
 					ed.selection = op.ids.map((id) => resolve(id, where)).filter((id) => doc.nodes.has(id));
 					break;
+				case "add_page": {
+					const page = tx.addPage(makeNode("page", { name: typeof op.name === "string" && op.name.trim() ? op.name.trim() : `Page ${doc.pages.length + 1}` }));
+					remember(op.ref, page.id);
+					showAfter = page.id;
+					break;
+				}
+				case "show_page": {
+					const id = resolve(op.id, where);
+					if (doc.get(id)?.type !== "page") throw new OpError(`${where}: ${op.id} is not a page`);
+					showAfter = id;
+					break;
+				}
 				default:
 					throw new OpError(`${where}: unknown operation`);
 			}
 		});
 	});
+	if (showAfter) {
+		const keep = ed.selection;
+		ed.showPage(showAfter);
+		ed.selection = keep.filter((id) => ed.pageOf(id) === ed.pageId);
+	}
 	return { created };
 }
 

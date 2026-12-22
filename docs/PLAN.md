@@ -84,6 +84,17 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Agent design guides: layout, spacing, type, colour, components and variables, checking work with screenshots, guides per kind of screen
 - [x] Pen tool: paths drawn point by point, with point editing
 
+### Phase 8: Pages, properties and agents on the canvas
+- [x] Panel header: the open panel's title on the left, icon buttons for Layers, Assets and Pages on the right
+- [ ] Dropdowns and menus drawn by the plugin instead of the system's
+- [x] One shortcut hides every panel and the toolbar, for a clear canvas
+- [ ] Properties panel: header with the layer and a create-component button; alignment; position with rotation, rotate 90° and flips; layout with direction, a nine-point alignment grid, gap or space between/around, padding per side, fill and hug; appearance with opacity, radius per corner, visibility and clipping; ellipse arcs; fill, stroke and effects; code (format, copy, save, capture); export (scale, format, export N layers); link
+- [x] Pages: add, rename, reorder, duplicate and delete pages; each has its own canvas
+- [x] Capture: choosing a size resizes the browser preview to that width
+- [ ] Agent companion: a pixel character on the canvas that moves to what an agent is working on and says what it is doing
+- [ ] Design systems: starting token sets (colours, type, radii, light and dark) and their rules, from an MIT-licensed collection
+- [ ] Bringing designs in from other apps: SVG import, and a guide for agents converting a design through the other app's own agent tools
+
 ## How we work
 
 - One `SPEC` note per phase; build, then verify in the Demo vault with the `obsidian-verify` skill.
