@@ -1015,7 +1015,7 @@ export class Renderer {
 		ctx.font = `500 10px system-ui, -apple-system, sans-serif`;
 		const w = ctx.measureText(label).width + 12;
 		ctx.fillStyle = color;
-		ctx.globalAlpha = hot ? 0.28 : 0.14;
+		ctx.globalAlpha = hot ? 0.3 : 0.18;
 		ctx.beginPath();
 		ctx.roundRect(x, y - 7, w, 14, 7);
 		ctx.fill();

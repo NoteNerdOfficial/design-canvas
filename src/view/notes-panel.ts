@@ -80,7 +80,7 @@ export class NotesPanel {
 		more.addEventListener("click", () => this.templateMenu(more, frame));
 
 		const total = ctx.decisions.length + ctx.usedIn.length + ctx.fromLayers.length;
-		if (!total) return this.renderEmpty();
+		if (!total) return this.renderEmpty(frame);
 		this.group("Decisions", "scale", ctx.decisions);
 		this.group("Used in", "file-text", ctx.usedIn);
 		this.group("Linked from layers", "link", ctx.fromLayers);
@@ -200,13 +200,27 @@ export class NotesPanel {
 		return r.frameId ? `${verb} “${name(r.frameId)}”` : `${verb} the whole design`;
 	}
 
-	private renderEmpty(): void {
+	/** What to do when no note mentions the design yet: each tip says how, and the embed is ready to copy. */
+	private renderEmpty(frame: string | null): void {
 		const box = this.el.createDiv({ cls: "dc-notes-empty" });
 		box.createDiv({ cls: "dc-notes-empty-title", text: "No notes yet" });
 		const ul = box.createEl("ul");
-		ul.createEl("li", { text: "Embed a frame in a note with ![[Design.design#Frame]]." });
-		ul.createEl("li", { text: "Link a layer to a note under Context, at the top of the right panel." });
-		ul.createEl("li", { text: "Record why a frame looks the way it does with a decision." });
+		const design = this.file();
+		const embed = ul.createEl("li");
+		embed.createDiv({ text: frame ? "Embed this frame in a note:" : "Embed a frame in a note:" });
+		const code = `![[${design?.name ?? "Design.design"}#${frame ?? "Frame"}]]`;
+		const chip = embed.createEl("button", { cls: "dc-notes-embed", attr: { "aria-label": `Copy ${code}` } });
+		chip.createEl("code", { text: code });
+		const icon = chip.createSpan({ cls: "dc-notes-embed-icon" });
+		setIcon(icon, "copy");
+		chip.addEventListener("click", () => {
+			void navigator.clipboard.writeText(code).then(() => {
+				setIcon(icon, "check");
+				window.setTimeout(() => setIcon(icon, "copy"), 1200);
+			});
+		});
+		ul.createEl("li", { text: "Link a layer to a brief or spec under Context, in the right panel." });
+		ul.createEl("li", { text: "Record why a frame looks the way it does with New decision." });
 		box.createDiv({ cls: "dc-notes-empty-foot", text: "Agents read these notes before they design." });
 	}
 }

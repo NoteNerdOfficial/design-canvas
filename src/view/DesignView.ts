@@ -45,6 +45,7 @@ import type { BooleanOp } from "../engine/types";
 import { LayersPanel } from "./layers";
 import { NotesPanel, startDecision } from "./notes-panel";
 import { chooseCopy, draggedCopyLink, linkFrameText } from "./copy-link";
+import { StartCard, type StartAction } from "./start-card";
 import { NoteTextSync } from "./note-sync";
 import { decisionCounts } from "../notes-context";
 import { linkCounts } from "../engine/frame-links";
@@ -539,6 +540,12 @@ export class DesignView extends TextFileView {
 			openLink: (link, split) => this.openLink(link, split),
 			textFromNote: (from) => this.noteText.textFor(from),
 			chooseCopy: (current, done) => chooseCopy(this.app, this.file?.path ?? "", current, done),
+			folded: (key) => this.plugin.settings.panels.folded?.[key],
+			setFolded: (key, folded) => {
+				const p = this.plugin.settings.panels;
+				p.folded = { ...p.folded, [key]: folded };
+				void this.plugin.saveSettings();
+			},
 			version: this.plugin.manifest.version,
 			openPluginPage: () => this.plugin.openPluginPage(),
 			showNotes: () => {
@@ -573,6 +580,7 @@ export class DesignView extends TextFileView {
 			}),
 		);
 		this.buildZoomControl(stage);
+		this.buildStartCard(stage);
 		this.watch(stage);
 
 		// Obsidian's key scopes skip a bare modifier press, so watch Alt here.
@@ -1258,6 +1266,24 @@ export class DesignView extends TextFileView {
 		this.editor.insets = { left, right, top: 0, bottom: narrow ? 64 : 0 };
 		stage.style.setProperty("--dc-inset-left", narrow ? "0px" : `${left}px`);
 		stage.style.setProperty("--dc-inset-right", narrow ? "0px" : `${right}px`);
+	}
+
+	/** The ways to begin, shown on an empty page. */
+	private buildStartCard(stage: HTMLElement): void {
+		const ed = this.editor;
+		const actions: StartAction[] = [
+			{ icon: "frame", title: "Draw a frame", key: "F", run: () => ed.setTool("frame") },
+			{ icon: "type", title: "Write text", key: "T", run: () => ed.setTool("text") },
+			{ icon: "image", title: "Place an image…", run: () => void this.placeImage() },
+			{ icon: "file-code", title: "Import an SVG as layers…", run: () => void this.pickSvg() },
+		];
+		if (Platform.isDesktopApp) actions.push({ icon: "globe", title: "Capture a website…", run: () => void this.plugin.openCapture(this.file?.path) });
+		const card = new StartCard(stage, actions);
+		const update = () => card.show(!ed.page.children.length && ed.tool === "move");
+		this.register(ed.on("doc", update));
+		this.register(ed.on("page", update));
+		this.register(ed.on("tool", update));
+		update();
 	}
 
 	private buildZoomControl(stage: HTMLElement): void {

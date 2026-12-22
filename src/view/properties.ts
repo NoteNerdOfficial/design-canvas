@@ -37,6 +37,9 @@ export interface PropertiesHost {
 	chooseCopy(current: TextFrom | undefined, done: (from: TextFrom) => void): void;
 	/** Shows the Notes tab in the left panel. */
 	showNotes(): void;
+	/** Whether a foldable section was folded, if the user ever chose. */
+	folded(key: string): boolean | undefined;
+	setFolded(key: string, folded: boolean): void;
 	/** The installed version of the plugin. */
 	readonly version: string;
 	/** Opens Design Canvas in Community plugins, to update it. */
@@ -336,12 +339,32 @@ export class PropertiesPanel {
 		);
 	}
 
-	private section(title: string, actions?: (header: HTMLElement) => void): HTMLElement {
+	private section(title: string, actions?: (header: HTMLElement) => void, fold?: { key: string; open: boolean }): HTMLElement {
 		const sec = this.el.createDiv({ cls: "dc-section" });
 		const header = sec.createDiv({ cls: "dc-section-header" });
-		header.createSpan({ cls: "dc-section-title", text: title });
+		if (!fold) header.createSpan({ cls: "dc-section-title", text: title });
 		if (actions) actions(header.createDiv({ cls: "dc-section-actions" }));
-		return sec.createDiv({ cls: "dc-section-body" });
+		const body = sec.createDiv({ cls: "dc-section-body" });
+		if (fold) {
+			// A section that folds away, remembered with the plugin's settings.
+			let open = this.host.folded(fold.key) === undefined ? fold.open : !this.host.folded(fold.key);
+			const toggle = createEl("button", { cls: "dc-section-toggle" });
+			header.prepend(toggle);
+			const chevron = toggle.createSpan({ cls: "dc-section-chevron" });
+			setIcon(chevron, "chevron-right");
+			toggle.createSpan({ cls: "dc-section-title", text: title });
+			const apply = () => {
+				sec.toggleClass("is-folded", !open);
+				toggle.setAttr("aria-expanded", String(open));
+			};
+			toggle.addEventListener("click", () => {
+				open = !open;
+				this.host.setFolded(fold.key, !open);
+				apply();
+			});
+			apply();
+		}
+		return body;
 	}
 
 	private add(f: Field): Field {
@@ -914,7 +937,7 @@ export class PropertiesPanel {
 		this.modeRow(page, () => [ed.pageId]);
 
 		// Grid and snapping: the user's preferences, the same in every design.
-		const snapping = this.section("Grid and snapping");
+		const snapping = this.section("Grid and snapping", undefined, { key: "grid", open: true });
 		const opts = () => this.host.viewOptions();
 		const set = (patch: Partial<ViewOptions>) => this.host.setViewOptions(patch);
 		this.switchRow(snapping, "Show grid", "A grid over the canvas (⌘').", () => opts().grid.show, (v) => set({ grid: { ...opts().grid, show: v } }));
@@ -954,7 +977,7 @@ export class PropertiesPanel {
 		}
 
 		// Shortcuts, a group at a time.
-		const keys = this.section("Shortcuts");
+		const keys = this.section("Shortcuts", undefined, { key: "shortcuts", open: false });
 		const tabs = keys.createDiv({ cls: "dc-key-tabs", attr: { role: "tablist" } });
 		const list = keys.createDiv({ cls: "dc-key-list" });
 		const show = (group: string) => {
@@ -1400,15 +1423,15 @@ export class PropertiesPanel {
 				hint.dataset.state = state;
 				hint.empty();
 				if (link === null) hint.setText("These layers link to different notes.");
-				else if (!has) hint.setText("Add context: link a brief, research or spec. Agents read it before they design.");
+				else if (!has) hint.setText("Link a brief or spec. Agents read it before they design.");
 				else {
-					hint.appendText("Agents read this note before they design. It's in the ");
+					hint.appendText("Agents read it before they design. Also in the ");
 					const a = hint.createEl("a", { cls: "dc-context-hint-link", text: "Notes tab", href: "#" });
 					a.addEventListener("click", (e) => {
 						e.preventDefault();
 						this.host.showNotes();
 					});
-					hint.appendText(" too.");
+					hint.appendText(".");
 				}
 			},
 		}).update();
@@ -1450,13 +1473,13 @@ export class PropertiesPanel {
 				status.empty();
 				status.removeClass("is-unresolved");
 				if (!from) {
-					status.setText("Keep the copy in a note: this text and the note stay in step.");
+					status.setText("Keep these words in a note, in step both ways.");
 					return;
 				}
 				void this.host.textFromNote(from).then((t) => {
 					if (asked !== key) return;
 					status.toggleClass("is-unresolved", t === null);
-					status.setText(t === null ? (from.property ? `No “${from.property}” property in that note.` : "That note, heading or block isn't in the vault.") : "Kept in step with the note: edit the words here or there.");
+					status.setText(t === null ? (from.property ? `No “${from.property}” property in that note.` : "That note, heading or block isn't in the vault.") : "Edit here or in the note: they stay in step.");
 				});
 			},
 		}).update();
