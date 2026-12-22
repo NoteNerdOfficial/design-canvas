@@ -1,5 +1,6 @@
-import { App, Modal, Notice, Setting, TAbstractFile, TFile, TFolder, getIcon, getIconIds, normalizePath, setIcon } from "obsidian";
+import { App, Modal, Notice, Setting, TAbstractFile, TFile, TFolder, getIcon, getIconIds, normalizePath, requestUrl, setIcon } from "obsidian";
 import { iconDrawing } from "../engine/icons";
+import { DOWNLOADABLE_SETS, type DownloadedSet, downloadedSvg, packSet } from "./icon-sets";
 
 /**
  * The icons icon layers can use: the app's built-in Lucide set, and sets
@@ -19,6 +20,8 @@ const VAULT = "vault:";
 export const DEFAULT_IMPORT_SET = "My icons";
 
 let lucide: string[] | null = null;
+/** Sets downloaded into the icon folder, by id. */
+const downloaded = new Map<string, DownloadedSet>();
 /** Imported icons: set id to icon name to SVG markup. */
 const imported = new Map<string, Map<string, string>>();
 let app: App | null = null;
@@ -36,6 +39,7 @@ export async function loadImportedIcons(a: App, iconFolder: string, changed: () 
 	folder = normalizePath(iconFolder.trim() || "Design icons");
 	onChange = changed;
 	imported.clear();
+	downloaded.clear();
 	const root = a.vault.getAbstractFileByPath(folder);
 	if (root instanceof TFolder) {
 		const read = async (f: TFile, set: string) => {
@@ -46,6 +50,17 @@ export async function loadImportedIcons(a: App, iconFolder: string, changed: () 
 		const jobs: Promise<void>[] = [];
 		for (const child of root.children) {
 			if (child instanceof TFile && child.extension === "svg") jobs.push(read(child, VAULT + DEFAULT_IMPORT_SET));
+			if (child instanceof TFile && child.name.endsWith(".icons.json"))
+				jobs.push(
+					a.vault.cachedRead(child).then((text) => {
+						try {
+							const set = JSON.parse(text) as DownloadedSet;
+							if (set && typeof set.id === "string" && set.icons && typeof set.icons === "object") downloaded.set(set.id, set);
+						} catch {
+							// A damaged file just leaves its set out.
+						}
+					}),
+				);
 			if (child instanceof TFolder) for (const f of child.children) if (f instanceof TFile && f.extension === "svg") jobs.push(read(f, VAULT + child.name));
 		}
 		await Promise.all(jobs);
@@ -65,6 +80,7 @@ export function iconFolder(): string {
 
 export function iconSets(): IconSet[] {
 	const sets: IconSet[] = [{ id: "lucide", label: "Lucide" }];
+	for (const d of [...downloaded.values()].sort((a, b) => a.name.localeCompare(b.name))) sets.push({ id: d.id, label: d.name });
 	const names = [...imported.keys()].sort((a, b) => a.localeCompare(b));
 	for (const id of names) sets.push({ id, label: id.slice(VAULT.length) });
 	return sets;
@@ -72,12 +88,17 @@ export function iconSets(): IconSet[] {
 
 export function iconNames(set: string): string[] {
 	if (set === "lucide") return lucideNames();
+	const d = downloaded.get(set);
+	if (d) return Object.keys(d.icons).sort();
 	return [...(imported.get(set)?.keys() ?? [])].sort();
 }
 
 /** SVG markup of an icon, for the canvas to draw. */
 export function iconSvg(set: string, name: string): string | null {
 	if (set.startsWith(VAULT)) return imported.get(set)?.get(name) ?? null;
+	const d = downloaded.get(set);
+	if (d) return downloadedSvg(d, name);
+	if (set !== "lucide") return null;
 	const el = getIcon(LUCIDE + name) ?? getIcon(name);
 	return el ? el.outerHTML : null;
 }
@@ -104,7 +125,7 @@ export function searchIcons(set: string, query: string, limit = 240): string[] {
  */
 export function renderIcon(el: HTMLElement, set: string, name: string): void {
 	el.empty();
-	if (!set.startsWith(VAULT)) {
+	if (set === "lucide") {
 		setIcon(el, name);
 		return;
 	}
@@ -117,7 +138,7 @@ export function renderIcon(el: HTMLElement, set: string, name: string): void {
 				d: s.d,
 				fill: s.filled ? "currentColor" : "none",
 				stroke: s.stroked ? "currentColor" : "none",
-				"stroke-width": String(d.strokeWidth),
+				"stroke-width": String(s.width),
 				"stroke-linecap": d.linecap,
 				"stroke-linejoin": d.linejoin,
 			},
@@ -219,4 +240,86 @@ class ImportIconsModal extends Modal {
 /** Reloads the sets after an import, then tells the caller. */
 export async function reloadIcons(): Promise<void> {
 	if (app && onChange) await loadImportedIcons(app, folder, onChange);
+}
+
+/** Whether a downloadable set is in the icon folder. */
+export function hasSet(id: string): boolean {
+	return downloaded.has(id);
+}
+
+/** Downloads a set into the icon folder as one file, then reloads the sets. */
+export async function downloadSet(a: App, id: string): Promise<void> {
+	const info = DOWNLOADABLE_SETS.find((s) => s.id === id);
+	if (!info) throw new Error(`Unknown icon set: ${id}`);
+	const res = await requestUrl({ url: info.url, throw: true });
+	const set = packSet(info, res.json);
+	const vault = a.vault;
+	if (!vault.getAbstractFileByPath(folder)) await vault.createFolder(folder).catch(() => undefined);
+	const path = normalizePath(`${folder}/${info.name}.icons.json`);
+	const text = JSON.stringify(set);
+	const existing = vault.getAbstractFileByPath(path);
+	if (existing instanceof TFile) await vault.modify(existing, text);
+	else await vault.create(path, text);
+	await reloadIcons();
+}
+
+/** Moves a downloaded set's file to the system trash. */
+export async function removeSet(a: App, id: string): Promise<void> {
+	const d = downloaded.get(id);
+	if (!d) return;
+	const f = a.vault.getAbstractFileByPath(normalizePath(`${folder}/${d.name}.icons.json`));
+	if (f) await a.vault.trash(f, true);
+	await reloadIcons();
+}
+
+/** Lists the sets that can be downloaded, each with Download or Remove. */
+export class IconSetsModal extends Modal {
+	constructor(app: App, private readonly changed?: (id: string | null) => void) {
+		super(app);
+	}
+
+	onOpen(): void {
+		this.setTitle("Icon sets");
+		this.render();
+	}
+
+	private render(): void {
+		const { contentEl } = this;
+		contentEl.empty();
+		contentEl.createEl("p", { cls: "setting-item-description", text: `Sets are downloaded once from the jsDelivr CDN and saved in ${folder}, so they work offline and travel with the vault. Lucide is built in.` });
+		for (const info of DOWNLOADABLE_SETS) {
+			const have = hasSet(info.id);
+			const row = new Setting(contentEl).setName(info.name).setDesc(`${info.count} icons · ${info.style} · ${info.license}, ${info.author} · ${info.size}`);
+			if (have)
+				row.addButton((b) =>
+					b.setButtonText("Remove").onClick(async () => {
+						b.setDisabled(true);
+						await removeSet(this.app, info.id);
+						this.changed?.(null);
+						this.render();
+					}),
+				);
+			else
+				row.addButton((b) =>
+					b
+						.setButtonText("Download")
+						.setCta()
+						.onClick(async () => {
+							b.setDisabled(true).setButtonText("Downloading…");
+							try {
+								await downloadSet(this.app, info.id);
+								new Notice(`${info.name} icons are ready.`);
+								this.changed?.(info.id);
+							} catch (err) {
+								new Notice(`Couldn't download ${info.name}: ${err instanceof Error ? err.message : String(err)}`);
+							}
+							this.render();
+						}),
+				);
+		}
+	}
+
+	onClose(): void {
+		this.contentEl.empty();
+	}
 }

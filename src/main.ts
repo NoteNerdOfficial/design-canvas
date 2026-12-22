@@ -1,6 +1,6 @@
 import { Notice, Platform, Plugin, TAbstractFile, WorkspaceLeaf, TFile, TFolder, normalizePath } from "obsidian";
 import { setIconProvider } from "./engine/icons";
-import { iconSvg, importIcons, inIconFolder, loadImportedIcons } from "./view/icon-library";
+import { IconSetsModal, iconSvg, importIcons, inIconFolder, loadImportedIcons } from "./view/icon-library";
 import { emptyFile } from "./engine/document";
 import { Camera, ViewOptions } from "./engine/editor";
 import { McpHttpServer } from "./mcp/server";
@@ -51,6 +51,7 @@ export default class DesignCanvasPlugin extends Plugin {
 		for (const ev of ["create", "modify", "delete"] as const) this.registerEvent(this.app.vault.on(ev as "create", (f) => iconsChanged(f)));
 		this.registerEvent(this.app.vault.on("rename", (f, old) => iconsChanged(f, old)));
 		this.addCommand({ id: "import-icons", name: "Import icons", callback: () => void importIcons(this.app) });
+		this.addCommand({ id: "icon-sets", name: "Download icon sets", callback: () => new IconSetsModal(this.app).open() });
 
 		this.registerView(VIEW_TYPE_DESIGN, (leaf) => new DesignView(leaf, this));
 		this.registerExtensions([DESIGN_EXTENSION], VIEW_TYPE_DESIGN);

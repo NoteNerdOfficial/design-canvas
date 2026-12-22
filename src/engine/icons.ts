@@ -12,6 +12,8 @@ export interface IconShape {
 	d: string;
 	filled: boolean;
 	stroked: boolean;
+	/** This shape's stroke width, in the drawing's units. */
+	width: number;
 }
 
 export interface IconDrawing {
@@ -115,21 +117,38 @@ export function parseIconSvg(source: string): IconDrawing {
 	const box: [number, number, number, number] =
 		vb.length === 4 && vb.every(Number.isFinite) && vb[2] > 0 && vb[3] > 0 ? [vb[0], vb[1], vb[2], vb[3]] : [0, 0, num(svg.attrs.width, 24), num(svg.attrs.height, 24)];
 	const shapes: IconShape[] = [];
-	const walk = (el: XNode, fill: boolean, stroke: boolean) => {
+	// Stroke settings may sit on the svg, a group or each shape; inner ones win.
+	let linecap: string | null = svg.attrs["stroke-linecap"] ?? null;
+	let linejoin: string | null = svg.attrs["stroke-linejoin"] ?? null;
+	const walk = (el: XNode, fill: boolean, stroke: boolean, width: number) => {
 		const f = paints(el.attrs.fill, fill);
 		const s = paints(el.attrs.stroke, stroke);
+		const w = num(el.attrs["stroke-width"], width);
 		const d = shapeData(el);
-		if (d && (f || s)) shapes.push({ d, filled: f, stroked: s });
-		if (el.tag === "svg" || el.tag === "g") for (const c of el.children) walk(c, f, s);
+		if (d && (f || s)) {
+			shapes.push({ d, filled: f, stroked: s, width: w });
+			if (s) {
+				linecap ??= el.attrs["stroke-linecap"] ?? null;
+				linejoin ??= el.attrs["stroke-linejoin"] ?? null;
+			}
+		}
+		if (el.tag === "svg" || el.tag === "g") {
+			if (el.tag === "g" && s) {
+				linecap ??= el.attrs["stroke-linecap"] ?? null;
+				linejoin ??= el.attrs["stroke-linejoin"] ?? null;
+			}
+			for (const c of el.children) walk(c, f, s, w);
+		}
 	};
-	// An SVG with no fill attribute fills its shapes in black, as browsers do.
-	walk(svg, true, false);
+	// An SVG with no fill attribute fills its shapes in black, as browsers do; strokes are 1 wide unless set.
+	walk(svg, true, false, 1);
+	const firstStroked = shapes.find((s) => s.stroked);
 	return {
 		box,
 		shapes,
-		strokeWidth: num(svg.attrs["stroke-width"], 2),
-		linecap: svg.attrs["stroke-linecap"] ?? "round",
-		linejoin: svg.attrs["stroke-linejoin"] ?? "round",
+		strokeWidth: firstStroked?.width ?? num(svg.attrs["stroke-width"], 2),
+		linecap: linecap ?? "round",
+		linejoin: linejoin ?? "round",
 	};
 }
 
@@ -150,12 +169,12 @@ export function iconSvgBody(n: DNode, color: string, opacity = 1): string {
 	const d = iconOf(n);
 	if (!d) return "";
 	const fit = iconFit(d, n.width, n.height);
-	const sw = iconStrokeWidth(n, d);
+	const k = iconStrokeWidth(n, d) / (d.strokeWidth || 1);
 	const op = opacity < 1 ? ` opacity="${r(opacity)}"` : "";
 	const paths = d.shapes
 		.map(
 			(s) =>
-				`<path d="${s.d}" fill="${s.filled ? color : "none"}"${s.stroked ? ` stroke="${color}" stroke-width="${r(sw)}" stroke-linecap="${d.linecap}" stroke-linejoin="${d.linejoin}"` : ""}/>`,
+				`<path d="${s.d}" fill="${s.filled ? color : "none"}"${s.stroked ? ` stroke="${color}" stroke-width="${r(s.width * k)}" stroke-linecap="${d.linecap}" stroke-linejoin="${d.linejoin}"` : ""}/>`,
 		)
 		.join("");
 	return `<g transform="translate(${r(fit.x)} ${r(fit.y)}) scale(${r(fit.scale)})"${op}>${paths}</g>`;

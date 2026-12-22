@@ -177,14 +177,17 @@ function drawIcon(ctx: CanvasRenderingContext2D, n: DNode, color: string | null)
 	ctx.scale(fit.scale, fit.scale);
 	ctx.fillStyle = color;
 	ctx.strokeStyle = color;
-	ctx.lineWidth = iconStrokeWidth(n, d);
+	const k = iconStrokeWidth(n, d) / (d.strokeWidth || 1);
 	ctx.lineCap = d.linecap as CanvasLineCap;
 	ctx.lineJoin = d.linejoin as CanvasLineJoin;
 	for (const s of d.shapes) {
 		let p = iconPaths.get(s);
 		if (!p) iconPaths.set(s, (p = new Path2D(s.d)));
 		if (s.filled) ctx.fill(p);
-		if (s.stroked) ctx.stroke(p);
+		if (s.stroked) {
+			ctx.lineWidth = s.width * k;
+			ctx.stroke(p);
+		}
 	}
 	ctx.restore();
 }

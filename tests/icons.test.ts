@@ -59,3 +59,12 @@ describe("icons", () => {
 		expect(() => applyAgentOps(ed, [{ op: "update", id: n.id, props: { icon: "" } }])).toThrow(/icon name/);
 	});
 });
+
+describe("icon stroke settings", () => {
+	it("takes stroke settings from groups and shapes", () => {
+		const d = parseIconSvg(`<svg viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="square" stroke-width="1.5"><path d="M0 0L4 4"/><path stroke-width="3" d="M1 1L2 2"/></g></svg>`);
+		expect(d.strokeWidth).toBe(1.5);
+		expect(d.linecap).toBe("square");
+		expect(d.shapes.map((s) => [s.stroked, s.filled, s.width])).toEqual([[true, false, 1.5], [true, false, 3]]);
+	});
+});

@@ -1,5 +1,5 @@
 import { IconPicker } from "./icon-picker";
-import { importIcons, iconNames, iconSets, reloadIcons, renderIcon } from "./icon-library";
+import { IconSetsModal, importIcons, iconNames, iconSets, reloadIcons, renderIcon } from "./icon-library";
 import { App, setIcon, setTooltip } from "obsidian";
 import type { CodeFormat } from "../engine/code";
 import { Editor, ViewOptions } from "../engine/editor";
@@ -1013,21 +1013,38 @@ export class PropertiesPanel {
 
 		const sets = iconSets();
 		const IMPORT = "__import__";
+		const MORE = "__more__";
+		const useSet = (v: string) => {
+			const names = iconNames(v);
+			this.edit((n) => {
+				n.iconSet = v;
+				if (!names.includes(n.icon ?? "")) n.icon = names[0] ?? n.icon;
+			}, "iconSet");
+		};
 		const lib = dropdown<string>(
 			body,
-			[...sets.map((s) => ({ value: s.id, label: s.label })), { value: IMPORT, label: "Import icons…", icon: "upload" }],
+			[
+				...sets.map((s) => ({ value: s.id, label: s.label })),
+				{ value: MORE, label: "Get more sets…", icon: "download" },
+				{ value: IMPORT, label: "Import icons…", icon: "upload" },
+			],
 			(v) => {
 				if (v === IMPORT) {
 					lib.set(set() ?? "lucide");
 					void runImport();
 					return;
 				}
+				if (v === MORE) {
+					lib.set(set() ?? "lucide");
+					// A set just downloaded goes straight onto the selection.
+					new IconSetsModal(this.host.app, (id) => {
+						if (id) useSet(id);
+						this.render();
+					}).open();
+					return;
+				}
 				// Switching sets keeps the name when the new set has it, else takes its first icon.
-				const names = iconNames(v);
-				this.edit((n) => {
-					n.iconSet = v;
-					if (!names.includes(n.icon ?? "")) n.icon = names[0] ?? n.icon;
-				}, "iconSet");
+				useSet(v);
 				show();
 			},
 			{ title: "Icon set", cls: "dc-icon-set" },
