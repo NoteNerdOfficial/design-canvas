@@ -187,19 +187,6 @@ The agents start as Claude Code sessions in a new Terminus group. Each gets a co
 
 With nothing selected, the properties panel lists every shortcut.
 
-## Install
-
-Design Canvas is in Obsidian's community plugins:
-
-1. Open **Settings › Community plugins** and choose **Browse**.
-2. Search for **Design Canvas**, then choose **Install** and **Enable**.
-
-Or open [Design Canvas in the community plugin directory](https://community.obsidian.md/plugins/design-canvas).
-
-The first time it runs, Design Canvas offers a welcome design: a page each for layout, components and tokens, effects, shader fills, shadows and blurs, agents and your vault, with sticky notes of things to try. It is only added to your vault if you open it, at the top as `Welcome to Design Canvas.design`. Open it later with the **Open welcome design** command or from the plugin's settings.
-
-Create a design of your own with the **Create new design** command or the ribbon icon.
-
 ## Privacy and network use
 
 Your designs are plain files in your vault, and nothing is sent anywhere unless you ask:
@@ -221,3 +208,16 @@ npm test        # runs the engine tests
 ## License
 
 [MIT](LICENSE). Third-party code and data are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+## Install
+
+Design Canvas is in Obsidian's community plugins:
+
+1. Open **Settings › Community plugins** and choose **Browse**.
+2. Search for **Design Canvas**, then choose **Install** and **Enable**.
+
+Or open [Design Canvas in the community plugin directory](https://community.obsidian.md/plugins/design-canvas).
+
+The first time it runs, Design Canvas offers a welcome design: a page each for layout, components and tokens, effects, shader fills, shadows and blurs, agents and your vault, with sticky notes of things to try. It is only added to your vault if you open it, at the top as `Welcome to Design Canvas.design`. Open it later with the **Open welcome design** command or from the plugin's settings.
+
+Create a design of your own with the **Create new design** command or the ribbon icon.
