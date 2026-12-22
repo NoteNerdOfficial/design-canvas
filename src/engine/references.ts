@@ -1,7 +1,10 @@
 import { DNode } from "./types";
 
 /** Splits link text into its path and its "#heading" part. */
-export function splitLink(link: string): { path: string; subpath: string } {
+export function splitLink(raw: string): { path: string; subpath: string } {
+	// Typed wikilinks work too: [[Note#Heading|shown text]].
+	const m = /^\s*!?\[\[([^\]|]*)(?:\|[^\]]*)?\]\]\s*$/.exec(raw);
+	const link = m ? m[1] : raw;
 	const i = link.indexOf("#");
 	return i < 0 ? { path: link, subpath: "" } : { path: link.slice(0, i), subpath: link.slice(i) };
 }

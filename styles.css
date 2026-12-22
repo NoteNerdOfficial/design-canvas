@@ -1064,3 +1064,14 @@ body.dc-scrubbing * {
 	white-space: pre;
 	resize: vertical;
 }
+
+/* Viewer (phones and tablets) */
+
+.dc-root.dc-viewer {
+	grid-template-columns: minmax(0, 1fr);
+}
+
+.dc-viewer .dc-canvas {
+	touch-action: none;
+	-webkit-touch-callout: none;
+}

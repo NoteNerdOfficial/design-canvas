@@ -71,9 +71,9 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Templates; turn a note into a design
 
 ### Phase 6: Feel and polish (ongoing)
-- Smooth drags, snapping thresholds, cursor states, 60 fps on large files
-- Code export
-- Read-only viewer on mobile
+- [x] Smooth drags, snapping thresholds, cursor states, 60 fps on large files (cached frame bitmaps, text layout cache; about 58 fps panning 6,400 layers)
+- [x] Code export (HTML or JSX with CSS: flexbox from auto layout, custom properties from variables; `get_code` agent tool)
+- [x] Read-only viewer on mobile (pan, pinch, double tap to zoom to a frame, tap to follow links; capture and the agent server stay desktop-only)
 
 ## How we work
 

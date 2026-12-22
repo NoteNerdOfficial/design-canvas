@@ -1,4 +1,4 @@
-import { App, Notice, PluginSettingTab, Setting } from "obsidian";
+import { App, Notice, Platform, PluginSettingTab, Setting } from "obsidian";
 import type DesignCanvasPlugin from "./main";
 
 export interface DesignCanvasSettings {
@@ -46,6 +46,7 @@ export class DesignCanvasSettingTab extends PluginSettingTab {
 					}),
 			);
 
+		if (!Platform.isDesktopApp) return;
 		new Setting(containerEl).setName("Agent server").setHeading();
 		containerEl.createEl("p", {
 			cls: "setting-item-description",

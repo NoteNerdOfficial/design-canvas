@@ -78,6 +78,8 @@ describe("notes, links and templates", () => {
 
 	it("recognises links to a renamed file", () => {
 		expect(splitLink("Folder/Note#Part")).toEqual({ path: "Folder/Note", subpath: "#Part" });
+		expect(splitLink("[[Folder/Note#Part|Shown]]")).toEqual({ path: "Folder/Note", subpath: "#Part" });
+		expect(splitLink(" [[Note]] ")).toEqual({ path: "Note", subpath: "" });
 		expect(linkMeant("Folder/Note#Part", "Folder/Note.md")).toBe(true);
 		expect(linkMeant("note", "Folder/Note.md")).toBe(true);
 		expect(linkMeant("Other", "Folder/Note.md")).toBe(false);

@@ -1,9 +1,10 @@
-import { Menu, Notice, Scope, TFile, TextFileView, WorkspaceLeaf, normalizePath, setIcon, setTooltip } from "obsidian";
+import { Menu, Notice, Platform, Scope, TFile, TextFileView, WorkspaceLeaf, normalizePath, setIcon, setTooltip } from "obsidian";
 import { emptyFile } from "../engine/document";
 import { Camera, Editor, Tool } from "../engine/editor";
 import { exportPng, exportSvg, svgImageData } from "../engine/export";
 import { Point } from "../engine/geometry";
 import { Interaction } from "../engine/interaction";
+import { ViewerInput } from "../engine/viewer-input";
 import { handleKeyDown, handleKeyUp } from "../engine/keys";
 import { Renderer, Theme } from "../engine/render";
 import { CanvasTextMeasurer } from "../engine/text";
@@ -51,6 +52,9 @@ export class DesignView extends TextFileView {
 	readonly measurer = new CanvasTextMeasurer();
 	private renderer: Renderer | null = null;
 	private interaction: Interaction | null = null;
+	/** On phones and tablets designs open in a viewer: pan, zoom and follow links, no editing. */
+	readonly viewer = Platform.isMobile;
+	private viewerInput: ViewerInput | null = null;
 	private layers: LayersPanel | null = null;
 	private props: PropertiesPanel | null = null;
 	private canvasEl: HTMLCanvasElement | null = null;
@@ -110,7 +114,7 @@ export class DesignView extends TextFileView {
 
 	/** Opens a layer's link in a new tab, so the design stays open; split opens it beside the design. */
 	openLink(link: string, split: boolean): void {
-		const { path } = splitLink(link);
+		const { path, subpath } = splitLink(link);
 		if (/^[a-z][a-z0-9+.-]*:\/\//i.test(link)) {
 			window.open(link);
 			return;
@@ -119,7 +123,7 @@ export class DesignView extends TextFileView {
 			new Notice(`No note named ${path}`);
 			return;
 		}
-		void this.app.workspace.openLinkText(link, this.file?.path ?? "", split ? "split" : "tab");
+		void this.app.workspace.openLinkText(path + subpath, this.file?.path ?? "", split ? "split" : "tab");
 	}
 
 	openVariables(): void {
@@ -236,6 +240,17 @@ export class DesignView extends TextFileView {
 	async onOpen(): Promise<void> {
 		this.containerEl.addClass("dc-view");
 		const root = this.contentEl.createDiv({ cls: "dc-root" });
+		if (this.viewer) {
+			root.addClass("dc-viewer");
+			const stage = root.createDiv({ cls: "dc-stage" });
+			const canvas = stage.createEl("canvas", { cls: "dc-canvas" });
+			this.canvasEl = canvas;
+			this.renderer = new Renderer(canvas, this.editor);
+			this.viewerInput = new ViewerInput(canvas, this.editor, { openLink: (link) => this.openLink(link, false) });
+			this.buildZoomControl(stage);
+			this.watch(stage);
+			return;
+		}
 		const layersEl = root.createDiv();
 		const stage = root.createDiv({ cls: "dc-stage" });
 		const propsEl = root.createDiv();
@@ -266,7 +281,26 @@ export class DesignView extends TextFileView {
 		this.buildToolbar(stage);
 		this.setupDrop(stage);
 		this.buildZoomControl(stage);
+		this.watch(stage);
 
+		// Obsidian's key scopes skip a bare modifier press, so watch Alt here.
+		this.registerDomEvent(window, "keydown", (e) => {
+			if (e.key === "Alt" && !e.repeat && this.interaction && this.app.workspace.getActiveViewOfType(DesignView) === this) this.interaction.setAlt(true);
+		});
+		this.registerDomEvent(window, "keyup", (e) => {
+			if (this.interaction) handleKeyUp(e, this.editor, this.interaction);
+		});
+		this.registerDomEvent(window, "blur", () => {
+			this.interaction?.setAlt(false);
+			if (this.editor.spacePan) {
+				this.editor.spacePan = false;
+				this.interaction?.updateCursor();
+			}
+		});
+	}
+
+	/** Redraws and saves on edits, follows the theme, size and images: shared by the editor and the viewer. */
+	private watch(stage: HTMLElement): void {
 		const ed = this.editor;
 		const redraw = () => this.renderer?.schedule();
 		ed.on("doc", (info) => {
@@ -283,21 +317,6 @@ export class DesignView extends TextFileView {
 		ed.on("tool", () => {
 			this.updateToolbar();
 			this.interaction?.updateCursor();
-		});
-
-		// Obsidian's key scopes skip a bare modifier press, so watch Alt here.
-		this.registerDomEvent(window, "keydown", (e) => {
-			if (e.key === "Alt" && !e.repeat && this.interaction && this.app.workspace.getActiveViewOfType(DesignView) === this) this.interaction.setAlt(true);
-		});
-		this.registerDomEvent(window, "keyup", (e) => {
-			if (this.interaction) handleKeyUp(e, this.editor, this.interaction);
-		});
-		this.registerDomEvent(window, "blur", () => {
-			this.interaction?.setAlt(false);
-			if (ed.spacePan) {
-				ed.spacePan = false;
-				this.interaction?.updateCursor();
-			}
 		});
 
 		this.resizeObserver = new ResizeObserver(() => this.resize());
@@ -323,6 +342,7 @@ export class DesignView extends TextFileView {
 	async onClose(): Promise<void> {
 		this.resizeObserver?.disconnect();
 		this.interaction?.dispose();
+		this.viewerInput?.dispose();
 		this.renderer?.dispose();
 		this.layers?.dispose();
 		this.props?.dispose();

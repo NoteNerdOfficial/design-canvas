@@ -1,4 +1,4 @@
-import { Notice, Plugin, TFile, TFolder, normalizePath } from "obsidian";
+import { Notice, Platform, Plugin, TFile, TFolder, normalizePath } from "obsidian";
 import { emptyFile } from "./engine/document";
 import { Camera } from "./engine/editor";
 import { McpHttpServer } from "./mcp/server";
@@ -50,8 +50,11 @@ export default class DesignCanvasPlugin extends Plugin {
 			},
 		});
 
-		this.registerView(VIEW_TYPE_CAPTURE, (leaf) => new CaptureView(leaf, this));
-		this.addCommand({ id: "capture-website", name: "Capture website", callback: () => void this.openCapture() });
+		// Website capture needs the desktop app's web views.
+		if (Platform.isDesktopApp) {
+			this.registerView(VIEW_TYPE_CAPTURE, (leaf) => new CaptureView(leaf, this));
+			this.addCommand({ id: "capture-website", name: "Capture website", callback: () => void this.openCapture() });
+		}
 		this.registerEvent(
 			this.app.workspace.on("active-leaf-change", (leaf) => {
 				if (leaf?.view instanceof DesignView && leaf.view.file) this.lastDesignPath = leaf.view.file.path;
@@ -103,12 +106,12 @@ export default class DesignCanvasPlugin extends Plugin {
 		this.addCommand({
 			id: "edit-variables",
 			name: "Edit variables",
-			checkCallback: (checking) => this.withView(checking, (v) => v.openVariables()),
+			checkCallback: (checking) => this.withView(checking, (v) => v.openVariables(), true),
 		});
 		this.addCommand({
 			id: "place-image",
 			name: "Place image from vault",
-			checkCallback: (checking) => this.withView(checking, (v) => void v.placeImage()),
+			checkCallback: (checking) => this.withView(checking, (v) => void v.placeImage(), true),
 		});
 		this.registerEvent(
 			this.app.vault.on("rename", (file, oldPath) => {
@@ -145,7 +148,8 @@ export default class DesignCanvasPlugin extends Plugin {
 	async restartMcp(): Promise<void> {
 		this.mcp?.stop();
 		this.mcpError = "";
-		if (!this.settings.mcpEnabled) return;
+		// The server needs Node's http module, which only the desktop app has.
+		if (!this.settings.mcpEnabled || !Platform.isDesktopApp) return;
 		this.mcp ??= new McpHttpServer(createTools({ app: this.app, createDesign: (path) => this.createDesign(undefined, path, false) }), {
 			name: "design-canvas",
 			version: this.manifest.version,
@@ -173,9 +177,9 @@ export default class DesignCanvasPlugin extends Plugin {
 		return this.mcp?.running ? `Running at http://127.0.0.1:${this.settings.mcpPort}/mcp` : "Starting…";
 	}
 
-	private withView(checking: boolean, fn: (view: DesignView) => void): boolean {
+	private withView(checking: boolean, fn: (view: DesignView) => void, edits = false): boolean {
 		const view = this.app.workspace.getActiveViewOfType(DesignView);
-		if (!view) return false;
+		if (!view || (edits && view.viewer)) return false;
 		if (!checking) fn(view);
 		return true;
 	}
