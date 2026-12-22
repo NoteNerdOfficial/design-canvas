@@ -2,7 +2,7 @@ import { makeNode } from "./document";
 import { Editor } from "./editor";
 import { Matrix, Point, Rect, apply, applyVector, invert, matrixRotation, rectFromPoints, unionRects } from "./geometry";
 import { Handle, Renderer, selectionBox, selectionHandles } from "./render";
-import { Edge, snapRect } from "./snap";
+import { Edge, measureBetween, snapRect } from "./snap";
 import { TextEditOverlay } from "./text-edit";
 import { DNode, NodeType, TextResize } from "./types";
 
@@ -94,6 +94,7 @@ export class Interaction {
 				this.editor.hoverLabel = null;
 				this.editor.emit("overlay");
 			}
+			if (!this.drag) this.updateMeasure();
 		});
 		on("blur", () => {
 			if (this.editor.spacePan) {
@@ -186,10 +187,40 @@ export class Interaction {
 		return out;
 	}
 
-	private snap(r: Rect, targets: Rect[], e: MouseEvent, x: Edge[] = ["min", "mid", "max"], y: Edge[] = ["min", "mid", "max"]) {
+	private snap(r: Rect, targets: Rect[], e: MouseEvent, x: Edge[] = ["min", "mid", "max"], y: Edge[] = ["min", "mid", "max"], spacing = false) {
 		// Holding Ctrl turns snapping off for fine placement.
-		if (e.ctrlKey && !e.metaKey) return { dx: 0, dy: 0, guides: [] };
-		return snapRect(r, targets, this.threshold, { x, y });
+		if (e.ctrlKey && !e.metaKey) return { dx: 0, dy: 0, guides: [], measures: [] };
+		return snapRect(r, targets, this.threshold, { x, y, spacing });
+	}
+
+	// ------------------------------------------------------------ measuring
+
+	private altHeld = false;
+
+	/** Holding Alt with a selection shows distances to the hovered layer or the parent frame. */
+	setAlt(down: boolean): void {
+		this.altHeld = down;
+		this.updateMeasure();
+	}
+
+	private updateMeasure(): void {
+		const ed = this.editor;
+		let measures: typeof ed.measures = [];
+		let target: string | null = null;
+		const box = ed.selection.length ? ed.selectionBounds() : null;
+		if (this.altHeld && !this.drag && box && ed.tool === "move" && !ed.editingTextId) {
+			if (ed.hover && !ed.selection.includes(ed.hover) && ed.doc.nodes.has(ed.hover)) target = ed.hover;
+			else {
+				const parent = ed.doc.get(ed.doc.must(ed.selection[0]).parent ?? "");
+				if (parent && parent.type !== "page" && ed.selection.every((id) => ed.doc.must(id).parent === parent.id)) target = parent.id;
+			}
+			if (target) measures = measureBetween(box, ed.doc.worldBounds(target));
+		}
+		const changed = target !== ed.measureTarget || JSON.stringify(measures) !== JSON.stringify(ed.measures);
+		if (!changed) return;
+		ed.measures = measures;
+		ed.measureTarget = target;
+		ed.emit("overlay");
 	}
 
 	// ------------------------------------------------------------ pointer
@@ -383,6 +414,8 @@ export class Interaction {
 			ed.hoverLabel = label;
 			ed.emit("overlay");
 		}
+		this.altHeld = e.altKey;
+		this.updateMeasure();
 		this.updateCursor(screen);
 	}
 
@@ -413,10 +446,11 @@ export class Interaction {
 			delta.y = Math.round(d.bounds.y + delta.y) - d.bounds.y;
 		}
 		const moved = { ...d.bounds, x: d.bounds.x + delta.x, y: d.bounds.y + delta.y };
-		const snap = this.snap(moved, d.targets, e, e.shiftKey && delta.x === 0 ? [] : undefined, e.shiftKey && delta.y === 0 ? [] : undefined);
+		const snap = this.snap(moved, d.targets, e, e.shiftKey && delta.x === 0 ? [] : undefined, e.shiftKey && delta.y === 0 ? [] : undefined, true);
 		delta.x += snap.dx;
 		delta.y += snap.dy;
 		ed.guides = snap.guides;
+		ed.measures = snap.measures;
 		ed.transact("Move", (t) => ed.moveBy(t, d.ids, delta, d.starts));
 	}
 
@@ -669,6 +703,7 @@ export class Interaction {
 			}
 		}
 		ed.guides = [];
+		ed.measures = [];
 		this.updateCursor();
 		ed.emit("overlay");
 	}

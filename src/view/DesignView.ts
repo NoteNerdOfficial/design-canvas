@@ -1,13 +1,15 @@
 import { Menu, Notice, Scope, TFile, TextFileView, WorkspaceLeaf, normalizePath, setIcon, setTooltip } from "obsidian";
 import { emptyFile } from "../engine/document";
 import { Camera, Editor, Tool } from "../engine/editor";
-import { exportPng, exportSvg } from "../engine/export";
+import { exportPng, exportSvg, svgImageData } from "../engine/export";
+import { Point } from "../engine/geometry";
 import { Interaction } from "../engine/interaction";
 import { handleKeyDown, handleKeyUp } from "../engine/keys";
 import { Renderer, Theme } from "../engine/render";
 import { CanvasTextMeasurer } from "../engine/text";
 import { DesignFile } from "../engine/types";
 import type DesignCanvasPlugin from "../main";
+import { VaultImages, isImageFile, naturalSize, pickImage, saveAttachment } from "./images";
 import { LayersPanel } from "./layers";
 import { PropertiesPanel } from "./properties";
 
@@ -23,6 +25,12 @@ const TOOLS: { tool: Tool; icon: string; label: string; key: string }[] = [
 	{ tool: "line", icon: "minus", label: "Line", key: "L" },
 	{ tool: "text", icon: "type", label: "Text", key: "T" },
 ];
+
+interface DragManagerLike {
+	draggable?: { type?: string; file?: unknown; files?: unknown[] } | null;
+}
+
+const IMAGE_MIME = /^image\/(png|jpe?g|gif|webp|svg\+xml|bmp|avif)$/;
 
 function parseFile(data: string): DesignFile {
 	if (!data.trim()) return emptyFile();
@@ -47,11 +55,14 @@ export class DesignView extends TextFileView {
 	private lastSaved = "";
 	private loadError: string | null = null;
 	private placedCamera = false;
+	readonly images: VaultImages;
 	private loaded = false;
 
 	constructor(leaf: WorkspaceLeaf, private readonly plugin: DesignCanvasPlugin) {
 		super(leaf);
 		this.editor = new Editor(emptyFile(), this.measurer);
+		this.images = new VaultImages(this.app, () => this.renderer?.schedule());
+		this.editor.images = this.images;
 		this.scope = new Scope(this.app.scope);
 		// Every key reaches the canvas first while this view is active; keys it does not use go on to Obsidian.
 		this.scope.register(null, null, (evt) => {
@@ -75,15 +86,107 @@ export class DesignView extends TextFileView {
 
 	private keyHost = {
 		copy: (text: string) => void navigator.clipboard.writeText(text),
-		readClipboard: async () => {
-			try {
-				return await navigator.clipboard.readText();
-			} catch {
-				return "";
-			}
-		},
+		paste: () => this.paste(),
 		exportSelection: (format: "png" | "svg") => void this.exportSelection(format),
+		placeImage: () => void this.placeImage(),
 	};
+
+	/** Pastes layers copied from a design, else an image, else plain text. */
+	async paste(): Promise<void> {
+		let text = "";
+		try {
+			text = await navigator.clipboard.readText();
+		} catch {
+			text = "";
+		}
+		if (text && Editor.isClipboardData(text)) {
+			this.editor.paste(text);
+			return;
+		}
+		try {
+			for (const item of await navigator.clipboard.read()) {
+				const type = item.types.find((t) => IMAGE_MIME.test(t));
+				if (!type) continue;
+				const blob = await item.getType(type);
+				const ext = type === "image/jpeg" ? "jpg" : type === "image/svg+xml" ? "svg" : type.slice(6);
+				await this.addImageData(`Pasted image ${window.moment().format("YYYYMMDDHHmmss")}.${ext}`, await blob.arrayBuffer());
+				return;
+			}
+		} catch {
+			// No image on the clipboard, or no permission to read one.
+		}
+		if (text) this.editor.pasteText(text);
+	}
+
+	/** Lets you choose a vault image and places it in the middle of the view. */
+	async placeImage(at?: Point): Promise<void> {
+		const file = await pickImage(this.app);
+		if (file) await this.addImageFile(file, at);
+	}
+
+	private async addImageFile(file: TFile, at?: Point): Promise<void> {
+		const size = await naturalSize(this.images, file.path);
+		this.editor.insertImage(file.path, size, at, file.basename);
+		this.canvasEl?.focus();
+	}
+
+	/** Saves image bytes as an attachment, then places the new file. */
+	private async addImageData(name: string, data: ArrayBuffer, at?: Point): Promise<void> {
+		try {
+			const file = await saveAttachment(this.app, name, data, this.file?.path ?? "");
+			await this.addImageFile(file, at);
+		} catch (err) {
+			new Notice(`Could not add the image: ${err instanceof Error ? err.message : String(err)}`);
+		}
+	}
+
+	/** World point under a mouse event on the stage. */
+	private worldAt(e: MouseEvent): Point | undefined {
+		const r = this.canvasEl?.getBoundingClientRect();
+		return r ? this.editor.screenToWorld({ x: e.clientX - r.left, y: e.clientY - r.top }) : undefined;
+	}
+
+	/** Image files dragged from Obsidian's file list, if that is what is being dragged. */
+	private draggedVaultImages(): TFile[] {
+		const dm = (this.app as unknown as { dragManager?: DragManagerLike }).dragManager;
+		const d = dm?.draggable;
+		if (!d) return [];
+		const files = d.type === "file" ? [d.file] : d.type === "files" ? d.files ?? [] : [];
+		return files.filter((f): f is TFile => f instanceof TFile && isImageFile(f));
+	}
+
+	private setupDrop(stage: HTMLElement): void {
+		this.registerDomEvent(stage, "dragover", (e) => {
+			const hasFiles = e.dataTransfer?.types.includes("Files");
+			if (!hasFiles && !this.draggedVaultImages().length) return;
+			e.preventDefault();
+			if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+			stage.addClass("is-drop-target");
+		});
+		this.registerDomEvent(stage, "dragleave", (e) => {
+			if (e.target === stage || !stage.contains(e.relatedTarget as Node | null)) stage.removeClass("is-drop-target");
+		});
+		this.registerDomEvent(stage, "drop", (e) => {
+			stage.removeClass("is-drop-target");
+			const at = this.worldAt(e);
+			const vault = this.draggedVaultImages();
+			const files = [...(e.dataTransfer?.files ?? [])].filter((f) => IMAGE_MIME.test(f.type));
+			if (!vault.length && !files.length) return;
+			e.preventDefault();
+			e.stopPropagation();
+			void (async () => {
+				// Several images land side by side, starting at the drop point.
+				let offset = 0;
+				const place = async (fn: (p: Point | undefined) => Promise<void>) => {
+					await fn(at ? { x: at.x + offset, y: at.y } : undefined);
+					const placed = this.editor.selectedNodes()[0];
+					if (placed) offset += placed.width + 24;
+				};
+				for (const f of vault) await place((p) => this.addImageFile(f, p));
+				for (const f of files) await place(async (p) => this.addImageData(f.name || "Image.png", await f.arrayBuffer(), p));
+			})();
+		});
+	}
 
 	async onOpen(): Promise<void> {
 		this.containerEl.addClass("dc-view");
@@ -101,9 +204,17 @@ export class DesignView extends TextFileView {
 			renameLabel: (id) => this.renameFrame(id),
 		});
 		this.layers = new LayersPanel(layersEl, this.editor);
-		this.props = new PropertiesPanel(propsEl, this.editor, { exportSelection: (f) => void this.exportSelection(f) });
+		this.props = new PropertiesPanel(propsEl, this.editor, {
+			exportSelection: (f) => void this.exportSelection(f),
+			chooseImage: async () => (await pickImage(this.app))?.path ?? null,
+			imageUrl: (path) => {
+				const file = this.app.vault.getAbstractFileByPath(path);
+				return file instanceof TFile ? this.app.vault.getResourcePath(file) : null;
+			},
+		});
 
 		this.buildToolbar(stage);
+		this.setupDrop(stage);
 		this.buildZoomControl(stage);
 
 		const ed = this.editor;
@@ -124,10 +235,15 @@ export class DesignView extends TextFileView {
 			this.interaction?.updateCursor();
 		});
 
+		// Obsidian's key scopes skip a bare modifier press, so watch Alt here.
+		this.registerDomEvent(window, "keydown", (e) => {
+			if (e.key === "Alt" && !e.repeat && this.interaction && this.app.workspace.getActiveViewOfType(DesignView) === this) this.interaction.setAlt(true);
+		});
 		this.registerDomEvent(window, "keyup", (e) => {
 			if (this.interaction) handleKeyUp(e, this.editor, this.interaction);
 		});
 		this.registerDomEvent(window, "blur", () => {
+			this.interaction?.setAlt(false);
 			if (ed.spacePan) {
 				ed.spacePan = false;
 				this.interaction?.updateCursor();
@@ -137,6 +253,14 @@ export class DesignView extends TextFileView {
 		this.resizeObserver = new ResizeObserver(() => this.resize());
 		this.resizeObserver.observe(stage);
 		this.registerEvent(this.app.workspace.on("css-change", () => this.applyTheme()));
+		this.registerEvent(
+			this.app.vault.on("modify", (file) => {
+				if (file instanceof TFile && isImageFile(file) && this.images.get(file.path)) {
+					this.images.forget(file.path);
+					redraw();
+				}
+			}),
+		);
 		this.applyTheme();
 		this.resize();
 		// Web fonts may arrive after the first draw; measure text again when they do.
@@ -152,6 +276,7 @@ export class DesignView extends TextFileView {
 		this.renderer?.dispose();
 		this.layers?.dispose();
 		this.props?.dispose();
+		this.images.dispose();
 	}
 
 	private resize(): void {
@@ -254,6 +379,11 @@ export class DesignView extends TextFileView {
 			this.toolButtons.set(t.tool, b);
 			if (t.tool === "hand") bar.createDiv({ cls: "dc-toolbar-sep" });
 		}
+		const img = bar.createEl("button", { cls: "dc-tool clickable-icon" });
+		setIcon(img, "image");
+		setTooltip(img, "Image (⇧⌘K)", { placement: "top" });
+		img.setAttr("aria-label", "Image");
+		img.addEventListener("click", () => void this.placeImage());
 		this.updateToolbar();
 	}
 
@@ -304,13 +434,9 @@ export class DesignView extends TextFileView {
 			}));
 		}
 		menu.addItem((i) =>
-			i.setTitle("Paste").setIcon("clipboard-paste").onClick(async () => {
-				const t = await this.keyHost.readClipboard();
-				if (!t) return;
-				if (Editor.isClipboardData(t)) ed.paste(t);
-				else ed.pasteText(t);
-			}),
+			i.setTitle("Paste").setIcon("clipboard-paste").onClick(() => void this.paste()),
 		);
+		menu.addItem((i) => i.setTitle("Place image…").setIcon("image").onClick(() => void this.placeImage(this.worldAt(e))));
 		if (has) {
 			menu.addItem((i) => i.setTitle("Duplicate").setIcon("copy-plus").onClick(() => ed.duplicateSelection()));
 			menu.addItem((i) => i.setTitle("Delete").setIcon("trash-2").onClick(() => ed.deleteSelection()));
@@ -358,9 +484,9 @@ export class DesignView extends TextFileView {
 		try {
 			const path = await this.app.fileManager.getAvailablePathForAttachment(`${base}.${format}`, this.file?.path);
 			if (format === "png") {
-				await this.app.vault.createBinary(normalizePath(path), await exportPng(ed.doc, ids, this.measurer, 2));
+				await this.app.vault.createBinary(normalizePath(path), await exportPng(ed.doc, ids, this.measurer, 2, this.images));
 			} else {
-				await this.app.vault.create(normalizePath(path), exportSvg(ed.doc, ids, this.measurer));
+				await this.app.vault.create(normalizePath(path), exportSvg(ed.doc, ids, this.measurer, await svgImageData(ed.doc, ids, this.images)));
 			}
 			new Notice(`Exported ${path}`);
 		} catch (err) {

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Doc, emptyFile, makeNode } from "../src/engine/document";
 import { Editor, luminance } from "../src/engine/editor";
 import { apply, invert, multiply, translateRotate } from "../src/engine/geometry";
-import { snapRect } from "../src/engine/snap";
+import { measureBetween, snapRect } from "../src/engine/snap";
 import { TextMeasurer, layoutText } from "../src/engine/text";
 import { TextStyle } from "../src/engine/types";
 
@@ -204,6 +204,78 @@ describe("canvas colour", () => {
 		const ed = new Editor(emptyFile(), measurer);
 		ed.themeCanvas = "#1e1e1e";
 		ed.pasteText("hi");
-		expect(ed.selectedNodes()[0].fills[0].color).toBe("#ffffff");
+		expect(ed.selectedNodes()[0].fills[0]).toMatchObject({ type: "solid", color: "#ffffff" });
+	});
+});
+
+describe("images", () => {
+	it("places an image as an image-filled rectangle, scaled to fit the view", () => {
+		const ed = new Editor(emptyFile(), measurer);
+		ed.viewport = { width: 1000, height: 800 };
+		const n = ed.insertImage("assets/photo.jpg", { width: 4000, height: 2000 }, { x: 0, y: 0 });
+		expect(n.name).toBe("photo");
+		expect(n.width).toBe(800);
+		expect(n.height).toBe(400);
+		expect([n.x, n.y]).toEqual([-400, -200]);
+		expect(n.fills[0]).toMatchObject({ type: "image", path: "assets/photo.jpg", mode: "fill" });
+	});
+
+	it("keeps small images at their natural size and follows renames", () => {
+		const ed = new Editor(emptyFile(), measurer);
+		const n = ed.insertImage("a.png", { width: 40, height: 30 });
+		expect([n.width, n.height]).toEqual([40, 30]);
+		expect(ed.renameImagePath("a.png", "img/b.png")).toBe(true);
+		expect(ed.doc.must(n.id).fills[0]).toMatchObject({ path: "img/b.png" });
+		ed.undo();
+		expect(ed.doc.must(n.id).fills[0]).toMatchObject({ path: "a.png" });
+	});
+
+	it("computes fill and fit rectangles", async () => {
+		const { imageRect } = await import("../src/engine/images");
+		expect(imageRect(200, 100, 100, 100, "fill")).toEqual({ x: -50, y: 0, width: 200, height: 100 });
+		expect(imageRect(200, 100, 100, 100, "fit")).toEqual({ x: 0, y: 25, width: 100, height: 50 });
+	});
+});
+
+describe("spacing guides", () => {
+	const box = (x: number, y = 0, w = 100, h = 100) => ({ x, y, width: w, height: h });
+
+	it("centres a box between two neighbours", () => {
+		// Gaps 0..100 [box] 300..400: centred position is x=150.
+		const r = snapRect(box(146), [box(0), box(300)], 6);
+		expect(r.dx).toBe(4);
+		expect(r.measures.map((m) => [m.from, m.to])).toEqual([[100, 150], [250, 300]]);
+	});
+
+	it("repeats an existing gap after the last neighbour", () => {
+		// 0..100, gap 40, 140..240; next box should land at 280.
+		const r = snapRect(box(283, 10), [box(0), box(140)], 6);
+		expect(r.dx).toBe(-3);
+		expect(r.measures.map((m) => m.to - m.from)).toEqual([40, 40]);
+	});
+
+	it("ignores boxes that are not in line", () => {
+		const r = snapRect(box(283, 500), [box(0), box(140)], 6);
+		expect(r.dx).toBe(0);
+		expect(r.measures).toEqual([]);
+	});
+
+	it("leaves spacing off unless asked", () => {
+		const r = snapRect(box(146), [box(0), box(300)], 6, { x: ["min", "mid", "max"], y: [] });
+		expect(r.measures).toEqual([]);
+	});
+});
+
+describe("measurements", () => {
+	it("measures to each inner edge of a containing box", () => {
+		const m = measureBetween({ x: 20, y: 30, width: 10, height: 10 }, { x: 0, y: 0, width: 100, height: 100 });
+		expect(m.map((v) => [v.axis, v.to - v.from])).toEqual([["x", 20], ["x", 70], ["y", 30], ["y", 60]]);
+	});
+
+	it("measures the gap between separate boxes, reaching ones out of line", () => {
+		const [h, v] = measureBetween({ x: 0, y: 0, width: 10, height: 10 }, { x: 50, y: 40, width: 10, height: 10 });
+		expect([h.axis, h.from, h.to, h.at]).toEqual(["x", 10, 50, 5]);
+		expect(h.reach).toEqual({ pos: 50, from: 5, to: 40 });
+		expect([v.axis, v.from, v.to]).toEqual(["y", 10, 40]);
 	});
 });

@@ -528,3 +528,53 @@ body.dc-scrubbing * {
 	color: var(--text-normal);
 	white-space: nowrap;
 }
+
+/* ------------------------------------------------------------ images */
+
+.dc-stage.is-drop-target::after {
+	content: "";
+	position: absolute;
+	inset: 8px;
+	border: 2px dashed var(--interactive-accent);
+	border-radius: 12px;
+	pointer-events: none;
+}
+
+.dc-image-fill {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	height: 28px;
+	padding: 0 6px 0 4px;
+	border-radius: 6px;
+	background: var(--background-modifier-form-field);
+	cursor: pointer;
+}
+
+.dc-image-fill:hover {
+	background: var(--background-modifier-hover);
+}
+
+.dc-image-thumb {
+	--dc-thumb: none;
+	flex: none;
+	width: 18px;
+	height: 18px;
+	border-radius: 4px;
+	background: var(--dc-thumb) center / cover no-repeat, var(--background-modifier-border);
+	box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15);
+}
+
+.dc-image-name {
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	font-size: var(--font-ui-smaller);
+}
+
+.dc-image-mode {
+	margin: -2px 0 2px;
+}

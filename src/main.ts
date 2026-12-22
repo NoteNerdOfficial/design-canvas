@@ -45,8 +45,18 @@ export default class DesignCanvasPlugin extends Plugin {
 				);
 			}),
 		);
+		this.addCommand({
+			id: "place-image",
+			name: "Place image from vault",
+			checkCallback: (checking) => this.withView(checking, (v) => void v.placeImage()),
+		});
 		this.registerEvent(
 			this.app.vault.on("rename", (file, oldPath) => {
+				// Open designs keep pointing at images that move or get renamed.
+				for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DESIGN)) {
+					const view = leaf.view;
+					if (view instanceof DesignView) view.editor.renameImagePath(oldPath, file.path);
+				}
 				const cam = this.cameras.get(oldPath);
 				if (cam) {
 					this.cameras.delete(oldPath);

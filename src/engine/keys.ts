@@ -3,9 +3,10 @@ import { Interaction } from "./interaction";
 
 export interface KeyHost {
 	copy(text: string): void;
-	/** Reads the clipboard; resolves to "" when empty or unreadable. */
-	readClipboard(): Promise<string>;
+	/** Pastes whatever the clipboard holds: layers, an image or text. */
+	paste(): Promise<void>;
 	exportSelection?(format: "png" | "svg"): void;
+	placeImage?(): void;
 }
 
 const TOOL_KEYS: Record<string, Tool> = {
@@ -65,13 +66,10 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 			return true;
 		}
 		if (key === "v") {
-			void host.readClipboard().then((text) => {
-				if (!text) return;
-				if (Editor.isClipboardData(text)) editor.paste(text);
-				else editor.pasteText(text);
-			});
+			void host.paste();
 			return true;
 		}
+		if (code === "KeyK" && e.shiftKey && host.placeImage) return run(() => host.placeImage?.());
 		if (key === "d") return run(() => editor.duplicateSelection());
 		if (key === "a") return run(() => editor.selectAll());
 		if (code === "KeyG" && e.altKey) return run(() => editor.frameSelection());
@@ -145,6 +143,10 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 }
 
 export function handleKeyUp(e: KeyboardEvent, editor: Editor, interaction: Interaction): boolean {
+	if (e.key === "Alt") {
+		interaction.setAlt(false);
+		return true;
+	}
 	if (e.key === " " && editor.spacePan) {
 		editor.spacePan = false;
 		interaction.updateCursor();

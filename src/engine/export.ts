@@ -1,5 +1,6 @@
 import { Doc } from "./document";
 import { Rect, multiply } from "./geometry";
+import { ImageSource, imagePathsIn, imageRect } from "./images";
 import { drawNode } from "./render";
 import { TextMeasurer, layoutNodeText, lineHeightOf } from "./text";
 import { DNode } from "./types";
@@ -37,8 +38,14 @@ export function exportBounds(doc: Doc, ids: string[]): Rect {
 	return { x: Math.floor(minX), y: Math.floor(minY), width: Math.ceil(maxX - Math.floor(minX)), height: Math.ceil(maxY - Math.floor(minY)) };
 }
 
-/** Renders nodes to a PNG at the given scale. */
-export async function exportPng(doc: Doc, ids: string[], measurer: TextMeasurer, scale = 2): Promise<ArrayBuffer> {
+/** Nodes and everything inside them. */
+function subtree(doc: Doc, ids: string[]): DNode[] {
+	return ids.flatMap((id) => [doc.must(id), ...doc.descendants(id)]);
+}
+
+/** Renders nodes to a PNG at the given scale, after their images have loaded. */
+export async function exportPng(doc: Doc, ids: string[], measurer: TextMeasurer, scale = 2, images: ImageSource | null = null): Promise<ArrayBuffer> {
+	if (images) await Promise.all(imagePathsIn(subtree(doc, ids)).map((p) => images.load(p)));
 	const b = exportBounds(doc, ids);
 	const canvas = document.createElement("canvas");
 	canvas.width = Math.max(1, Math.round(b.width * scale));
@@ -49,7 +56,7 @@ export async function exportPng(doc: Doc, ids: string[], measurer: TextMeasurer,
 		const pm = doc.parentMatrix(id);
 		const m = multiply([scale, 0, 0, scale, -b.x * scale, -b.y * scale], pm);
 		ctx.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
-		drawNode(ctx, doc, id, { measurer, scale });
+		drawNode(ctx, doc, id, { measurer, scale, images });
 	}
 	const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
 	if (!blob) throw new Error("Could not encode the image");
@@ -60,8 +67,19 @@ function paintAttr(color: string, opacity: number, kind: "fill" | "stroke"): str
 	return opacity < 1 ? `${kind}="${color}" ${kind}-opacity="${num(opacity)}"` : `${kind}="${color}"`;
 }
 
+/** Data URLs for the images these nodes use, for exportSvg. */
+export async function svgImageData(doc: Doc, ids: string[], images: ImageSource | null): Promise<Map<string, { url: string; w: number; h: number }>> {
+	const out = new Map<string, { url: string; w: number; h: number }>();
+	if (!images) return out;
+	for (const path of imagePathsIn(subtree(doc, ids))) {
+		const [url, img] = await Promise.all([images.dataUrl(path), images.load(path)]);
+		if (url && img) out.set(path, { url, w: img.naturalWidth, h: img.naturalHeight });
+	}
+	return out;
+}
+
 /** Builds an SVG of nodes, keeping layers as groups so it opens editable elsewhere. */
-export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer): string {
+export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, imageData: Map<string, { url: string; w: number; h: number }> = new Map()): string {
 	const b = exportBounds(doc, ids);
 	const defs: string[] = [];
 	let uid = 0;
@@ -107,15 +125,28 @@ export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer): stri
 			const w = n.textResize === "width" ? layout?.width ?? n.width : n.width;
 			const x = s.align === "left" ? 0 : s.align === "center" ? w / 2 : w;
 			const lh = lineHeightOf(s);
-			const fill = fills[0];
+			const fill = fills.find((f) => f.type === "solid");
 			const spans = (layout?.lines ?? [])
 				.map((l, i) => `<tspan x="${num(x)}" y="${num(i * lh + lh / 2)}">${esc(l.text) || " "}</tspan>`)
 				.join("");
 			parts.push(
-				`<text font-family="${esc(s.fontFamily)}" font-size="${num(s.fontSize)}" font-weight="${s.fontWeight}"${s.letterSpacing ? ` letter-spacing="${num(s.letterSpacing)}"` : ""} text-anchor="${anchor}" dominant-baseline="central" ${fill ? paintAttr(fill.color, fill.opacity, "fill") : 'fill="none"'}>${spans}</text>`,
+				`<text font-family="${esc(s.fontFamily)}" font-size="${num(s.fontSize)}" font-weight="${s.fontWeight}"${s.letterSpacing ? ` letter-spacing="${num(s.letterSpacing)}"` : ""} text-anchor="${anchor}" dominant-baseline="central" ${fill && fill.type === "solid" ? paintAttr(fill.color, fill.opacity, "fill") : 'fill="none"'}>${spans}</text>`,
 			);
 		} else if (n.type !== "group") {
-			for (const f of fills) if (n.type !== "line") parts.push(shape(n, paintAttr(f.color, f.opacity, "fill")));
+			for (const f of fills) {
+				if (n.type === "line") continue;
+				if (f.type === "solid") {
+					parts.push(shape(n, paintAttr(f.color, f.opacity, "fill")));
+					continue;
+				}
+				const data = imageData.get(f.path);
+				if (!data) continue;
+				const cid = `c${uid++}`;
+				defs.push(`<clipPath id="${cid}">${shape(n, "")}</clipPath>`);
+				const r = imageRect(data.w, data.h, n.width, n.height, f.mode);
+				const op = f.opacity < 1 ? ` opacity="${num(f.opacity)}"` : "";
+				parts.push(`<g clip-path="url(#${cid})"><image href="${data.url}" x="${num(r.x)}" y="${num(r.y)}" width="${num(r.width)}" height="${num(r.height)}" preserveAspectRatio="none"${op}/></g>`);
+			}
 		}
 		let children = n.children.map((c) => visit(c, null)).join("");
 		if (children && n.type === "frame" && n.clipsContent) {

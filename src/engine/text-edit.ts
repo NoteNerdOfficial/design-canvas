@@ -79,12 +79,12 @@ export class TextEditOverlay {
 		const m = this.editor.doc.worldMatrix(n.id);
 		const tl = this.editor.worldToScreen(apply(m, { x: 0, y: 0 }));
 		const s = n.textStyle;
-		const fill = n.fills.find((f) => f.visible);
+		const fill = n.fills.find((f) => f.visible && f.type === "solid");
 		el.style.font = fontString(s, z);
 		el.style.lineHeight = `${lineHeightOf(s) * z}px`;
 		el.style.letterSpacing = `${s.letterSpacing * z}px`;
 		el.style.textAlign = s.align;
-		el.style.color = fill ? fill.color : "#000000";
+		el.style.color = fill && fill.type === "solid" ? fill.color : "#000000";
 		el.style.whiteSpace = n.textResize === "width" ? "pre" : "pre-wrap";
 		// A little extra width keeps the caret visible at the end of a line.
 		el.style.width = `${n.width * z + (n.textResize === "width" ? 4 : 0)}px`;

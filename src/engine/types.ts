@@ -9,7 +9,22 @@ export interface SolidPaint {
 	visible: boolean;
 }
 
-export type Paint = SolidPaint;
+export type ImageScaleMode = "fill" | "fit";
+
+/** An image from the vault, drawn inside the layer's shape. */
+export interface ImagePaint {
+	type: "image";
+	/** Vault path of the image file. */
+	path: string;
+	/** fill crops to cover the shape; fit shows the whole image. */
+	mode: ImageScaleMode;
+	opacity: number;
+	visible: boolean;
+}
+
+export type Paint = SolidPaint | ImagePaint;
+
+export const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif"];
 
 export interface Stroke {
 	color: string;

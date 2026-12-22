@@ -46,8 +46,8 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Align and distribute
 - [x] Export the selection as PNG (2x) or SVG
 - [x] Canvas background follows the theme or a per-design colour; text placed on the canvas defaults to a readable colour
-- [ ] Images (drop or paste from the vault)
-- [ ] Equal-spacing guides and Alt-hover distance measurements
+- [x] Images (drop or paste from the vault)
+- [x] Equal-spacing guides and Alt-hover distance measurements
 
 ### Phase 2: Auto layout and components (weeks 5 to 8)
 - Auto layout with Yoga: direction, gap, padding, alignment, hug, fill and fixed sizing

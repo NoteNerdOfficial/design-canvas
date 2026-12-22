@@ -2,7 +2,9 @@ import { Doc } from "./document";
 import { Editor } from "./editor";
 import { Point, Rect, apply, rectCorners } from "./geometry";
 import { TextMeasurer, fontString, layoutNodeText } from "./text";
-import { DNode } from "./types";
+import { ImageSource, imageRect } from "./images";
+import { Measure } from "./snap";
+import { DNode, ImagePaint } from "./types";
 
 export interface Theme {
 	canvas: string;
@@ -40,6 +42,31 @@ export interface DrawOptions {
 	skipTextId?: string | null;
 	/** Visible world rect, to skip offscreen layers. */
 	cull?: Rect | null;
+	/** Decoded images for image fills. */
+	images?: ImageSource | null;
+}
+
+/** Draws an image fill clipped to the shape that is already the current path. */
+function drawImageFill(ctx: CanvasRenderingContext2D, n: DNode, f: ImagePaint, opts: DrawOptions): void {
+	const img = opts.images?.get(f.path) ?? null;
+	ctx.save();
+	ctx.clip();
+	if (f.opacity < 1) ctx.globalAlpha *= Math.max(0, f.opacity);
+	if (img && img.naturalWidth > 0) {
+		const r = imageRect(img.naturalWidth, img.naturalHeight, n.width, n.height, f.mode);
+		ctx.drawImage(img, r.x, r.y, r.width, r.height);
+	} else {
+		// Placeholder while loading or when the file is missing: a soft checkerboard.
+		if (opts.images && !img) void opts.images.load(f.path);
+		ctx.fillStyle = "#e6e6e6";
+		ctx.fillRect(0, 0, n.width, n.height);
+		ctx.fillStyle = "#d4d4d4";
+		const step = 12;
+		for (let y = 0; y < n.height; y += step) {
+			for (let x = (Math.floor(y / step) % 2) * step; x < n.width; x += step * 2) ctx.fillRect(x, y, step, step);
+		}
+	}
+	ctx.restore();
 }
 
 function shapePath(ctx: CanvasRenderingContext2D, n: DNode): boolean {
@@ -113,12 +140,16 @@ function paintShape(ctx: CanvasRenderingContext2D, n: DNode, opts: DrawOptions):
 
 	if (isText) {
 		if (n.id === opts.skipTextId) return;
-		for (const f of fills) drawText(ctx, n, opts.measurer, rgba(f.color, f.opacity));
+		for (const f of fills) if (f.type === "solid") drawText(ctx, n, opts.measurer, rgba(f.color, f.opacity));
 		return;
 	}
 	if (!hasPath) return;
 	if (n.type !== "line") {
 		for (const f of fills) {
+			if (f.type === "image") {
+				drawImageFill(ctx, n, f, opts);
+				continue;
+			}
 			ctx.fillStyle = rgba(f.color, f.opacity);
 			ctx.fill();
 		}
@@ -279,6 +310,7 @@ export class Renderer {
 			scale: dpr * cam.zoom,
 			skipTextId: editor.editingTextId,
 			cull,
+			images: editor.images,
 		});
 
 		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -431,6 +463,20 @@ export class Renderer {
 			}
 		}
 
+		// Distances: equal gaps while moving, Alt-hover measurements.
+		if (editor.measureTarget && editor.doc.nodes.has(editor.measureTarget)) {
+			const pts = this.nodeOutline(editor.measureTarget);
+			ctx.strokeStyle = theme.guide;
+			ctx.lineWidth = 1;
+			ctx.setLineDash([4, 3]);
+			ctx.beginPath();
+			pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+			ctx.closePath();
+			ctx.stroke();
+			ctx.setLineDash([]);
+		}
+		for (const m of editor.measures) this.drawMeasure(m);
+
 		// Marquee.
 		const mq = editor.marquee;
 		if (mq) {
@@ -447,6 +493,67 @@ export class Renderer {
 			ctx.strokeRect(Math.round(a.x) + 0.5, Math.round(a.y) + 0.5, Math.round(b.x - a.x), Math.round(b.y - a.y));
 		}
 		ctx.restore();
+	}
+
+	/** A span with end ticks and its length in a label. */
+	private drawMeasure(m: Measure): void {
+		const { ctx, editor, theme } = this;
+		const pt = (along: number, across: number) => editor.worldToScreen(m.axis === "x" ? { x: along, y: across } : { x: across, y: along });
+		const a = pt(m.from, m.at);
+		const b = pt(m.to, m.at);
+		ctx.strokeStyle = theme.guide;
+		ctx.lineWidth = 1;
+		if (m.reach) {
+			const r0 = pt(m.reach.pos, m.reach.from);
+			const r1 = pt(m.reach.pos, m.reach.to);
+			ctx.setLineDash([3, 3]);
+			ctx.beginPath();
+			ctx.moveTo(Math.round(r0.x) + 0.5, Math.round(r0.y) + 0.5);
+			ctx.lineTo(Math.round(r1.x) + 0.5, Math.round(r1.y) + 0.5);
+			ctx.stroke();
+			ctx.setLineDash([]);
+		}
+		const horizontal = m.axis === "x";
+		const snap = (v: number) => Math.round(v) + 0.5;
+		ctx.beginPath();
+		if (horizontal) {
+			const y = snap(a.y);
+			ctx.moveTo(a.x, y);
+			ctx.lineTo(b.x, y);
+			ctx.moveTo(snap(a.x), y - 4);
+			ctx.lineTo(snap(a.x), y + 4);
+			ctx.moveTo(snap(b.x), y - 4);
+			ctx.lineTo(snap(b.x), y + 4);
+		} else {
+			const x = snap(a.x);
+			ctx.moveTo(x, a.y);
+			ctx.lineTo(x, b.y);
+			ctx.moveTo(x - 4, snap(a.y));
+			ctx.lineTo(x + 4, snap(a.y));
+			ctx.moveTo(x - 4, snap(b.y));
+			ctx.lineTo(x + 4, snap(b.y));
+		}
+		ctx.stroke();
+		const len = Math.abs(m.to - m.from);
+		const label = Math.abs(len - Math.round(len)) < 0.005 ? String(Math.round(len)) : len.toFixed(1);
+		ctx.font = `500 11px system-ui, -apple-system, sans-serif`;
+		const w = ctx.measureText(label).width + 8;
+		const cx = (a.x + b.x) / 2;
+		const cy = (a.y + b.y) / 2;
+		// The label sits on the span, or beside it when the span is too short to hold it.
+		const fits = horizontal ? Math.abs(b.x - a.x) > w + 6 : Math.abs(b.y - a.y) > 22;
+		const lx = horizontal ? cx - w / 2 : fits ? cx - w / 2 : cx + 6;
+		const ly = horizontal ? (fits ? cy - 8 : cy + 6) : cy - 8;
+		ctx.fillStyle = theme.guide;
+		ctx.beginPath();
+		ctx.roundRect(Math.round(lx), Math.round(ly), Math.round(w), 16, 3);
+		ctx.fill();
+		ctx.fillStyle = "#ffffff";
+		ctx.textAlign = "center";
+		ctx.textBaseline = "middle";
+		ctx.fillText(label, Math.round(lx + w / 2), Math.round(ly + 8));
+		ctx.textAlign = "start";
+		ctx.textBaseline = "alphabetic";
 	}
 
 	private cross(x: number, y: number): void {

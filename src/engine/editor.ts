@@ -12,7 +12,8 @@ import {
 	rectsIntersect,
 	unionRects,
 } from "./geometry";
-import { Guide } from "./snap";
+import { Guide, Measure } from "./snap";
+import { ImageSource } from "./images";
 import { TextMeasurer, fittedTextSize } from "./text";
 import { DesignFile, DNode, NodeType, isContainer } from "./types";
 
@@ -63,11 +64,17 @@ export class Editor {
 	/** True while space is held for a temporary hand tool. */
 	spacePan = false;
 	guides: Guide[] = [];
+	/** Distances drawn on the canvas: equal gaps while moving, or Alt-hover measurements. */
+	measures: Measure[] = [];
+	/** Layer the Alt-hover measurements point at, outlined while they show. */
+	measureTarget: string | null = null;
 	marquee: Rect | null = null;
 	editingTextId: string | null = null;
 	snapToPixels = true;
 	/** The kind of pointer drag running, for overlays that change during it. */
 	activeDrag: string | null = null;
+	/** Decoded vault images, provided by the host. */
+	images: ImageSource | null = null;
 	/** Canvas colour from the app theme, used when the page sets none. */
 	themeCanvas = "#f0f0f0";
 
@@ -156,6 +163,8 @@ export class Editor {
 		const change = tx.finish(this.gestureSelection, [...this.selection]);
 		if (change) this.history.push(change);
 		this.guides = [];
+		this.measures = [];
+		this.measureTarget = null;
 		this.emit("doc", { live: false });
 		this.emit("selection");
 		return change;
@@ -168,6 +177,8 @@ export class Editor {
 		tx.rollback();
 		this.selection = this.gestureSelection.filter((id) => this.doc.nodes.has(id));
 		this.guides = [];
+		this.measures = [];
+		this.measureTarget = null;
 		this.emit("doc", { live: false });
 		this.emit("selection");
 	}
@@ -236,8 +247,8 @@ export class Editor {
 
 	/** The colour behind the design: the page's own fill, or the theme's. */
 	canvasColor(): string {
-		const fill = this.page.fills.find((f) => f.visible);
-		return fill ? fill.color : this.themeCanvas;
+		const fill = this.page.fills.find((f) => f.visible && f.type === "solid");
+		return fill && fill.type === "solid" ? fill.color : this.themeCanvas;
 	}
 
 	/** Default text colour for a new layer: readable on the canvas, black inside frames. */
@@ -987,6 +998,46 @@ export class Editor {
 			this.selection = out;
 			this.refitGroups(tx, out);
 		});
+	}
+
+	/**
+	 * Places an image as a rectangle with an image fill, centred on a world
+	 * point (the middle of the view by default). Large images are scaled down
+	 * to fit the view; small ones keep their natural size.
+	 */
+	insertImage(path: string, natural: { width: number; height: number }, at?: Point, name?: string): DNode {
+		const c = at ?? this.screenToWorld({ x: this.viewport.width / 2, y: this.viewport.height / 2 });
+		return this.transact("Place image", (tx) => {
+			const parent = this.frameAt(c) ?? this.page;
+			const maxW = (this.viewport.width * 0.8) / this.camera.zoom;
+			const maxH = (this.viewport.height * 0.8) / this.camera.zoom;
+			const w0 = Math.max(1, natural.width);
+			const h0 = Math.max(1, natural.height);
+			const s = Math.min(1, maxW / w0, maxH / h0);
+			const width = Math.max(1, Math.round(w0 * s));
+			const height = Math.max(1, Math.round(h0 * s));
+			const base = name ?? (path.split("/").pop() ?? "Image").replace(/\.[^.]+$/, "");
+			const node = makeNode("rect", { name: base || "Image", width, height });
+			node.fills = [{ type: "image", path, mode: "fill", opacity: 1, visible: true }];
+			tx.insert(node, parent.id);
+			this.placeAt(tx, node.id, { x: Math.round(c.x - width / 2), y: Math.round(c.y - height / 2) });
+			this.selection = [node.id];
+			return node;
+		});
+	}
+
+	/** Points image fills at a file's new path after it was renamed or moved. */
+	renameImagePath(oldPath: string, newPath: string): boolean {
+		const ids = [...this.doc.nodes.values()].filter((n) => n.fills.some((f) => f.type === "image" && f.path === oldPath)).map((n) => n.id);
+		if (!ids.length) return false;
+		this.transact("Update image path", (tx) => {
+			for (const id of ids) {
+				tx.mutate(id, (n) => {
+					for (const f of n.fills) if (f.type === "image" && f.path === oldPath) f.path = newPath;
+				});
+			}
+		});
+		return true;
 	}
 
 	/** Pastes plain text as a new text layer in the middle of the view. */

@@ -1,11 +1,15 @@
 import { Menu, setIcon } from "obsidian";
 import { Editor } from "../engine/editor";
 import { apply } from "../engine/geometry";
-import { DNode, DropShadow, Effect, LayerBlur, TextResize, TextStyle } from "../engine/types";
+import { DNode, DropShadow, Effect, ImagePaint, ImageScaleMode, LayerBlur, TextResize, TextStyle } from "../engine/types";
 import { Field, colorField, iconButton, numberField, segmented } from "./fields";
 
 export interface PropertiesHost {
 	exportSelection(format: "png" | "svg"): void;
+	/** Lets the user choose a vault image; resolves to its path. */
+	chooseImage(): Promise<string | null>;
+	/** A URL the panel can show as a thumbnail. */
+	imageUrl(path: string): string | null;
 }
 
 const FONT_SUGGESTIONS = ["Inter", "system-ui", "Helvetica Neue", "Arial", "Georgia", "Times New Roman", "Menlo", "SF Pro Display", "Roboto", "Segoe UI"];
@@ -76,7 +80,7 @@ export class PropertiesPanel {
 	/** Rebuilds when the shape of the panel changes, otherwise just updates values. */
 	refresh(): void {
 		const nodes = this.nodes();
-		const sig = JSON.stringify(nodes.map((n) => [n.id, n.type, n.fills.length, n.strokes.length, n.effects.map((e) => e.type), n.parent]));
+		const sig = JSON.stringify(nodes.map((n) => [n.id, n.type, n.fills.map((f) => f.type), n.strokes.length, n.effects.map((e) => e.type), n.parent]));
 		if (sig !== this.signature) this.render();
 		else this.fields.forEach((f) => f.update());
 	}
@@ -104,7 +108,7 @@ export class PropertiesPanel {
 
 	render(): void {
 		const nodes = this.nodes();
-		this.signature = JSON.stringify(nodes.map((n) => [n.id, n.type, n.fills.length, n.strokes.length, n.effects.map((e) => e.type), n.parent]));
+		this.signature = JSON.stringify(nodes.map((n) => [n.id, n.type, n.fills.map((f) => f.type), n.strokes.length, n.effects.map((e) => e.type), n.parent]));
 		this.fields = [];
 		this.el.empty();
 		if (!nodes.length) return this.renderEmpty();
@@ -159,7 +163,10 @@ export class PropertiesPanel {
 		const bg = body.createDiv({ cls: "dc-paint-row" });
 		bg.createSpan({ cls: "dc-grow", text: "Background" });
 		const page = () => ed.page;
-		const pageFill = () => page().fills.find((f) => f.visible)?.color ?? null;
+		const pageFill = () => {
+			const f = page().fills.find((p) => p.visible);
+			return f && f.type === "solid" ? f.color : null;
+		};
 		const field = colorField(bg, {
 			get: () => pageFill() ?? toHex(ed.themeCanvas),
 			set: (hex) => ed.updateNodes([ed.pageId], (n) => (n.fills = [{ type: "solid", color: hex, opacity: 1, visible: true }]), "canvas-color", "Canvas colour"),
@@ -187,6 +194,8 @@ export class PropertiesPanel {
 			["⌘D / ⌥ drag", "Duplicate"],
 			["⌘ click", "Select inside groups"],
 			["Enter / Esc", "Select children / parent"],
+			["⌥ hover", "Measure distances"],
+			["⇧⌘K", "Place image"],
 		];
 		for (const [k, v] of list) {
 			const r = keys.createDiv({ cls: "dc-key-row" });
@@ -342,29 +351,97 @@ export class PropertiesPanel {
 	/** Shows paints shared by every node; edits apply at the same index on each. */
 	private renderFills(nodes: DNode[]): void {
 		const ed = this.editor;
-		const count = common(nodes, (n) => n.fills.length);
+		const kinds = common(nodes, (n) => n.fills.map((f) => f.type));
 		const body = this.section("Fill", (actions) => {
+			if (nodes.every((n) => n.type !== "text")) {
+				iconButton(actions, "image", "Add image fill", () => {
+					void this.host.chooseImage().then((path) => {
+						if (path) this.edit((n) => n.fills.push({ type: "image", path, mode: "fill", opacity: 1, visible: true }), "add-fill");
+					});
+				});
+			}
 			iconButton(actions, "plus", "Add fill", () =>
 				this.edit((n) => n.fills.push({ type: "solid", color: n.type === "text" ? "#000000" : n.fills.length ? "#000000" : "#d9d9d9", opacity: n.fills.length ? 0.2 : 1, visible: true }), "add-fill"),
 			);
 		});
-		if (count === null) {
+		if (kinds === null) {
 			body.createDiv({ cls: "dc-hint", text: "Layers have different fills." });
 			return;
 		}
+		const solid = (n: DNode, i: number) => {
+			const f = n.fills[i];
+			return f && f.type === "solid" ? f : null;
+		};
+		const image = (n: DNode, i: number) => {
+			const f = n.fills[i];
+			return f && f.type === "image" ? f : null;
+		};
 		// Top paint first, as it is drawn last.
-		for (let i = count - 1; i >= 0; i--) {
+		for (let i = kinds.length - 1; i >= 0; i--) {
 			const row = body.createDiv({ cls: "dc-paint-row" });
-			this.add(
-				colorField(row, {
-					get: () => common(this.nodes(), (n) => n.fills[i]?.color ?? null),
-					set: (hex, live) => this.edit((n) => n.fills[i] && (n.fills[i].color = hex), live ? `fill-color-${i}` : `fill-color-${i}`),
-				}),
-			);
+			if (kinds[i] === "image") {
+				this.renderImageFill(row, body, i, image);
+			} else {
+				this.add(
+					colorField(row, {
+						get: () => common(this.nodes(), (n) => solid(n, i)?.color ?? null),
+						set: (hex) =>
+							this.edit((n) => {
+								const f = solid(n, i);
+								if (f) f.color = hex;
+							}, `fill-color-${i}`),
+					}),
+				);
+			}
 			this.add(numberField(row, ed, { label: "", suffix: "%", scale: 100, min: 0, max: 1, precision: 0, get: () => common(this.nodes(), (n) => n.fills[i]?.opacity ?? null), set: (v) => this.edit((n) => n.fills[i] && (n.fills[i].opacity = v), `fill-op-${i}`) }));
 			this.visibilityToggle(row, () => common(this.nodes(), (n) => n.fills[i]?.visible ?? true), (v) => this.edit((n) => n.fills[i] && (n.fills[i].visible = v), `fill-vis-${i}`));
 			iconButton(row, "minus", "Remove fill", () => this.edit((n) => n.fills.splice(i, 1), "remove-fill"));
 		}
+	}
+
+	private renderImageFill(row: HTMLElement, body: HTMLElement, i: number, image: (n: DNode, i: number) => ImagePaint | null): void {
+		const path = () => common(this.nodes(), (n) => image(n, i)?.path ?? null);
+		const info = row.createDiv({ cls: "dc-image-fill" });
+		const thumb = info.createDiv({ cls: "dc-image-thumb" });
+		const label = info.createSpan({ cls: "dc-image-name" });
+		const replace = () =>
+			void this.host.chooseImage().then((p) => {
+				if (p)
+					this.edit((n) => {
+						const f = image(n, i);
+						if (f) f.path = p;
+					}, `fill-image-${i}`);
+			});
+		info.addEventListener("click", replace);
+		info.setAttr("aria-label", "Replace image");
+		const f: Field = {
+			el: info,
+			update: () => {
+				const p = path();
+				const url = p ? this.host.imageUrl(p) : null;
+				thumb.setCssProps({ "--dc-thumb": url ? `url("${url}")` : "none" });
+				label.setText(p ? p.split("/").pop() ?? p : "Mixed");
+				info.title = p ?? "";
+			},
+		};
+		f.update();
+		this.add(f);
+		const modeRow = body.createDiv({ cls: "dc-row dc-image-mode" });
+		this.add(
+			segmented<ImageScaleMode>(
+				modeRow,
+				[
+					{ value: "fill", icon: "crop", tooltip: "Fill: cover the shape" },
+					{ value: "fit", icon: "shrink", tooltip: "Fit: show the whole image" },
+				],
+				() => common(this.nodes(), (n) => image(n, i)?.mode ?? null),
+				(v) =>
+					this.edit((n) => {
+						const img = image(n, i);
+						if (img) img.mode = v;
+					}, `fill-mode-${i}`),
+			),
+		);
 	}
 
 	private renderStrokes(nodes: DNode[]): void {
