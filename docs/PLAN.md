@@ -75,6 +75,15 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Code export (HTML or JSX with CSS: flexbox from auto layout, custom properties from variables; `get_code` agent tool)
 - [x] Read-only viewer on mobile (pan, pinch, double tap to zoom to a frame, tap to follow links; capture and the agent server stay desktop-only)
 
+### Phase 7: Workspace and assets
+- [x] Copies of top-level frames get the next free number; layers inside frames keep their name
+- [ ] Floating panels over a full-size canvas; properties in the usual order (alignment, position and size, auto layout, appearance, fill, stroke, effects, export)
+- [ ] Toolbar: shapes menu (rectangle, ellipse, line, polygon, star, arrow), capture button, sticky notes, find, assets
+- [ ] Left panel tabs: Layers and Assets (components with previews, tokens with values)
+- [ ] Tokens from captured websites: repeated colours, type sizes, radii and spacing become variables bound to the layers
+- [ ] Agent design guides: layout, spacing, type, colour, components and variables, checking work with screenshots, guides per kind of screen
+- [ ] Pen tool: paths drawn point by point, with point editing
+
 ## How we work
 
 - One `SPEC` note per phase; build, then verify in the Demo vault with the `obsidian-verify` skill.

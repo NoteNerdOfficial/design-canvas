@@ -84,10 +84,11 @@ export class DesignView extends TextFileView {
 		this.editor.images = this.images;
 		this.scope = new Scope(this.app.scope);
 		// Every key reaches the canvas first while this view is active; keys it does not use go on to Obsidian.
+		// A catch-all handler passes a key on to Obsidian's own hotkeys (such as the command palette) only by returning nothing.
 		this.scope.register(null, null, (evt) => {
-			if (!this.interaction || this.loadError) return true;
-			if (!this.containerEl.contains(document.activeElement) && document.activeElement !== document.body) return true;
-			return !handleKeyDown(evt, this.editor, this.interaction, this.keyHost);
+			if (!this.interaction || this.loadError) return undefined;
+			if (!this.containerEl.contains(document.activeElement) && document.activeElement !== document.body) return undefined;
+			return handleKeyDown(evt, this.editor, this.interaction, this.keyHost) ? false : undefined;
 		});
 	}
 

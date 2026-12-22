@@ -639,6 +639,34 @@ export class Editor {
 		return `${base} ${max + 1}`;
 	}
 
+	/**
+	 * The name for a copy of a top-level frame: the next free number after
+	 * its name ("Home" gives "Home 2", "Home 2" gives "Home 3"), so screens on
+	 * the canvas stay easy to tell apart. Copies inside frames keep their name.
+	 */
+	copyName(name: string, pageId = this.pageId, except?: string): string {
+		const page = this.doc.get(pageId);
+		const names = (page?.children ?? []).filter((id) => id !== except).map((id) => this.doc.get(id)?.name ?? "");
+		if (!names.includes(name)) return name;
+		const m = /^(.*?) (\d+)$/.exec(name);
+		const base = m ? m[1] : name;
+		let max = 1;
+		const same = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} (\\d+)$`);
+		for (const n of names) {
+			const k = same.exec(n);
+			if (k) max = Math.max(max, Number(k[1]));
+		}
+		return `${base} ${max + 1}`;
+	}
+
+	/** Renames a new top-level frame that shares its name with another one on the page. */
+	private nameCopy(tx: Transaction, id: string): void {
+		const n = this.doc.must(id);
+		if (n.parent !== this.pageId || n.type !== "frame" || n.instanceOf) return;
+		const name = this.copyName(n.name, this.pageId, id);
+		if (name !== n.name) tx.update(id, { name });
+	}
+
 	deleteSelection(): void {
 		const ids = this.topSelection();
 		if (!ids.length) return;
@@ -699,6 +727,7 @@ export class Editor {
 				syncInstance(tx, root.id);
 			}
 			if (offset.x || offset.y) this.moveBy(tx, [root.id], offset);
+			this.nameCopy(tx, root.id);
 			out.push(root.id);
 		}
 		return out;
@@ -1401,6 +1430,7 @@ export class Editor {
 				root.y = local[5];
 				root.rotation = Math.round(((Math.atan2(local[1], local[0]) * 180) / Math.PI) * 100) / 100;
 				const inserted = this.insertTree(tx, nodes, parentId);
+				this.nameCopy(tx, inserted.id);
 				out.push(inserted.id);
 			}
 			this.selection = out;
