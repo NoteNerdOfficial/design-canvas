@@ -6,8 +6,7 @@
 }
 
 .dc-root {
-	display: grid;
-	grid-template-columns: 232px minmax(0, 1fr) 248px;
+	position: relative;
 	height: 100%;
 	font-size: var(--font-ui-small);
 	user-select: none;
@@ -21,7 +20,8 @@
 /* ------------------------------------------------------------ stage */
 
 .dc-stage {
-	position: relative;
+	position: absolute;
+	inset: 0;
 	overflow: hidden;
 	background: var(--background-secondary);
 }
@@ -61,7 +61,8 @@
 
 .dc-toolbar {
 	position: absolute;
-	left: 50%;
+	/* Centred in the part of the canvas the panels leave free. */
+	left: calc(var(--dc-inset-left, 0px) + (100% - var(--dc-inset-left, 0px) - var(--dc-inset-right, 0px)) / 2);
 	bottom: 16px;
 	transform: translateX(-50%);
 	display: flex;
@@ -99,8 +100,8 @@
 
 .dc-zoom {
 	position: absolute;
-	top: 10px;
-	right: 10px;
+	top: 12px;
+	right: calc(var(--dc-inset-right, 0px) + 12px);
 	height: 26px;
 	padding: 0 10px;
 	font-size: var(--font-ui-smaller);
@@ -118,23 +119,106 @@ body.dc-scrubbing * {
 
 /* ------------------------------------------------------------ panels */
 
-.dc-layers,
-.dc-props {
+/* Floating panels: cards over the canvas, which fills the whole tab. */
+
+.dc-float {
+	position: absolute;
+	top: 12px;
+	z-index: 2;
+	display: flex;
+	flex-direction: column;
+	max-height: calc(100% - 24px - var(--dc-status-room, 28px));
 	background: var(--background-primary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 12px;
+	box-shadow: var(--shadow-s);
+	overflow: hidden;
+}
+
+.dc-float.is-hidden,
+.dc-float-body.is-hidden,
+.dc-float-restore.is-hidden {
+	display: none;
+}
+
+.dc-float-left {
+	left: 12px;
+	width: 240px;
+	/* The layers list uses the full height; the properties card fits its content. */
+	height: calc(100% - 24px - var(--dc-status-room, 28px));
+}
+
+.dc-float-right {
+	right: 12px;
+	width: 256px;
+}
+
+.dc-float-body {
+	flex: 1;
+	min-height: 0;
 	overflow-y: auto;
 	overflow-x: hidden;
 }
 
-.dc-layers {
-	border-right: 1px solid var(--background-modifier-border);
+.dc-float-head {
+	flex: none;
 	display: flex;
-	flex-direction: column;
+	align-items: center;
+	gap: 2px;
+	padding: 6px 6px 4px 8px;
 }
 
-.dc-props {
-	border-left: 1px solid var(--background-modifier-border);
-	/* Room for the status bar, which floats over the bottom of the window. */
-	padding-bottom: 48px;
+.dc-float-tabs {
+	flex: 1;
+	display: flex;
+	gap: 2px;
+}
+
+.dc-float-tab {
+	height: 26px;
+	padding: 0 8px;
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-medium);
+	color: var(--text-muted);
+	background: transparent;
+	box-shadow: none;
+	border-radius: 6px;
+}
+
+.dc-float-tab:hover {
+	color: var(--text-normal);
+	background: var(--background-modifier-hover);
+}
+
+.dc-float-tab.is-active {
+	color: var(--text-normal);
+	background: var(--background-modifier-hover);
+}
+
+.dc-float-collapse.clickable-icon,
+.dc-float-restore.clickable-icon {
+	width: 26px;
+	height: 26px;
+	padding: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.dc-float-restore.clickable-icon {
+	position: absolute;
+	top: 12px;
+	left: 12px;
+	z-index: 2;
+	background: var(--background-primary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 8px;
+	box-shadow: var(--shadow-s);
+}
+
+.dc-layers {
+	display: flex;
+	flex-direction: column;
 }
 
 .dc-panel-header {
@@ -1067,9 +1151,6 @@ body.dc-scrubbing * {
 
 /* Viewer (phones and tablets) */
 
-.dc-root.dc-viewer {
-	grid-template-columns: minmax(0, 1fr);
-}
 
 .dc-viewer .dc-canvas {
 	touch-action: none;

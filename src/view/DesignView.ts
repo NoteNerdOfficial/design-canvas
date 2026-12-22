@@ -60,6 +60,7 @@ export class DesignView extends TextFileView {
 	private canvasEl: HTMLCanvasElement | null = null;
 	private toolButtons = new Map<Tool, HTMLElement>();
 	private zoomLabel: HTMLElement | null = null;
+	private panelEls: { left: HTMLElement; right: HTMLElement; tabs: HTMLElement; bodies: Map<string, HTMLElement>; restore?: HTMLElement } | null = null;
 	private resizeObserver: ResizeObserver | null = null;
 	private lastSaved = "";
 	private loadError: string | null = null;
@@ -109,6 +110,7 @@ export class DesignView extends TextFileView {
 		paste: () => this.paste(),
 		exportSelection: (format: "png" | "svg") => void this.exportSelection(format),
 		placeImage: () => void this.placeImage(),
+		togglePanels: () => this.togglePanels(),
 	};
 
 	private variablesModal: VariablesModal | null = null;
@@ -252,9 +254,8 @@ export class DesignView extends TextFileView {
 			this.watch(stage);
 			return;
 		}
-		const layersEl = root.createDiv();
 		const stage = root.createDiv({ cls: "dc-stage" });
-		const propsEl = root.createDiv();
+		const { layersEl, propsEl } = this.buildPanels(root, stage);
 
 		const canvas = stage.createEl("canvas", { cls: "dc-canvas" });
 		canvas.tabIndex = 0;
@@ -491,6 +492,91 @@ export class DesignView extends TextFileView {
 		for (const [tool, b] of this.toolButtons) b.toggleClass("is-active", tool === this.editor.tool);
 	}
 
+	/** The left panel (tabs: Layers, and more to come) and the right one (properties), floating over the canvas. */
+	private buildPanels(root: HTMLElement, stage: HTMLElement): { layersEl: HTMLElement; propsEl: HTMLElement } {
+		const state = this.plugin.settings.panels;
+		const left = root.createDiv({ cls: "dc-float dc-float-left" });
+		const head = left.createDiv({ cls: "dc-float-head" });
+		const tabs = head.createDiv({ cls: "dc-float-tabs" });
+		const layersEl = left.createDiv({ cls: "dc-float-body" });
+		const right = root.createDiv({ cls: "dc-float dc-float-right" });
+		const propsEl = right.createDiv({ cls: "dc-float-body" });
+		this.panelEls = { left, right, tabs, bodies: new Map([["layers", layersEl]]) };
+		this.addPanelTab("layers", "Layers");
+		const collapse = head.createEl("button", { cls: "dc-float-collapse clickable-icon" });
+		setIcon(collapse, "panel-left-close");
+		setTooltip(collapse, "Hide panels (⌘\\)");
+		collapse.addEventListener("click", () => this.togglePanels());
+		const restore = stage.createEl("button", { cls: "dc-float-restore clickable-icon" });
+		setIcon(restore, "panel-left-open");
+		setTooltip(restore, "Show panels (⌘\\)");
+		restore.addEventListener("click", () => this.togglePanels());
+		this.panelEls.restore = restore;
+		this.showPanels(state.left, false);
+		const observer = new ResizeObserver(() => this.updateInsets());
+		observer.observe(left);
+		observer.observe(right);
+		this.register(() => observer.disconnect());
+		return { layersEl, propsEl };
+	}
+
+	/** Adds a tab to the left panel; its body shows when the tab is chosen. */
+	private addPanelTab(id: string, label: string, body?: HTMLElement): void {
+		const p = this.panelEls;
+		if (!p) return;
+		if (body) p.bodies.set(id, body);
+		const b = p.tabs.createEl("button", { cls: "dc-float-tab", text: label });
+		b.dataset.tab = id;
+		b.addEventListener("click", () => this.showTab(id));
+		this.showTab(this.plugin.settings.panels.tab, false);
+	}
+
+	showTab(id: string, save = true): void {
+		const p = this.panelEls;
+		if (!p) return;
+		if (!p.bodies.has(id)) id = "layers";
+		for (const [k, el] of p.bodies) el.toggleClass("is-hidden", k !== id);
+		for (const b of Array.from(p.tabs.children) as HTMLElement[]) b.toggleClass("is-active", b.dataset.tab === id);
+		if (save && this.plugin.settings.panels.tab !== id) {
+			this.plugin.settings.panels.tab = id;
+			void this.plugin.saveSettings();
+		}
+	}
+
+	/** Shows or hides both floating panels, for a clear view of the canvas. */
+	togglePanels(): void {
+		this.showPanels(!this.plugin.settings.panels.left);
+	}
+
+	private showPanels(show: boolean, save = true): void {
+		const p = this.panelEls;
+		if (!p) return;
+		p.left.toggleClass("is-hidden", !show);
+		p.right.toggleClass("is-hidden", !show);
+		p.restore?.toggleClass("is-hidden", show);
+		if (save) {
+			this.plugin.settings.panels.left = show;
+			this.plugin.settings.panels.right = show;
+			void this.plugin.saveSettings();
+		}
+		this.updateInsets();
+	}
+
+	/** Tells the editor which parts of the canvas the panels cover, and keeps the toolbar centred in the rest. */
+	private updateInsets(): void {
+		const p = this.panelEls;
+		const stage = this.canvasEl?.parentElement;
+		if (!p || !stage) return;
+		const s = stage.getBoundingClientRect();
+		const l = p.left.hasClass("is-hidden") ? null : p.left.getBoundingClientRect();
+		const r = p.right.hasClass("is-hidden") ? null : p.right.getBoundingClientRect();
+		const left = l && l.width ? Math.max(0, l.right - s.left) : 0;
+		const right = r && r.width ? Math.max(0, s.right - r.left) : 0;
+		this.editor.insets = { left, right, top: 0, bottom: 0 };
+		stage.style.setProperty("--dc-inset-left", `${left}px`);
+		stage.style.setProperty("--dc-inset-right", `${right}px`);
+	}
+
 	private buildZoomControl(stage: HTMLElement): void {
 		const z = stage.createEl("button", { cls: "dc-zoom" });
 		this.zoomLabel = z;
@@ -503,7 +589,7 @@ export class DesignView extends TextFileView {
 			menu.addSeparator();
 			menu.addItem((i) => i.setTitle("Zoom to fit (⇧1)").onClick(() => ed.zoomToFit()));
 			menu.addItem((i) => i.setTitle("Zoom to selection (⇧2)").onClick(() => ed.zoomToSelection()));
-			menu.addItem((i) => i.setTitle("Zoom to 100% (⇧0)").onClick(() => ed.zoomAt({ x: ed.viewport.width / 2, y: ed.viewport.height / 2 }, 1)));
+			menu.addItem((i) => i.setTitle("Zoom to 100% (⇧0)").onClick(() => ed.zoomAt(ed.visibleCenter(), 1)));
 			menu.addSeparator();
 			menu.addItem((i) =>
 				i

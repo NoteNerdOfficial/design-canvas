@@ -7,6 +7,7 @@ export interface KeyHost {
 	paste(): Promise<void>;
 	exportSelection?(format: "png" | "svg"): void;
 	placeImage?(): void;
+	togglePanels?(): void;
 }
 
 const TOOL_KEYS: Record<string, Tool> = {
@@ -81,7 +82,7 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 		if (code === "BracketLeft") return run(() => editor.reorder(e.altKey ? "back" : "backward"));
 		if (key === "=" || key === "+") return run(() => editor.zoomStep(1));
 		if (key === "-") return run(() => editor.zoomStep(-1));
-		if (key === "0") return run(() => editor.zoomAt({ x: editor.viewport.width / 2, y: editor.viewport.height / 2 }, 1));
+		if (key === "0") return run(() => editor.zoomAt(editor.visibleCenter(), 1));
 		if (code === "KeyH" && e.shiftKey) {
 			const nodes = editor.selectedNodes();
 			return run(() => editor.setVisible(editor.selection, !nodes.every((n) => n.visible)));
@@ -90,6 +91,7 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 			const nodes = editor.selectedNodes();
 			return run(() => editor.setLocked(editor.selection, !nodes.every((n) => n.locked)));
 		}
+		if (code === "Backslash" && host.togglePanels) return run(() => host.togglePanels?.());
 		if (code === "KeyE" && e.shiftKey && host.exportSelection) return run(() => host.exportSelection?.("png"));
 		return false;
 	}
@@ -110,7 +112,7 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 	if (e.shiftKey) {
 		if (code === "Digit1") return run(() => editor.zoomToFit());
 		if (code === "Digit2") return run(() => editor.zoomToSelection());
-		if (code === "Digit0") return run(() => editor.zoomAt({ x: editor.viewport.width / 2, y: editor.viewport.height / 2 }, 1));
+		if (code === "Digit0") return run(() => editor.zoomAt(editor.visibleCenter(), 1));
 	}
 
 	switch (key) {

@@ -25,8 +25,6 @@ export class LayersPanel {
 
 	constructor(private readonly el: HTMLElement, private readonly editor: Editor) {
 		el.addClass("dc-layers");
-		const header = el.createDiv({ cls: "dc-panel-header" });
-		header.createSpan({ text: "Layers" });
 		this.list = el.createDiv({ cls: "dc-layer-list" });
 		this.list.addEventListener("click", (e) => {
 			if (e.target === this.list) editor.select([]);

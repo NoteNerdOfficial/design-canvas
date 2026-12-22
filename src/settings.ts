@@ -6,6 +6,8 @@ export interface DesignCanvasSettings {
 	mcpPort: number;
 	mcpToken: string;
 	templateFolder: string;
+	/** Floating panels the user collapsed, and the left panel's open tab. */
+	panels: { left: boolean; right: boolean; tab: string };
 }
 
 export const DEFAULT_SETTINGS: DesignCanvasSettings = {
@@ -13,6 +15,7 @@ export const DEFAULT_SETTINGS: DesignCanvasSettings = {
 	mcpPort: 7860,
 	mcpToken: "",
 	templateFolder: "",
+	panels: { left: true, right: true, tab: "layers" },
 };
 
 /** A random token for the agent server: 32 hex characters. */

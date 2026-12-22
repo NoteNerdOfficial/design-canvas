@@ -65,6 +65,24 @@ export class Editor {
 	hoverLabel: string | null = null;
 	camera: Camera = { x: 0, y: 0, zoom: 1 };
 	viewport = { width: 800, height: 600 };
+	/** Screen space covered by floating panels on each side; zooming and placing aim at the rest. */
+	insets = { left: 0, right: 0, top: 0, bottom: 0 };
+
+	/** The part of the viewport that panels leave uncovered, in screen pixels. */
+	visibleRect(): Rect {
+		const i = this.insets;
+		const width = this.viewport.width - i.left - i.right;
+		const height = this.viewport.height - i.top - i.bottom;
+		// Panels that leave too little room are ignored.
+		if (width < 160 || height < 120) return { x: 0, y: 0, width: this.viewport.width, height: this.viewport.height };
+		return { x: i.left, y: i.top, width, height };
+	}
+
+	/** The middle of the visible part of the canvas, in screen pixels. */
+	visibleCenter(): Point {
+		const r = this.visibleRect();
+		return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+	}
 	tool: Tool = "move";
 	/** True while space is held for a temporary hand tool. */
 	spacePan = false;
@@ -320,7 +338,7 @@ export class Editor {
 	}
 
 	zoomBy(factor: number): void {
-		this.zoomAt({ x: this.viewport.width / 2, y: this.viewport.height / 2 }, this.camera.zoom * factor);
+		this.zoomAt(this.visibleCenter(), this.camera.zoom * factor);
 	}
 
 	/** Steps through rounded zoom levels, the way most canvases do. */
@@ -328,24 +346,26 @@ export class Editor {
 		const levels = [0.02, 0.05, 0.1, 0.125, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 32, 64, 128, 256];
 		const z = this.camera.zoom;
 		const next = direction > 0 ? levels.find((l) => l > z * 1.001) : [...levels].reverse().find((l) => l < z * 0.999);
-		if (next) this.zoomAt({ x: this.viewport.width / 2, y: this.viewport.height / 2 }, next);
+		if (next) this.zoomAt(this.visibleCenter(), next);
 	}
 
 	zoomToRect(r: Rect, padding = 64, maxZoom = 1): void {
-		const vw = Math.max(1, this.viewport.width - padding * 2);
-		const vh = Math.max(1, this.viewport.height - padding * 2);
+		const v = this.visibleRect();
+		const c = this.visibleCenter();
+		const vw = Math.max(1, v.width - padding * 2);
+		const vh = Math.max(1, v.height - padding * 2);
 		const zoom = Math.max(MIN_ZOOM, Math.min(maxZoom, vw / Math.max(1, r.width), vh / Math.max(1, r.height)));
 		this.setCamera({
 			zoom,
-			x: this.viewport.width / 2 - (r.x + r.width / 2) * zoom,
-			y: this.viewport.height / 2 - (r.y + r.height / 2) * zoom,
+			x: c.x - (r.x + r.width / 2) * zoom,
+			y: c.y - (r.y + r.height / 2) * zoom,
 		});
 	}
 
 	zoomToFit(): void {
 		const r = unionRects(this.page.children.map((id) => this.doc.visualBounds(id)));
 		if (r) this.zoomToRect(r);
-		else this.setCamera({ x: this.viewport.width / 2, y: this.viewport.height / 2, zoom: 1 });
+		else this.setCamera({ ...this.visibleCenter(), zoom: 1 });
 	}
 
 	zoomToSelection(): void {
@@ -1444,7 +1464,7 @@ export class Editor {
 	 * to fit the view; small ones keep their natural size.
 	 */
 	insertImage(path: string, natural: { width: number; height: number }, at?: Point, name?: string): DNode {
-		const c = at ?? this.screenToWorld({ x: this.viewport.width / 2, y: this.viewport.height / 2 });
+		const c = at ?? this.screenToWorld(this.visibleCenter());
 		return this.transact("Place image", (tx) => {
 			const parent = this.frameAt(c) ?? this.page;
 			const maxW = (this.viewport.width * 0.8) / this.camera.zoom;
@@ -1522,7 +1542,7 @@ export class Editor {
 
 	/** Pastes plain text as a new text layer in the middle of the view. */
 	pasteText(text: string): void {
-		const c = this.screenToWorld({ x: this.viewport.width / 2, y: this.viewport.height / 2 });
+		const c = this.screenToWorld(this.visibleCenter());
 		this.transact("Paste text", (tx) => {
 			const parent = this.frameAt(c) ?? this.page;
 			const node = makeNode("text", { text, name: text.slice(0, 40).split("\n")[0] || "Text" });

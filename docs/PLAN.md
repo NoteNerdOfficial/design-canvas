@@ -77,7 +77,7 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 
 ### Phase 7: Workspace and assets
 - [x] Copies of top-level frames get the next free number; layers inside frames keep their name
-- [ ] Floating panels over a full-size canvas; properties in the usual order (alignment, position and size, auto layout, appearance, fill, stroke, effects, export)
+- [x] Floating panels over a full-size canvas; properties in the usual order (alignment, position and size, auto layout, appearance, fill, stroke, effects, export)
 - [ ] Toolbar: shapes menu (rectangle, ellipse, line, polygon, star, arrow), capture button, sticky notes, find, assets
 - [ ] Left panel tabs: Layers and Assets (components with previews, tokens with values)
 - [ ] Tokens from captured websites: repeated colours, type sizes, radii and spacing become variables bound to the layers

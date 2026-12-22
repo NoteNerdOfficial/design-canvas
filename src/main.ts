@@ -20,7 +20,8 @@ export default class DesignCanvasPlugin extends Plugin {
 	lastDesignPath: string | null = null;
 
 	async onload(): Promise<void> {
-		this.settings = { ...DEFAULT_SETTINGS, ...((await this.loadData()) as Partial<DesignCanvasSettings> | null) };
+		const saved = (await this.loadData()) as Partial<DesignCanvasSettings> | null;
+		this.settings = { ...DEFAULT_SETTINGS, ...saved, panels: { ...DEFAULT_SETTINGS.panels, ...saved?.panels } };
 		if (!this.settings.mcpToken) {
 			this.settings.mcpToken = newToken();
 			await this.saveSettings();
@@ -80,6 +81,11 @@ export default class DesignCanvasPlugin extends Plugin {
 			id: "show-code",
 			name: "Show selection as code",
 			checkCallback: (checking) => this.withView(checking, (v) => v.showCode()),
+		});
+		this.addCommand({
+			id: "toggle-panels",
+			name: "Show or hide panels",
+			checkCallback: (checking) => this.withView(checking, (v) => v.togglePanels(), true),
 		});
 		this.addCommand({
 			id: "zoom-to-fit",
