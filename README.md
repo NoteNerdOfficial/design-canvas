@@ -157,6 +157,10 @@ Design Canvas doesn't open other apps' own file formats, but most design apps ca
 - **Ask an agent** when the other app has its own agent tools connected. The agent reads the design there, then rebuilds it here with auto layout, components and variables, following the built-in guide for bringing in designs.
 - **Place a PNG** as an image to trace over when neither is available.
 
+### Inspect
+
+The code button at the top of the right panel switches it to **Inspect**: sizes and positions within the frame, type, colours with the tokens behind them, effects, and the layer's own CSS, read-only. Click any value to copy it, and hover another layer to see the distance to it.
+
 ### Export
 
 - PNG with every fill and effect

@@ -112,7 +112,7 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Prototypes: click actions (go to a frame, back, open a note or link) with transitions, arrows on the canvas, full-screen play, playable embeds in notes, agent support
 - [x] Text and effect styles: shared, with changed-state, update, reset, detach; in Assets; agent ops
 - [x] Select matching layers and batch rename
-- [ ] Inspect for developers
+- [x] Inspect for developers: read-only facts with tokens, own CSS, hover distances
 - [ ] Image crop, paste to replace, minimap
 - [ ] Comments as notes
 - [ ] Visual history and compare

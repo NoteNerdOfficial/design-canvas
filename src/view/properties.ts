@@ -1,6 +1,6 @@
 import { IconPicker } from "./icon-picker";
 import { IconSetsModal, importIcons, iconNames, iconSets, reloadIcons, renderIcon } from "./icon-library";
-import { App, setIcon, setTooltip } from "obsidian";
+import { App, Notice, setIcon, setTooltip } from "obsidian";
 import type { CodeFormat } from "../engine/code";
 import { Editor, ViewOptions } from "../engine/editor";
 import { instanceRootOf, parseVariant, variantProperties } from "../engine/components";
@@ -12,6 +12,7 @@ import { AutoLayout, BLEND_MODES, BlendMode, BooleanOp, VariableType, DNode, Bac
 import { TRANSITIONS, flowFrames, topFrameOf } from "../engine/prototype";
 import { applyStyle, createStyle, deleteStyle, detachStyle, findStyle, matchesStyle, nextStyleName, renameStyle, resetToStyle, sharedStyles, styleIdOf, updateStyleFrom, type StyleKind } from "../engine/styles";
 import { promptName } from "./prompt";
+import { inspect, ownCss } from "../engine/inspect";
 import { gradientCss, shaderFallbackCss, sortedStops } from "../engine/paint";
 import { BUILTIN_EFFECTS, BUILTIN_SHADERS, builtinEffect, builtinShader, defaultEffect, defaultShader, isShaderFile, shaderBody, shaderParams, shaderRunner } from "../engine/shader";
 import { Field, colorField, iconButton, numberField, segmented } from "./fields";
@@ -385,6 +386,8 @@ export class PropertiesPanel {
 		if (!nodes.length) return this.renderEmpty();
 
 		this.renderHeader(nodes);
+		this.editor.inspectMode = this.inspecting();
+		if (this.editor.inspectMode) return this.renderInspect(nodes);
 		this.renderContext(nodes);
 		this.renderComponent(nodes);
 		this.renderAlignment();
@@ -436,9 +439,14 @@ export class PropertiesPanel {
 		} else {
 			head.createSpan({ cls: "dc-props-name", text: `${nodes.length} selected` });
 		}
+		const inspectBtn = iconButton(head, "code-xml", this.inspecting() ? "Back to editing" : "Inspect: measurements and CSS", () => {
+			this.host.setFolded("inspect", !this.inspecting());
+			this.render();
+		}, "dc-props-head-inspect");
+		inspectBtn.toggleClass("is-active", this.inspecting());
 		iconButton(head, "panel-right-close", "Hide panels and toolbar (⌘\\)", () => this.host.togglePanels(), "dc-props-head-toggle");
 		const canMake = nodes.every((n) => !n.isComponent && !n.isComponentSet && !n.instanceOf && !(n.sourceId && instanceRootOf(ed.doc, n.id)));
-		if (canMake) {
+		if (canMake && !this.inspecting()) {
 			const b = this.el.createEl("button", { cls: "dc-btn dc-props-make" });
 			setIcon(b.createSpan({ cls: "dc-btn-icon" }), "component");
 			b.createSpan({ text: "Create component" });
@@ -1341,6 +1349,57 @@ export class PropertiesPanel {
 		cb.addEventListener("change", () => this.edit((m) => (m.closed = cb.checked), "closed"));
 		const btn = body.createEl("button", { text: "Edit points", cls: "dc-wide-button" });
 		btn.addEventListener("click", () => this.host.editPath(n.id));
+	}
+
+	private inspecting(): boolean {
+		return this.host.folded("inspect") === true;
+	}
+
+	/** Read-only facts for developers: sizes, type, colours with their tokens, and the layer's CSS. Click a value to copy it. */
+	private renderInspect(nodes: DNode[]): void {
+		const ed = this.editor;
+		const wrap = this.el.createDiv({ cls: "dc-inspect" });
+		const copy = (text: string, what: string) => {
+			void navigator.clipboard.writeText(text);
+			new Notice(`Copied ${what}`);
+		};
+		const f: Field = {
+			el: wrap,
+			update: () => {
+				wrap.empty();
+				const now = this.nodes();
+				if (now.length !== 1) {
+					wrap.createDiv({ cls: "dc-hint", text: "Select one layer to inspect it." });
+					return;
+				}
+				const id = now[0].id;
+				wrap.createDiv({ cls: "dc-hint dc-inspect-tip", text: "Hover another layer to see the distance to it. Click a value to copy it." });
+				for (const g of inspect(ed.doc, id)) {
+					const sec = wrap.createDiv({ cls: "dc-section" });
+					sec.createDiv({ cls: "dc-section-header" }).createSpan({ cls: "dc-section-title", text: g.title });
+					const body = sec.createDiv({ cls: "dc-section-body dc-inspect-rows" });
+					for (const r of g.rows) {
+						const row = body.createEl("button", { cls: "dc-inspect-row", attr: { "aria-label": `Copy ${r.label}` } });
+						row.createSpan({ cls: "dc-inspect-label", text: r.label });
+						const val = row.createSpan({ cls: "dc-inspect-value" });
+						if (r.swatch) val.createSpan({ cls: "dc-swatch" }).style.setProperty("--dc-swatch", r.swatch);
+						val.createSpan({ cls: "dc-inspect-text", text: r.value });
+						if (r.source) row.createSpan({ cls: "dc-inspect-source", text: r.source });
+						row.addEventListener("click", () => copy(r.value, r.label.toLowerCase()));
+					}
+				}
+				const css = ownCss(ed.doc, id);
+				if (css) {
+					const sec = wrap.createDiv({ cls: "dc-section" });
+					const head = sec.createDiv({ cls: "dc-section-header" });
+					head.createSpan({ cls: "dc-section-title", text: "CSS" });
+					iconButton(head.createDiv({ cls: "dc-section-actions" }), "copy", "Copy CSS", () => copy(css, "CSS"));
+					sec.createEl("pre", { cls: "dc-inspect-css" }).createEl("code", { text: css });
+				}
+			},
+		};
+		f.update();
+		this.add(f);
 	}
 
 	/**

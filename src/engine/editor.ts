@@ -143,6 +143,8 @@ export class Editor {
 	measures: Measure[] = [];
 	/** Layer the Alt-hover measurements point at, outlined while they show. */
 	measureTarget: string | null = null;
+	/** Inspecting: distances to the hovered layer show without holding Alt. */
+	inspectMode = false;
 	marquee: Rect | null = null;
 	editingTextId: string | null = null;
 	snapToPixels = true;

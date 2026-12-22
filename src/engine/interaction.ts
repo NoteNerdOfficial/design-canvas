@@ -233,7 +233,7 @@ export class Interaction {
 		let measures: typeof ed.measures = [];
 		let target: string | null = null;
 		const box = ed.selection.length ? ed.selectionBounds() : null;
-		if (this.altHeld && !this.drag && box && selects(ed.tool) && !ed.editingTextId) {
+		if ((this.altHeld || ed.inspectMode) && !this.drag && box && selects(ed.tool) && !ed.editingTextId) {
 			if (ed.hover && !ed.selection.includes(ed.hover) && ed.doc.nodes.has(ed.hover)) target = ed.hover;
 			else {
 				const parent = ed.doc.get(ed.doc.must(ed.selection[0]).parent ?? "");

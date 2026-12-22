@@ -4835,3 +4835,82 @@ button.dc-style-pick {
 	color: var(--text-faint);
 	font-size: var(--font-ui-smaller);
 }
+
+/* Inspect: read-only facts for developers. */
+.dc-props-head-inspect.is-active {
+	color: var(--interactive-accent);
+	background: var(--background-modifier-hover);
+}
+
+.dc-inspect-tip {
+	padding: 10px 16px 0;
+	font-size: var(--font-ui-smaller);
+	color: var(--text-faint);
+}
+
+.dc-inspect-rows {
+	gap: 0;
+}
+
+button.dc-inspect-row {
+	display: grid;
+	grid-template-columns: 96px 1fr auto;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	height: auto;
+	min-height: 26px;
+	padding: 3px 6px;
+	margin: 0 -6px;
+	box-sizing: content-box;
+	border-radius: 5px;
+	background: none;
+	box-shadow: none;
+	text-align: left;
+	font-weight: var(--font-normal);
+	font-size: var(--font-ui-small);
+}
+
+button.dc-inspect-row:hover {
+	background: var(--background-modifier-hover);
+}
+
+.dc-inspect-label {
+	color: var(--text-muted);
+}
+
+.dc-inspect-value {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	color: var(--text-normal);
+	font-family: var(--font-monospace);
+	font-size: var(--font-ui-smaller);
+}
+
+.dc-inspect-text {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.dc-inspect-source {
+	padding: 0 6px;
+	border-radius: 4px;
+	background: var(--background-modifier-hover);
+	color: var(--text-accent);
+	font-size: var(--font-ui-smaller);
+	white-space: nowrap;
+}
+
+.dc-inspect-css {
+	margin: 0;
+	padding: 8px 10px;
+	border-radius: var(--radius-s);
+	background: var(--background-secondary);
+	font-size: var(--font-ui-smaller);
+	line-height: 1.5;
+	white-space: pre-wrap;
+	user-select: text;
+}
