@@ -37,6 +37,10 @@ export interface PropertiesHost {
 	chooseCopy(current: TextFrom | undefined, done: (from: TextFrom) => void): void;
 	/** Shows the Notes tab in the left panel. */
 	showNotes(): void;
+	/** The installed version of the plugin. */
+	readonly version: string;
+	/** Opens Design Canvas in Community plugins, to update it. */
+	openPluginPage(): void;
 	togglePanels(): void;
 	openDesignSystems(): void;
 	viewOptions(): ViewOptions;
@@ -978,6 +982,13 @@ export class PropertiesPanel {
 			t.addEventListener("click", () => show(group));
 		}
 		show(SHORTCUTS[PropertiesPanel.shortcutGroup] ? PropertiesPanel.shortcutGroup : "Tools");
+
+		// Which version this is, and the way to updates: Community plugins, which checks for them itself.
+		const about = this.el.createDiv({ cls: "dc-about" });
+		about.createSpan({ cls: "dc-about-name", text: `Design Canvas ${this.host.version}` });
+		const check = about.createEl("button", { cls: "dc-about-check", text: "Check for updates" });
+		setTooltip(check, "Opens Design Canvas in Community plugins");
+		check.addEventListener("click", () => this.host.openPluginPage());
 	}
 
 	/**

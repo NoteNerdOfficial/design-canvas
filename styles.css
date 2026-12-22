@@ -4116,3 +4116,42 @@ button.dc-dropdown.dc-team-lean {
 .dc-context-hint-link:hover {
 	text-decoration: underline;
 }
+
+/* Which version this is, pinned to the foot of the empty properties panel while it scrolls. */
+.dc-about {
+	position: sticky;
+	bottom: 0;
+	z-index: 1;
+	margin-top: auto;
+	border-top: 1px solid var(--background-modifier-border);
+	background: var(--background-primary);
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 8px 12px;
+	font-size: var(--font-ui-smaller);
+	color: var(--text-faint);
+}
+
+.dc-about-name {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.dc-about-check {
+	flex: none;
+	height: auto;
+	padding: 0;
+	background: none;
+	box-shadow: none;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
+.dc-about-check:hover {
+	background: none;
+	color: var(--text-accent);
+	text-decoration: underline;
+}

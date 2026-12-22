@@ -259,6 +259,11 @@ export default class DesignCanvasPlugin extends Plugin {
 	}
 
 	/** The ribbon icon's menu: start a design, reopen a recent one, or open the welcome design. */
+	/** Opens Design Canvas in Community plugins, where Obsidian checks for and installs updates. */
+	openPluginPage(): void {
+		window.open(`obsidian://show-plugin?id=${this.manifest.id}`);
+	}
+
 	private ribbonMenu(evt: MouseEvent): void {
 		const menu = new Menu();
 		menu.addItem((i) => i.setTitle("New design").setIcon("file-plus").onClick(() => void this.createDesign()));

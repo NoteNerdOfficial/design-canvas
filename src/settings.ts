@@ -89,6 +89,12 @@ export class DesignCanvasSettingTab extends PluginSettingTab {
 		const s = this.plugin.settings;
 		containerEl.empty();
 
+		// Which version this is. Updates come through Community plugins, which checks for them itself.
+		new Setting(containerEl)
+			.setName(`Design Canvas ${this.plugin.manifest.version}`)
+			.setDesc("Obsidian checks for updates in Community plugins.")
+			.addButton((b) => b.setButtonText("Check for updates").onClick(() => this.plugin.openPluginPage()));
+
 		new Setting(containerEl)
 			.setName("Welcome design")
 			.setDesc("Samples of every effect and shader fill, layout, components, tokens and agents, with things to try. Made in your vault the first time you open it.")

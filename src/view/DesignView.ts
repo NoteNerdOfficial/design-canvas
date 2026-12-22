@@ -539,6 +539,8 @@ export class DesignView extends TextFileView {
 			openLink: (link, split) => this.openLink(link, split),
 			textFromNote: (from) => this.noteText.textFor(from),
 			chooseCopy: (current, done) => chooseCopy(this.app, this.file?.path ?? "", current, done),
+			version: this.plugin.manifest.version,
+			openPluginPage: () => this.plugin.openPluginPage(),
 			showNotes: () => {
 				if (!this.plugin.settings.panels.left) this.showPanels(true);
 				this.showTab("notes");
