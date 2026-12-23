@@ -50,6 +50,9 @@ export interface TeamHost {
 	setModel(model: string): Promise<void>;
 	/** Creates an empty design at a vault path, without opening it. */
 	createDesign(path: string): Promise<TFile>;
+	/** The codebase folder used last to build a frame in code, as a full path. */
+	readonly codeFolder: string;
+	setCodeFolder(folder: string): Promise<void>;
 }
 
 function randomId(): string {
@@ -92,7 +95,7 @@ function makeVariationFrames(ed: Editor, frameId: string, count: number): string
  * its frames (or, with no frames, to the whole design), its colour and a
  * configuration file only it is started with.
  */
-async function launchAgents(host: TeamHost, file: TFile, group: string, specs: { name: string; frames: string[]; prompt: string }[], model?: string): Promise<{ terminals: { name: string; id: string }[] }> {
+export async function launchAgents(host: TeamHost, file: TFile, group: string, specs: { name: string; frames: string[]; prompt: string; args?: string[] }[], model?: string): Promise<{ terminals: { name: string; id: string }[] }> {
 	const api = terminusApi(host.app);
 	if (!api) throw new Error("Terminus isn't installed, turned on, or new enough.");
 	const adapter = host.app.vault.adapter;
@@ -108,7 +111,7 @@ async function launchAgents(host: TeamHost, file: TFile, group: string, specs: {
 		const rel = `${dir}/${agent.id}.json`;
 		await adapter.write(rel, JSON.stringify(config, null, 2));
 		agents.push(agent);
-		launches.push({ name: sp.name, color: color.name, prompt: sp.prompt, args: [...modelArgs(model), "--mcp-config", adapter.getFullPath(rel), "--allowedTools", "mcp__design-canvas"] });
+		launches.push({ name: sp.name, color: color.name, prompt: sp.prompt, args: [...modelArgs(model), "--mcp-config", adapter.getFullPath(rel), "--allowedTools", "mcp__design-canvas", ...(sp.args ?? [])] });
 	}
 	await host.addAgents(agents);
 	const res = await api.startAgents({ group: { name: group, note: file.path }, agents: launches });

@@ -622,6 +622,12 @@ export class DesignView extends TextFileView {
 				if (!id) return;
 				void navigator.clipboard.writeText(codeText(this.editor.doc, id, this.file?.path ?? "", format)).then(() => new Notice("Code copied"));
 			},
+			buildInCode: Platform.isDesktopApp
+				? () => {
+						const id = this.codeTarget();
+						if (id) this.plugin.buildInCode(this, id);
+					}
+				: null,
 			saveCode: (format) => {
 				const id = this.codeTarget();
 				if (!id) return;
@@ -1764,6 +1770,7 @@ export class DesignView extends TextFileView {
 				else menu.addItem((i) => i.setTitle("Link text to a note…").setIcon("file-text").onClick(() => linkFrameText(this.app, ed, this.noteText, file, one.id)));
 			}
 			if (teamFrames(ed).length) menu.addItem((i) => i.setTitle("Send to agents in Terminus…").setIcon("users").onClick(() => this.plugin.openTeam(this)));
+			if (Platform.isDesktopApp && ed.topSelection().length === 1) menu.addItem((i) => i.setTitle("Build in your codebase…").setIcon("bot").onClick(() => this.plugin.buildInCode(this, ed.topSelection()[0])));
 			menu.addItem((i) => i.setTitle("Export as PNG").setIcon("image").onClick(() => void this.exportSelection("png")));
 			menu.addItem((i) => i.setTitle("Export as SVG").setIcon("file-code").onClick(() => void this.exportSelection("svg")));
 		} else {

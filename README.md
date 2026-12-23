@@ -191,6 +191,22 @@ The **Inspect** tab at the top of the right panel shows sizes and positions with
 - SVG with gradients, shadows, inner shadows and blurs; shader fills come in as pictures
 - HTML or JSX with CSS: flexbox from auto layout, CSS grid from grid layout, custom properties from tokens
 
+### From design to code
+
+The **Code** section of the right panel copies a frame as code or saves it beside the design.
+
+- **Real elements.** Layers named Button, Nav, Header, Footer, Sidebar, Section, List or Form become those elements, the largest text becomes headings, and picture layers become images.
+- **Components stay components.** In JSX, each component is written once as a function. Its text layers become props, its variants become a prop each, and every instance becomes a use of it with only what it changes.
+- **Tokens stay tokens.** Bound colours, radii and gaps become CSS custom properties, with a block for each mode.
+
+**Build in your codebase.** Right-click a frame and choose **Build in your codebase…** (also in the Code section, and the command **Build the selected frame in your codebase**). Pick your app's folder and an agent builds the frame in that codebase:
+- It looks around first and writes the screen in your app's own framework and style.
+- It reuses your components and maps the design's tokens to your theme.
+- It works from a picture of the frame, the notes behind it (brief, copy, decisions and open comments) and the generated code.
+- When it's done, it compares its result with the picture.
+
+With Terminus the agent starts there, and it asks before it changes your code. Without Terminus, copy the prompt and give it to an agent of your own that has the design tools connected.
+
 ### Also in your vault
 
 - Link layers to notes, keep templates, and turn a note into a design
@@ -199,7 +215,7 @@ The **Inspect** tab at the top of the right panel shows sizes and positions with
 
 ## Working with agents
 
-Design Canvas runs a small agent server so coding agents that speak MCP can design with you. Agents can read the layer tree, edit layers in batches, take screenshots, export code, check shader programs and read built-in design guides. They also read the notes behind a design: what its layers link to, the notes that embed it and the decisions about it, and they can follow links from there.
+Design Canvas runs a small agent server so coding agents that speak MCP can design with you. Agents can read the layer tree, edit layers in batches, take screenshots, get a frame handed over to build in code, check shader programs and read built-in design guides. They also read the notes behind a design: what its layers link to, the notes that embed it and the decisions about it, and they can follow links from there.
 
 Agents build with auto layout: the built-in guides tell them to make every container a frame with a direction, gap and padding, so a design they make stays tidy when you change its content. If an edit leaves a frame with layers placed side by side by hand, the agent is told which frame and the auto layout that would hold it.
 

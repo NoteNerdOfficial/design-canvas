@@ -64,6 +64,8 @@ export interface PropertiesHost {
 	setViewOptions(patch: Partial<ViewOptions>): void;
 	copyCode(format: CodeFormat): void;
 	saveCode(format: CodeFormat): void;
+	/** Opens Build in code for the selected frame; null where agents can't run (mobile). */
+	buildInCode: (() => void) | null;
 	/** Website capture is available (desktop only). */
 	canCapture: boolean;
 	openCapture(): void;
@@ -938,9 +940,19 @@ export class PropertiesPanel {
 		copy.addEventListener("click", () => this.host.copyCode(PropertiesPanel.codeFormat));
 		const save = row.createEl("button", { cls: "dc-btn", text: "Save to vault" });
 		save.addEventListener("click", () => this.host.saveCode(PropertiesPanel.codeFormat));
+		const buildInCode = this.host.buildInCode;
+		let build: HTMLElement | null = null;
+		if (buildInCode) {
+			build = body.createEl("button", { cls: "dc-btn dc-wide" });
+			setIcon(build.createSpan({ cls: "dc-btn-icon" }), "bot");
+			build.createSpan({ text: "Build in your codebase…" });
+			setTooltip(build, "An agent builds this frame in your app's own framework and style");
+			build.addEventListener("click", () => buildInCode());
+		}
 		if (nodes.length > 1) {
 			copy.addClass("is-disabled");
 			save.addClass("is-disabled");
+			build?.addClass("is-disabled");
 			setTooltip(row, "Select one layer or frame for code");
 		}
 		if (this.host.canCapture) {

@@ -3,6 +3,7 @@ import { Keymap, Menu, Notice, Platform, Plugin, TAbstractFile, WorkspaceLeaf, T
 import { setIconProvider } from "./engine/icons";
 import { NewDesignModal } from "./view/new-design-modal";
 import { AGENT_LIFETIME_MS, NoteDesignModal, TeamModal, type TeamHost, terminusApi } from "./team";
+import { BuildCodeModal } from "./build-code";
 import type { AgentIdentity } from "./mcp/protocol";
 import { IconSetsModal, iconSvg, importIcons, inIconFolder, loadImportedIcons } from "./view/icon-library";
 import { emptyFile } from "./engine/document";
@@ -74,6 +75,16 @@ export default class DesignCanvasPlugin extends Plugin {
 		};
 		for (const ev of ["create", "modify", "delete"] as const) this.registerEvent(this.app.vault.on(ev as "create", (f) => iconsChanged(f)));
 		this.registerEvent(this.app.vault.on("rename", (f, old) => iconsChanged(f, old)));
+		this.addCommand({
+			id: "build-in-code",
+			name: "Build the selected frame in your codebase",
+			checkCallback: (checking) =>
+				this.withView(checking, (v) => {
+					const sel = v.editor.topSelection();
+					if (sel.length === 1) this.buildInCode(v, sel[0]);
+					else new Notice("Select one frame to build in code.");
+				}, true),
+		});
 		this.addCommand({ id: "send-to-agents", name: "Send selected frames to agents in Terminus", checkCallback: (checking) => this.withView(checking, (v) => this.openTeam(v), true) });
 		this.addCommand({ id: "open-welcome", name: "Open welcome design", callback: () => void openWelcome(this) });
 		this.addCommand({ id: "import-icons", name: "Import icons", callback: () => void importIcons(this.app) });
@@ -436,6 +447,11 @@ export default class DesignCanvasPlugin extends Plugin {
 				await this.saveSettings();
 			},
 			createDesign: (path) => this.createDesign(undefined, path, false),
+			codeFolder: this.settings.codeFolder ?? "",
+			setCodeFolder: async (folder) => {
+				this.settings.codeFolder = folder;
+				await this.saveSettings();
+			},
 		};
 	}
 
@@ -443,6 +459,12 @@ export default class DesignCanvasPlugin extends Plugin {
 	openTeam(view: DesignView): void {
 		if (!view.file) return;
 		new TeamModal(this.teamHost(), view.editor, view.file).open();
+	}
+
+	/** Asks where to build a frame in code, then starts an agent on it in Terminus or copies its prompt. */
+	buildInCode(view: DesignView, frameId: string): void {
+		if (!view.file) return;
+		new BuildCodeModal(this.teamHost(), view.editor, view.file, frameId).open();
 	}
 
 	/** Asks how to design a note, then starts an agent on it in Terminus. */

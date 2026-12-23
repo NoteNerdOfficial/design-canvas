@@ -29,6 +29,8 @@ export interface DesignCanvasSettings {
 	welcomeOffered: boolean;
 	/** Model for agents started in Terminus, as a Claude Code alias; empty uses Claude Code's own default. */
 	teamModel: string;
+	/** The codebase folder used last to build a frame in code, as a full path. */
+	codeFolder?: string;
 	/** The name put on comments and replies you write; empty leaves them unsigned. */
 	commentAuthor: string;
 	/** Comment pins are hidden on the canvas. */

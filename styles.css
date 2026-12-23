@@ -3550,6 +3550,22 @@ button.dc-dropdown.dc-team-lean {
 	resize: vertical;
 }
 
+.dc-team-input {
+	width: 100%;
+	font-family: var(--font-monospace);
+	font-size: var(--font-ui-small);
+}
+
+.dc-team-field-hint {
+	margin: 4px 0 14px;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+}
+
+.dc-team-field-hint.is-error {
+	color: var(--text-error);
+}
+
 .dc-team-foot {
 	display: flex;
 	align-items: center;
