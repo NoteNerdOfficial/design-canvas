@@ -74,6 +74,7 @@ export class DesignEmbed extends Component {
 	}
 
 	onunload(): void {
+		this.stopPrototype();
 		this.observer?.disconnect();
 		this.images.dispose();
 	}
@@ -116,6 +117,7 @@ export class DesignEmbed extends Component {
 	}
 
 	private stopPrototype(): void {
+		this.player?.dispose();
 		this.player = null;
 		this.proto?.remove();
 		this.proto = null;
@@ -144,7 +146,7 @@ export class DesignEmbed extends Component {
 			});
 			return b;
 		};
-		const back = button("undo-2", "Back", () => player.back());
+		const back = button("undo-2", "Back", () => void player.back());
 		button("rotate-ccw", "Restart", () => player.restart(id));
 		button("maximize-2", "Play full screen", () => new PlayModal(this.app, doc, player.current, this.images, open).open());
 		button("pen-tool", "Open design", () => void this.app.workspace.openLinkText(`${this.file.path}#${doc.must(player.current).name}`, this.sourcePath, "tab"));

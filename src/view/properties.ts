@@ -8,8 +8,8 @@ import { collections, findVariable, getPath } from "../engine/variables";
 import { hasLayout, sizingOf } from "../engine/layout";
 import { apply } from "../engine/geometry";
 import { describeFrom } from "./copy-link";
-import { AutoLayout, BLEND_MODES, BlendMode, BooleanOp, VariableType, DNode, BackgroundBlur, DropShadow, Effect, InnerShadow, GradientPaint, HConstraint, VConstraint, ImagePaint, ImageScaleMode, LayerBlur, LayoutAlign, LayoutDirection, Paint, ShaderEffect, ShaderPaint, ShaderPlay, SizingMode, TextFrom, TextResize, TextStyle, Transition } from "../engine/types";
-import { TRANSITIONS, flowFrames, topFrameOf } from "../engine/prototype";
+import { AutoLayout, BLEND_MODES, BlendMode, BooleanOp, VariableType, DNode, BackgroundBlur, DropShadow, Effect, InnerShadow, GradientPaint, HConstraint, VConstraint, ImagePaint, ImageScaleMode, LayerBlur, LayoutAlign, LayoutDirection, Paint, ShaderEffect, ShaderPaint, ShaderPlay, SizingMode, TextFrom, TextResize, TextStyle, Interaction, OverlayPosition, Easing, TransitionType, Direction, Trigger } from "../engine/types";
+import { ACTIONS, EASINGS, TRANSITION_TYPES, TRIGGERS, easingFn, flowFrames, flowsOf, interactionsOf, setInteractions, topFrameOf, transitionOf, overlayOf } from "../engine/prototype";
 import { applyStyle, createStyle, deleteStyle, detachStyle, findStyle, matchesStyle, nextStyleName, renameStyle, resetToStyle, sharedStyles, styleIdOf, updateStyleFrom, type StyleKind } from "../engine/styles";
 import { promptName } from "./prompt";
 import { inspect, ownCss } from "../engine/inspect";
@@ -43,6 +43,9 @@ export interface PropertiesHost {
 	showNotes(): void;
 	/** Whether a foldable section was folded, if the user ever chose. */
 	folded(key: string): boolean | undefined;
+	/** Which tab the panel shows: designing, prototyping or inspecting. */
+	panelMode(): PanelMode;
+	setPanelMode(mode: PanelMode): void;
 	setFolded(key: string, folded: boolean): void;
 	/** The installed version of the plugin. */
 	readonly version: string;
@@ -189,6 +192,64 @@ function kindLabel(n: DNode): string {
 }
 
 /** Segmented buttons that share the full width. */
+export type PanelMode = "design" | "prototype" | "inspect";
+
+const PANEL_MODES: { mode: PanelMode; icon: string; label: string }[] = [
+	{ mode: "design", icon: "pencil-ruler", label: "Design" },
+	{ mode: "prototype", icon: "workflow", label: "Prototype" },
+	{ mode: "inspect", icon: "code-xml", label: "Inspect: measurements and CSS" },
+];
+
+const OVERLAY_POSITIONS: { value: OverlayPosition; label: string }[] = [
+	{ value: "center", label: "Center" },
+	{ value: "top", label: "Top center" },
+	{ value: "bottom", label: "Bottom center" },
+	{ value: "left", label: "Left" },
+	{ value: "right", label: "Right" },
+	{ value: "top-left", label: "Top left" },
+	{ value: "top-right", label: "Top right" },
+	{ value: "bottom-left", label: "Bottom left" },
+	{ value: "bottom-right", label: "Bottom right" },
+];
+
+const OVERLAY_BACKGROUNDS: { value: string; label: string }[] = [
+	{ value: "none", label: "None" },
+	{ value: "#00000040", label: "Dim" },
+	{ value: "#00000099", label: "Dark" },
+	{ value: "#ffffff99", label: "Light" },
+];
+
+/** A key as people read it: arrows as arrows, a space as Space. */
+function keyLabel(key: string): string {
+	const named: Record<string, string> = { ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓", " ": "Space", Enter: "↩ Enter", Escape: "Esc", Backspace: "⌫", Tab: "⇥ Tab" };
+	return named[key] ?? (key.length === 1 ? key.toUpperCase() : key);
+}
+
+/** A small picture of an easing curve, so its feel shows before playing. */
+function drawEasing(canvas: HTMLCanvasElement, easing: Easing): void {
+	const w = 28;
+	const h = 20;
+	const dpr = window.devicePixelRatio || 1;
+	canvas.width = w * dpr;
+	canvas.height = h * dpr;
+	canvas.setCssStyles({ width: `${w}px`, height: `${h}px` });
+	const ctx = canvas.getContext("2d");
+	if (!ctx) return;
+	ctx.scale(dpr, dpr);
+	const fn = easingFn(easing);
+	ctx.strokeStyle = getComputedStyle(canvas).color || "#888";
+	ctx.lineWidth = 1.5;
+	ctx.beginPath();
+	for (let k = 0; k <= 40; k++) {
+		const t = k / 40;
+		const x = 3 + t * (w - 6);
+		const y = h - 4 - fn(t) * (h - 8);
+		if (k === 0) ctx.moveTo(x, y);
+		else ctx.lineTo(x, y);
+	}
+	ctx.stroke();
+}
+
 function segmentedWide<T extends string>(parent: HTMLElement, options: { value: T; icon: string; tooltip: string }[], get: () => T | null, set: (v: T) => void): Field {
 	const f = segmented(parent, options, get, set);
 	f.el.addClass("dc-segmented-wide");
@@ -279,6 +340,8 @@ const SHORTCUTS: Record<string, [string, string[], string?][]> = {
 		["Zoom to fit", ["⇧ 1"]],
 		["Zoom to selection", ["⇧ 2"]],
 		["Page map", ["⇧ M"]],
+		["Prototype tab", ["⇧ E"]],
+		["Show all prototype links", ["⇧ P"]],
 		["Hide panels", ["⌘ \\"]],
 		["Hide agent character", ["⇧ ⌘ \\"]],
 		["Show grid", ["⌘ '"]],
@@ -341,6 +404,13 @@ export class PropertiesPanel {
 
 	/** Changes that need the panel rebuilt rather than just refreshed. */
 	private signatureOf(nodes: DNode[]): string {
+		const mode = this.host.panelMode();
+		if (mode === "prototype") {
+			const ed = this.editor;
+			// The prototype tab is rebuilt on every change to what it shows: it is short, and its rows depend on each choice.
+			return JSON.stringify(["proto", ed.pageId, ed.protoLink, ed.page.flows, ed.page.protoBackground, flowFrames(ed.doc, ed.pageId).map((id) => ed.doc.must(id).name), nodes.map((n) => [n.id, n.name, n.parent, interactionsOf(n), n.protoScroll, n.scrollFixed, ed.doc.get(n.parent)?.protoScroll])]);
+		}
+		if (mode === "inspect" && !nodes.length) return "inspect-empty";
 		// With nothing selected the panel shows the page and its tokens.
 		if (!nodes.length) {
 			const ed = this.editor;
@@ -389,11 +459,22 @@ export class PropertiesPanel {
 		this.signature = this.signatureOf(nodes);
 		this.fields = [];
 		this.el.empty();
-		if (!nodes.length) return this.renderEmpty();
+		const mode = this.host.panelMode();
+		this.editor.inspectMode = mode === "inspect";
+		this.editor.panelMode = mode;
+		if (!nodes.length) {
+			if (mode === "prototype") return this.renderProtoPage();
+			if (mode === "inspect") {
+				this.renderPageHead();
+				this.el.createDiv({ cls: "dc-props-lede", text: "Select a layer to see its measurements, colours and CSS." });
+				return;
+			}
+			return this.renderEmpty();
+		}
 
 		this.renderHeader(nodes);
-		this.editor.inspectMode = this.inspecting();
-		if (this.editor.inspectMode) return this.renderInspect(nodes);
+		if (mode === "inspect") return this.renderInspect(nodes);
+		if (mode === "prototype") return this.renderProto(nodes);
 		this.renderContext(nodes);
 		this.renderComponent(nodes);
 		this.renderAlignment();
@@ -411,7 +492,6 @@ export class PropertiesPanel {
 		if (nodes.every((n) => (n.type !== "group" || n.booleanOp) && n.type !== "line")) this.renderFills(nodes);
 		if (nodes.every((n) => (n.type !== "group" || n.booleanOp) && n.type !== "icon")) this.renderStrokes(nodes);
 		this.renderEffects(nodes);
-		this.renderPrototype(nodes);
 		this.renderCode(nodes);
 		this.renderExport(nodes);
 	}
@@ -445,14 +525,10 @@ export class PropertiesPanel {
 		} else {
 			head.createSpan({ cls: "dc-props-name", text: `${nodes.length} selected` });
 		}
-		const inspectBtn = iconButton(head, "code-xml", this.inspecting() ? "Back to editing" : "Inspect: measurements and CSS", () => {
-			this.host.setFolded("inspect", !this.inspecting());
-			this.render();
-		}, "dc-props-head-inspect");
-		inspectBtn.toggleClass("is-active", this.inspecting());
+		this.modeSwitch(head);
 		iconButton(head, "panel-right-close", "Hide panels and toolbar (⌘\\)", () => this.host.togglePanels(), "dc-props-head-toggle");
 		const canMake = nodes.every((n) => !n.isComponent && !n.isComponentSet && !n.instanceOf && !(n.sourceId && instanceRootOf(ed.doc, n.id)));
-		if (canMake && !this.inspecting()) {
+		if (canMake && this.host.panelMode() === "design") {
 			const b = this.el.createEl("button", { cls: "dc-btn dc-props-make" });
 			setIcon(b.createSpan({ cls: "dc-btn-icon" }), "component");
 			b.createSpan({ text: "Create component" });
@@ -913,26 +989,7 @@ export class PropertiesPanel {
 
 	private renderEmpty(): void {
 		const ed = this.editor;
-		// Header: the page, renamed in place like a layer.
-		const head = this.el.createDiv({ cls: "dc-props-head" });
-		setIcon(head.createSpan({ cls: "dc-props-head-icon" }), "file");
-		const name = head.createEl("input", { type: "text", cls: "dc-props-name", value: ed.page.name });
-		name.spellcheck = false;
-		setTooltip(name, "Page: click to rename");
-		name.addEventListener("keydown", (e) => {
-			e.stopPropagation();
-			if (e.key === "Enter") name.blur();
-			if (e.key === "Escape") {
-				name.value = ed.page.name;
-				name.blur();
-			}
-		});
-		name.addEventListener("blur", () => {
-			const v = name.value.trim();
-			if (v && v !== ed.page.name) ed.renamePage(ed.pageId, v);
-			else name.value = ed.page.name;
-		});
-		iconButton(head, "panel-right-close", "Hide panels and toolbar (⌘\\)", () => this.host.togglePanels(), "dc-props-head-toggle");
+		this.renderPageHead();
 		this.el.createDiv({ cls: "dc-props-lede", text: "Nothing selected. Click a layer to edit it, or pick a tool to draw." });
 
 		// Page: its background, mode and snapping.
@@ -1357,8 +1414,45 @@ export class PropertiesPanel {
 		btn.addEventListener("click", () => this.host.editPath(n.id));
 	}
 
-	private inspecting(): boolean {
-		return this.host.folded("inspect") === true;
+	/** Design, Prototype and Inspect: one pill, the open tab raised in it, as the left panel's switch is. */
+	private modeSwitch(head: HTMLElement): void {
+		const pill = head.createDiv({ cls: "dc-float-tabs dc-props-modes", attr: { role: "tablist" } });
+		const now = this.host.panelMode();
+		for (const m of PANEL_MODES) {
+			const b = pill.createEl("button", { cls: "dc-float-tab clickable-icon", attr: { role: "tab", "aria-label": m.label, "aria-selected": String(m.mode === now) } });
+			setIcon(b, m.icon);
+			setTooltip(b, m.mode === "prototype" ? "Prototype: links, transitions and flows" : m.label);
+			b.toggleClass("is-active", m.mode === now);
+			b.addEventListener("click", () => {
+				this.host.setPanelMode(m.mode);
+				this.render();
+			});
+		}
+	}
+
+	/** The page's name, renamed in place, with the tab switch: the head of the panel with nothing selected. */
+	private renderPageHead(): void {
+		const ed = this.editor;
+		const head = this.el.createDiv({ cls: "dc-props-head" });
+		setIcon(head.createSpan({ cls: "dc-props-head-icon" }), "file");
+		const name = head.createEl("input", { type: "text", cls: "dc-props-name", value: ed.page.name });
+		name.spellcheck = false;
+		setTooltip(name, "Page: click to rename");
+		name.addEventListener("keydown", (e) => {
+			e.stopPropagation();
+			if (e.key === "Enter") name.blur();
+			if (e.key === "Escape") {
+				name.value = ed.page.name;
+				name.blur();
+			}
+		});
+		name.addEventListener("blur", () => {
+			const v = name.value.trim();
+			if (v && v !== ed.page.name) ed.renamePage(ed.pageId, v);
+			else name.value = ed.page.name;
+		});
+		this.modeSwitch(head);
+		iconButton(head, "panel-right-close", "Hide panels and toolbar (⌘\\)", () => this.host.togglePanels(), "dc-props-head-toggle");
 	}
 
 	/** Read-only facts for developers: sizes, type, colours with their tokens, and the layer's CSS. Click a value to copy it. */
@@ -1482,78 +1576,252 @@ export class PropertiesPanel {
 		this.add(f);
 	}
 
-	/** What clicking these layers does when the design plays. */
-	private renderPrototype(nodes: DNode[]): void {
+	/** The prototype tab with nothing selected: the page's flows, and what shows around the prototype. */
+	private renderProtoPage(): void {
 		const ed = this.editor;
 		const doc = ed.doc;
-		type Action = "none" | "navigate" | "back" | "open";
-		const body = this.section("Prototype", (h) => {
-			const top = topFrameOf(doc, nodes[0].id);
-			iconButton(h, "play", "Play from this frame", () => this.host.play(top ?? undefined));
+		this.renderPageHead();
+		const frames = flowFrames(doc, ed.pageId);
+		if (!frames.length) {
+			this.el.createDiv({ cls: "dc-props-lede", text: "Add a frame to start a prototype. Each top-level frame is a screen." });
+			return;
+		}
+		this.el.createDiv({ cls: "dc-props-lede", text: "Select a layer, then drag the + on its edge to the screen it opens." });
+		const flows = flowsOf(doc, ed.pageId);
+		const setFlows = (list: { frame: string; name: string }[]) => ed.updateNodes([ed.pageId], (p) => (list.length ? (p.flows = list) : delete p.flows), "flows", "Change flows");
+		const body = this.section("Flows", (h) => {
+			iconButton(h, "plus", "Add a flow", () => {
+				const free = frames.find((id) => !flows.some((f) => f.frame === id)) ?? frames[0];
+				setFlows([...flows, { frame: free, name: `Flow ${flows.length + 1}` }]);
+			});
 		});
+		if (!flows.length) body.createDiv({ cls: "dc-hint", text: `Playing starts at ${doc.must(frames[0]).name}. Add a flow to name a starting point, or several for different journeys.` });
+		flows.forEach((f, i) => {
+			const row = body.createDiv({ cls: "dc-proto-flow" });
+			setIcon(row.createSpan({ cls: "dc-proto-flow-icon" }), "play");
+			const name = row.createEl("input", { type: "text", cls: "dc-proto-flow-name", value: f.name, attr: { "aria-label": "Flow name", spellcheck: "false" } });
+			name.addEventListener("keydown", (e) => {
+				e.stopPropagation();
+				if (e.key === "Enter") name.blur();
+			});
+			name.addEventListener("change", () => setFlows(flows.map((x, k) => (k === i ? { ...x, name: name.value.trim() || x.name } : x))));
+			dropdown<string>(row, frames.map((id) => ({ value: id, label: doc.must(id).name, icon: "frame" })), (id) => setFlows(flows.map((x, k) => (k === i ? { ...x, frame: id } : x))), { cls: "dc-grow", title: "Starts at" }).set(f.frame);
+			iconButton(row, "play", `Play ${f.name}`, () => this.host.play(f.frame));
+			iconButton(row, "x", "Remove flow", () => setFlows(flows.filter((_, k) => k !== i)));
+		});
+		const look = this.section("Presentation");
+		const bg = look.createDiv({ cls: "dc-prop-row" });
+		bg.createSpan({ cls: "dc-prop-label", text: "Background" });
+		this.add(colorField(bg, { get: () => ed.page.protoBackground ?? "#1e1e1e", set: (hex, live) => ed.updateNodes([ed.pageId], (p) => (p.protoBackground = hex), "proto-bg", live ? undefined : "Prototype background") }));
+		look.createDiv({ cls: "dc-hint", text: "Shown around the screens while the prototype plays." });
+		const tips = this.section("Tips");
+		for (const t of ["⇧P shows every link on the page while designing.", "Click an arrow to pick it; drag its end to another screen, or off any screen to remove it.", "Layers with the same name glide between screens with Smart animate."]) tips.createDiv({ cls: "dc-hint", text: t });
+	}
+
+	/** The prototype tab for a selection: a frame's own settings, then what each layer does. */
+	private renderProto(nodes: DNode[]): void {
+		const ed = this.editor;
+		const doc = ed.doc;
+		if (nodes.length !== 1) {
+			this.el.createDiv({ cls: "dc-props-lede", text: "Select one layer to edit what it does when the prototype plays." });
+			return;
+		}
+		const n = nodes[0];
+		const page = ed.page;
+		const isScreen = n.type === "frame" && n.parent === ed.pageId;
+		if (isScreen) {
+			const body = this.section("Screen", (h) => iconButton(h, "play", "Play from this screen", () => this.host.play(n.id)));
+			const flows = flowsOf(doc, ed.pageId);
+			const own = flows.find((f) => f.frame === n.id);
+			const startRow = body.createDiv({ cls: "dc-sizing-field dc-proto-row" });
+			startRow.createSpan({ cls: "dc-sizing-label", text: "Flow start" });
+			const start = startRow.createEl("button", { cls: `dc-proto-chip${own ? " is-on" : ""}`, text: own ? own.name : "Add flow starting here" });
+			start.addEventListener("click", () =>
+				ed.updateNodes([ed.pageId], (p) => {
+					const list = (p.flows ?? []).filter((f) => f.frame !== n.id);
+					if (!own) list.push({ frame: n.id, name: `Flow ${list.length + 1}` });
+					if (list.length) p.flows = list;
+					else delete p.flows;
+				}, "flows", own ? "Remove flow" : "Add flow"),
+			);
+			const scrollRow = body.createDiv({ cls: "dc-sizing-field dc-proto-row" });
+			scrollRow.createSpan({ cls: "dc-sizing-label", text: "Overflow" });
+			dropdown<NonNullable<DNode["protoScroll"]>>(
+				scrollRow,
+				[
+					{ value: "none", label: "No scrolling", icon: "square" },
+					{ value: "vertical", label: "Scroll vertically", icon: "move-vertical" },
+					{ value: "horizontal", label: "Scroll horizontally", icon: "move-horizontal" },
+					{ value: "both", label: "Scroll both ways", icon: "move" },
+				],
+				(v) => this.edit((x) => (v === "none" ? delete x.protoScroll : (x.protoScroll = v)), "proto-scroll"),
+				{ cls: "dc-grow" },
+			).set(n.protoScroll ?? "none");
+			if (n.protoScroll && n.protoScroll !== "none") body.createDiv({ cls: "dc-hint", text: "Layers past the frame's edge scroll into view. Pin a header or tab bar by selecting it and choosing Fixed." });
+		}
+		const parent = doc.get(n.parent);
+		if (parent && parent.protoScroll && parent.protoScroll !== "none") {
+			const body = this.section("When scrolling");
+			this.add(segmentedWide<"scroll" | "fixed">(body, [
+				{ value: "scroll", icon: "move-vertical", tooltip: "Scrolls with the screen" },
+				{ value: "fixed", icon: "pin", tooltip: "Stays put: headers, tab bars, buttons" },
+			], () => (n.scrollFixed ? "fixed" : "scroll"), (v) => this.edit((x) => (v === "fixed" ? (x.scrollFixed = true) : delete x.scrollFixed), "scroll-fixed")));
+		}
+		const list = interactionsOf(n);
+		const body = this.section("Interactions", (h) => {
+			iconButton(h, "plus", "Add an interaction", () => {
+				const frames = flowFrames(doc, ed.pageId);
+				const own = topFrameOf(doc, n.id);
+				const next = frames[(frames.indexOf(own ?? "") + 1) % Math.max(1, frames.length)];
+				const used = new Set(list.map((i) => i.trigger ?? "click"));
+				const trigger: Trigger = used.has("click") ? (isScreen ? "delay" : "hover") : "click";
+				const fresh: Interaction = { action: next && next !== own ? "navigate" : "back", ...(next && next !== own ? { target: next } : {}), ...(trigger !== "click" ? { trigger } : {}), ...(trigger === "delay" ? { delay: 800 } : {}) };
+				ed.updateNodes([n.id], (x) => setInteractions(x, [...interactionsOf(x), fresh]), "interactions", "Add interaction");
+				ed.protoLink = { from: n.id, index: list.length };
+				this.render();
+			});
+		});
+		if (!list.length) body.createDiv({ cls: "dc-hint", text: isScreen ? "A screen can act after a delay or on a key press. Add one, or select a layer inside to make it a button." : "Make this a button: add what a click, hover or press does, or drag the + on its edge to a screen." });
+		list.forEach((i, index) => this.interactionCard(body, n, i, index));
+		void page;
+	}
+
+	/** One interaction, edited in place: when, what, where to, and how it moves. */
+	private interactionCard(parent: HTMLElement, n: DNode, i: Interaction, index: number): void {
+		const ed = this.editor;
+		const doc = ed.doc;
+		const picked = ed.protoLink?.from === n.id && ed.protoLink.index === index;
+		const card = parent.createDiv({ cls: `dc-proto-card${picked ? " is-picked" : ""}` });
+		card.addEventListener("pointerdown", () => {
+			if (picked) return;
+			ed.protoLink = { from: n.id, index };
+			ed.emit("overlay");
+			card.parentElement?.querySelectorAll(".dc-proto-card").forEach((c) => c.removeClass("is-picked"));
+			card.addClass("is-picked");
+		});
+		const change = (fn: (x: Interaction) => Interaction, label = "Change interaction") => ed.updateNodes([n.id], (x) => setInteractions(x, interactionsOf(x).map((y, k) => (k === index ? fn({ ...y }) : y))), `interaction-${index}`, label);
 		const row = (label: string) => {
-			const wrap = body.createDiv({ cls: "dc-sizing-field dc-proto-row" });
+			const wrap = card.createDiv({ cls: "dc-sizing-field dc-proto-row" });
 			wrap.createSpan({ cls: "dc-sizing-label", text: label });
 			return wrap;
 		};
-		const actionRow = row("On click");
-		const action = dropdown<Action>(
-			actionRow,
-			[
-				{ value: "none", label: "Nothing", icon: "minus" },
-				{ value: "navigate", label: "Go to frame", icon: "arrow-right" },
-				{ value: "back", label: "Go back", icon: "undo-2" },
-				{ value: "open", label: "Open note or link", icon: "external-link" },
-			],
-			(v) => {
-				const frames = flowFrames(doc, ed.pageId);
-				this.edit((n) => {
-					if (v === "none") return void delete n.interaction;
-					const was = n.interaction;
-					const own = topFrameOf(doc, n.id);
-					const next = frames[(frames.indexOf(own ?? "") + 1) % Math.max(1, frames.length)];
-					n.interaction = {
-						action: v,
-						...(v === "navigate" ? { target: was?.action === "navigate" ? was.target : next } : v === "open" ? { target: was?.action === "open" ? was.target : "" } : {}),
-						...(was?.transition ? { transition: was.transition } : {}),
-					};
-				}, "interaction");
-			},
-			{ cls: "dc-grow" },
-		);
-		const targetRow = row("Frame");
-		const target = dropdown<string>(targetRow, [], (id) => this.edit((n) => n.interaction?.action === "navigate" && (n.interaction.target = id), "interaction-target"), { cls: "dc-grow" });
-		const openRow = row("Open");
-		const open = openRow.createEl("input", { cls: "dc-grow dc-proto-open", type: "text", attr: { placeholder: "Note name or https://…", spellcheck: "false" } });
-		open.addEventListener("change", () => this.edit((n) => n.interaction?.action === "open" && (n.interaction.target = open.value.trim().replace(/^\[\[|\]\]$/g, "")), "interaction-open"));
-		const moveRow = row("Transition");
-		const move = dropdown<Transition>(
-			moveRow,
-			TRANSITIONS.map((t) => ({ value: t, label: t[0].toUpperCase() + t.slice(1) })),
-			(t) => this.edit((n) => n.interaction && (n.interaction.transition = t), "interaction-transition"),
-			{ cls: "dc-grow" },
-		);
-		const hint = body.createDiv({ cls: "dc-hint dc-proto-hint" });
-		const f: Field = {
-			el: body,
-			update: () => {
-				const now = this.nodes();
-				const kind = common(now, (n) => (n.interaction?.action ?? "none"));
-				action.set(kind);
-				const frames = flowFrames(doc, ed.pageId);
-				target.setOptions(frames.map((id) => ({ value: id, label: doc.must(id).name, icon: "frame" })));
-				target.set(common(now, (n) => (n.interaction?.action === "navigate" ? n.interaction.target ?? "" : "")));
-				if (document.activeElement !== open) open.value = common(now, (n) => (n.interaction?.action === "open" ? n.interaction.target ?? "" : "")) ?? "";
-				move.set(common(now, (n) => n.interaction?.transition ?? "dissolve"));
-				targetRow.toggle(kind === "navigate");
-				openRow.toggle(kind === "open");
-				moveRow.toggle(kind === "navigate" || kind === "back");
-				hint.setText(kind === "none" || kind === null ? "Make this a button: choose what a click does when the design plays." : kind === "navigate" ? "Arrows on the canvas show where it goes." : "");
-				hint.toggle(!!hint.textContent);
-			},
-		};
-		f.update();
-		this.add(f);
+		const trigger = i.trigger ?? "click";
+		const head = card.createDiv({ cls: "dc-proto-card-head" });
+		dropdown<Trigger>(head, TRIGGERS.map((t) => ({ value: t.trigger, label: t.label })), (v) => change((x) => {
+			if (v === "click") delete x.trigger;
+			else x.trigger = v;
+			if (v === "delay") x.delay = x.delay ?? 800;
+			else delete x.delay;
+			if (v === "key") x.key = x.key ?? "ArrowRight";
+			else delete x.key;
+			return x;
+		}), { cls: "dc-grow", title: "Trigger" }).set(trigger);
+		iconButton(head, "trash-2", "Remove interaction", () => {
+			ed.updateNodes([n.id], (x) => setInteractions(x, interactionsOf(x).filter((_, k) => k !== index)), "interactions", "Remove interaction");
+			ed.protoLink = null;
+		});
+		if (trigger === "delay") {
+			const r = row("After");
+			this.add(numberField(r, ed, { label: "icon:timer", suffix: "ms", min: 0, max: 60000, step: 100, get: () => interactionsOf(doc.must(n.id))[index]?.delay ?? 800, set: (v) => change((x) => ({ ...x, delay: Math.round(v) })) }));
+		}
+		if (trigger === "key") {
+			const r = row("Key");
+			const key = r.createEl("button", { cls: "dc-proto-key", text: i.key ? keyLabel(i.key) : "Press a key…" });
+			setTooltip(key, "Click, then press the key that sets this off");
+			key.addEventListener("click", () => {
+				key.setText("Press a key…");
+				key.addClass("is-listening");
+				const grab = (e: KeyboardEvent) => {
+					e.preventDefault();
+					e.stopPropagation();
+					activeDocument.removeEventListener("keydown", grab, true);
+					key.removeClass("is-listening");
+					if (e.key !== "Escape") change((x) => ({ ...x, key: e.key }));
+					else key.setText(i.key ? keyLabel(i.key) : "Press a key…");
+				};
+				activeDocument.addEventListener("keydown", grab, true);
+			});
+		}
+		const action = row("Action");
+		dropdown<Interaction["action"]>(action, ACTIONS.map((a) => ({ value: a.action, label: a.label })), (v) => change((x) => {
+			x.action = v;
+			const frames = flowFrames(doc, ed.pageId);
+			if (v === "navigate" || v === "overlay" || v === "swap") x.target = x.target && doc.get(x.target)?.type === "frame" ? x.target : frames.find((f) => f !== topFrameOf(doc, n.id));
+			else if (v === "scroll") x.target = undefined;
+			else if (v === "open") x.target = "";
+			else delete x.target;
+			if (v !== "overlay" && v !== "swap") delete x.overlay;
+			if (v !== "navigate") delete x.keepScroll;
+			return x;
+		}), { cls: "dc-grow" }).set(i.action);
+
+		if (i.action === "navigate" || i.action === "overlay" || i.action === "swap") {
+			const r = row(i.action === "navigate" ? "To" : "Overlay");
+			const own = topFrameOf(doc, n.id);
+			const frames = (i.action === "navigate" ? flowFrames(doc, ed.pageId) : ed.page.children.filter((id: string) => doc.must(id).type === "frame")).filter((id) => id !== own);
+			dropdown<string>(r, frames.map((id) => ({ value: id, label: doc.must(id).name, icon: "frame" })), (id) => change((x) => ({ ...x, target: id })), { cls: "dc-grow", title: "Destination" }).set(i.target && doc.get(i.target) ? i.target : null);
+		}
+		if (i.action === "scroll") {
+			const r = row("To");
+			const screen = topFrameOf(doc, n.id);
+			const layers = screen ? doc.descendants(screen).filter((x) => x.parent === screen || doc.get(x.parent)?.parent === screen) : [];
+			dropdown<string>(r, layers.map((x) => ({ value: x.id, label: x.name, icon: layerIcon(x) })), (id) => change((x) => ({ ...x, target: id })), { cls: "dc-grow", title: "Layer to scroll to" }).set(i.target && doc.get(i.target) ? i.target : null);
+		}
+		if (i.action === "open") {
+			const r = row("Open");
+			const open = r.createEl("input", { cls: "dc-grow dc-proto-open", type: "text", value: i.target ?? "", attr: { placeholder: "Note name or https://…", spellcheck: "false" } });
+			open.addEventListener("keydown", (e) => e.stopPropagation());
+			open.addEventListener("change", () => change((x) => ({ ...x, target: open.value.trim().replace(/^\[\[|\]\]$/g, "") })));
+		}
+		if (i.action === "overlay" || i.action === "swap") {
+			const o = overlayOf(i);
+			const pos = row("Position");
+			dropdown<OverlayPosition>(pos, OVERLAY_POSITIONS, (v) => change((x) => ({ ...x, overlay: { ...x.overlay, position: v } })), { cls: "dc-grow" }).set(o.position);
+			const bg = row("Behind");
+			const known = OVERLAY_BACKGROUNDS.some((b) => b.value === (o.background || "none"));
+			dropdown<string>(bg, known ? OVERLAY_BACKGROUNDS : [...OVERLAY_BACKGROUNDS, { value: o.background, label: o.background }], (v) => change((x) => ({ ...x, overlay: { ...x.overlay, background: v === "none" ? "" : v } })), { cls: "dc-grow" }).set(o.background || "none");
+			const close = card.createEl("label", { cls: "dc-proto-check" });
+			const box = close.createEl("input", { type: "checkbox" });
+			box.checked = o.closeOnOutside;
+			close.appendText("Close when clicking outside");
+			box.addEventListener("change", () => change((x) => ({ ...x, overlay: { ...x.overlay, closeOnOutside: box.checked } })));
+		}
+		if (i.action === "navigate") {
+			const keep = card.createEl("label", { cls: "dc-proto-check" });
+			const box = keep.createEl("input", { type: "checkbox" });
+			box.checked = !!i.keepScroll;
+			keep.appendText("Keep scroll position");
+			box.addEventListener("change", () => change((x) => (box.checked ? { ...x, keepScroll: true } : (delete x.keepScroll, x))));
+		}
+		const moves = i.action === "navigate" || i.action === "overlay" || i.action === "swap" || i.action === "back" || i.action === "scroll";
+		if (!moves) return;
+		const t = transitionOf(i);
+		const anim = card.createDiv({ cls: "dc-proto-anim" });
+		const typeRow = anim.createDiv({ cls: "dc-sizing-field dc-proto-row" });
+		typeRow.createSpan({ cls: "dc-sizing-label", text: "Animation" });
+		const types = i.action === "scroll" ? TRANSITION_TYPES.filter((x) => x.type === "instant" || x.type === "dissolve") : TRANSITION_TYPES;
+		dropdown<TransitionType>(typeRow, types.map((x) => ({ value: x.type, label: x.type === "dissolve" && i.action === "scroll" ? "Smooth" : x.label })), (v) => change((x) => ({ ...x, transition: { ...transitionOf(x), type: v } })), { cls: "dc-grow" }).set(t.type);
+		if (i.action === "back") anim.createDiv({ cls: "dc-hint", text: "Back plays the way in, reversed, unless you pick another here." });
+		if (t.type === "instant") return;
+		if (TRANSITION_TYPES.find((x) => x.type === t.type)?.directional) {
+			const dirRow = anim.createDiv({ cls: "dc-sizing-field dc-proto-row" });
+			dirRow.createSpan({ cls: "dc-sizing-label", text: "Direction" });
+			this.add(segmented<Direction>(dirRow, [
+				{ value: "left", icon: "arrow-left", tooltip: "From the right, moving left" },
+				{ value: "right", icon: "arrow-right", tooltip: "From the left, moving right" },
+				{ value: "up", icon: "arrow-up", tooltip: "From below, moving up" },
+				{ value: "down", icon: "arrow-down", tooltip: "From above, moving down" },
+			], () => transitionOf(interactionsOf(doc.must(n.id))[index]).direction, (v) => change((x) => ({ ...x, transition: { ...transitionOf(x), direction: v } }))));
+		}
+		if (i.action === "scroll") return;
+		const easeRow = anim.createDiv({ cls: "dc-sizing-field dc-proto-row" });
+		easeRow.createSpan({ cls: "dc-sizing-label", text: "Easing" });
+		dropdown<Easing>(easeRow, EASINGS.map((e) => ({ value: e.easing, label: e.label, icon: e.spring ? "activity" : "spline" })), (v) => change((x) => ({ ...x, transition: { ...transitionOf(x), easing: v } })), { cls: "dc-grow" }).set(t.easing);
+		const curve = easeRow.createEl("canvas", { cls: "dc-proto-curve" });
+		drawEasing(curve, t.easing);
+		const durRow = anim.createDiv({ cls: "dc-sizing-field dc-proto-row" });
+		durRow.createSpan({ cls: "dc-sizing-label", text: "Duration" });
+		this.add(numberField(durRow, ed, { label: "icon:timer", suffix: "ms", min: 0, max: 10000, step: 50, get: () => transitionOf(interactionsOf(doc.must(n.id))[index]).duration, set: (v) => change((x) => ({ ...x, transition: { ...transitionOf(x), duration: Math.round(v) } })) }));
 	}
 
 	private renderLineEnds(): void {

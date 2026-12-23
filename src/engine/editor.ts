@@ -147,6 +147,18 @@ export class Editor {
 	cropId: string | null = null;
 	/** Inspecting: distances to the hovered layer show without holding Alt. */
 	inspectMode = false;
+	/** Which tab the right panel shows; on Prototype the canvas edits links. */
+	panelMode: "design" | "prototype" | "inspect" = "design";
+	/** Prototype links are drawn for the whole page, not only the selection's. */
+	showLinks = false;
+	/** The prototype link picked on the canvas: a layer and which of its interactions. */
+	protoLink: { from: string; index: number } | null = null;
+	/** A link being drawn or moved: where the pointer is, in screen space, and the frame under it. */
+	protoDrag: { from: string; index: number | null; at: Point; over: string | null } | null = null;
+
+	get protoMode(): boolean {
+		return this.panelMode === "prototype";
+	}
 	marquee: Rect | null = null;
 	editingTextId: string | null = null;
 	snapToPixels = true;

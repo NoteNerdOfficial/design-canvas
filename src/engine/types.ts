@@ -219,19 +219,65 @@ export interface TextFrom {
 	property?: string;
 }
 
-/** How a prototype moves from one frame to the next. */
+/** The older, single-word transitions; read from files saved before transitions had settings. */
 export type Transition = "instant" | "dissolve" | "slide" | "push";
 
+/** How one screen of a prototype gives way to the next. */
+export type TransitionType = "instant" | "dissolve" | "smart" | "move-in" | "move-out" | "push" | "slide-in" | "slide-out";
+export type Direction = "left" | "right" | "up" | "down";
+/** Curves for timing a transition: the standard eases, and springs that settle with some life. */
+export type Easing = "linear" | "ease-in" | "ease-out" | "ease-in-out" | "ease-in-back" | "ease-out-back" | "ease-in-out-back" | "gentle" | "quick" | "bouncy" | "slow";
+
+export interface TransitionSpec {
+	type: TransitionType;
+	/** move-in, move-out, push, slide-in and slide-out: which way it travels. Default left (the new screen comes from the right). */
+	direction?: Direction;
+	easing?: Easing;
+	/** Milliseconds. Default 300. */
+	duration?: number;
+}
+
+/** What sets an interaction off while the design plays. */
+export type Trigger = "click" | "hover" | "press" | "enter" | "leave" | "delay" | "key";
+
+export type OverlayPosition = "center" | "top" | "bottom" | "left" | "right" | "top-left" | "top-right" | "bottom-left" | "bottom-right";
+
+export interface OverlaySpec {
+	/** Where the overlay sits over the screen. Default center. */
+	position?: OverlayPosition;
+	/** Clicking outside it closes it. Default true. */
+	closeOnOutside?: boolean;
+	/** A colour laid over the screen behind it, such as #00000066; empty for none. */
+	background?: string;
+}
+
 /**
- * What happens when the layer is clicked while the design plays: go to a
- * frame on the same page, go back, or open a note or web address.
+ * Something a layer does while the design plays: what sets it off, and what
+ * happens then: go to a frame, go back, open, swap or close an overlay,
+ * scroll to a layer, or open a note or web address.
  */
 export interface Interaction {
-	action: "navigate" | "back" | "open";
-	/** navigate: the frame's id. open: link text of a note, or a web address. */
+	/** Default click. hover and press undo themselves when the pointer leaves or lifts. */
+	trigger?: Trigger;
+	/** delay: milliseconds after the screen appears. */
+	delay?: number;
+	/** key: the key that sets it off, as KeyboardEvent.key ("ArrowRight", "Enter", "a"). */
+	key?: string;
+	action: "navigate" | "back" | "overlay" | "swap" | "close" | "scroll" | "open";
+	/** navigate, overlay, swap: a top-level frame's id. scroll: a layer in the same frame. open: link text of a note, or a web address. */
 	target?: string;
-	/** navigate and back: how the frames change. Default dissolve. */
-	transition?: Transition;
+	/** How the screens change. A single word in older files. */
+	transition?: TransitionSpec | Transition;
+	/** overlay and swap: where the overlay sits and how it closes. */
+	overlay?: OverlaySpec;
+	/** navigate: keep the scroll position when the next screen scrolls too. */
+	keepScroll?: boolean;
+}
+
+/** A named way into a prototype: playing starts from its frame. */
+export interface FlowStart {
+	frame: string;
+	name: string;
 }
 
 /** A named text style or set of effects that layers share: change it once and they all follow. */
@@ -304,8 +350,18 @@ export interface DNode {
 	textStyleId?: string;
 	/** The shared effect style the layer uses. */
 	effectStyleId?: string;
-	/** Prototypes: what clicking this layer does while the design plays. */
+	/** Prototypes: what this layer does while the design plays. */
+	interactions?: Interaction[];
+	/** Older files: a single click interaction. Read through interactionsOf(). */
 	interaction?: Interaction;
+	/** Top-level frames: how their content scrolls while the design plays when it is bigger than the frame. */
+	protoScroll?: "none" | "vertical" | "horizontal" | "both";
+	/** Layers in a scrolling frame: stay put while the rest scrolls. */
+	scrollFixed?: boolean;
+	/** Pages: the named ways into the prototype. */
+	flows?: FlowStart[];
+	/** Pages: the colour around the screens while the prototype plays. */
+	protoBackground?: string;
 	/** Text layers: their words come from a note (a section, a block or a property) and follow it as it changes. */
 	textFrom?: TextFrom;
 	/** Polygons and stars: how many corners (or star points). */

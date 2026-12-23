@@ -183,6 +183,33 @@ Writing your own
 Code and export
 - PNG and SVG exports include the shader as a picture. Code export uses its colours as a CSS gradient, so tell the user a shader needs its own canvas code on a real site.`,
 	},
+	prototypes: {
+		title: "Prototypes: links, transitions, overlays and flows",
+		text: `A prototype is the design's top-level frames played as screens. Layers get interactions: a trigger, an action and how it moves.
+
+Build one
+1. Make the screens as top-level frames, one per state. For a change on the same screen (a menu opening, a tab chosen), make another frame that differs only there.
+2. Name layers the same on both screens when they are the same thing: smart animate moves, resizes and recolours layers whose names match, and fades the rest. That is how cards expand and tabs slide.
+3. Put interactions on the button or card itself, not on its text. One edit can set them all: { op: "update", id, props: { interactions: [ ... ] } }.
+4. Add a flow on the page for each journey: { op: "update", id: "<page id>", props: { flows: [{ "frame": "Home", "name": "Checkout" }] } }.
+5. Read it back with read: each layer lists interactions with targetName, so check every target is the screen you meant.
+
+Choosing transitions
+- Forward through a journey: move-in or push, direction left. Back: the action back plays the way in reversed, so leave its transition out.
+- Same screen, new state: smart, 300 to 450 ms, easing gentle or ease-out.
+- Sheets and menus: overlay with move-in, direction up, position bottom; dialogs: overlay, dissolve, position center, background "#00000066".
+- Hovers and presses: trigger hover or press with swap/overlay or navigate to a hover-state frame, smart, 150 to 200 ms. They undo when the pointer leaves or lifts.
+- Springs (gentle, quick, bouncy, slow) overshoot a little and feel physical; use bouncy sparingly. Keep durations 150 to 500 ms.
+
+Other details
+- Splash screens and carousels: a frame with trigger delay (ms) and navigate.
+- Long pages: protoScroll "vertical" on the frame, and scrollFixed: true on its header and tab bar. Content below the frame's height scrolls into view.
+- Keyboard: trigger key with key "ArrowRight", "Enter" or a letter.
+- Anchors: action scroll with target the layer's id or name.
+- Links out: action open with a note name or https address.
+
+Tell the user they can play it with the play button, pick links on the canvas in the Prototype tab, and press ⇧P to see every link.`,
+	},
 	review: {
 		title: "Checking your work",
 		text: `Look at the result before saying it is done.

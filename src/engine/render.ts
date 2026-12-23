@@ -12,7 +12,8 @@ import { cachedBooleanArea, traceArea } from "./boolean";
 import { linearEnds, sortedStops } from "./paint";
 import { ShaderSource, effectReach, isBackdropProgram, shaderBody, shaderClock, shaderRunner } from "./shader";
 import { invert, multiply } from "./geometry";
-import { connections, topFrameOf } from "./prototype";
+import { flowsOf, linkCurve, looseCurve, type LinkCurve } from "./prototype";
+import { linkHandle, screenBox, visibleLinks } from "./proto-edit";
 import { imageFillOf } from "./crop";
 import type { PenOverlay } from "./pen";
 
@@ -1076,45 +1077,131 @@ export class Renderer {
 	}
 
 	/**
-	 * Prototype links from the selection: an arrow from each linked layer to
-	 * the frame it goes to. Selecting a frame shows every link inside it.
+	 * Prototype links: arrows from layers to the frames they lead to. All of
+	 * the page's while editing prototypes or showing links, else the
+	 * selection's. Overlays are dashed; the picked link is drawn heavier with
+	 * a handle on its end; the selected layer gets a handle to drag a new link
+	 * from; a link being drawn follows the pointer.
 	 */
 	private drawFlows(): void {
 		const { ctx, editor, theme } = this;
-		const doc = editor.doc;
-		const picked = new Set(editor.selection);
-		const links = connections(doc, editor.pageId).filter((c) => picked.has(c.from) || picked.has(topFrameOf(doc, c.from) ?? "") || editor.selection.some((s) => doc.isAncestor(s, c.from)));
-		if (!links.length || editor.activeDrag === "move") return;
-		const box = (id: string) => {
-			const pts = rectCorners(doc.worldBounds(id)).map((p) => editor.worldToScreen(p));
-			return { l: Math.min(...pts.map((p) => p.x)), r: Math.max(...pts.map((p) => p.x)), t: Math.min(...pts.map((p) => p.y)), b: Math.max(...pts.map((p) => p.y)) };
-		};
+		if (editor.activeDrag === "move") return;
+		const links = visibleLinks(editor);
+		const drag = editor.protoDrag;
+		const picked = editor.protoLink;
+		const fade = editor.protoMode || editor.showLinks;
 		ctx.save();
-		ctx.strokeStyle = theme.accent;
-		ctx.fillStyle = theme.accent;
-		ctx.lineWidth = 1.5;
-		for (const { from, to } of links) {
-			const a = box(from);
-			const b = box(to);
-			const forward = (b.l + b.r) / 2 >= (a.l + a.r) / 2;
-			const start = { x: forward ? a.r : a.l, y: (a.t + a.b) / 2 };
-			const end = { x: forward ? b.l : b.r, y: Math.min(Math.max(start.y, b.t + 16), b.b - 16) };
-			const bend = Math.max(40, Math.abs(end.x - start.x) / 2) * (forward ? 1 : -1);
+		const head = (c: LinkCurve) => {
 			ctx.beginPath();
-			ctx.moveTo(start.x, start.y);
-			ctx.bezierCurveTo(start.x + bend, start.y, end.x - bend, end.y, end.x - (forward ? 6 : -6), end.y);
-			ctx.stroke();
-			// A dot where the link starts and a head where it lands.
-			ctx.beginPath();
-			ctx.arc(start.x, start.y, 3.5, 0, Math.PI * 2);
-			ctx.fill();
-			const dir = forward ? 1 : -1;
-			ctx.beginPath();
-			ctx.moveTo(end.x, end.y);
-			ctx.lineTo(end.x - 8 * dir, end.y - 5);
-			ctx.lineTo(end.x - 8 * dir, end.y + 5);
+			ctx.moveTo(c.end.x, c.end.y);
+			ctx.lineTo(c.end.x - 8 * c.dir, c.end.y - 5);
+			ctx.lineTo(c.end.x - 8 * c.dir, c.end.y + 5);
 			ctx.closePath();
 			ctx.fill();
+		};
+		const line = (c: LinkCurve, dashed: boolean) => {
+			ctx.setLineDash(dashed ? [5, 4] : []);
+			ctx.beginPath();
+			ctx.moveTo(c.start.x, c.start.y);
+			ctx.bezierCurveTo(c.c1.x, c.c1.y, c.c2.x, c.c2.y, c.end.x - 6 * c.dir, c.end.y);
+			ctx.stroke();
+			ctx.setLineDash([]);
+		};
+		for (const l of links) {
+			const isPicked = picked?.from === l.from && picked.index === l.index;
+			const isMoving = drag && drag.index !== null && drag.from === l.from && drag.index === l.index;
+			if (isMoving) continue;
+			const related = editor.selection.includes(l.from) || editor.selection.some((s) => editor.doc.isAncestor(s, l.from));
+			ctx.globalAlpha = !fade || related || isPicked ? 1 : 0.45;
+			ctx.strokeStyle = theme.accent;
+			ctx.fillStyle = theme.accent;
+			ctx.lineWidth = isPicked ? 2.5 : 1.5;
+			line(l.curve, l.action !== "navigate");
+			ctx.beginPath();
+			ctx.arc(l.curve.start.x, l.curve.start.y, 3.5, 0, Math.PI * 2);
+			ctx.fill();
+			head(l.curve);
+			if (isPicked) {
+				ctx.globalAlpha = 1;
+				ctx.fillStyle = theme.handleFill;
+				ctx.lineWidth = 2;
+				ctx.beginPath();
+				ctx.arc(l.curve.end.x, l.curve.end.y, 5, 0, Math.PI * 2);
+				ctx.fill();
+				ctx.stroke();
+			}
+		}
+		ctx.globalAlpha = 1;
+		// The frame a link would land on.
+		if (drag?.over) {
+			const b = screenBox(editor, drag.over);
+			ctx.strokeStyle = theme.accent;
+			ctx.lineWidth = 2;
+			ctx.strokeRect(b.x - 1, b.y - 1, b.width + 2, b.height + 2);
+			ctx.fillStyle = theme.accent;
+			ctx.globalAlpha = 0.06;
+			ctx.fillRect(b.x, b.y, b.width, b.height);
+			ctx.globalAlpha = 1;
+		}
+		if (drag) {
+			const from = screenBox(editor, drag.from);
+			const start = { x: from.x + from.width, y: from.y + from.height / 2 };
+			const c = drag.over ? linkCurve(from, screenBox(editor, drag.over)) : looseCurve(start, drag.at);
+			ctx.strokeStyle = theme.accent;
+			ctx.fillStyle = theme.accent;
+			ctx.lineWidth = 2;
+			line(c, false);
+			ctx.beginPath();
+			ctx.arc(c.start.x, c.start.y, 3.5, 0, Math.PI * 2);
+			ctx.fill();
+			head(c);
+		}
+		// The handle to drag a new link from.
+		const h = linkHandle(editor);
+		if (h) {
+			// A short stem ties the handle to the layer's edge.
+			ctx.strokeStyle = theme.accent;
+			ctx.lineWidth = 1.5;
+			ctx.beginPath();
+			ctx.moveTo(h.x - 18, h.y);
+			ctx.lineTo(h.x - 8, h.y);
+			ctx.stroke();
+			ctx.fillStyle = theme.accent;
+			ctx.beginPath();
+			ctx.arc(h.x, h.y, 8, 0, Math.PI * 2);
+			ctx.fill();
+			ctx.strokeStyle = theme.handleFill;
+			ctx.lineWidth = 1.75;
+			ctx.beginPath();
+			ctx.moveTo(h.x - 3.5, h.y);
+			ctx.lineTo(h.x + 3.5, h.y);
+			ctx.moveTo(h.x, h.y - 3.5);
+			ctx.lineTo(h.x, h.y + 3.5);
+			ctx.stroke();
+		}
+		// Where each flow starts, while editing prototypes.
+		if (editor.protoMode) {
+			ctx.font = `600 10.5px system-ui, -apple-system, sans-serif`;
+			ctx.textBaseline = "middle";
+			for (const f of flowsOf(editor.doc, editor.pageId)) {
+				const b = screenBox(editor, f.frame);
+				const label = f.name;
+				const w = ctx.measureText(label).width + 26;
+				const x = b.x;
+				const y = b.y - 40;
+				ctx.fillStyle = theme.accent;
+				ctx.beginPath();
+				ctx.roundRect(x, y, w, 18, 9);
+				ctx.fill();
+				ctx.fillStyle = theme.handleFill;
+				ctx.beginPath();
+				ctx.moveTo(x + 8, y + 5);
+				ctx.lineTo(x + 14, y + 9);
+				ctx.lineTo(x + 8, y + 13);
+				ctx.closePath();
+				ctx.fill();
+				ctx.fillText(label, x + 18, y + 9.5);
+			}
 		}
 		ctx.restore();
 	}

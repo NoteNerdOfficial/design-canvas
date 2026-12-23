@@ -4610,9 +4610,56 @@ button.dc-gallery-card:focus-visible .dc-gallery-thumb {
 	cursor: pointer;
 }
 
-.dc-player-frame {
+/* A screen: its content scrolls inside it; fixed layers ride on top. */
+.dc-player-screen {
+	position: absolute;
+	overflow: hidden;
+	box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.04), 0 12px 40px rgba(0, 0, 0, 0.35);
+	will-change: transform, opacity;
+}
+
+.dc-player-scroll {
 	position: absolute;
 	inset: 0;
+	overflow: hidden;
+	scrollbar-width: none;
+	overscroll-behavior: contain;
+}
+
+.dc-player-scroll::-webkit-scrollbar {
+	display: none;
+}
+
+.dc-player-scroll.is-scroll-x {
+	overflow-x: auto;
+}
+
+.dc-player-scroll.is-scroll-y {
+	overflow-y: auto;
+}
+
+.dc-player-frame {
+	display: block;
+}
+
+.dc-player-fixed {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+}
+
+.dc-player-overlay {
+	position: absolute;
+	overflow: hidden;
+}
+
+.dc-player-overlay .dc-player-screen {
+	box-shadow: 0 16px 48px rgba(0, 0, 0, 0.28);
+}
+
+.dc-player-tween {
+	position: absolute;
+	pointer-events: none;
 }
 
 .dc-player-hot {
@@ -4632,7 +4679,7 @@ button.dc-gallery-card:focus-visible .dc-gallery-thumb {
 
 /* Full screen. */
 .dc-play-modal .modal-bg {
-	background: #0c0c0d;
+	background: var(--dc-play-bg, #0c0c0d);
 	opacity: 1 !important;
 }
 
@@ -4836,11 +4883,148 @@ button.dc-style-pick {
 	font-size: var(--font-ui-smaller);
 }
 
-/* Inspect: read-only facts for developers. */
-.dc-props-head-inspect.is-active {
-	color: var(--interactive-accent);
-	background: var(--background-modifier-hover);
+/* Design, Prototype and Inspect: the right panel's tabs, in the left panel's pill. */
+.dc-props-modes {
+	margin-left: auto;
 }
+
+.dc-props-head .dc-props-modes + .dc-props-head-toggle {
+	margin-left: 2px;
+}
+
+/* The prototype tab: flows, and one card per interaction. */
+.dc-proto-flow {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 2px 0;
+}
+
+.dc-proto-flow-icon {
+	display: flex;
+	color: var(--interactive-accent);
+}
+
+.dc-proto-flow-icon svg {
+	width: 12px;
+	height: 12px;
+	fill: currentColor;
+}
+
+input[type="text"].dc-proto-flow-name {
+	width: 92px;
+	flex: none;
+	height: 26px;
+	padding: 0 6px;
+	border: 1px solid transparent;
+	background: transparent;
+	font-size: var(--font-ui-small);
+	font-weight: 600;
+}
+
+input[type="text"].dc-proto-flow-name:hover,
+input[type="text"].dc-proto-flow-name:focus {
+	border-color: var(--background-modifier-border);
+	background: var(--background-primary);
+}
+
+.dc-proto-card {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 8px;
+	margin-bottom: 8px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 8px;
+	background: var(--background-primary);
+	transition: border-color 150ms ease-out, box-shadow 150ms ease-out;
+}
+
+.dc-proto-card.is-picked {
+	border-color: var(--interactive-accent);
+	box-shadow: 0 0 0 1px var(--interactive-accent);
+}
+
+.dc-proto-card-head {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.dc-proto-card-head .dc-dropdown {
+	font-weight: 600;
+}
+
+.dc-proto-anim {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding-top: 6px;
+	border-top: 1px solid var(--background-modifier-border);
+}
+
+.dc-proto-row .dc-num {
+	flex: 1;
+}
+
+.dc-proto-row .dc-segmented {
+	flex: 1;
+}
+
+.dc-proto-curve {
+	flex: none;
+	color: var(--interactive-accent);
+}
+
+.dc-proto-check {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding-left: 80px;
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+	cursor: pointer;
+}
+
+.dc-proto-key,
+.dc-proto-chip {
+	flex: 1;
+	height: 26px;
+	font-size: var(--font-ui-small);
+	font-family: var(--font-monospace);
+	justify-content: flex-start;
+	box-shadow: none;
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-primary);
+}
+
+.dc-proto-chip {
+	font-family: inherit;
+	color: var(--text-muted);
+}
+
+.dc-proto-chip.is-on {
+	color: var(--interactive-accent);
+	border-color: color-mix(in srgb, var(--interactive-accent) 40%, transparent);
+	background: color-mix(in srgb, var(--interactive-accent) 8%, transparent);
+	font-weight: 600;
+}
+
+.dc-proto-key.is-listening {
+	color: var(--interactive-accent);
+	border-color: var(--interactive-accent);
+}
+
+.dc-play-flow {
+	height: 28px;
+	margin-right: 6px;
+	background: rgba(255, 255, 255, 0.08);
+	color: inherit;
+	border: none;
+	box-shadow: none;
+}
+
+/* Inspect: read-only facts for developers. */
 
 .dc-inspect-tip {
 	padding: 10px 16px 0;

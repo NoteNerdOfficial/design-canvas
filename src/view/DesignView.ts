@@ -16,7 +16,7 @@ import { CodeModal, codeText, saveCode } from "./code-modal";
 import { FindBox } from "./find";
 import { PopMenu, closeMenus } from "./popover";
 import type { PenEditMode } from "../engine/pen";
-import type { ExportFormat } from "./properties";
+import type { ExportFormat, PanelMode } from "./properties";
 import { PagePopover } from "./pages";
 import { DesignSystemsModal } from "./design-systems-modal";
 import { importSvg } from "../engine/svg-import";
@@ -51,7 +51,7 @@ import { RenameLayersModal } from "./rename-modal";
 import { Minimap } from "./minimap";
 import { CommentsLayer } from "./comments-layer";
 import { MATCH_LABELS, matchOptions, matchingLayers } from "../engine/matching";
-import { flowFrames, topFrameOf } from "../engine/prototype";
+import { flowFrames, flowsOf, topFrameOf } from "../engine/prototype";
 import { NoteTextSync } from "./note-sync";
 import { decisionCounts } from "../notes-context";
 import { linkCounts } from "../engine/frame-links";
@@ -228,6 +228,12 @@ export class DesignView extends TextFileView {
 		paste: () => this.paste(),
 		pasteReplace: () => this.pasteReplace(),
 		toggleMinimap: () => this.toggleMinimap(),
+		toggleLinks: () => {
+			this.editor.showLinks = !this.editor.showLinks;
+			this.editor.emit("overlay");
+			new Notice(this.editor.showLinks ? "Showing every prototype link (⇧P to hide)" : "Showing the selection's links");
+		},
+		togglePrototype: () => this.setPanelMode(this.panelMode() === "prototype" ? "design" : "prototype"),
 		commentMode: (on?: boolean) => {
 			const c = this.comments;
 			if (!c) return false;
@@ -623,6 +629,8 @@ export class DesignView extends TextFileView {
 				p.folded = { ...p.folded, [key]: folded };
 				void this.plugin.saveSettings();
 			},
+			panelMode: () => this.panelMode(),
+			setPanelMode: (mode) => this.setPanelMode(mode),
 			version: this.plugin.manifest.version,
 			openPluginPage: () => this.plugin.openPluginPage(),
 			play: (from) => this.play(from),
@@ -1057,10 +1065,29 @@ export class DesignView extends TextFileView {
 	 * Plays the page as a prototype, full screen: from a frame, else the
 	 * selected layer's frame, else the first frame in reading order.
 	 */
+	/** Which tab the right panel shows, remembered across designs. */
+	panelMode(): PanelMode {
+		const f = this.plugin.settings.panels.folded;
+		return f?.["mode-prototype"] ? "prototype" : f?.inspect ? "inspect" : "design";
+	}
+
+	setPanelMode(mode: PanelMode): void {
+		const p = this.plugin.settings.panels;
+		p.folded = { ...p.folded, inspect: mode === "inspect", "mode-prototype": mode === "prototype" };
+		void this.plugin.saveSettings();
+		this.editor.panelMode = mode;
+		this.editor.inspectMode = mode === "inspect";
+		if (mode !== "prototype") this.editor.protoLink = null;
+		if (!this.plugin.settings.panels.right) this.showPanels(true);
+		this.props?.render();
+		this.editor.emit("overlay");
+	}
+
 	play(from?: string): void {
 		const ed = this.editor;
 		const frames = flowFrames(ed.doc, ed.pageId);
-		const start = from ?? (ed.selection[0] ? topFrameOf(ed.doc, ed.selection[0]) : null) ?? frames[0];
+		const flows = flowsOf(ed.doc, ed.pageId);
+		const start = from ?? (ed.selection[0] ? topFrameOf(ed.doc, ed.selection[0]) : null) ?? flows[0]?.frame ?? frames[0];
 		if (!start) return void new Notice("Add a frame to play.");
 		new PlayModal(this.app, ed.doc, start, this.images, (target) => openPrototypeLink(this.app, target, this.file?.path ?? "")).open();
 	}

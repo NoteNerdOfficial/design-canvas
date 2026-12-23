@@ -54,7 +54,16 @@ Build a part once and reuse it: edit the main component and every instance follo
 
 ### Prototypes
 
-Make a layer a button: under **Prototype** in the right panel, choose what a click does (go to a frame, go back, or open a note or web address) and how the frames change (instant, dissolve, slide or push). Arrows on the canvas show where each button goes. **Play** in the toolbar runs the design full screen: click through it, step with the arrow keys, and press Backspace to go back. Agents can link screens too.
+The right panel has three tabs at the top: **Design**, **Prototype** and **Inspect** (`⇧ E` switches to Prototype and back).
+
+- **Link by dragging.** In the Prototype tab, select a layer and drag the **+** on its edge onto the screen it should open. Click an arrow to pick it, drag its end to another screen, or drop it off any screen (or press Delete) to remove it. `⇧ P` shows every link on the page while you design.
+- **Every trigger.** On click, while hovering, while pressing, mouse enter and leave, after a delay (splash screens, carousels) and key presses. Hovers and presses undo themselves when the pointer leaves or lifts.
+- **Every action.** Navigate, back, open an overlay, swap or close it, scroll to a layer, or open a note or web address. Overlays sit where you place them, with a dim behind and closing on an outside click if you like.
+- **Transitions.** Instant, dissolve, smart animate, move in and out, push, and slide in and out, from any side. Easings include springs (gentle, quick, bouncy, slow) with their curve shown beside them. **Smart animate** moves, resizes and recolours layers with the same name between screens, so cards expand and tabs glide.
+- **Scrolling.** Let a tall screen scroll, and pin its header or tab bar with **Fixed**.
+- **Flows.** Name starting points for each journey, and set the background shown around the screens.
+
+**Play** in the toolbar runs the design full screen, with a flow picker. Back retraces your steps, playing each transition in reverse. Prototypes play inside embeds in notes too, and agents can build them, triggers, transitions and all.
 
 ## Effects
 
@@ -169,7 +178,7 @@ Design Canvas doesn't open other apps' own file formats, but most design apps ca
 
 ### Inspect
 
-The code button at the top of the right panel switches it to **Inspect**: sizes and positions within the frame, type, colours with the tokens behind them, effects, and the layer's own CSS, read-only. Click any value to copy it, and hover another layer to see the distance to it.
+The **Inspect** tab at the top of the right panel shows sizes and positions within the frame, type, colours with the tokens behind them, effects, and the layer's own CSS, read-only. Click any value to copy it, and hover another layer to see the distance to it.
 
 ### Export
 
@@ -231,6 +240,7 @@ The agents start as Claude Code sessions in a new Terminus group. Each gets a co
 | Text | `T` | Create component | `⌥ ⌘ K` | Show grid | `⌘ '` |
 | Pen | `P` | Find | `⌘ F` | Hide agent character | `⇧ ⌘ \` |
 | Comment | `C` | Paste to replace | `⇧ ⌘ R` | Page map | `⇧ M` |
+| | | Prototype tab | `⇧ E` | Show all links | `⇧ P` |
 
 With nothing selected, the properties panel lists every shortcut.
 

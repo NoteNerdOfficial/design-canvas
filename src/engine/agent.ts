@@ -3,9 +3,9 @@ import { createInstance } from "./components";
 import { Doc, makeNode, newId } from "./document";
 import { Editor } from "./editor";
 import { defaultLayout } from "./layout";
-import { TRANSITIONS } from "./prototype";
+import { ACTIONS, EASINGS, TRANSITION_TYPES, TRIGGERS, interactionsOf, setInteractions } from "./prototype";
 import { applyStyleIn, createStyleIn, sharedStyles } from "./styles";
-import { AutoLayout, BLEND_MODES, DNode, Effect, Interaction, NodeType, Transition, Paint, ShaderPaint, ShaderPlay, Stroke, TextStyle, Variable, VariableType } from "./types";
+import { AutoLayout, BLEND_MODES, DNode, Effect, Interaction, NodeType, OverlaySpec, TransitionSpec, Paint, ShaderPaint, ShaderPlay, Stroke, TextStyle, Variable, VariableType } from "./types";
 import { gradientCss, parseGradient } from "./paint";
 import { BUILTIN_EFFECTS, BUILTIN_SHADERS, builtinEffect, builtinShader, defaultEffect, defaultShader, isShaderFile } from "./shader";
 import { collections, defaultCollection, findVariable, variableHolder } from "./variables";
@@ -34,7 +34,7 @@ export type AgentOp =
 	| { op: "apply_style"; ids: string[]; style: string };
 
 /** What an agent may set on a page with update. */
-const PAGE_PROPS = new Set(["name", "fill", "fills"]);
+const PAGE_PROPS = new Set(["name", "fill", "fills", "flows", "protoBackground"]);
 
 /** Layer properties an agent may set, plus a few shorthands. */
 export type AgentProps = Partial<Omit<DNode, "id" | "type" | "parent" | "children" | "textStyle" | "layout">> & {
@@ -55,7 +55,7 @@ export interface AgentResult {
 const ALLOWED = new Set([
 	"name", "x", "y", "width", "height", "rotation", "visible", "locked", "opacity", "fills", "strokes", "effects", "cornerRadius",
 	"clipsContent", "text", "textResize", "sizing", "absolute", "constraints", "bindings", "link", "pointCount", "innerRadius", "lineStart", "lineEnd", "points", "closed", "cornerRadii", "arcStart", "arcSweep", "arcInner", "icon", "iconSet", "iconStroke",
-	"blendMode", "isMask", "booleanOp", "interaction",
+	"blendMode", "isMask", "booleanOp", "interaction", "interactions", "protoScroll", "scrollFixed", "flows", "protoBackground",
 ]);
 function checkPoints(value: unknown, at: string): void {
 	const isXY = (v: unknown): boolean => !!v && typeof v === "object" && Number.isFinite((v as { x: unknown }).x) && Number.isFinite((v as { y: unknown }).y);
@@ -141,6 +141,57 @@ function num(value: unknown, where: string): number {
 }
 
 /** Applies agent props to a node in place, checking types. */
+const ONE_OF = (xs: string[]) => xs.join(", ");
+
+/** Checks one interaction an agent sent and resolves its target. */
+function parseInteraction(value: unknown, at: string, frameRef: (target: string) => string): Interaction {
+	const v = value as Record<string, unknown> | null;
+	const actions = ACTIONS.map((a) => a.action as string);
+	if (!v || typeof v !== "object" || !actions.includes(v.action as string)) throw new OpError(`${at}: expected {"trigger":"click","action":"navigate","target":"<frame>"}; action is one of ${ONE_OF(actions)}`);
+	const action = v.action as Interaction["action"];
+	const trigger = (v.trigger ?? "click") as string;
+	if (!TRIGGERS.some((t) => t.trigger === trigger)) throw new OpError(`${at}.trigger: one of ${ONE_OF(TRIGGERS.map((t) => t.trigger))}`);
+	const out: Interaction = { action };
+	if (trigger !== "click") out.trigger = trigger as Interaction["trigger"];
+	if (trigger === "delay") out.delay = typeof v.delay === "number" ? Math.max(0, v.delay) : 800;
+	if (trigger === "key") {
+		if (typeof v.key !== "string" || !v.key) throw new OpError(`${at}.key: the key, as KeyboardEvent.key ("ArrowRight", "Enter", "a")`);
+		out.key = v.key;
+	}
+	const needs = action === "navigate" || action === "overlay" || action === "swap" || action === "scroll" || action === "open";
+	if (needs) {
+		if (typeof v.target !== "string" || !v.target.trim()) throw new OpError(`${at}.target: ${action === "open" ? "a note or web address" : action === "scroll" ? "the layer to scroll to" : "the frame (id, $ref or top-level frame name)"}`);
+		out.target = action === "open" ? v.target.trim().replace(/^\[\[|\]\]$/g, "") : frameRef(action === "scroll" ? `@${v.target.trim()}` : v.target.trim());
+	}
+	const t = v.transition;
+	if (t !== undefined && t !== null) {
+		const spec = typeof t === "string" ? { type: t } : (t as Record<string, unknown>);
+		const types = TRANSITION_TYPES.map((x) => x.type as string);
+		const legacy = spec.type === "slide" ? "move-in" : spec.type;
+		if (!types.includes(legacy as string)) throw new OpError(`${at}.transition.type: one of ${ONE_OF(types)}`);
+		if (spec.direction !== undefined && !["left", "right", "up", "down"].includes(spec.direction as string)) throw new OpError(`${at}.transition.direction: left, right, up or down`);
+		if (spec.easing !== undefined && !EASINGS.some((e) => e.easing === spec.easing)) throw new OpError(`${at}.transition.easing: one of ${ONE_OF(EASINGS.map((e) => e.easing))}`);
+		out.transition = {
+			type: legacy as TransitionSpec["type"],
+			...(spec.direction ? { direction: spec.direction as TransitionSpec["direction"] } : {}),
+			...(spec.easing ? { easing: spec.easing as TransitionSpec["easing"] } : {}),
+			...(typeof spec.duration === "number" ? { duration: Math.max(0, Math.min(10000, spec.duration)) } : {}),
+		};
+	}
+	if ((action === "overlay" || action === "swap") && v.overlay && typeof v.overlay === "object") {
+		const o = v.overlay as Record<string, unknown>;
+		const positions = ["center", "top", "bottom", "left", "right", "top-left", "top-right", "bottom-left", "bottom-right"];
+		if (o.position !== undefined && !positions.includes(o.position as string)) throw new OpError(`${at}.overlay.position: one of ${ONE_OF(positions)}`);
+		out.overlay = {
+			...(o.position ? { position: o.position as OverlaySpec["position"] } : {}),
+			...(typeof o.closeOnOutside === "boolean" ? { closeOnOutside: o.closeOnOutside } : {}),
+			...(typeof o.background === "string" ? { background: o.background } : {}),
+		};
+	}
+	if (action === "navigate" && v.keepScroll === true) out.keepScroll = true;
+	return out;
+}
+
 function applyProps(n: DNode, props: AgentProps, where: string, frameRef: (target: string) => string = (t) => t): void {
 	for (const [key, value] of Object.entries(props)) {
 		if (value === undefined) continue;
@@ -184,23 +235,44 @@ function applyProps(n: DNode, props: AgentProps, where: string, frameRef: (targe
 				n.textStyle = { ...base, ...(value as Partial<TextStyle>) };
 				continue;
 			}
-			case "interaction": {
+			case "interaction":
+			case "interactions": {
 				if (value === null) {
-					delete n.interaction;
+					setInteractions(n, []);
 					continue;
 				}
-				const v = value as { action?: unknown; target?: unknown; transition?: unknown };
-				if (!v || !["navigate", "back", "open"].includes(v.action as string)) throw new OpError(`${at}: expected {"action":"navigate","target":"<frame id, $ref or name>"}, {"action":"back"}, {"action":"open","target":"<note or https address>"}, or null`);
-				if (v.transition !== undefined && !TRANSITIONS.includes(v.transition as Transition)) throw new OpError(`${at}.transition: one of ${TRANSITIONS.join(", ")}`);
-				const action = v.action as Interaction["action"];
-				if (action !== "back" && (typeof v.target !== "string" || !v.target.trim())) throw new OpError(`${at}.target: ${action === "navigate" ? "the frame to go to" : "a note or web address"}`);
-				n.interaction = {
-					action,
-					...(action === "navigate" ? { target: frameRef((v.target as string).trim()) } : action === "open" ? { target: (v.target as string).trim().replace(/^\[\[|\]\]$/g, "") } : {}),
-					...(v.transition ? { transition: v.transition as Transition } : {}),
-				};
+				const list = Array.isArray(value) ? value : [value];
+				const parsed = list.map((v, i) => parseInteraction(v, Array.isArray(value) ? `${at}.${i}` : at, frameRef));
+				// "interaction" adds to what the layer does on that trigger; "interactions" replaces the whole list.
+				if (key === "interaction") {
+					const keep = interactionsOf(n).filter((x) => (x.trigger ?? "click") !== (parsed[0].trigger ?? "click"));
+					setInteractions(n, [...keep, ...parsed]);
+				} else setInteractions(n, parsed);
 				continue;
 			}
+			case "protoScroll":
+				if (!["none", "vertical", "horizontal", "both"].includes(value as string)) throw new OpError(`${at}: one of none, vertical, horizontal, both`);
+				if (value === "none") delete n.protoScroll;
+				else n.protoScroll = value as DNode["protoScroll"];
+				continue;
+			case "scrollFixed":
+				if (value) n.scrollFixed = true;
+				else delete n.scrollFixed;
+				continue;
+			case "flows": {
+				if (n.type !== "page") throw new OpError(`${at}: flows go on a page`);
+				if (!Array.isArray(value)) throw new OpError(`${at}: expected [{"frame":"<frame id, $ref or name>","name":"Checkout"}]`);
+				n.flows = (value as { frame?: unknown; name?: unknown }[]).map((f, i) => {
+					if (typeof f?.frame !== "string" || !f.frame.trim()) throw new OpError(`${at}.${i}.frame: the frame the flow starts at`);
+					return { frame: frameRef(f.frame.trim()), name: typeof f.name === "string" && f.name.trim() ? f.name.trim() : `Flow ${i + 1}` };
+				});
+				if (!n.flows.length) delete n.flows;
+				continue;
+			}
+			case "protoBackground":
+				if (value === null || value === "") delete n.protoBackground;
+				else n.protoBackground = hex(value, at);
+				continue;
 			case "textFrom": {
 				if (n.type !== "text") throw new OpError(`${at}: only text layers take their words from a note`);
 				if (value === null) {
@@ -281,6 +353,15 @@ export function applyAgentOps(ed: Editor, ops: AgentOp[]): AgentResult {
 	const frameRef = (target: string): string => {
 		const id = target.startsWith("$") ? refs.get(target.slice(1)) : target;
 		if (id && doc.get(id)?.type === "frame") return id;
+		// Scrolling to a layer: "@layer" marks a target that need not be a frame.
+		if (id?.startsWith("@")) {
+			const raw = id.slice(1);
+			const lid = raw.startsWith("$") ? refs.get(raw.slice(1)) : raw;
+			if (lid && doc.get(lid)) return lid;
+			const named = [...doc.nodes.values()].find((n) => n.name.trim().toLowerCase() === raw.toLowerCase());
+			if (!named) throw new OpError(`no layer ${raw} to scroll to`);
+			return named.id;
+		}
 		const named = [...doc.nodes.values()].find((n) => n.type === "frame" && n.name.trim().toLowerCase() === target.toLowerCase() && doc.get(n.parent)?.type === "page");
 		if (!named) throw new OpError(`no frame ${target} to go to`);
 		return named.id;
@@ -326,9 +407,9 @@ export function applyAgentOps(ed: Editor, ops: AgentOp[]): AgentResult {
 						// A page has a name and a background, and nothing else to set.
 						const props = op.props ?? {};
 						const other = Object.keys(props).filter((k) => !PAGE_PROPS.has(k));
-						if (other.length) throw new OpError(`${where}: a page takes only name, fill or fills (its background), not ${other.join(", ")}`);
+						if (other.length) throw new OpError(`${where}: a page takes only name, fill or fills (its background), flows and protoBackground, not ${other.join(", ")}`);
 						if (props.name !== undefined && !(typeof props.name === "string" && props.name.trim())) throw new OpError(`${where}: a page needs a name`);
-						tx.mutate(n.id, (m) => applyProps(m, typeof props.name === "string" ? { ...props, name: props.name.trim() } : props, where));
+						tx.mutate(n.id, (m) => applyProps(m, typeof props.name === "string" ? { ...props, name: props.name.trim() } : props, where, frameRef));
 						break;
 					}
 					tx.mutate(n.id, (m) => applyProps(m, op.props ?? {}, where, frameRef));
@@ -509,7 +590,11 @@ export function summarize(ed: Editor, id: string, depth: number): Record<string,
 		if (n.link) out.link = n.link;
 		if (n.textStyleId) out.textStyleName = sharedStyles(doc).find((x) => x.id === n.textStyleId)?.name ?? "(missing style)";
 		if (n.effectStyleId) out.effectStyleName = sharedStyles(doc).find((x) => x.id === n.effectStyleId)?.name ?? "(missing style)";
-		if (n.interaction) out.interaction = n.interaction.action === "navigate" ? { ...n.interaction, targetName: doc.get(n.interaction.target)?.name ?? "(missing frame)" } : n.interaction;
+		const acts = interactionsOf(n);
+		if (acts.length) out.interactions = acts.map((i) => (i.target && i.action !== "open" ? { ...i, targetName: doc.get(i.target)?.name ?? "(missing)" } : i));
+		if (n.protoScroll) out.protoScroll = n.protoScroll;
+		if (n.scrollFixed) out.scrollFixed = true;
+		if (n.flows) out.flows = n.flows.map((f) => ({ ...f, frameName: doc.get(f.frame)?.name ?? "(missing frame)" }));
 		if (n.layout) out.layout = n.layout;
 		if (n.sizing && (n.sizing.h !== "fixed" || n.sizing.v !== "fixed")) out.sizing = n.sizing;
 		if (n.constraints) out.constraints = n.constraints;

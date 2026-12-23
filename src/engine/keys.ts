@@ -17,6 +17,10 @@ export interface KeyHost {
 	find?(): void;
 	/** Shows or hides the page map. */
 	toggleMinimap?(): void;
+	/** Shows every prototype link on the page, or only the selection's. */
+	toggleLinks?(): void;
+	/** Switches the right panel to prototyping and back. */
+	togglePrototype?(): void;
 	/** Turns comment mode on or off; with on false, says whether it was on. */
 	commentMode?(on?: boolean): boolean;
 }
@@ -146,6 +150,17 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 	if (!mod && interaction.pen.key(key)) return true;
 	if (interaction.crop.active && (key === "Escape" || key === "Enter")) return run(() => interaction.crop.finish());
 	if (key === "Escape" && host.commentMode?.(false)) return true;
+	if (editor.protoLink && !mod && (key === "Delete" || key === "Backspace")) {
+		const { from, index } = editor.protoLink;
+		return run(() => interaction.proto.remove(from, index));
+	}
+	if (editor.protoLink && key === "Escape") {
+		editor.protoLink = null;
+		editor.emit("overlay");
+		return true;
+	}
+	if (code === "KeyE" && e.shiftKey && !mod && !e.altKey && host.togglePrototype) return run(() => host.togglePrototype?.());
+	if (code === "KeyP" && e.shiftKey && !mod && !e.altKey && host.toggleLinks) return run(() => host.toggleLinks?.());
 	if (code === "KeyC" && !mod && !e.shiftKey && !e.altKey && host.commentMode) return run(() => host.commentMode?.(true));
 
 	switch (key) {
