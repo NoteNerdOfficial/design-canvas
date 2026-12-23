@@ -332,6 +332,7 @@ export function createTools(host: ToolHost): ToolDef[] {
 					text: { type: "string", description: "The comment." },
 					x: { type: "number", description: "Where on the layer, from 0 (left) to 1 (right). Default 0.5." },
 					y: { type: "number", description: "From 0 (top) to 1 (bottom). Default 0.5." },
+					priority: { type: "string", enum: ["high", "medium", "low"], description: "How much it asks for. Omit when it doesn't matter." },
 				},
 				required: ["id", "text"],
 			},
@@ -344,7 +345,9 @@ export function createTools(host: ToolHost): ToolDef[] {
 				if (!id || !ed.doc.get(id)) throw new Error(`No layer ${id}`);
 				if (!body) throw new Error("text is required");
 				const frac = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.5);
-				const file = await makeComment(host.app, view.file, ed.doc, id, { x: frac(args.x), y: frac(args.y) }, body);
+				const pri = str(args, "priority");
+				const priority = pri === "high" || pri === "medium" || pri === "low" ? pri : null;
+				const file = await makeComment(host.app, view.file, ed.doc, id, { x: frac(args.x), y: frac(args.y) }, body, { author: ctx.agent?.name ?? "Agent", agent: true, priority });
 				act(ctx, view, { doing: "Commenting on", target: quote(ed.doc.must(id).name), ids: [id] });
 				return text({ path: file.path });
 			},
@@ -362,13 +365,13 @@ export function createTools(host: ToolHost): ToolDef[] {
 				},
 				required: ["path", "text"],
 			},
-			run: async (args) => {
+			run: async (args, ctx) => {
 				const file = host.app.vault.getAbstractFileByPath(normalizePath(str(args, "path") ?? ""));
 				if (!(file instanceof TFile)) throw new Error(`No note ${str(args, "path")}`);
 				if (String(host.app.metadataCache.getFileCache(file)?.frontmatter?.type ?? "") !== "comment") throw new Error("That note isn't a comment.");
 				const body = str(args, "text");
 				if (!body) throw new Error("text is required");
-				await replyToComment(host.app, file, body);
+				await replyToComment(host.app, file, body, `${ctx.agent?.name ?? "Agent"} (agent)`);
 				if (args.resolve === true) await setResolved(host.app, file, true);
 				const thread = await readComment(host.app, file);
 				return text({ path: file.path, replies: thread.replies.length, resolved: args.resolve === true });

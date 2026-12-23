@@ -8,10 +8,10 @@ describe("comment notes", () => {
 		expect(note).toContain("resolved: false");
 		expect(parseThread(note)).toEqual({ text: "Make the button bigger", replies: [] });
 		note = addReply(note, "2026-12-23", "Done, 56px now");
-		note = addReply(note, "2026-12-24", "Thanks");
+		note = addReply(note, "2026-12-24", "Thanks", "Sam");
 		expect(parseThread(note).replies).toEqual([
 			{ date: "2026-12-23", text: "Done, 56px now" },
-			{ date: "2026-12-24", text: "Thanks" },
+			{ date: "2026-12-24", author: "Sam", text: "Thanks" },
 		]);
 		expect(note.match(/## Replies/g)).toHaveLength(1);
 	});

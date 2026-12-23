@@ -4939,7 +4939,46 @@ button.dc-inspect-row:hover {
 	cursor: pointer;
 }
 
-/* Comments: pins over the canvas, comment mode and the thread popover. */
+/*
+ * Comments. One hue means "open": the pin's correction ink, the only saturated
+ * thing drawn over the design. Resolving drains it to graphite, so what is
+ * left to do reads from the pins alone. Priority has hues of its own, none of
+ * them that ink, so "still open" and "worth doing first" never look the same.
+ */
+.dc-comment-pins,
+.dc-co-pop,
+.dc-co-panel {
+	--dc-co-pin: #d4421e;
+	--dc-co-pin-soft: rgba(212, 66, 30, 0.1);
+	--dc-co-done: #6b7076;
+	--dc-co-ease: cubic-bezier(0.22, 1, 0.36, 1);
+	--dc-co-high-fg: #a3123f;
+	--dc-co-high-bg: #fdeaf0;
+	--dc-co-high-line: #f3bdd0;
+	--dc-co-medium-fg: #7a4e00;
+	--dc-co-medium-bg: #fdf2dc;
+	--dc-co-medium-line: #efd9a4;
+	--dc-co-low-fg: #1f5b7a;
+	--dc-co-low-bg: #e6f2f8;
+	--dc-co-low-line: #bbd9e9;
+}
+
+.theme-dark .dc-comment-pins,
+.theme-dark .dc-co-pop,
+.theme-dark .dc-co-panel {
+	--dc-co-pin-soft: rgba(212, 66, 30, 0.18);
+	--dc-co-done: #7d858e;
+	--dc-co-high-fg: #ff9ab8;
+	--dc-co-high-bg: rgba(224, 37, 94, 0.16);
+	--dc-co-high-line: rgba(224, 37, 94, 0.42);
+	--dc-co-medium-fg: #f2c468;
+	--dc-co-medium-bg: rgba(201, 146, 24, 0.16);
+	--dc-co-medium-line: rgba(201, 146, 24, 0.42);
+	--dc-co-low-fg: #8cc8e8;
+	--dc-co-low-bg: rgba(56, 150, 200, 0.18);
+	--dc-co-low-line: rgba(56, 150, 200, 0.45);
+}
+
 .dc-comment-pins {
 	position: absolute;
 	inset: 0;
@@ -4957,139 +4996,594 @@ button.dc-inspect-row:hover {
 	display: none;
 }
 
-.dc-comment-pins button.dc-comment-pin,
-.dc-comment-pin {
+/* The mark: its sharp corner, at (5, 27), sits on the point that was clicked. */
+.dc-comment-pins .dc-comment-pin {
 	position: absolute;
-	transform: translate(-2px, -100%);
-	min-width: 24px;
+	width: 32px;
+	height: 32px;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	box-shadow: none;
+	pointer-events: auto;
+	cursor: pointer;
+	transform: translate(-5px, -27px);
+	transform-origin: 5px 27px;
+	filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.18)) drop-shadow(0 3px 6px rgba(0, 0, 0, 0.16));
+	transition: filter 0.18s var(--dc-co-ease), transform 0.18s var(--dc-co-ease);
+	user-select: none;
+}
+
+.dc-comment-pins .dc-comment-pin:hover {
+	background: transparent;
+	filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.2)) drop-shadow(0 6px 12px rgba(0, 0, 0, 0.22));
+}
+
+.dc-comment-pin svg {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+}
+
+.dc-comment-pin svg path {
+	fill: var(--dc-co-pin);
+	stroke: var(--background-primary);
+}
+
+.dc-comment-pin[data-resolved] svg path {
+	fill: var(--dc-co-done);
+}
+
+.dc-comment-pin span {
+	position: absolute;
+	left: 5px;
+	top: 3px;
+	width: 24px;
 	height: 24px;
-	padding: 0 6px;
-	border-radius: 12px 12px 12px 2px;
-	border: 2px solid var(--background-primary);
-	background: var(--interactive-accent);
-	color: var(--text-on-accent);
-	font-size: var(--font-ui-smaller);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	color: #fff;
+	font-size: 12px;
+	font-weight: 650;
+	font-variant-numeric: tabular-nums;
+	line-height: 1;
+	pointer-events: none;
+}
+
+.dc-comment-pin[data-selected] {
+	z-index: 2;
+	transform: translate(-5px, -27px) scale(1.12);
+}
+
+.dc-comment-pin.is-ghost {
+	pointer-events: none;
+	animation: dc-co-drop 0.24s var(--dc-co-ease);
+}
+
+@keyframes dc-co-drop {
+	from { transform: translate(-5px, -27px) scale(0.4); opacity: 0; }
+	to { transform: translate(-5px, -27px) scale(1); opacity: 1; }
+}
+
+/* The comment popup. */
+.dc-co-pop {
+	position: absolute;
+	z-index: 30;
+	width: 340px;
+	max-height: min(440px, calc(100% - 16px));
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	background: var(--background-primary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 12px;
+	box-shadow: 0 1px 2px rgba(16, 18, 22, 0.06), 0 8px 24px -6px rgba(16, 18, 22, 0.28);
+	animation: dc-co-rise 0.15s var(--dc-co-ease);
+	transition: left 0.3s var(--dc-co-ease), top 0.3s var(--dc-co-ease);
+}
+
+@keyframes dc-co-rise {
+	from { opacity: 0; transform: translateY(4px); }
+	to { opacity: 1; transform: none; }
+}
+
+.dc-co-head {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+	min-height: 40px;
+	padding: 6px 8px 6px 14px;
+	border-bottom: 1px solid var(--background-modifier-border);
+	background: var(--background-secondary);
+}
+
+.dc-co-pos {
+	font-size: var(--font-ui-small);
 	font-weight: var(--font-semibold);
 	font-variant-numeric: tabular-nums;
-	line-height: 20px;
-	box-shadow: var(--shadow-s);
-	pointer-events: auto;
+}
+
+.dc-co-pos span {
+	color: var(--text-faint);
+	font-weight: var(--font-normal);
+}
+
+.dc-co-acts {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	margin-left: auto;
+}
+
+.dc-co-icon svg {
+	width: 16px;
+	height: 16px;
+}
+
+/* Priority: its own hue, and its arrow, so the level reads without the colour. */
+.dc-co-pri,
+.dc-co-row-pri {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	flex: none;
+	padding: 2px 9px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 999px;
+	background: var(--background-secondary);
+	color: var(--text-muted);
+	font-size: 11px;
+	font-weight: 550;
+	line-height: 15px;
+	box-shadow: none;
+	height: auto;
+}
+
+button.dc-co-pri {
 	cursor: pointer;
 }
 
-.dc-comment-pin.is-new {
-	pointer-events: none;
-	opacity: 0.8;
+.dc-co-pri-mark {
+	width: 8px;
+	text-align: center;
+	font-weight: 700;
 }
 
-.dc-comment-pop {
-	position: absolute;
-	z-index: 30;
-	width: 280px;
-	padding: 10px;
-	border-radius: 10px;
-	background: var(--background-primary);
-	border: 1px solid var(--background-modifier-border);
-	box-shadow: var(--shadow-l);
-	display: flex;
-	flex-direction: column;
-	gap: 8px;
+.dc-co-pop [data-level="high"],
+.dc-co-panel [data-level="high"] {
+	--dc-co-pri-fg: var(--dc-co-high-fg);
+	--dc-co-pri-bg: var(--dc-co-high-bg);
+	--dc-co-pri-line: var(--dc-co-high-line);
 }
 
-.dc-comment-head {
+.dc-co-pop [data-level="medium"],
+.dc-co-panel [data-level="medium"] {
+	--dc-co-pri-fg: var(--dc-co-medium-fg);
+	--dc-co-pri-bg: var(--dc-co-medium-bg);
+	--dc-co-pri-line: var(--dc-co-medium-line);
+}
+
+.dc-co-pop [data-level="low"],
+.dc-co-panel [data-level="low"] {
+	--dc-co-pri-fg: var(--dc-co-low-fg);
+	--dc-co-pri-bg: var(--dc-co-low-bg);
+	--dc-co-pri-line: var(--dc-co-low-line);
+}
+
+.dc-co-pri[data-level]:not(.is-option),
+.dc-co-pri.is-option.is-on,
+.dc-co-row-pri[data-level] {
+	background: var(--dc-co-pri-bg);
+	border-color: var(--dc-co-pri-line);
+	color: var(--dc-co-pri-fg);
+}
+
+.dc-co-pri.is-option:hover {
+	border-color: var(--dc-co-pri-fg, var(--text-muted));
+}
+
+.dc-co-row-pri {
+	padding: 1px 6px;
+	font-size: 10px;
+	line-height: 14px;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+}
+
+.dc-co-row[data-resolved] .dc-co-row-pri {
+	background: var(--background-secondary);
+	border-color: var(--background-modifier-border);
+	color: var(--text-faint);
+}
+
+/* What the comment is on, quoted in a band: the design talking, not a person. */
+.dc-co-band {
 	display: flex;
 	align-items: center;
-	gap: 8px;
-}
-
-.dc-comment-num {
-	min-width: 20px;
-	height: 20px;
-	padding: 0 5px;
-	border-radius: 10px;
-	background: var(--interactive-accent);
-	color: var(--text-on-accent);
-	font-size: var(--font-ui-smaller);
-	text-align: center;
-	line-height: 20px;
-}
-
-.dc-comment-about {
-	flex: 1;
-	min-width: 0;
+	gap: 6px;
+	margin: 12px 14px 0;
+	padding: 7px 10px;
+	border-left: 2px solid var(--dc-co-pin);
+	border-radius: 0 6px 6px 0;
+	background: var(--dc-co-pin-soft);
 	color: var(--text-muted);
 	font-size: var(--font-ui-smaller);
+	font-style: italic;
+}
+
+.dc-co-band[data-resolved] {
+	border-left-color: var(--dc-co-done);
+	background: var(--background-secondary);
+}
+
+.dc-co-band.is-link {
+	cursor: pointer;
+}
+
+.dc-co-band.is-link:hover {
+	color: var(--text-normal);
+}
+
+.dc-co-band-icon {
+	display: flex;
+	flex: none;
+}
+
+.dc-co-band-icon svg {
+	width: 13px;
+	height: 13px;
+}
+
+.dc-co-band-text {
+	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
-.dc-comment-tools {
-	display: flex;
-	gap: 2px;
-}
-
-.dc-comment-thread {
-	display: flex;
-	flex-direction: column;
-	gap: 8px;
-	max-height: 240px;
+.dc-co-thread {
+	flex: 1;
+	min-height: 0;
 	overflow-y: auto;
+	padding: 4px 14px;
 }
 
-.dc-comment-entry + .dc-comment-entry {
-	padding-top: 8px;
+.dc-co-entry {
+	display: flex;
+	gap: 10px;
+	padding: 10px 0;
+}
+
+.dc-co-entry + .dc-co-entry {
 	border-top: 1px solid var(--background-modifier-border);
 }
 
-.dc-comment-when {
-	color: var(--text-faint);
-	font-size: var(--font-ui-smaller);
-	margin-bottom: 2px;
+.dc-co-entry-main {
+	flex: 1;
+	min-width: 0;
 }
 
-.dc-comment-text {
+.dc-co-avatar {
+	flex: none;
+	width: 22px;
+	height: 22px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 50%;
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-secondary);
+	color: var(--text-muted);
+	font-size: 11px;
+	font-weight: var(--font-semibold);
+}
+
+.dc-co-avatar svg {
+	width: 12px;
+	height: 12px;
+}
+
+.dc-co-meta {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	min-height: 22px;
+}
+
+.dc-co-author {
 	font-size: var(--font-ui-small);
+	font-weight: var(--font-semibold);
+}
+
+/* A comment no person typed: a fact about where it came from, so not coloured. */
+.dc-co-agent {
+	padding: 0 6px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 999px;
+	color: var(--text-muted);
+	font-size: 10px;
+	line-height: 16px;
+}
+
+.dc-co-time {
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+	font-variant-numeric: tabular-nums;
+}
+
+.dc-co-text {
+	margin-top: 2px;
+	font-size: var(--font-ui-small);
+	line-height: 1.5;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
 
-.dc-comment-input {
-	width: 100%;
-	resize: vertical;
-	font-size: var(--font-ui-small);
+.dc-co-reply,
+.dc-co-compose {
+	padding: 10px 14px;
+	border-top: 1px solid var(--background-modifier-border);
 }
 
-.dc-comment-actions {
+.dc-co-compose {
+	border-top: none;
+}
+
+.dc-co-write {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+}
+
+.dc-co-write > .dc-co-avatar {
+	margin-top: 5px;
+}
+
+.dc-co-field {
+	position: relative;
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	align-items: flex-end;
+	border-radius: 8px;
+	background: var(--background-secondary);
+	border: 1px solid transparent;
+}
+
+.dc-co-field:focus-within {
+	border-color: var(--background-modifier-border-focus);
+}
+
+.dc-co-field textarea {
+	flex: 1;
+	min-width: 0;
+	min-height: 32px;
+	padding: 6px 10px;
+	border: none;
+	background: transparent;
+	box-shadow: none;
+	resize: none;
+	font-size: var(--font-ui-small);
+	line-height: 1.45;
+}
+
+.dc-co-field textarea:focus {
+	box-shadow: none;
+}
+
+.dc-co-compose .dc-co-field textarea {
+	min-height: 64px;
+}
+
+.dc-co-send {
+	margin: 3px;
+}
+
+.dc-co-foot {
 	display: flex;
 	align-items: center;
-	justify-content: flex-end;
 	gap: 8px;
+	padding: 10px 14px;
+	border-top: 1px solid var(--background-modifier-border);
 }
 
-.dc-comment-hint {
+.dc-co-pri-pick {
+	display: flex;
+	gap: 4px;
+	flex: 1;
+}
+
+.dc-co-pop button.dc-co-primary {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	background: var(--dc-co-pin);
+	color: #fff;
+}
+
+.dc-co-pop button.dc-co-primary:hover {
+	background: color-mix(in srgb, var(--dc-co-pin) 88%, black);
+}
+
+.dc-co-pop button.dc-co-secondary {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	background: transparent;
+	border: 1px solid var(--dc-co-pin);
+	color: var(--dc-co-pin);
+	box-shadow: none;
+}
+
+.dc-co-btn-icon {
+	display: flex;
+}
+
+.dc-co-btn-icon svg {
+	width: 14px;
+	height: 14px;
+}
+
+.dc-co-more {
+	margin-left: auto;
+}
+
+/* The count of open comments on the toolbar's comment button. */
+.dc-tool {
+	position: relative;
+}
+
+.dc-tool-count {
+	position: absolute;
+	top: -3px;
+	right: -3px;
+	min-width: 15px;
+	height: 15px;
+	padding: 0 4px;
+	border-radius: 8px;
+	background: #d4421e;
+	color: #fff;
+	font-size: 9.5px;
+	font-weight: 700;
+	line-height: 15px;
+	text-align: center;
+	font-variant-numeric: tabular-nums;
+	pointer-events: none;
+}
+
+/* Comments in the Notes tab. */
+.dc-co-panel-head {
+	padding: 2px 4px 8px;
+}
+
+.dc-co-panel-title {
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-semibold);
+}
+
+.dc-co-filter {
+	display: flex;
+	gap: 2px;
+	padding: 2px;
+	margin: 0 0 6px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 999px;
+}
+
+.dc-co-panel button.dc-co-filter-opt {
+	flex: 1;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 5px;
+	height: 24px;
+	padding: 0 8px;
+	border-radius: 999px;
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
+.dc-co-panel button.dc-co-filter-opt:hover {
+	background: var(--background-modifier-hover);
+}
+
+.dc-co-panel button.dc-co-filter-opt.is-active {
+	background: var(--dc-co-pin);
+	color: #fff;
+}
+
+.dc-co-filter-n {
+	opacity: 0.75;
+	font-variant-numeric: tabular-nums;
+}
+
+.dc-co-empty {
+	padding: 8px 4px;
 	color: var(--text-faint);
 	font-size: var(--font-ui-smaller);
 }
 
-.dc-notes-comment-num {
-	min-width: 18px;
-	height: 18px;
-	border-radius: 9px;
-	background: var(--interactive-accent);
-	color: var(--text-on-accent);
+.dc-co-row {
+	display: flex;
+	gap: 10px;
+	padding: 8px;
+	border-radius: 8px;
+	cursor: pointer;
+}
+
+.dc-co-row:hover,
+.dc-co-row:focus-visible {
+	background: var(--background-modifier-hover);
+}
+
+.dc-co-num {
+	flex: none;
+	width: 20px;
+	height: 20px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	margin-top: 1px;
+	border-radius: 50%;
+	background: var(--dc-co-pin);
+	color: #fff;
+	font-size: 11px;
+	font-weight: 650;
+	font-variant-numeric: tabular-nums;
+	line-height: 1;
+}
+
+.dc-co-row[data-resolved] .dc-co-num {
+	background: var(--dc-co-done);
+}
+
+.dc-co-row-main {
+	flex: 1;
+	min-width: 0;
+}
+
+.dc-co-row .dc-co-meta {
+	min-height: 20px;
+}
+
+.dc-co-row .dc-co-time {
+	margin-left: auto;
+}
+
+.dc-co-row-text {
 	font-size: var(--font-ui-smaller);
-	text-align: center;
-	line-height: 18px;
+	line-height: 1.45;
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
 }
 
-.dc-notes-comment.is-resolved .dc-notes-comment-num {
-	background: var(--background-modifier-border);
+.dc-co-row[data-resolved] .dc-co-row-text {
 	color: var(--text-muted);
 }
 
-.dc-notes-comment.is-resolved .dc-notes-row-title {
-	color: var(--text-muted);
+.dc-co-row-quote {
+	margin-top: 5px;
+	padding-left: 8px;
+	border-left: 2px solid var(--background-modifier-border);
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+	font-style: italic;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.dc-co-row-state {
+	margin-top: 4px;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
 }
 
 /* Version history: versions on the left, then that version beside now. */

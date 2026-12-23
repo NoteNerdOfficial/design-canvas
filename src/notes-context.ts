@@ -28,6 +28,10 @@ export interface NoteRef {
 	at?: { x: number; y: number };
 	/** Comments: when it was made, for numbering. */
 	created?: number;
+	/** Comments: who wrote it, whether an agent did, and how much it asks for. */
+	author?: string;
+	agent?: boolean;
+	priority?: "high" | "medium" | "low";
 }
 
 export interface DesignContext {
@@ -39,6 +43,10 @@ export interface DesignContext {
 	decisions: NoteRef[];
 	/** Comment notes pinned to the design's layers, oldest first. */
 	comments: NoteRef[];
+}
+
+function priorityOf(v: unknown): "high" | "medium" | "low" | undefined {
+	return v === "high" || v === "medium" || v === "low" ? v : undefined;
 }
 
 /** A note is a comment when its type says so. */
@@ -120,7 +128,7 @@ export function designContext(app: App, design: TFile, doc: Doc, scope?: string 
 			const frameId = layerId && doc.get(layerId) ? topFrameOf(doc, layerId) : null;
 			if (scope && frameId && frameId !== frame && frameId !== scope) continue;
 			const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0.5);
-			comments.push({ path: source, title: file.basename, subpath: "", via: "comment", layerId, layerName: layerId ? doc.get(layerId)?.name : undefined, frameId, resolved: fm.resolved === true, at: { x: num(fm.x), y: num(fm.y) }, created: file.stat.ctime });
+			comments.push({ path: source, title: file.basename, subpath: "", via: "comment", layerId, layerName: layerId ? doc.get(layerId)?.name : undefined, frameId, resolved: fm.resolved === true, at: { x: num(fm.x), y: num(fm.y) }, created: file.stat.ctime, author: typeof fm.author === "string" ? fm.author : undefined, agent: fm.agent === true, priority: priorityOf(fm.priority) });
 			continue;
 		}
 		const decision = isDecision(app, file);

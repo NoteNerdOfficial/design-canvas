@@ -1,3 +1,4 @@
+import { parseThread } from "../engine/comment-text";
 import { App, FuzzySuggestModal, Keymap, Menu, Notice, PaneType, TFile, TFolder, WorkspaceLeaf, normalizePath, setIcon, setTooltip } from "obsidian";
 import { DEFAULT_DECISION_TEMPLATE, type DecisionBody, fillDecisionBody, fillDecisionTemplate } from "../engine/decision-template";
 import type { Editor } from "../engine/editor";
@@ -89,26 +90,57 @@ export class NotesPanel {
 		this.group("Linked from layers", "link", ctx.fromLayers);
 	}
 
-	/** Comment notes: open ones first, numbered as their pins are; a click shows the thread on the canvas. */
+	/** Which comments the Notes tab shows: all of them, or only open or resolved ones. */
+	private commentFilter: "all" | "open" | "resolved" = "all";
+
+	/**
+	 * Comments, numbered as their pins are: a count of what is left, a filter,
+	 * and a row per comment with who wrote it, its priority and what it is on.
+	 * A click shows the thread at its pin.
+	 */
 	private comments(refs: NoteRef[]): void {
 		if (!refs.length) return;
-		const open = refs.filter((r) => !r.resolved);
-		const g = this.el.createDiv({ cls: "dc-notes-group" });
-		const h = g.createDiv({ cls: "dc-notes-group-title" });
-		h.createSpan({ text: "Comments" });
-		h.createSpan({ cls: "dc-notes-count", text: open.length ? String(open.length) : "0" });
-		const order = [...open, ...refs.filter((r) => r.resolved)];
-		for (const r of order) {
+		const open = refs.filter((r) => !r.resolved).length;
+		const resolved = refs.length - open;
+		const g = this.el.createDiv({ cls: "dc-notes-group dc-co-panel" });
+		const h = g.createDiv({ cls: "dc-co-panel-head" });
+		h.createDiv({ cls: "dc-co-panel-title", text: [open ? `${open} open` : "", resolved ? `${resolved} resolved` : ""].filter(Boolean).join(", ") || "Comments" });
+		const seg = g.createDiv({ cls: "dc-co-filter", attr: { role: "tablist" } });
+		for (const [key, label, n] of [["all", "All", refs.length], ["open", "Open", open], ["resolved", "Resolved", resolved]] as const) {
+			const b = seg.createEl("button", { cls: "dc-co-filter-opt", attr: { role: "tab" } });
+			b.createSpan({ text: label });
+			b.createSpan({ cls: "dc-co-filter-n", text: String(n) });
+			b.toggleClass("is-active", this.commentFilter === key);
+			b.addEventListener("click", () => {
+				this.commentFilter = key;
+				this.signature = "";
+				this.render();
+			});
+		}
+		const shown = refs.filter((r) => this.commentFilter === "all" || (this.commentFilter === "open") === !r.resolved);
+		if (!shown.length) g.createDiv({ cls: "dc-co-empty", text: this.commentFilter === "open" ? "Nothing left open." : "Nothing resolved yet." });
+		for (const r of shown) {
 			const num = refs.indexOf(r) + 1;
-			const row = g.createDiv({ cls: `dc-notes-row dc-notes-comment${r.resolved ? " is-resolved" : ""}`, attr: { tabindex: "0", role: "button" } });
-			const badge = row.createSpan({ cls: "dc-notes-row-icon dc-notes-comment-num" });
-			if (r.resolved) setIcon(badge, "check");
-			else badge.setText(String(num));
-			const t = row.createDiv({ cls: "dc-notes-row-text" });
-			t.createDiv({ cls: "dc-notes-row-title", text: r.title.replace(/^.*? - /, "") });
-			t.createDiv({ cls: "dc-notes-row-sub", text: `${r.resolved ? "Resolved · " : ""}${r.layerName ? `On ${r.layerName}` : "Layer removed"}` });
-			setTooltip(row, `${r.path}\nClick to show on the canvas · right-click for more`);
-			const show = () => (r.resolved ? void this.open(r, null) : this.onComment(r.path));
+			const row = g.createDiv({ cls: "dc-co-row", attr: { tabindex: "0", role: "button" } });
+			if (r.resolved) row.dataset.resolved = "";
+			row.createSpan({ cls: "dc-co-num", text: String(num) });
+			const main = row.createDiv({ cls: "dc-co-row-main" });
+			const meta = main.createDiv({ cls: "dc-co-meta" });
+			meta.createSpan({ cls: "dc-co-author", text: r.author ?? (r.agent ? "Agent" : "You") });
+			if (r.agent) meta.createSpan({ cls: "dc-co-agent", text: "Agent" });
+			if (r.priority) {
+				const p = meta.createSpan({ cls: "dc-co-row-pri" });
+				p.dataset.level = r.priority;
+				p.setText(`${r.priority === "high" ? "↑" : r.priority === "low" ? "↓" : "–"} ${r.priority}`);
+			}
+			if (r.created) meta.createSpan({ cls: "dc-co-time", text: window.moment(r.created).format("D MMM") });
+			const text = main.createDiv({ cls: "dc-co-row-text", text: r.title.replace(/^.*? - /, "") });
+			const file = this.app.vault.getFileByPath(r.path);
+			if (file) void this.app.vault.cachedRead(file).then((c) => text.setText(parseThread(c).text || text.getText()));
+			main.createDiv({ cls: "dc-co-row-quote", text: r.layerName ? r.layerName : "A layer that was removed" });
+			if (r.resolved) main.createDiv({ cls: "dc-co-row-state", text: "Resolved" });
+			setTooltip(row, "Click to show it on the canvas · right-click for more");
+			const show = () => this.onComment(r.path);
 			row.addEventListener("click", show);
 			row.addEventListener("keydown", (e) => {
 				if (e.key === "Enter" || e.key === " ") {

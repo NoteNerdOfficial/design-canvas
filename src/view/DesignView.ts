@@ -258,6 +258,22 @@ export class DesignView extends TextFileView {
 		super.onPaneMenu(menu, source);
 	}
 
+	/** The comment button: lit in comment mode, with the open count on it. */
+	private updateCommentButton(): void {
+		const b = this.commentButton;
+		const c = this.comments;
+		if (!b || !c) return;
+		b.toggleClass("is-active", c.active);
+		const n = c.openCount();
+		let badge = b.querySelector<HTMLElement>(".dc-tool-count");
+		if (!n) badge?.remove();
+		else {
+			badge ??= b.createSpan({ cls: "dc-tool-count" });
+			badge.setText(n > 99 ? "99+" : String(n));
+		}
+		b.setAttr("aria-label", n ? `Comment (C), ${n} open` : "Comment (C)");
+	}
+
 	/** Past versions of this design beside how it is now. */
 	showHistory(): void {
 		if (!this.file) return;
@@ -550,8 +566,8 @@ export class DesignView extends TextFileView {
 		const canvas = stage.createEl("canvas", { cls: "dc-canvas" });
 		canvas.tabIndex = 0;
 		this.canvasEl = canvas;
-		this.comments = new CommentsLayer(stage, canvas, this.app, this.editor, () => this.file, (path) => void this.openNotePath(path));
-		this.comments.onMode = (on) => this.commentButton?.toggleClass("is-active", on);
+		this.comments = new CommentsLayer(stage, canvas, this.app, this.editor, () => this.file, (path) => void this.openNotePath(path), () => this.plugin.settings.commentAuthor);
+		this.comments.onChange = () => this.updateCommentButton();
 		this.register(() => this.comments?.dispose());
 		this.renderer = new Renderer(canvas, this.editor);
 		this.interaction = new Interaction(canvas, stage, this.editor, this.renderer, {

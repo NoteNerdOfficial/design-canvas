@@ -29,6 +29,8 @@ export interface DesignCanvasSettings {
 	welcomeOffered: boolean;
 	/** Model for agents started in Terminus, as a Claude Code alias; empty uses Claude Code's own default. */
 	teamModel: string;
+	/** The name put on comments and replies you write; empty leaves them unsigned. */
+	commentAuthor: string;
 }
 
 export const DEFAULT_SETTINGS: DesignCanvasSettings = {
@@ -44,6 +46,7 @@ export const DEFAULT_SETTINGS: DesignCanvasSettings = {
 	agents: [],
 	welcomeOffered: false,
 	teamModel: "",
+	commentAuthor: "",
 };
 
 /** The author's other plugins, shown at the bottom of the settings. `icon` matches the plugin's own where it has one. */
@@ -146,6 +149,20 @@ export class DesignCanvasSettingTab extends PluginSettingTab {
 					: `No templates in ${this.plugin.decisionTemplateFolder()} yet, so New decision uses the built-in one. Add a template to change it.`,
 			);
 		}
+
+		new Setting(containerEl).setName("Comments").setHeading();
+		new Setting(containerEl)
+			.setName("Your name")
+			.setDesc("Put on the comments and replies you write, so others sharing the vault can tell who said what. Leave it empty and they show as yours on this device only.")
+			.addText((t) =>
+				t
+					.setPlaceholder("Name")
+					.setValue(s.commentAuthor)
+					.onChange(async (v) => {
+						s.commentAuthor = v.trim();
+						await this.plugin.saveSettings();
+					}),
+			);
 
 		new Setting(containerEl).setName("Icons").setHeading();
 		new Setting(containerEl)

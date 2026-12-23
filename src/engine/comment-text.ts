@@ -6,8 +6,12 @@
 
 export interface CommentReply {
 	date: string;
+	/** Who wrote it, when known. */
+	author?: string;
 	text: string;
 }
+
+export type CommentPriority = "high" | "medium" | "low";
 
 export interface CommentThread {
 	text: string;
@@ -21,7 +25,7 @@ function yamlString(v: string): string {
 }
 
 /** A new comment note's text. */
-export function commentNote(opts: { designLink: string; layerId: string; frame: string; x: number; y: number; date: string; text: string }): string {
+export function commentNote(opts: { designLink: string; layerId: string; frame: string; x: number; y: number; date: string; text: string; author?: string; agent?: boolean; priority?: CommentPriority | null }): string {
 	const round = (v: number) => Math.round(v * 1000) / 1000;
 	return [
 		"---",
@@ -32,6 +36,9 @@ export function commentNote(opts: { designLink: string; layerId: string; frame: 
 		`x: ${round(opts.x)}`,
 		`y: ${round(opts.y)}`,
 		"resolved: false",
+		...(opts.priority ? [`priority: ${opts.priority}`] : []),
+		...(opts.author ? [`author: ${yamlString(opts.author)}`] : []),
+		...(opts.agent ? ["agent: true"] : []),
 		`created: ${opts.date}`,
 		"---",
 		"",
@@ -53,8 +60,8 @@ export function parseThread(content: string): CommentThread {
 	const replies: CommentReply[] = [];
 	if (at >= 0) {
 		for (const line of body.slice(at + REPLIES.length).split("\n")) {
-			const m = /^- \*\*(.+?)\*\*:\s?(.*)$/.exec(line.trim());
-			if (m) replies.push({ date: m[1], text: m[2] });
+			const m = /^- \*\*(.+?)\*\*(?:, \*\*(.+?)\*\*)?:\s?(.*)$/.exec(line.trim());
+			if (m) replies.push(m[2] ? { date: m[1], author: m[2], text: m[3] } : { date: m[1], text: m[3] });
 			else if (line.trim() && replies.length) replies[replies.length - 1].text += `\n${line.trim()}`;
 		}
 	}
@@ -62,8 +69,9 @@ export function parseThread(content: string): CommentThread {
 }
 
 /** The note's text with a reply added at the end of its Replies list. */
-export function addReply(content: string, date: string, text: string): string {
-	const line = `- **${date}**: ${text.trim().replace(/\n+/g, " ")}`;
+export function addReply(content: string, date: string, text: string, author?: string): string {
+	const who = author ? `, **${author.replace(/\*/g, "")}**` : "";
+	const line = `- **${date}**${who}: ${text.trim().replace(/\n+/g, " ")}`;
 	const trimmed = content.replace(/\s+$/, "");
 	return trimmed.includes(REPLIES) ? `${trimmed}\n${line}\n` : `${trimmed}\n\n${REPLIES}\n\n${line}\n`;
 }
