@@ -14,6 +14,34 @@ const ICONS: Record<string, string> = {
 	icon: "smile",
 };
 
+/** Auto layout frames show which way they flow, so they read apart from plain frames at a glance. */
+const LAYOUT_ICONS = { vertical: "align-vertical-justify-start", horizontal: "align-horizontal-justify-start", grid: "layout-grid" } as const;
+
+const BOOLEAN_ICONS = { union: "squares-unite", subtract: "squares-subtract", intersect: "squares-intersect", exclude: "squares-exclude" } as const;
+
+/** The icon for a layer, in the layers list and at the top of the properties panel. */
+export function layerIcon(n: DNode): string {
+	if (n.isMask) return "venetian-mask";
+	if (n.booleanOp) return BOOLEAN_ICONS[n.booleanOp];
+	if (n.isComponentSet) return "boxes";
+	if (n.isComponent) return "component";
+	if (n.instanceOf) return "diamond";
+	if (n.type === "frame" && n.layout) return LAYOUT_ICONS[n.layout.direction] ?? "frame";
+	if (n.type === "polygon" && n.innerRadius) return "star";
+	return ICONS[n.type] ?? "square";
+}
+
+/** What the icon means, for its tooltip: auto layout and its direction, or the kind of layer. */
+export function layerKind(n: DNode): string {
+	if (n.type === "frame" && n.layout) return n.layout.direction === "grid" ? "Auto layout: grid" : `Auto layout: ${n.layout.direction}`;
+	if (n.isComponentSet) return "Component set";
+	if (n.isComponent) return "Component";
+	if (n.instanceOf) return "Instance";
+	if (n.isMask) return "Mask";
+	if (n.booleanOp) return `Boolean: ${n.booleanOp}`;
+	return n.type === "rect" ? "Rectangle" : n.type[0].toUpperCase() + n.type.slice(1);
+}
+
 type DropPlace = "above" | "below" | "inside";
 
 /** The left-hand panel: the layer tree, top of the stack first. */
@@ -88,7 +116,7 @@ export class LayersPanel {
 		return JSON.stringify(
 			this.visibleRows().map((id) => {
 				const n = ed.doc.must(id);
-				return [id, n.name, n.type, n.visible, n.locked, n.children.length, this.expanded.has(id), !!n.link, !!n.isComponent, !!n.isComponentSet, !!n.instanceOf, !!n.sourceId, n.booleanOp ?? "", !!n.isMask];
+				return [id, n.name, n.type, n.visible, n.locked, n.children.length, this.expanded.has(id), !!n.link, !!n.isComponent, !!n.isComponentSet, !!n.instanceOf, !!n.sourceId, n.booleanOp ?? "", !!n.isMask, n.type === "frame" ? (n.layout?.direction ?? "") : "", n.innerRadius ?? 0];
 			}),
 		);
 	}
@@ -153,9 +181,10 @@ export class LayersPanel {
 				this.render();
 			});
 		}
-		const booleanIcons = { union: "squares-unite", subtract: "squares-subtract", intersect: "squares-intersect", exclude: "squares-exclude" } as const;
-		const icon = n.isMask ? "venetian-mask" : n.booleanOp ? booleanIcons[n.booleanOp] : n.isComponentSet ? "boxes" : n.isComponent ? "component" : n.instanceOf ? "diamond" : n.type === "polygon" && n.innerRadius ? "star" : (ICONS[n.type] ?? "square");
-		setIcon(row.createSpan({ cls: "dc-layer-icon" }), icon);
+		const iconEl = row.createSpan({ cls: "dc-layer-icon" });
+		setIcon(iconEl, layerIcon(n));
+		iconEl.toggleClass("is-auto-layout", n.type === "frame" && !!n.layout);
+		iconEl.setAttr("title", layerKind(n));
 		if (n.isComponent || n.isComponentSet || n.instanceOf) row.addClass("is-component");
 		else if (n.sourceId) row.addClass("in-instance");
 		const name = row.createSpan({ cls: "dc-layer-name", text: n.name });

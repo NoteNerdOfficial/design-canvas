@@ -1,4 +1,5 @@
 import { IconPicker } from "./icon-picker";
+import { layerIcon } from "./layers";
 import { IconSetsModal, importIcons, iconNames, iconSets, reloadIcons, renderIcon } from "./icon-library";
 import { App, Notice, setIcon, setTooltip } from "obsidian";
 import type { CodeFormat } from "../engine/code";
@@ -175,15 +176,6 @@ const BLEND_LABELS: Record<BlendMode, string> = {
 	luminosity: "Luminosity",
 };
 
-/** The icon for a layer, as in the layers list. */
-function layerIcon(n: DNode): string {
-	if (n.isComponentSet) return "boxes";
-	if (n.isComponent) return "component";
-	if (n.instanceOf) return "diamond";
-	if (n.type === "frame" && n.layout) return n.layout.direction === "horizontal" ? "columns-3" : "rows-3";
-	const icons: Record<string, string> = { frame: "frame", group: "group", rect: "square", ellipse: "circle", polygon: n.innerRadius ? "star" : "triangle", path: "spline", line: "minus", text: "type", icon: "smile" };
-	return icons[n.type] ?? "square";
-}
 
 function kindLabel(n: DNode): string {
 	if (n.isComponentSet) return "Component set";
