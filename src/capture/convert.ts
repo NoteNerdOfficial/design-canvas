@@ -16,10 +16,12 @@ export interface CaptureAsset {
 /** Everything in the page that becomes a file: image URLs and SVG markup, each once. */
 export function collectAssets(page: CapturedPage, limit = 80): CaptureAsset[] {
 	const out = new Map<string, CaptureAsset>();
+	// A page opened from a file may use images beside it on disk; a web page may not reach into the computer's files.
+	const usable = page.url.startsWith("file:") ? /^(https?:|data:image\/|file:)/ : /^(https?:|data:image\/)/;
 	const visit = (n: CapturedNode) => {
 		if (out.size >= limit) return;
-		if (n.kind === "image" && n.src && /^(https?:|data:image\/)/.test(n.src)) out.set(n.src, { key: n.src, kind: "url", value: n.src });
-		if (n.style.backgroundImage && /^(https?:|data:image\/)/.test(n.style.backgroundImage)) out.set(n.style.backgroundImage, { key: n.style.backgroundImage, kind: "url", value: n.style.backgroundImage });
+		if (n.kind === "image" && n.src && usable.test(n.src)) out.set(n.src, { key: n.src, kind: "url", value: n.src });
+		if (n.style.backgroundImage && usable.test(n.style.backgroundImage)) out.set(n.style.backgroundImage, { key: n.style.backgroundImage, kind: "url", value: n.style.backgroundImage });
 		if (n.kind === "svg" && n.svg) out.set(svgKey(n.svg), { key: svgKey(n.svg), kind: "svg", value: n.svg });
 		n.children.forEach(visit);
 	};
@@ -123,6 +125,13 @@ function build(c: CapturedNode, opts: ConvertOptions): Built | null {
 		const kids = c.children.map((k) => build(k, opts)).filter((b): b is Built => !!b);
 		if (kids.length === 1) return kids[0];
 		if (!kids.length) return null;
+		// Several: a group around them that neither clips nor draws, since on the page the wrapper had no box to do either.
+		const x0 = Math.min(...kids.map((k) => k.ax));
+		const y0 = Math.min(...kids.map((k) => k.ay));
+		const x1 = Math.max(...kids.map((k) => k.ax + k.node.width));
+		const y1 = Math.max(...kids.map((k) => k.ay + k.node.height));
+		const g = makeNode("frame", { name: c.name, width: Math.max(1, rounded(x1 - x0)), height: Math.max(1, rounded(y1 - y0)), clipsContent: false, fills: [] });
+		return { node: g, children: kids, ax: x0, ay: y0, style: { ...s, display: "block" }, kind: c.kind };
 	}
 	if (c.kind === "image" || c.kind === "svg") {
 		const path = c.kind === "image" ? (c.src ? opts.assetPath(c.src) : null) : c.svg ? opts.assetPath(svgKey(c.svg)) : null;
@@ -156,7 +165,7 @@ function build(c: CapturedNode, opts: ConvertOptions): Built | null {
 		fills: [],
 	});
 	if (bg) n.fills.push({ type: "solid", color: bg.hex, opacity: bg.alpha, visible: true });
-	if (bgImage) n.fills.push({ type: "image", path: bgImage, mode: "fill", opacity: 1, visible: true });
+	if (bgImage) n.fills.push({ type: "image", path: bgImage, mode: s.backgroundFit ?? "fill", opacity: 1, visible: true });
 	if (border) n.strokes = [{ color: border.hex, opacity: border.alpha, width: s.borderWidth ?? 1, visible: true }];
 	if (shadow) n.effects = [shadow];
 	if (s.opacity !== undefined && s.opacity < 1) n.opacity = s.opacity;

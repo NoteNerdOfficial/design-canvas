@@ -86,6 +86,9 @@ function drawImageFill(ctx: CanvasRenderingContext2D, n: DNode, f: ImagePaint, o
 	if (img && img.naturalWidth > 0) {
 		const r = imageRect(img.naturalWidth, img.naturalHeight, n.width, n.height, f.mode, f.crop);
 		ctx.drawImage(img, r.x, r.y, r.width, r.height);
+	} else if (img && img.complete && /\.svg$/i.test(f.path)) {
+		// An SVG with no size of its own (a viewBox only) loads with none; it fills the layer.
+		ctx.drawImage(img, 0, 0, n.width, n.height);
 	} else {
 		// Placeholder while loading or when the file is missing: a soft checkerboard.
 		if (opts.images && !img) void opts.images.load(f.path);

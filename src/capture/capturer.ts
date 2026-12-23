@@ -5,6 +5,7 @@ import { CaptureAsset, ConvertedFrame, collectAssets, convertPage, insertCapture
 import type { CapturedPage } from "./types";
 import { walkerScript } from "./walker";
 import { fileUrl, normalizeUrl } from "../engine/capture-address";
+import { sizedSvg } from "../engine/svg-size";
 
 export { fileUrl, normalizeUrl };
 import type { DesignView } from "../view/DesignView";
@@ -15,6 +16,7 @@ export interface WebviewTag extends HTMLElement {
 	executeJavaScript(code: string, userGesture?: boolean): Promise<unknown>;
 	getURL(): string;
 	stop(): void;
+	insertCSS(css: string): Promise<string>;
 }
 
 export const VIEWPORTS = [
@@ -86,6 +88,8 @@ export async function loadPage(wv: WebviewTag, url: string): Promise<void> {
 	const loaded = waitFor(wv, "did-stop-loading", 30000);
 	wv.src = url;
 	await Promise.race([loaded, failed]);
+	// No scrollbar: a phone has none taking up width, so the page lays out at the full width chosen.
+	await wv.insertCSS("::-webkit-scrollbar { width: 0 !important; height: 0 !important; } html { scrollbar-width: none; }").catch(() => "");
 	// Give web fonts and late scripts a moment.
 	await sleep(400);
 	await wv.executeJavaScript("document.fonts ? document.fonts.ready.then(() => true) : true").catch(() => true);
@@ -131,7 +135,14 @@ function decodeDataUrl(url: string): { data: ArrayBuffer; mime: string } | null 
 	return { data: new TextEncoder().encode(decodeURIComponent(m[4])).buffer, mime: m[1] };
 }
 
+/** An image as saved: SVGs get a size of their own, so they draw as images anywhere. */
 async function fetchAsset(asset: CaptureAsset): Promise<{ data: ArrayBuffer; ext: string } | null> {
+	const got = await fetchRaw(asset);
+	if (!got || got.ext !== "svg") return got;
+	return { data: new TextEncoder().encode(sizedSvg(new TextDecoder().decode(got.data))).buffer, ext: "svg" };
+}
+
+async function fetchRaw(asset: CaptureAsset): Promise<{ data: ArrayBuffer; ext: string } | null> {
 	if (asset.kind === "svg") return { data: new TextEncoder().encode(asset.value).buffer, ext: "svg" };
 	if (asset.value.startsWith("data:")) {
 		const d = decodeDataUrl(asset.value);

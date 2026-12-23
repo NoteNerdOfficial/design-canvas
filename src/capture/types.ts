@@ -22,6 +22,8 @@ export interface CapturedNode {
 export interface CapturedStyle {
 	background?: string;
 	backgroundImage?: string;
+	/** "fit" when the page sizes the background to fit inside its box (contain). */
+	backgroundFit?: "fit";
 	color?: string;
 	opacity?: number;
 	borderWidth?: number;
@@ -44,6 +46,8 @@ export interface CapturedStyle {
 	rowGap?: number;
 	padding?: [number, number, number, number];
 	position?: string;
+	/** The computed z-index; set when it is a number. */
+	zIndex?: number;
 	flexGrow?: number;
 	alignSelf?: string;
 }
