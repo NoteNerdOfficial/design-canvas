@@ -39,7 +39,7 @@ Build a part once and reuse it: edit the main component and every instance follo
 
 ![The same card in light and dark modes using shared tokens, beside a Button component and three instances labelled Save, Share and Continue](docs/media/components-tokens.png)
 
-- Components, instances with overrides, and variants
+- Components, instances with overrides, and variants. The **Assets** tab shows each one as a preview card; rest on a card to see it larger, then drag it onto the canvas to place an instance
 - Variables and tokens with light and dark modes, and dozens of starter design systems
 - **Select matching…** (right-click a layer, or the command) selects every layer on the page with the same fill, stroke, font, style, component, kind or name; **Rename layers…** renames a selection together with a pattern such as `Card $n`, or find and replace, with a preview
 - Shared text and effect styles: save a heading or a card shadow once, apply it from the Text or Effects menu or the Assets tab, and update every layer that uses it in one go
@@ -154,7 +154,9 @@ The **Notes** tab in the left panel shows what a design, or the selected frame, 
 
 ### Version history
 
-A design's history comes from Git. Click the history button in the toolbar (or choose **Version history** from the canvas's right-click menu, the tab's menu, the command palette, or a design's **⋯** menu in **All designs**), and its commits open in a tab, following the design through renames. Pick one to see it beside the commit before, or beside the design as it is now, with what changed marked: added layers in green, removed in red and changed in amber. **Uncommitted changes** sits at the top while the design differs from its last commit; **Commit…** commits that design alone. Any commit can be restored.
+A design's history comes from Git. Click the history button in the toolbar (or choose **Version history** from the canvas's right-click menu, the tab's menu, the command palette, or a design's **⋯** menu in **All designs**), and its commits open in a tab, following the design through renames. Pick one to see it beside the commit before, or beside the design as it is now, with what changed marked: added layers in green, removed in red and changed in amber.
+
+On a page with many frames, the comparison opens on the first frame that changed and steps through the rest with `←` `→`; frames without changes step back. The list of changes beside it names each changed layer and what changed about it, such as **Moved 24 right** or **Fill #5b4fe0 → #3b82f6**: click one, or press `↓`, to zoom to it. Scroll to pan, pinch or `⌘`-scroll to zoom, and both sides move together so the same spot lines up. Switch to **Swipe** to see one view and drag a divider between before and after, which shows small shifts best. **Uncommitted changes** sits at the top while the design differs from its last commit; **Commit…** commits that design alone. Any commit can be restored.
 
 Commit however you like: from here, from the terminal, or with a Git plugin that commits on a schedule. If the vault isn't a Git repository yet, the tab offers to set one up. History needs the desktop app and Git installed.
 
