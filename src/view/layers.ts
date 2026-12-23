@@ -20,6 +20,8 @@ type DropPlace = "above" | "below" | "inside";
 export class LayersPanel {
 	private readonly list: HTMLElement;
 	private readonly expanded = new Set<string>();
+	/** A click's open or close of a row, held back a moment so a double-click (rename) can cancel it. */
+	private toggleTimer = 0;
 	private frame = 0;
 	private renaming: string | null = null;
 	private dragIds: string[] = [];
@@ -45,6 +47,7 @@ export class LayersPanel {
 
 	dispose(): void {
 		if (this.frame) window.cancelAnimationFrame(this.frame);
+		window.clearTimeout(this.toggleTimer);
 	}
 
 	private schedule(): void {
@@ -180,6 +183,7 @@ export class LayersPanel {
 		row.addEventListener("click", (e) => this.onRowClick(n.id, e));
 		row.addEventListener("dblclick", (e) => {
 			e.stopPropagation();
+			window.clearTimeout(this.toggleTimer);
 			this.startRename(n.id, name);
 		});
 		row.addEventListener("mouseenter", () => {
@@ -261,7 +265,21 @@ export class LayersPanel {
 			}
 		}
 		if (e.metaKey || e.ctrlKey) ed.toggleSelect(id);
-		else ed.select([id]);
+		else {
+			// A plain click on a layer that holds others opens it; clicking it again while it is the selection closes it.
+			const again = ed.selection.length === 1 && ed.selection[0] === id;
+			ed.select([id]);
+			const n = ed.doc.get(id);
+			if (n && isContainer(n) && n.children.length && (again || !this.expanded.has(id))) {
+				window.clearTimeout(this.toggleTimer);
+				this.toggleTimer = window.setTimeout(() => {
+					if (this.renaming) return;
+					if (again && this.expanded.has(id)) this.expanded.delete(id);
+					else this.expanded.add(id);
+					this.render();
+				}, 250);
+			}
+		}
 		this.anchor = id;
 	}
 

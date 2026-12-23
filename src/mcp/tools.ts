@@ -12,6 +12,7 @@ import { contextForAgent, readNotePart, topFrameOf } from "../notes-context";
 import { decisionTemplates, makeDecision } from "../view/notes-panel";
 import { clip } from "../engine/note-text";
 import { makeComment, readComment, replyToComment, setResolved } from "../comments";
+import { layoutHints } from "../engine/layout-hints";
 
 export const AGENT_GUIDE = `Design Canvas keeps designs in .design files in the user's Obsidian vault. Each design is a tree of layers on a page.
 
@@ -60,7 +61,7 @@ constraints for children of normal frames: {"h":"left"|"right"|"left-right"|"cen
 
 Notes can show a design or one top-level frame with an embed such as ![[Designs/App.design#Sign in]] (the frame's name after #), and the picture updates as the design changes.
 
-Tips: build screens as frames with auto layout so spacing stays consistent; give layers clear names; colours are #rrggbb.`;
+Tips: build screens as frames with auto layout so spacing stays consistent (edit's hints name frames left laid out by hand: act on them); give layers clear names; colours are #rrggbb.`;
 
 /** What the tools need from the plugin. */
 export interface ToolHost {
@@ -441,7 +442,7 @@ export function createTools(host: ToolHost): ToolDef[] {
 			name: "edit",
 			title: "Edit the design",
 			description:
-				"Applies a list of operations as one undo step: create, update, delete, move, create_component, create_instance, create_style, apply_style, add_variable, set_variable, bind, set_mode, select. Nothing changes if any operation fails. Read the guide tool for properties. Returns the ids of created layers by ref.",
+				"Applies a list of operations as one undo step: create, update, delete, move, create_component, create_instance, create_style, apply_style, add_variable, set_variable, bind, set_mode, select. Nothing changes if any operation fails. Read the guide tool for properties. Returns the ids of created layers by ref, and hints when a frame it touched has layers placed by hand that auto layout should hold.",
 			inputSchema: {
 				type: "object",
 				properties: {
@@ -471,7 +472,10 @@ export function createTools(host: ToolHost): ToolDef[] {
 				}
 				const d = describeEdit(view, ops, result.created);
 				act(ctx, view, { ...d, mood: ops.length > 3 ? "typing" : "clicking", expression: ops.length >= 12 ? "wow" : undefined });
-				return text({ file: view.file?.path, ...result });
+				// Frames this edit left laid out by hand, with the auto layout that would hold them.
+				const touched = [...Object.values(result.created), ...ops.map((o) => ("id" in o && typeof o.id === "string" && !o.id.startsWith("$") ? o.id : "")).filter(Boolean)];
+				const hints = layoutHints(view.editor.doc, touched);
+				return text({ file: view.file?.path, ...result, ...(hints.length ? { hints } : {}) });
 			},
 		},
 		{

@@ -19,7 +19,7 @@ An infinite canvas with pages, frames and the tools you would expect, laid out w
 **Canvas and tools**
 - Move, scale, frame, rectangle, ellipse, polygon, star, line, arrow, pen, text, icon, image and sticky note tools
 - Smart guides, equal-spacing guides, distance measuring, pixel grid and snapping
-- Pages, a layers panel with drag to reorder, find, align and distribute
+- Pages, a layers panel with drag to reorder (click a frame or group to open it, again to close it), find, align and distribute
 - Two floating panels you can widen by dragging their edge and hide one at a time; `⌘ \` hides everything, toolbar included, and brings it all back
 - A toolbar you can put on any edge: drag its grip to the top, bottom or either side (it sits beside the panel there), or right-click it and pick a position
 
@@ -199,6 +199,8 @@ The **Inspect** tab at the top of the right panel shows sizes and positions with
 ## Working with agents
 
 Design Canvas runs a small agent server so coding agents that speak MCP can design with you. Agents can read the layer tree, edit layers in batches, take screenshots, export code, check shader programs and read built-in design guides. They also read the notes behind a design: what its layers link to, the notes that embed it and the decisions about it, and they can follow links from there.
+
+Agents build with auto layout: the built-in guides tell them to make every container a frame with a direction, gap and padding, so a design they make stays tidy when you change its content. If an edit leaves a frame with layers placed side by side by hand, the agent is told which frame and the auto layout that would hold it.
 
 A pixel character walks to whatever an agent is working on and says what it is doing, so you can watch the design come together. Click it to hide it from its menu, or press `⇧ ⌘ \`.
 
