@@ -6304,3 +6304,180 @@ button.dc-co-pri {
 	color: var(--text-muted);
 	line-height: 1.45;
 }
+
+/* Who comments are signed as: a quiet line above the filter, or a name field when there isn't one. */
+.dc-co-me {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 40px;
+	padding: 8px 10px 6px 12px;
+	border-bottom: 1px solid var(--background-modifier-border);
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
+.dc-co-me.is-editing {
+	flex-wrap: wrap;
+	padding: 10px;
+}
+
+.dc-co-me-label {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.dc-co-me-name {
+	color: var(--text-normal);
+	font-weight: var(--font-medium);
+}
+
+.dc-co-me-src {
+	color: var(--text-faint);
+}
+
+.dc-co-me-edit.clickable-icon {
+	flex: none;
+	padding: 4px;
+	color: var(--text-faint);
+}
+
+.dc-co-me-edit.clickable-icon:hover {
+	color: var(--text-normal);
+}
+
+.dc-co-me-input {
+	flex: 1;
+	min-width: 0;
+	height: 28px;
+	font-size: var(--font-ui-small);
+}
+
+.dc-co-me-save {
+	flex: none;
+	height: 28px;
+	padding: 0 12px;
+	font-size: var(--font-ui-smaller);
+}
+
+.dc-co-me-hint {
+	flex-basis: 100%;
+	color: var(--text-faint);
+	line-height: 1.4;
+}
+
+.dc-co-name-input {
+	width: 100%;
+	height: 28px;
+	margin-bottom: 8px;
+	font-size: var(--font-ui-small);
+}
+
+/* ------------------------------------------------------------ toolbar edges */
+
+/* The grip at the toolbar's start: drag it to another edge of the canvas. */
+.dc-toolbar-grip {
+	flex: none;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 14px;
+	height: 32px;
+	margin-right: 2px;
+	border-radius: 6px;
+	color: var(--text-faint);
+	cursor: grab;
+	touch-action: none;
+}
+
+.dc-toolbar-grip:hover {
+	color: var(--text-muted);
+	background: var(--background-modifier-hover);
+}
+
+.dc-toolbar-grip svg {
+	width: 14px;
+	height: 14px;
+}
+
+body.dc-dragging-toolbar,
+body.dc-dragging-toolbar * {
+	cursor: grabbing !important;
+}
+
+.dc-toolbar:not(.dc-point-bar) {
+	transition: left 160ms ease-out, right 160ms ease-out, top 160ms ease-out, bottom 160ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.dc-toolbar:not(.dc-point-bar) {
+		transition: none;
+	}
+}
+
+/* Top: centred over the free canvas, like the bottom. */
+.dc-root[data-toolbar="top"] .dc-toolbar:not(.dc-point-bar) {
+	top: 12px;
+	bottom: auto;
+}
+
+.dc-root[data-toolbar="top"] .dc-toolbar.dc-point-bar {
+	top: 64px;
+	bottom: auto;
+}
+
+/* Left and right: a column beside the panel on that side, centred down the canvas. */
+.dc-root[data-toolbar="left"] .dc-toolbar:not(.dc-point-bar),
+.dc-root[data-toolbar="right"] .dc-toolbar:not(.dc-point-bar) {
+	top: calc((100% - var(--dc-status-room, 28px)) / 2);
+	bottom: auto;
+	transform: translateY(-50%);
+	flex-direction: column;
+	max-height: calc(100% - 24px - var(--dc-status-room, 28px));
+	overflow-y: auto;
+	scrollbar-width: none;
+}
+
+.dc-root[data-toolbar="left"] .dc-toolbar:not(.dc-point-bar) {
+	left: calc(var(--dc-inset-left, 0px) + 12px);
+}
+
+.dc-root[data-toolbar="right"] .dc-toolbar:not(.dc-point-bar) {
+	left: auto;
+	right: calc(var(--dc-inset-right, 0px) + 12px);
+}
+
+.dc-root[data-toolbar="left"] .dc-toolbar:not(.dc-point-bar) .dc-toolbar-sep,
+.dc-root[data-toolbar="right"] .dc-toolbar:not(.dc-point-bar) .dc-toolbar-sep {
+	width: 20px;
+	height: 1px;
+	margin: 4px 0;
+}
+
+.dc-root[data-toolbar="left"] .dc-toolbar-grip,
+.dc-root[data-toolbar="right"] .dc-toolbar-grip {
+	width: 32px;
+	height: 14px;
+	margin: 0 0 2px;
+}
+
+.dc-root[data-toolbar="left"] .dc-toolbar .dc-tool-group,
+.dc-root[data-toolbar="right"] .dc-toolbar .dc-tool-group {
+	flex-direction: column;
+}
+
+.dc-root[data-toolbar="left"] .dc-toolbar .dc-tool-more.clickable-icon,
+.dc-root[data-toolbar="right"] .dc-toolbar .dc-tool-more.clickable-icon {
+	width: 32px;
+	height: 14px;
+	margin: -2px 0 0;
+}
+
+/* With the toolbar on a side, point editing takes the bottom edge to itself. */
+.dc-root[data-toolbar="left"] .dc-toolbar.dc-point-bar,
+.dc-root[data-toolbar="right"] .dc-toolbar.dc-point-bar {
+	bottom: 16px;
+}

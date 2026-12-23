@@ -81,3 +81,12 @@ export function commentTitle(frame: string, text: string): string {
 	const words = text.replace(/[\\/:*?"<>|#^[\]]/g, " ").trim().split(/\s+/).slice(0, 6).join(" ");
 	return `${frame} - ${words || "comment"}`.slice(0, 80).trim();
 }
+
+/**
+ * What a comment written without a name is shown as: yours while you haven't
+ * named yourself either (a vault of one), otherwise someone unnamed, since it
+ * may have come from anyone sharing the vault.
+ */
+export function unsigned(me: string): string {
+	return me ? "No name" : "You";
+}

@@ -1,4 +1,4 @@
-import { parseThread } from "../engine/comment-text";
+import { parseThread, unsigned } from "../engine/comment-text";
 import { App, FuzzySuggestModal, Keymap, Menu, Notice, PaneType, TFile, TFolder, WorkspaceLeaf, normalizePath, setIcon, setTooltip } from "obsidian";
 import { DEFAULT_DECISION_TEMPLATE, type DecisionBody, fillDecisionBody, fillDecisionTemplate } from "../engine/decision-template";
 import type { Editor } from "../engine/editor";
@@ -18,6 +18,10 @@ export class NotesPanel {
 	/** Whether comment pins are hidden on the canvas, and the way to change it, for the Comments tab's eye. */
 	pinsHidden: () => boolean = () => false;
 	setPinsShown: (show: boolean) => void = () => {};
+	/** Who new comments are signed as, and whether that name came from Git rather than being set here. */
+	author: () => { name: string; fromGit: boolean } = () => ({ name: "", fromGit: false });
+	setAuthor: (name: string) => Promise<void> = async () => {};
+	private editingName = false;
 	private frame = 0;
 	private signature = "";
 
@@ -99,10 +103,11 @@ export class NotesPanel {
 	/** The Comments tab: every thread on the design, whatever is selected. */
 	private renderComments(file: TFile): void {
 		const refs = designContext(this.app, file, this.editor.doc, null).comments;
-		const sig = JSON.stringify([this.commentFilter, this.pinsHidden(), refs]);
+		const sig = JSON.stringify([this.commentFilter, this.pinsHidden(), refs, this.author(), this.editingName]);
 		if (sig === this.signature) return;
 		this.signature = sig;
 		this.el.empty();
+		this.identity();
 		if (!refs.length) {
 			const empty = this.el.createDiv({ cls: "dc-notes-empty dc-co-start" });
 			setIcon(empty.createDiv({ cls: "dc-co-start-icon" }), "message-circle");
@@ -111,6 +116,58 @@ export class NotesPanel {
 			return;
 		}
 		this.comments(refs);
+	}
+
+	/**
+	 * Who new comments are signed as, at the top of the tab. Designs are often
+	 * shared through a synced vault or a Git repository, so a name tells others
+	 * who wrote what. Without one, it asks inline.
+	 */
+	private identity(): void {
+		const { name, fromGit } = this.author();
+		const box = this.el.createDiv({ cls: "dc-co-me" });
+		if (!name || this.editingName) {
+			box.addClass("is-editing");
+			const input = box.createEl("input", { cls: "dc-co-me-input", attr: { type: "text", placeholder: "Your name", "aria-label": "Your name for comments", spellcheck: "false" } });
+			input.value = name;
+			const done = box.createEl("button", { cls: "dc-co-me-save mod-cta", text: "Save" });
+			if (!name) box.createDiv({ cls: "dc-co-me-hint", text: "Signs your comments and replies, so others syncing this vault know who wrote what." });
+			const save = async () => {
+				const v = input.value.trim();
+				this.editingName = false;
+				if (v !== name || !fromGit) await this.setAuthor(v);
+				this.signature = "";
+				this.render();
+			};
+			done.addEventListener("click", () => void save());
+			input.addEventListener("keydown", (e) => {
+				if (e.key === "Enter") {
+					e.preventDefault();
+					void save();
+				} else if (e.key === "Escape" && name) {
+					e.preventDefault();
+					e.stopPropagation();
+					this.editingName = false;
+					this.signature = "";
+					this.render();
+				}
+			});
+			if (this.editingName) window.setTimeout(() => input.select());
+			return;
+		}
+		box.createSpan({ cls: "dc-co-avatar", text: (name.trim()[0] ?? "?").toUpperCase() });
+		const label = box.createDiv({ cls: "dc-co-me-label" });
+		label.createSpan({ cls: "dc-co-me-pre", text: "Commenting as " });
+		label.createSpan({ cls: "dc-co-me-name", text: name });
+		if (fromGit) label.createSpan({ cls: "dc-co-me-src", text: " · from Git" });
+		const edit = box.createEl("button", { cls: "dc-co-me-edit clickable-icon", attr: { "aria-label": "Change your name" } });
+		setIcon(edit, "pencil");
+		setTooltip(edit, "Change your name");
+		edit.addEventListener("click", () => {
+			this.editingName = true;
+			this.signature = "";
+			this.render();
+		});
 	}
 
 	/** Which comments the Comments tab shows: all of them, or only open or resolved ones. */
@@ -164,7 +221,7 @@ export class NotesPanel {
 			badge.setAttr("aria-label", `Comment ${num}`);
 			const main = row.createDiv({ cls: "dc-co-row-main" });
 			const meta = main.createDiv({ cls: "dc-co-meta" });
-			meta.createSpan({ cls: "dc-co-author", text: r.author ?? (r.agent ? "Agent" : "You") });
+			meta.createSpan({ cls: "dc-co-author", text: r.author ?? (r.agent ? "Agent" : unsigned(this.author().name)) });
 			if (r.agent) meta.createSpan({ cls: "dc-co-agent", text: "Agent" });
 			if (r.created) meta.createSpan({ cls: "dc-co-time", text: window.moment(r.created).format("D MMM") });
 			const text = main.createDiv({ cls: "dc-co-row-text", text: r.title.replace(/^.*? - /, "") });

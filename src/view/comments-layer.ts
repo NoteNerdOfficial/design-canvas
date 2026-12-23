@@ -1,7 +1,7 @@
 import { App, Notice, Scope, TFile, setIcon, setTooltip } from "obsidian";
 import type { Editor } from "../engine/editor";
 import { apply, invert } from "../engine/geometry";
-import type { CommentPriority } from "../engine/comment-text";
+import { type CommentPriority, unsigned } from "../engine/comment-text";
 import { designContext, type NoteRef } from "../notes-context";
 import { deleteComment, makeComment, readComment, replyToComment, setPriority, setResolved } from "../comments";
 import { PopMenu } from "./popover";
@@ -55,6 +55,8 @@ export function priorityPill(parent: HTMLElement, level: CommentPriority | undef
  * can reply, set its priority, resolve it and step to the next one.
  */
 export class CommentsLayer {
+	/** Saves the name comments are signed with. */
+	setAuthor: (name: string) => Promise<void> = async () => {};
 	private readonly pinsEl: HTMLElement;
 	private readonly captureEl: HTMLElement;
 	private pop: HTMLElement | null = null;
@@ -330,9 +332,16 @@ export class CommentsLayer {
 		this.band(pop, layerId);
 		let priority: CommentPriority | null = null;
 		const body = pop.createDiv({ cls: "dc-co-compose" });
+		// No name yet: ask for one here, once, so the comment is signed.
+		let nameInput: HTMLInputElement | null = null;
+		if (!this.author()) {
+			nameInput = body.createEl("input", { cls: "dc-co-name-input", attr: { type: "text", placeholder: "Your name (so others know who wrote this)", "aria-label": "Your name", spellcheck: "false" } });
+		}
 		const input = this.writer(body, "Add a comment", async (text) => {
 			const file = this.file();
 			if (!file) return;
+			const typed = nameInput?.value.trim();
+			if (typed) await this.setAuthor(typed);
 			const author = this.author();
 			await makeComment(this.app, file, this.editor.doc, layerId, at, text, { author: author || undefined, priority });
 			this.closePop();
@@ -395,11 +404,11 @@ export class CommentsLayer {
 			if (when) meta.createSpan({ cls: "dc-co-time", text: when });
 			main.createDiv({ cls: "dc-co-text", text });
 		};
-		entry(ref.author ?? (ref.agent ? "Agent" : "You"), !!ref.agent, ref.created ? window.moment(ref.created).format("D MMM, HH:mm") : "", thread.text || "(empty)");
+		entry(ref.author ?? (ref.agent ? "Agent" : unsigned(this.author())), !!ref.agent, ref.created ? window.moment(ref.created).format("D MMM, HH:mm") : "", thread.text || "(empty)");
 		for (const r of thread.replies) {
 			const m = window.moment(r.date, ["YYYY-MM-DD HH:mm", "YYYY-MM-DD"], true);
 			const agent = /\s\(agent\)$/.test(r.author ?? "");
-			entry((r.author ?? "You").replace(/\s\(agent\)$/, ""), agent, m.isValid() ? m.format(r.date.length > 10 ? "D MMM, HH:mm" : "D MMM") : r.date, r.text);
+			entry((r.author ?? unsigned(this.author())).replace(/\s\(agent\)$/, ""), agent, m.isValid() ? m.format(r.date.length > 10 ? "D MMM, HH:mm" : "D MMM") : r.date, r.text);
 		}
 		const reply = pop.createDiv({ cls: "dc-co-reply" });
 		this.writer(reply, ref.resolved ? "Reply to reopen…" : "Reply…", async (text) => {

@@ -1,3 +1,4 @@
+import type { ToolbarDock } from "../settings";
 import { Menu, Notice, Platform, Scope, TFile, TextFileView, WorkspaceLeaf, normalizePath, setIcon, setTooltip } from "obsidian";
 import { emptyFile } from "../engine/document";
 import { Camera, Editor, Tool } from "../engine/editor";
@@ -575,7 +576,11 @@ export class DesignView extends TextFileView {
 		const canvas = stage.createEl("canvas", { cls: "dc-canvas" });
 		canvas.tabIndex = 0;
 		this.canvasEl = canvas;
-		this.comments = new CommentsLayer(stage, canvas, this.app, this.editor, () => this.file, (path) => void this.openNotePath(path), () => this.plugin.settings.commentAuthor);
+		this.comments = new CommentsLayer(stage, canvas, this.app, this.editor, () => this.file, (path) => void this.openNotePath(path), () => this.plugin.commentAuthor());
+		this.comments.setAuthor = async (name) => {
+			await this.plugin.setCommentAuthor(name);
+			this.commentList?.refresh(true);
+		};
 		this.comments.onChange = () => this.updateCommentButton();
 		this.comments.setPinsHidden(!!this.plugin.settings.commentPinsHidden);
 		this.register(() => this.comments?.dispose());
@@ -992,12 +997,26 @@ export class DesignView extends TextFileView {
 	}
 
 	private buildToolbar(stage: HTMLElement): void {
-		const bar = stage.createDiv({ cls: "dc-toolbar" });
+		const bar = stage.createDiv({ cls: "dc-toolbar", attr: { role: "toolbar", "aria-label": "Tools" } });
 		this.toolbarEl = bar;
+		this.toolTips = [];
+		const tipOn = (el: HTMLElement, label: string) => {
+			this.toolTips.push([el, label]);
+			setTooltip(el, label, { placement: this.tipSide() });
+		};
+		// A grip to drag the toolbar to another edge of the canvas; right-click anywhere on it for the same choice.
+		const grip = bar.createDiv({ cls: "dc-toolbar-grip", attr: { "aria-hidden": "true" } });
+		setIcon(grip, "grip-vertical");
+		tipOn(grip, "Drag to move the toolbar");
+		this.dragToolbar(grip);
+		bar.addEventListener("contextmenu", (e) => {
+			e.preventDefault();
+			this.toolbarMenu(e);
+		});
 		const button = (icon: string, label: string, onClick: (e: MouseEvent) => void, cls = "") => {
 			const b = bar.createEl("button", { cls: `dc-tool clickable-icon ${cls}`.trim() });
 			setIcon(b, icon);
-			setTooltip(b, label, { placement: "top" });
+			tipOn(b, label);
 			b.setAttr("aria-label", label.replace(/ \(.*\)$/, ""));
 			b.addEventListener("click", onClick);
 			return b;
@@ -1016,12 +1035,13 @@ export class DesignView extends TextFileView {
 		const shape = group.createEl("button", { cls: "dc-tool clickable-icon" });
 		const more = group.createEl("button", { cls: "dc-tool-more clickable-icon" });
 		setIcon(more, "chevron-down");
-		setTooltip(more, "Shapes", { placement: "top" });
+		tipOn(more, "Shapes");
 		more.setAttr("aria-label", "Shapes");
 		const showShape = (t: ToolDef) => {
 			this.shapeTool = t.tool;
 			setIcon(shape, t.icon);
-			setTooltip(shape, tip(t), { placement: "top" });
+			this.toolTips = this.toolTips.filter(([el]) => el !== shape);
+			tipOn(shape, tip(t));
 			shape.setAttr("aria-label", t.label);
 		};
 		showShape(SHAPE_TOOLS.find((t) => t.tool === this.shapeTool) ?? SHAPE_TOOLS[0]);
@@ -1041,8 +1061,8 @@ export class DesignView extends TextFileView {
 						}),
 				);
 			}
-			// Open upwards: the toolbar sits at the bottom, where a menu dropping down would be cut off.
-			menu.showAt(group, "above");
+			// Open away from the edge the toolbar sits on: upwards from the bottom, downwards otherwise.
+			menu.showAt(group, this.toolbarDockNow() === "bottom" ? "above" : "below");
 		});
 		this.shapeButton = { el: shape, show: (tool) => showShape(SHAPE_TOOLS.find((t) => t.tool === tool) ?? SHAPE_TOOLS[0]) };
 		this.toolButtons.set("pen", button("pen-tool", "Pen (P)", () => pick("pen")));
@@ -1061,6 +1081,106 @@ export class DesignView extends TextFileView {
 		sep();
 		button("play", "Play prototype", () => this.play());
 		this.updateToolbar();
+		this.applyToolbarDock();
+	}
+
+	/** The toolbar's tooltips, re-placed when it moves so they open away from its edge. */
+	private toolTips: [HTMLElement, string][] = [];
+	/** The edge chosen while dragging the toolbar, before it is saved. */
+	private dockPreview: ToolbarDock | null = null;
+
+	/** The edge the toolbar is on now: the chosen one, except in a tab too narrow for anything but the bottom. */
+	private toolbarDockNow(): ToolbarDock {
+		if (this.toolbarEl?.parentElement?.parentElement?.hasClass("is-narrow")) return "bottom";
+		return this.dockPreview ?? this.plugin.settings.toolbarDock ?? "bottom";
+	}
+
+	private tipSide(): "top" | "bottom" | "left" | "right" {
+		return ({ bottom: "top", top: "bottom", left: "right", right: "left" } as const)[this.toolbarDockNow()];
+	}
+
+	/** Puts the toolbar on its edge, beside whichever panel is open there. */
+	applyToolbarDock(): void {
+		const bar = this.toolbarEl;
+		const root = bar?.parentElement?.parentElement;
+		if (!bar || !root) return;
+		const dock = this.toolbarDockNow();
+		if (root.dataset.toolbar === dock) return;
+		root.dataset.toolbar = dock;
+		const grip = bar.querySelector(".dc-toolbar-grip");
+		if (grip instanceof HTMLElement) setIcon(grip, dock === "left" || dock === "right" ? "grip-horizontal" : "grip-vertical");
+		const side = this.tipSide();
+		for (const [el, label] of this.toolTips) setTooltip(el, label, { placement: side });
+	}
+
+	/** Moves the toolbar to an edge in every open design, and remembers it. */
+	private async setToolbarDock(dock: ToolbarDock): Promise<void> {
+		this.plugin.settings.toolbarDock = dock;
+		await this.plugin.saveSettings();
+		this.app.workspace.getLeavesOfType(VIEW_TYPE_DESIGN).forEach((l) => {
+			if (l.view instanceof DesignView) l.view.applyToolbarDock();
+		});
+	}
+
+	private toolbarMenu(e: MouseEvent): void {
+		const menu = new PopMenu();
+		menu.addHeading("Toolbar position");
+		const now = this.plugin.settings.toolbarDock ?? "bottom";
+		for (const [dock, title, icon] of [
+			["bottom", "Bottom", "panel-bottom"],
+			["top", "Top", "panel-top"],
+			["left", "Left", "panel-left"],
+			["right", "Right", "panel-right"],
+		] as const) {
+			menu.addItem((i) => i.setTitle(title).setIcon(icon).setChecked(now === dock).onClick(() => void this.setToolbarDock(dock)));
+		}
+		menu.showAtMouseEvent(e);
+	}
+
+	/** Dragging the grip moves the toolbar to whichever edge of the free canvas the pointer is nearest, and it stays there. */
+	private dragToolbar(grip: HTMLElement): void {
+		grip.addEventListener("pointerdown", (down) => {
+			if (down.button !== 0) return;
+			const stage = this.toolbarEl?.parentElement;
+			if (!stage) return;
+			down.preventDefault();
+			grip.setPointerCapture(down.pointerId);
+			let moved = false;
+			const move = (e: PointerEvent) => {
+				if (!moved && Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < 8) return;
+				moved = true;
+				activeDocument.body.addClass("dc-dragging-toolbar");
+				const r = stage.getBoundingClientRect();
+				const l = parseFloat(stage.style.getPropertyValue("--dc-inset-left")) || 0;
+				const rt = parseFloat(stage.style.getPropertyValue("--dc-inset-right")) || 0;
+				const x = e.clientX - r.left;
+				const y = e.clientY - r.top;
+				// Measured in proportion to the free area, so a wide canvas doesn't favour top and bottom.
+				const w = Math.max(1, r.width - l - rt);
+				const h = Math.max(1, r.height);
+				const near: [ToolbarDock, number][] = [
+					["left", (x - l) / w],
+					["right", (r.width - rt - x) / w],
+					["top", y / h],
+					["bottom", (h - y) / h],
+				];
+				near.sort((a, b) => a[1] - b[1]);
+				if (this.dockPreview !== near[0][0]) {
+					this.dockPreview = near[0][0];
+					this.applyToolbarDock();
+				}
+			};
+			const up = () => {
+				grip.removeEventListener("pointermove", move);
+				activeDocument.body.removeClass("dc-dragging-toolbar");
+				const chosen = this.dockPreview;
+				this.dockPreview = null;
+				if (moved && chosen) void this.setToolbarDock(chosen);
+			};
+			grip.addEventListener("pointermove", move);
+			grip.addEventListener("pointerup", up, { once: true });
+			grip.addEventListener("pointercancel", up, { once: true });
+		});
 	}
 
 	/**
@@ -1170,6 +1290,11 @@ export class DesignView extends TextFileView {
 		};
 		this.commentList.pinsHidden = () => !!this.plugin.settings.commentPinsHidden;
 		this.commentList.setPinsShown = (show) => this.setCommentPins(show);
+		this.commentList.author = () => ({ name: this.plugin.commentAuthor(), fromGit: !this.plugin.settings.commentAuthor && !!this.plugin.gitName });
+		this.commentList.setAuthor = async (name) => {
+			await this.plugin.setCommentAuthor(name);
+			this.commentList?.refresh(true);
+		};
 		this.addPanelTab("comments", "Comments", "message-circle", commentsEl);
 		this.register(this.editor.on("selection", () => this.notes?.refresh()));
 		this.register(this.editor.on("doc", (info) => !info?.live && this.commentList?.refresh()));
@@ -1491,6 +1616,7 @@ export class DesignView extends TextFileView {
 		this.editor.insets = { left, right, top: 0, bottom: narrow ? 64 : 0 };
 		stage.style.setProperty("--dc-inset-left", narrow ? "0px" : `${left}px`);
 		stage.style.setProperty("--dc-inset-right", narrow ? "0px" : `${right}px`);
+		this.applyToolbarDock();
 	}
 
 	/** The ways to begin, shown on an empty page. */

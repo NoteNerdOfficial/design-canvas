@@ -19,6 +19,7 @@ import { registerDesignEmbeds } from "./view/embed";
 import { newDesignFromTemplate, noteToDesign, saveAsTemplate, updateReferences } from "./view/notes";
 import { DesignFile } from "./engine/types";
 import { offerWelcome, openWelcome } from "./welcome";
+import { DesignGit } from "./git";
 
 export default class DesignCanvasPlugin extends Plugin {
 	/** Last camera per file path, kept for the session. */
@@ -60,6 +61,7 @@ export default class DesignCanvasPlugin extends Plugin {
 			void this.restartMcp();
 			void this.reloadIcons();
 			void offerWelcome(this);
+			void DesignGit.userName(this.app).then((name) => (this.gitName = name));
 			// Added once the workspace is ready, so a new icon joins the end of the ribbon like other plugins' icons.
 			this.addRibbonIcon("pen-tool", "Design Canvas", (evt) => this.ribbonMenu(evt));
 		});
@@ -350,6 +352,19 @@ export default class DesignCanvasPlugin extends Plugin {
 		// Menus live on the document body, outside any view.
 		closeMenus();
 		activeDocument.querySelectorAll(".dc-pop").forEach((el) => el.remove());
+	}
+
+	/** The name in the vault's Git settings, used for comments until a name is set here. */
+	gitName = "";
+
+	/** Who comments and replies are signed as: the name set here, else the Git name, else "" (unsigned). */
+	commentAuthor(): string {
+		return this.settings.commentAuthor || this.gitName;
+	}
+
+	async setCommentAuthor(name: string): Promise<void> {
+		this.settings.commentAuthor = name.trim();
+		await this.saveSettings();
 	}
 
 	async saveSettings(): Promise<void> {

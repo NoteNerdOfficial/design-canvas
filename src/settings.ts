@@ -33,7 +33,11 @@ export interface DesignCanvasSettings {
 	commentAuthor: string;
 	/** Comment pins are hidden on the canvas. */
 	commentPinsHidden?: boolean;
+	/** Which edge of the canvas the toolbar sits on; bottom when unset. */
+	toolbarDock?: ToolbarDock;
 }
+
+export type ToolbarDock = "bottom" | "top" | "left" | "right";
 
 export const DEFAULT_SETTINGS: DesignCanvasSettings = {
 	mcpEnabled: false,
@@ -155,7 +159,7 @@ export class DesignCanvasSettingTab extends PluginSettingTab {
 		new Setting(containerEl).setName("Comments").setHeading();
 		new Setting(containerEl)
 			.setName("Your name")
-			.setDesc("Put on the comments and replies you write, so others sharing the vault can tell who said what. Leave it empty and they show as yours on this device only.")
+			.setDesc("Signs the comments and replies you write, so others syncing the vault can tell who said what. Leave it empty to use the name from your Git settings, if there is one. You can also change it at the top of the comments tab.")
 			.addText((t) =>
 				t
 					.setPlaceholder("Name")

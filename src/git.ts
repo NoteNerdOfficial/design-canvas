@@ -48,6 +48,16 @@ export class DesignGit {
 		}
 	}
 
+	/** The name in the user's Git settings for the vault, or "" when there is none or Git can't be used. */
+	static async userName(app: App): Promise<string> {
+		if (DesignGit.unavailable(app)) return "";
+		try {
+			return (await run((app.vault.adapter as FileSystemAdapter).getBasePath(), ["config", "user.name"])).trim();
+		} catch {
+			return "";
+		}
+	}
+
 	/** Whether git itself is installed. */
 	static async installed(app: App): Promise<boolean> {
 		if (DesignGit.unavailable(app)) return false;
