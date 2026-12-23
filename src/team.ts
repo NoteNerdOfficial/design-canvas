@@ -37,6 +37,50 @@ export function terminusApi(app: App): TerminusApi | null {
 	return api && api.version >= 2 && typeof api.startAgents === "function" ? api : null;
 }
 
+/** Why Terminus can't start agents yet, or "ready". */
+export type TerminusState = "missing" | "off" | "old" | "ready";
+
+export function terminusState(app: App): TerminusState {
+	if (terminusApi(app)) return "ready";
+	const plugins = (app as unknown as { plugins?: { manifests?: Record<string, unknown>; enabledPlugins?: Set<string> } }).plugins;
+	if (!plugins?.manifests?.["terminus"]) return "missing";
+	if (!plugins.enabledPlugins?.has("terminus")) return "off";
+	return "old";
+}
+
+/** What to say, and the action that gets Terminus ready. */
+export const TERMINUS_FIX: Record<Exclude<TerminusState, "ready">, { action: string; why: string }> = {
+	missing: { action: "Install Terminus", why: "Terminus isn't installed." },
+	off: { action: "Turn on Terminus", why: "Terminus is turned off." },
+	old: { action: "Update Terminus", why: "This version of Terminus can't start agents." },
+};
+
+/**
+ * Gets Terminus ready: turns it on when it's installed but off, otherwise
+ * opens its page in the community plugin browser to install or update it.
+ */
+export async function fixTerminus(app: App, state: TerminusState): Promise<void> {
+	if (state === "off") {
+		const plugins = (app as unknown as { plugins?: { enablePluginAndSave?(id: string): Promise<boolean> } }).plugins;
+		if (await plugins?.enablePluginAndSave?.("terminus")) return;
+	}
+	window.open("obsidian://show-plugin?id=terminus");
+}
+
+/**
+ * Calls back once Terminus becomes ready while a dialog is open, as after
+ * installing it. Returns the function that stops watching.
+ */
+export function whenTerminusReady(app: App, ready: () => void): () => void {
+	if (terminusApi(app)) return () => {};
+	const timer = window.setInterval(() => {
+		if (!terminusApi(app)) return;
+		window.clearInterval(timer);
+		ready();
+	}, 1500);
+	return () => window.clearInterval(timer);
+}
+
 /** What the plugin offers the dialog. */
 export interface TeamHost {
 	readonly app: App;
@@ -310,20 +354,26 @@ export class TeamModal extends Modal {
 
 	/** Why nothing can start yet, and what to do about it. */
 	private renderBlocked(why: "terminus" | "frames"): void {
+		if (why === "terminus") {
+			renderTerminusNeeded(this.app, this.contentEl, this.modalEl, "Agents run as Claude Code sessions in Terminus, the terminal for Obsidian.", () => this.close());
+			this.stopWatching();
+			this.stopWatching = whenTerminusReady(this.app, () => this.render());
+			return;
+		}
 		const box = this.contentEl.createDiv({ cls: "dc-team-blocked" });
-		setIcon(box.createDiv({ cls: "dc-team-blocked-icon" }), why === "terminus" ? "terminal-square" : "frame");
-		box.createDiv({ cls: "dc-team-blocked-title", text: why === "terminus" ? "Terminus is needed" : "Select a frame first" });
-		box.createDiv({
-			cls: "dc-team-blocked-text",
-			text: why === "terminus" ? "Agents run as Claude Code sessions in Terminus. Install or update it from Community plugins, turn it on, then try again." : "Agents work on frames: select one to make variations of it, or several to split them between agents.",
-		});
+		setIcon(box.createDiv({ cls: "dc-team-blocked-icon" }), "frame");
+		box.createDiv({ cls: "dc-team-blocked-title", text: "Select a frame first" });
+		box.createDiv({ cls: "dc-team-blocked-text", text: "Agents work on frames: select one to make variations of it, or several to split them between agents." });
 		this.modalEl.querySelector(".dc-team-foot")?.remove();
 		const foot = this.modalEl.createDiv({ cls: "dc-team-foot" });
 		foot.createDiv({ cls: "dc-team-where" });
 		foot.createDiv({ cls: "dc-team-buttons" }).createEl("button", { text: "Close" }).addEventListener("click", () => this.close());
 	}
 
+	private stopWatching: () => void = () => {};
+
 	onClose(): void {
+		this.stopWatching();
 		this.contentEl.empty();
 	}
 }
@@ -380,10 +430,9 @@ export class NoteDesignModal extends Modal {
 		contentEl.empty();
 		contentEl.addClass("dc-team");
 		if (!terminusApi(this.app)) {
-			const box = contentEl.createDiv({ cls: "dc-team-blocked" });
-			setIcon(box.createDiv({ cls: "dc-team-blocked-icon" }), "terminal-square");
-			box.createDiv({ cls: "dc-team-blocked-title", text: "Terminus is needed" });
-			box.createDiv({ cls: "dc-team-blocked-text", text: "The agent runs as a Claude Code session in Terminus. Install or update it from Community plugins, turn it on, then try again." });
+			renderTerminusNeeded(this.app, contentEl, this.modalEl, "The agent runs as a Claude Code session in Terminus, the terminal for Obsidian.", () => this.close());
+			this.stopWatching();
+			this.stopWatching = whenTerminusReady(this.app, () => this.render());
 			return;
 		}
 		const links = linksOf(this.app, this.note);
@@ -448,7 +497,26 @@ export class NoteDesignModal extends Modal {
 		window.setTimeout(() => extra.focus(), 0);
 	}
 
+	private stopWatching: () => void = () => {};
+
 	onClose(): void {
+		this.stopWatching();
 		this.contentEl.empty();
 	}
+}
+
+/** The blocked state of a dialog that needs Terminus: why, and one button that fixes it. */
+function renderTerminusNeeded(app: App, contentEl: HTMLElement, modalEl: HTMLElement, what: string, close: () => void): void {
+	const state = terminusState(app);
+	const fix = TERMINUS_FIX[state === "ready" ? "old" : state];
+	const box = contentEl.createDiv({ cls: "dc-team-blocked" });
+	setIcon(box.createDiv({ cls: "dc-team-blocked-icon" }), "terminal-square");
+	box.createDiv({ cls: "dc-team-blocked-title", text: "Terminus is needed" });
+	box.createDiv({ cls: "dc-team-blocked-text", text: `${what} ${fix.why} This dialog carries on by itself once it's ready.` });
+	modalEl.querySelector(".dc-team-foot")?.remove();
+	const foot = modalEl.createDiv({ cls: "dc-team-foot" });
+	foot.createDiv({ cls: "dc-team-where" });
+	const buttons = foot.createDiv({ cls: "dc-team-buttons" });
+	buttons.createEl("button", { text: "Close" }).addEventListener("click", close);
+	buttons.createEl("button", { cls: "mod-cta", text: fix.action }).addEventListener("click", () => void fixTerminus(app, state));
 }

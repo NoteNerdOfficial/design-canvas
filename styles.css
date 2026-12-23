@@ -7187,6 +7187,17 @@ body.dc-dragging-toolbar * {
 	line-height: 1.4;
 }
 
+.dc-build-link {
+	color: var(--text-accent);
+	text-decoration: none;
+	white-space: nowrap;
+}
+
+.dc-build-link:hover {
+	color: var(--text-accent-hover);
+	text-decoration: underline;
+}
+
 .dc-build-dot {
 	flex: none;
 	width: 7px;

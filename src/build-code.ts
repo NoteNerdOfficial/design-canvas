@@ -5,7 +5,7 @@ import type { Editor } from "./engine/editor";
 import { codeBrief } from "./mcp/handoff";
 import { TEAM_MODELS } from "./mcp/team-brief";
 import { dropdown } from "./view/popover";
-import { type TeamHost, launchAgents, terminusApi } from "./team";
+import { TERMINUS_FIX, type TeamHost, fixTerminus, launchAgents, terminusApi, terminusState, whenTerminusReady } from "./team";
 
 /** True when the path is a folder on this computer. */
 function isFolder(path: string): boolean {
@@ -69,7 +69,10 @@ export class BuildCodeModal extends Modal {
 		void this.loadPreview();
 	}
 
+	private stopWatching: () => void = () => {};
+
 	onClose(): void {
+		this.stopWatching();
 		this.contentEl.empty();
 		if (this.preview) URL.revokeObjectURL(this.preview);
 	}
@@ -166,8 +169,20 @@ export class BuildCodeModal extends Modal {
 			).set(this.model);
 			setTooltip(where, "The agent runs as a Claude Code session in Terminus. Design tools run without asking; changes to your code ask first.");
 		} else {
+			// Without Terminus: say so, offer the one step that fixes it, and carry on once it's ready.
+			const state = terminusState(this.app);
+			const fix = TERMINUS_FIX[state === "ready" ? "old" : state];
 			where.addClass("is-off");
-			where.createSpan({ text: "Install or update Terminus to start the agent here, or copy the prompt for an agent of your own." });
+			const line = where.createSpan();
+			line.appendText(`${fix.why} `);
+			const link = line.createEl("a", { cls: "dc-build-link", text: fix.action, href: "#" });
+			link.addEventListener("click", (e) => {
+				e.preventDefault();
+				void fixTerminus(this.app, state);
+			});
+			line.appendText(" to start the agent here, or copy the prompt for an agent of your own.");
+			this.stopWatching();
+			this.stopWatching = whenTerminusReady(this.app, () => this.render());
 		}
 		const buttons = foot.createDiv({ cls: "dc-build-buttons" });
 		const copy = buttons.createEl("button", { text: "Copy prompt", cls: api ? "" : "mod-cta" });
