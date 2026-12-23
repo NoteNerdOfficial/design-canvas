@@ -1,9 +1,12 @@
-import { App, requestUrl } from "obsidian";
+import { App, FileSystemAdapter, Platform, requestUrl } from "obsidian";
 import { IMAGE_EXTENSIONS } from "../engine/types";
 import { saveAttachment } from "../view/images";
 import { CaptureAsset, ConvertedFrame, collectAssets, convertPage, insertCaptures } from "./convert";
 import type { CapturedPage } from "./types";
 import { walkerScript } from "./walker";
+import { fileUrl, normalizeUrl } from "../engine/capture-address";
+
+export { fileUrl, normalizeUrl };
 import type { DesignView } from "../view/DesignView";
 
 /** The parts of Electron's webview element this uses. */
@@ -24,18 +27,19 @@ export const VIEWPORTS = [
 export const VIEWPORT_HEIGHT = 900;
 const MAX_ASSET_BYTES = 8 * 1024 * 1024;
 
-/** Accepts "example.com" as well as full URLs; only http and https. */
-export function normalizeUrl(input: string): string {
-	let s = input.trim();
-	if (!s) throw new Error("Enter a web address.");
-	if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) {
-		// Local addresses usually serve plain http; everything else defaults to https.
-		const local = /^(localhost|127(?:\.\d+){3}|\[::1\]|[^/:]+\.localhost)(?=[:/]|$)/i.test(s);
-		s = `${local ? "http" : "https"}://${s}`;
+/**
+ * Like normalizeUrl, and a path inside the vault ("Sites/landing.html")
+ * becomes that file. HTML files only, so a typed note name isn't loaded as a page.
+ */
+export function captureAddress(app: App, input: string): string {
+	const typed = input.trim().replace(/^(["'])(.*)\1$/, "$2").replace(/^\/+/, "");
+	const adapter = app.vault.adapter;
+	if (adapter instanceof FileSystemAdapter && /\.html?$/i.test(typed)) {
+		const file = app.vault.getFileByPath(typed);
+		if (file) return fileUrl(adapter.getFullPath(file.path));
 	}
-	const url = new URL(s);
-	if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("Only http and https pages can be captured.");
-	return url.href;
+	const env = (window as unknown as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+	return normalizeUrl(input, env?.HOME ?? env?.USERPROFILE ?? "");
 }
 
 /**
@@ -134,6 +138,8 @@ async function fetchAsset(asset: CaptureAsset): Promise<{ data: ArrayBuffer; ext
 		const ext = d && MIME_EXT[d.mime];
 		return d && ext && d.data.byteLength <= MAX_ASSET_BYTES ? { data: d.data, ext } : null;
 	}
+	// Images on a page from a file: read through Obsidian's own address for files on this computer; nothing goes over the network.
+	if (asset.value.startsWith("file:")) return readLocalAsset(asset.value);
 	const res = await requestUrl({ url: asset.value, throw: false });
 	if (res.status >= 400) return null;
 	const mime = (res.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
@@ -143,13 +149,32 @@ async function fetchAsset(asset: CaptureAsset): Promise<{ data: ArrayBuffer; ext
 	return { data: res.arrayBuffer, ext };
 }
 
+async function readLocalAsset(url: string): Promise<{ data: ArrayBuffer; ext: string } | null> {
+	try {
+		let path = decodeURIComponent(new URL(url).pathname);
+		if (/^\/[a-z]:\//i.test(path)) path = path.slice(1);
+		const ext = path.split(".").pop()?.toLowerCase() ?? "";
+		if (!IMAGE_EXTENSIONS.includes(ext)) return null;
+		// Obsidian's address for a file on disk: its prefix, then the full path without the leading slash ("Users/…" or "C:/…").
+		const res = await window.fetch(Platform.resourcePathPrefix + encodeURI(path.replace(/^\/+/, "")));
+		if (!res.ok) return null;
+		const data = await res.arrayBuffer();
+		return data.byteLength <= MAX_ASSET_BYTES ? { data, ext } : null;
+	} catch {
+		return null;
+	}
+}
+
 /** Downloads the page's images and icons into the vault; returns vault paths by asset key. */
 export async function saveAssets(app: App, pages: CapturedPage[], sourcePath: string, onStep?: (msg: string) => void): Promise<Map<string, string>> {
 	const assets = new Map<string, CaptureAsset>();
 	for (const p of pages) for (const a of collectAssets(p)) if (assets.size < 80) assets.set(a.key, a);
 	const host = (() => {
 		try {
-			return new URL(pages[0].url).hostname.replace(/^www\./, "").replace(/[^a-z0-9.-]/gi, "-");
+			const u = new URL(pages[0].url);
+			// A file is named by its own name: it has no host.
+			const name = u.protocol === "file:" ? (decodeURIComponent(u.pathname).split("/").pop() ?? "").replace(/\.[^.]*$/, "") : u.hostname.replace(/^www\./, "");
+			return name.replace(/[^a-z0-9.-]/gi, "-") || "page";
 		} catch {
 			return "page";
 		}

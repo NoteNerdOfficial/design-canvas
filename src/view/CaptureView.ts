@@ -1,6 +1,6 @@
-import { ItemView, Notice, TFile, WorkspaceLeaf, setIcon, setTooltip } from "obsidian";
+import { App, FuzzySuggestModal, ItemView, Notice, TFile, WorkspaceLeaf, setIcon, setTooltip } from "obsidian";
 import { Dropdown, dropdown } from "./popover";
-import { VIEWPORT_HEIGHT, VIEWPORTS, WebviewTag, addCapturesToDesign, capturePage, createWebview, loadPage, normalizeUrl, setViewport } from "../capture/capturer";
+import { VIEWPORT_HEIGHT, VIEWPORTS, WebviewTag, addCapturesToDesign, capturePage, createWebview, loadPage, captureAddress, setViewport } from "../capture/capturer";
 import { designViewFor } from "../mcp/tools";
 import type DesignCanvasPlugin from "../main";
 import { DESIGN_EXTENSION } from "./DesignView";
@@ -46,8 +46,13 @@ export class CaptureView extends ItemView {
 		root.addClass("dc-capture");
 		const bar = root.createDiv({ cls: "dc-capture-bar" });
 		const form = bar.createEl("form", { cls: "dc-capture-url" });
-		this.urlInput = form.createEl("input", { type: "text", placeholder: "Web address, such as example.com" });
+		this.urlInput = form.createEl("input", { type: "text", placeholder: "example.com, localhost:3000 or a path to an HTML file" });
 		this.urlInput.spellcheck = false;
+		setTooltip(this.urlInput, "A web address, a local server (localhost:3000, a network address, or just :3000), or an HTML file: a file:// link, a full path, or a path in the vault");
+		const pick = form.createEl("button", { cls: "dc-capture-pick", attr: { type: "button", "aria-label": "Choose an HTML file from the vault" } });
+		setIcon(pick, "file-code");
+		setTooltip(pick, "Choose an HTML file from the vault");
+		pick.addEventListener("click", () => this.pickHtml());
 		const go = form.createEl("button", { attr: { type: "submit", "aria-label": "Load page" } });
 		setIcon(go, "arrow-right");
 		form.addEventListener("submit", (e) => {
@@ -193,10 +198,20 @@ export class CaptureView extends ItemView {
 		this.updateSizes();
 	}
 
+	/** HTML files in the vault, to load without typing their path. */
+	private pickHtml(): void {
+		const files = this.app.vault.getFiles().filter((f) => f.extension === "html" || f.extension === "htm");
+		if (!files.length) return void new Notice("No HTML files in the vault. Type a path to one elsewhere, or a file:// link.");
+		new HtmlFileModal(this.app, files, (file) => {
+			this.urlInput.value = file.path;
+			void this.loadUrl();
+		}).open();
+	}
+
 	private async loadUrl(): Promise<void> {
 		let url: string;
 		try {
-			url = normalizeUrl(this.urlInput.value);
+			url = captureAddress(this.app, this.urlInput.value);
 		} catch (err) {
 			this.setStatus((err as Error).message, true);
 			return;
@@ -242,5 +257,24 @@ export class CaptureView extends ItemView {
 			this.busy = false;
 			this.updateButton();
 		}
+	}
+}
+
+class HtmlFileModal extends FuzzySuggestModal<TFile> {
+	constructor(app: App, private readonly files: TFile[], private readonly onPick: (file: TFile) => void) {
+		super(app);
+		this.setPlaceholder("Choose an HTML file to capture");
+	}
+
+	getItems(): TFile[] {
+		return this.files;
+	}
+
+	getItemText(file: TFile): string {
+		return file.path;
+	}
+
+	onChooseItem(file: TFile): void {
+		this.onPick(file);
 	}
 }

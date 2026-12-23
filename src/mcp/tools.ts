@@ -1,7 +1,7 @@
 import { App, TFile, WorkspaceLeaf, normalizePath } from "obsidian";
 import { isEffectProgram, shaderParams, shaderRunner } from "../engine/shader";
 import { AgentOp, applyAgentOps, describeVariables, summarize } from "../engine/agent";
-import { VIEWPORTS, addCapturesToDesign, captureOffscreen, normalizeUrl } from "../capture/capturer";
+import { VIEWPORTS, addCapturesToDesign, captureAddress, captureOffscreen } from "../capture/capturer";
 import { exportBounds, exportPng } from "../engine/export";
 import { toCode } from "../engine/code";
 import { GUIDE_TOPICS, topicList, topicText } from "./guides";
@@ -482,11 +482,11 @@ export function createTools(host: ToolHost): ToolDef[] {
 			name: "capture_website",
 			title: "Capture a web page",
 			description:
-				"Loads a web page in a private session and adds it to a design as editable layers: one frame per width, with text, images and icons, auto layout where the page uses flex rows and columns, and repeated parts as components. Use it to start from an existing page.",
+				"Loads a web page, a local server or an HTML file in a private session and adds it to a design as editable layers: one frame per width, with text, images and icons, auto layout where the page uses flex rows and columns, and repeated parts as components. Use it to start from an existing page.",
 			inputSchema: {
 				type: "object",
 				properties: {
-					url: { type: "string", description: "The page address (http or https)." },
+					url: { type: "string", description: "What to capture: a web address (http or https), a local server (localhost:3000, a network address, or :3000), or an HTML file (a file:// link, a full path, or a path in the vault)." },
 					file: FILE,
 					widths: { type: "array", items: { type: "number" }, description: `Viewport widths in pixels (default [1440]). Presets: ${VIEWPORTS.map((v) => `${v.label.toLowerCase()} ${v.width}`).join(", ")}.` },
 				},
@@ -494,7 +494,7 @@ export function createTools(host: ToolHost): ToolDef[] {
 			},
 			run: async (args, ctx) => {
 				onlyUnlimited(ctx, "capture web pages into the design");
-				const url = normalizeUrl(str(args, "url") ?? "");
+				const url = captureAddress(host.app, str(args, "url") ?? "");
 				const widths = (Array.isArray(args.widths) && args.widths.length ? (args.widths as unknown[]).map(Number) : [1440]).filter((w) => w >= 240 && w <= 3840).slice(0, 4);
 				if (!widths.length) throw new Error("widths must be between 240 and 3840");
 				const pages = await captureOffscreen(url, widths.sort((a, b) => b - a));
