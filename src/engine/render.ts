@@ -991,6 +991,57 @@ export class Renderer {
 		});
 	}
 
+	/**
+	 * How a hovered auto layout frame is arranged: its padding and the gaps
+	 * between children tinted, each child outlined. Drawn in the frame's own
+	 * space, so it follows rotation.
+	 */
+	private drawLayoutPreview(id: string): void {
+		const { ctx, editor, theme } = this;
+		const n = editor.doc.must(id);
+		const lay = n.layout;
+		if (!lay) return;
+		const kids = n.children.map((c) => editor.doc.nodes.get(c)).filter((c): c is DNode => !!c && c.visible !== false && !c.absolute);
+		const m = editor.doc.worldMatrix(id);
+		const shape = (r: Rect) => this.polygon(rectCorners(r).map((p) => editor.worldToScreen(apply(m, p))));
+		const { top, right, bottom, left } = lay.padding;
+		const inner = { x: left, y: top, width: Math.max(0, n.width - left - right), height: Math.max(0, n.height - top - bottom) };
+		const bands: Rect[] = [];
+		if (top > 0) bands.push({ x: 0, y: 0, width: n.width, height: top });
+		if (bottom > 0) bands.push({ x: 0, y: n.height - bottom, width: n.width, height: bottom });
+		if (left > 0) bands.push({ x: 0, y: inner.y, width: left, height: inner.height });
+		if (right > 0) bands.push({ x: n.width - right, y: inner.y, width: right, height: inner.height });
+		// Gaps: the space between one child's end and the next one's start, across the content box.
+		if (lay.direction !== "grid") {
+			const v = lay.direction === "vertical";
+			const sorted = [...kids].sort((a, b) => (v ? a.y - b.y : a.x - b.x));
+			for (let i = 1; i < sorted.length; i++) {
+				const a = sorted[i - 1];
+				const b = sorted[i];
+				const from = v ? a.y + a.height : a.x + a.width;
+				const to = v ? b.y : b.x;
+				if (to - from < 0.5) continue;
+				bands.push(v ? { x: inner.x, y: from, width: inner.width, height: to - from } : { x: from, y: inner.y, width: to - from, height: inner.height });
+			}
+		}
+		ctx.save();
+		ctx.globalAlpha = 0.14;
+		ctx.fillStyle = theme.accent;
+		for (const r of bands) {
+			shape(r);
+			ctx.fill();
+		}
+		ctx.globalAlpha = 0.7;
+		ctx.strokeStyle = theme.accent;
+		ctx.lineWidth = 1;
+		ctx.setLineDash([3, 3]);
+		for (const c of kids) {
+			this.polygon(this.nodeOutline(c.id));
+			ctx.stroke();
+		}
+		ctx.restore();
+	}
+
 	private nodeOutline(id: string): Point[] {
 		const { editor } = this;
 		const n = editor.doc.must(id);
@@ -1269,6 +1320,7 @@ export class Renderer {
 
 		// Hover outline.
 		const hover = editor.hover;
+		if (hover && editor.doc.nodes.has(hover) && !editor.marquee) this.drawLayoutPreview(hover);
 		if (hover && !editor.selection.includes(hover) && editor.doc.nodes.has(hover) && !editor.marquee) {
 			ctx.strokeStyle = theme.accent;
 			ctx.lineWidth = 1.5;

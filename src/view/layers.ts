@@ -298,6 +298,12 @@ export class LayersPanel {
 			// A plain click on a layer that holds others opens it; clicking it again while it is the selection closes it.
 			const again = ed.selection.length === 1 && ed.selection[0] === id;
 			ed.select([id]);
+			// Bring it into view: the frame or layer fills the canvas, up to 200% so a small icon isn't blown up.
+			if (!again) {
+				const box = ed.selectionBounds();
+				const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+				if (box) ed.glideToRect(box, 72, 2, still ? undefined : { request: (cb) => window.requestAnimationFrame(cb), cancel: (id) => window.cancelAnimationFrame(id) });
+			}
 			const n = ed.doc.get(id);
 			if (n && isContainer(n) && n.children.length && (again || !this.expanded.has(id))) {
 				window.clearTimeout(this.toggleTimer);

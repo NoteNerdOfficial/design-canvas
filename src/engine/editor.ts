@@ -108,6 +108,12 @@ export interface DocChangeInfo {
  * The editing session for one design file: document, selection, camera,
  * tools and every command. The UI, keyboard and agents all call into this.
  */
+/** Animation frames, from the view: the engine itself doesn't touch the window. */
+export interface FrameClock {
+	request(cb: (now: number) => void): number;
+	cancel(id: number): void;
+}
+
 export class Editor {
 	readonly doc: Doc;
 	readonly history = new History();
@@ -597,16 +603,52 @@ export class Editor {
 	}
 
 	zoomToRect(r: Rect, padding = 64, maxZoom = 1): void {
+		this.setCamera(this.cameraFor(r, padding, maxZoom));
+	}
+
+	/** The camera that shows a rect in the visible part of the canvas, with room around it. */
+	cameraFor(r: Rect, padding = 64, maxZoom = 1): Camera {
 		const v = this.visibleRect();
 		const c = this.visibleCenter();
 		const vw = Math.max(1, v.width - padding * 2);
 		const vh = Math.max(1, v.height - padding * 2);
 		const zoom = Math.max(MIN_ZOOM, Math.min(maxZoom, vw / Math.max(1, r.width), vh / Math.max(1, r.height)));
-		this.setCamera({
-			zoom,
-			x: c.x - (r.x + r.width / 2) * zoom,
-			y: c.y - (r.y + r.height / 2) * zoom,
-		});
+		return { zoom, x: c.x - (r.x + r.width / 2) * zoom, y: c.y - (r.y + r.height / 2) * zoom };
+	}
+
+	private glide = 0;
+	private glideClock: FrameClock | undefined;
+
+	/**
+	 * Moves the camera to show a rect, easing there over a moment so the eye
+	 * can follow where it went. Without a frame clock (reduced motion, tests) it jumps. Zoom eases in
+	 * log space, so going from far out to close in feels even.
+	 */
+	glideToRect(r: Rect, padding = 64, maxZoom = 1, frames?: FrameClock): void {
+		const to = this.cameraFor(r, padding, maxZoom);
+		if (this.glide) this.glideClock?.cancel(this.glide);
+		this.glide = 0;
+		this.glideClock = frames;
+		if (!frames) return this.setCamera(to);
+		const raf = (cb: (now: number) => void) => frames.request(cb);
+		const from = { ...this.camera };
+		const c = this.visibleCenter();
+		// The world points at the centre of the view, before and after, so the path is a straight pan with an even zoom.
+		const wFrom = { x: (c.x - from.x) / from.zoom, y: (c.y - from.y) / from.zoom };
+		const wTo = { x: (c.x - to.x) / to.zoom, y: (c.y - to.y) / to.zoom };
+		let start = -1;
+		const ms = 240;
+		const step = (now: number) => {
+			if (start < 0) start = now;
+			const t = Math.min(1, (now - start) / ms);
+			const e = 1 - Math.pow(1 - t, 3);
+			const zoom = Math.exp(Math.log(from.zoom) + (Math.log(to.zoom) - Math.log(from.zoom)) * e);
+			const wx = wFrom.x + (wTo.x - wFrom.x) * e;
+			const wy = wFrom.y + (wTo.y - wFrom.y) * e;
+			this.setCamera({ zoom, x: c.x - wx * zoom, y: c.y - wy * zoom });
+			this.glide = t < 1 ? raf(step) : 0;
+		};
+		this.glide = raf(step);
 	}
 
 	zoomToFit(): void {
