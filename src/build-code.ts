@@ -1,4 +1,6 @@
-import { Modal, Notice, Platform, TFile, setIcon } from "obsidian";
+import { Modal, Notice, Platform, setIcon, setTooltip } from "obsidian";
+import { exportPng } from "./engine/export";
+import type { DesignView } from "./view/DesignView";
 import type { Editor } from "./engine/editor";
 import { codeBrief } from "./mcp/handoff";
 import { TEAM_MODELS } from "./mcp/team-brief";
@@ -27,6 +29,13 @@ function cleanFolder(input: string): string {
 	return p.length > 1 ? p.replace(/[\\/]+$/, "") : p;
 }
 
+/** What the agent does, in order. */
+const STEPS: ((frame: string) => string)[] = [
+	() => "Reads your codebase: its framework, components and tokens",
+	(frame) => `Builds ${frame} the way your code is written`,
+	() => "Checks the result against the picture above",
+];
+
 /**
  * Builds a frame in the user's codebase: asks for the codebase folder and
  * anything to add, then starts an agent in Terminus with that folder open
@@ -37,11 +46,11 @@ export class BuildCodeModal extends Modal {
 	private extra = "";
 	private model: string;
 	private starting = false;
+	private preview: string | null = null;
 
 	constructor(
 		private readonly host: TeamHost,
-		private readonly ed: Editor,
-		private readonly file: TFile,
+		private readonly view: DesignView,
 		private readonly frameId: string,
 	) {
 		super(host.app);
@@ -49,89 +58,133 @@ export class BuildCodeModal extends Modal {
 		this.model = TEAM_MODELS.some((m) => m.value === host.model) ? host.model : "";
 	}
 
+	private get ed(): Editor {
+		return this.view.editor;
+	}
+
 	onOpen(): void {
-		this.modalEl.addClass("dc-team-modal");
-		this.setTitle("Build in code");
+		this.modalEl.addClass("dc-build-modal");
+		this.setTitle("Build in your codebase");
 		this.render();
+		void this.loadPreview();
+	}
+
+	onClose(): void {
+		this.contentEl.empty();
+		if (this.preview) URL.revokeObjectURL(this.preview);
+	}
+
+	/** A small picture of the frame for the dialog's head. */
+	private async loadPreview(): Promise<void> {
+		const n = this.ed.doc.get(this.frameId);
+		if (!n) return;
+		const scale = Math.min(2, 192 / Math.max(1, n.width, n.height));
+		try {
+			const png = await exportPng(this.ed.doc, [n.id], this.view.measurer, scale, this.view.images, "image/png", this.view.shaders);
+			this.preview = URL.createObjectURL(new Blob([png], { type: "image/png" }));
+			const img = this.contentEl.querySelector<HTMLImageElement>(".dc-build-thumb img");
+			if (img) {
+				img.src = this.preview;
+				img.parentElement?.removeClass("is-loading");
+			}
+		} catch {
+			// The dialog works without its picture.
+		}
 	}
 
 	private prompt(): string {
 		const n = this.ed.doc.must(this.frameId);
-		return codeBrief({ design: this.file.path, frameId: n.id, frameName: n.name, folder: cleanFolder(this.folder) || "(the codebase's folder)", extra: this.extra });
+		return codeBrief({ design: this.view.file?.path ?? "", frameId: n.id, frameName: n.name, folder: cleanFolder(this.folder) || "(the codebase's folder)", extra: this.extra });
 	}
 
 	private render(): void {
 		const { contentEl } = this;
 		contentEl.empty();
-		contentEl.addClass("dc-team");
+		contentEl.addClass("dc-build");
 		const n = this.ed.doc.must(this.frameId);
-		const chips = contentEl.createDiv({ cls: "dc-team-frames" });
-		const chip = chips.createDiv({ cls: "dc-team-frame" });
-		setIcon(chip.createSpan({ cls: "dc-team-frame-icon" }), n.isComponent ? "component" : "frame");
-		chip.createSpan({ cls: "dc-team-frame-name", text: n.name });
-		chip.createSpan({ cls: "dc-team-frame-size", text: `${Math.round(n.width)} × ${Math.round(n.height)}` });
+		const api = terminusApi(this.app);
 
-		contentEl.createDiv({
-			cls: "dc-team-note-steps",
-			text: "An agent looks around your codebase, then builds the frame in its own framework and style, reusing its components and tokens. It gets a picture of the frame, the notes behind it and generated code to work from, and compares its result with the picture.",
-		});
+		// The frame, as a picture with its name.
+		const head = contentEl.createDiv({ cls: "dc-build-frame" });
+		const thumb = head.createDiv({ cls: "dc-build-thumb" });
+		if (!this.preview) thumb.addClass("is-loading");
+		const img = thumb.createEl("img", { attr: { alt: "" } });
+		if (this.preview) img.src = this.preview;
+		const about = head.createDiv({ cls: "dc-build-about" });
+		about.createDiv({ cls: "dc-build-name", text: n.name });
+		about.createDiv({ cls: "dc-build-meta", text: `${Math.round(n.width)} × ${Math.round(n.height)} · ${this.view.file?.basename ?? ""}` });
 
-		contentEl.createEl("label", { cls: "dc-team-label", text: "Codebase folder", attr: { for: "dc-code-folder" } });
-		const folder = contentEl.createEl("input", { cls: "dc-team-input", type: "text", attr: { id: "dc-code-folder", placeholder: "~/code/my-app", spellcheck: "false" } });
+		// What the agent does.
+		const steps = contentEl.createEl("ol", { cls: "dc-build-steps", attr: { "aria-label": "What the agent does" } });
+		for (const step of STEPS) steps.createEl("li", { text: step(n.name) });
+
+		// Where.
+		const field = contentEl.createDiv({ cls: "dc-build-field" });
+		field.createEl("label", { cls: "dc-build-label", text: "Codebase", attr: { for: "dc-code-folder" } });
+		const box = field.createDiv({ cls: "dc-build-input" });
+		setIcon(box.createSpan({ cls: "dc-build-input-icon" }), "folder");
+		const folder = box.createEl("input", { type: "text", attr: { id: "dc-code-folder", placeholder: "~/code/my-app", spellcheck: "false", "aria-describedby": "dc-code-folder-hint" } });
 		folder.value = this.folder;
-		const status = contentEl.createDiv({ cls: "dc-team-field-hint" });
+		const state = box.createSpan({ cls: "dc-build-input-state" });
+		const hint = field.createDiv({ cls: "dc-build-hint", attr: { id: "dc-code-folder-hint" } });
 		const check = () => {
 			const p = cleanFolder(this.folder);
 			const ok = isFolder(p);
-			status.setText(!p ? "The folder of the app to build it in." : ok ? "Found the folder." : "No folder at that path on this computer.");
-			status.toggleClass("is-error", !!p && !ok);
+			box.toggleClass("is-ok", ok);
+			box.toggleClass("is-error", !!p && !ok);
+			state.empty();
+			if (p) setIcon(state, ok ? "check" : "circle-alert");
+			hint.setText(!p ? "The folder of the app to build it in." : ok ? "" : "There's no folder at that path on this computer.");
 			return ok;
+		};
+
+		// Anything else.
+		const notes = contentEl.createDiv({ cls: "dc-build-field" });
+		const lab = notes.createEl("label", { cls: "dc-build-label", attr: { for: "dc-code-extra" } });
+		lab.appendText("Instructions");
+		lab.createSpan({ cls: "dc-build-optional", text: "Optional" });
+		const extra = notes.createEl("textarea", { cls: "dc-build-extra", attr: { id: "dc-code-extra", rows: "2", placeholder: "For example: put it at /settings and reuse our card component." } });
+		extra.value = this.extra;
+		extra.addEventListener("input", () => (this.extra = extra.value));
+
+		// How: Terminus and its model, or the prompt to copy.
+		const foot = this.modalEl.querySelector(".dc-build-foot") ?? this.modalEl.createDiv({ cls: "dc-build-foot" });
+		foot.empty();
+		const where = foot.createDiv({ cls: "dc-build-where" });
+		if (api) {
+			where.createSpan({ cls: "dc-build-dot" });
+			where.createSpan({ text: "Terminus" });
+			// No label beside it here, so the default says what it is.
+			dropdown<string>(
+				where,
+				TEAM_MODELS.map((m) => (m.value ? m : { ...m, label: "Default model" })),
+				(v) => {
+					this.model = v;
+					void this.host.setModel(v);
+				},
+				{ title: "Model for the agent. Default uses the model Claude Code is set to.", cls: "dc-build-model" },
+			).set(this.model);
+			setTooltip(where, "The agent runs as a Claude Code session in Terminus. Design tools run without asking; changes to your code ask first.");
+		} else {
+			where.addClass("is-off");
+			where.createSpan({ text: "Install or update Terminus to start the agent here, or copy the prompt for an agent of your own." });
+		}
+		const buttons = foot.createDiv({ cls: "dc-build-buttons" });
+		const copy = buttons.createEl("button", { text: "Copy prompt", cls: api ? "" : "mod-cta" });
+		setTooltip(copy, "For an agent that has the design-canvas tools connected");
+		copy.addEventListener("click", () => {
+			if (cleanFolder(this.folder)) void this.host.setCodeFolder(cleanFolder(this.folder));
+			void navigator.clipboard.writeText(this.prompt()).then(() => new Notice("Prompt copied. Give it to an agent that has the design-canvas tools connected."));
+		});
+		const go = api ? buttons.createEl("button", { cls: "mod-cta", text: this.starting ? "Starting…" : "Start building" }) : null;
+		const sync = () => {
+			if (go) go.disabled = this.starting || !isFolder(cleanFolder(this.folder));
 		};
 		folder.addEventListener("input", () => {
 			this.folder = folder.value;
 			check();
 			sync();
 		});
-
-		const api = terminusApi(this.app);
-		if (api) {
-			const modelRow = contentEl.createDiv({ cls: "dc-team-head dc-team-model" });
-			modelRow.createSpan({ cls: "dc-team-label", text: "Model" });
-			dropdown<string>(
-				modelRow,
-				TEAM_MODELS,
-				(v) => {
-					this.model = v;
-					void this.host.setModel(v);
-				},
-				{ title: "Model for the agent. Default uses the model Claude Code is set to.", cls: "dc-team-lean" },
-			).set(this.model);
-		}
-
-		contentEl.createEl("label", { cls: "dc-team-label", text: "Anything to add", attr: { for: "dc-code-extra" } });
-		const extra = contentEl.createEl("textarea", { cls: "dc-team-brief", attr: { id: "dc-code-extra", rows: "2", placeholder: "Optional. For example: put it at /settings and reuse our card component." } });
-		extra.value = this.extra;
-		extra.addEventListener("input", () => (this.extra = extra.value));
-
-		const foot = this.modalEl.querySelector(".dc-team-foot") ?? this.modalEl.createDiv({ cls: "dc-team-foot" });
-		foot.empty();
-		const where = foot.createDiv({ cls: "dc-team-where" });
-		const on = TEAM_MODELS.find((m) => m.value === this.model && m.value);
-		where.createSpan({
-			text: api
-				? `One Claude Code session${on ? ` on ${on.label}` : ""} in Terminus, with the codebase folder open to it. Design tools run without asking; changes to your code ask first.`
-				: "To start the agent here, install or update Terminus. Or copy the prompt for an agent of your own that has the design-canvas tools connected.",
-		});
-		const buttons = foot.createDiv({ cls: "dc-team-buttons" });
-		const copy = buttons.createEl("button", { text: "Copy prompt" });
-		copy.addEventListener("click", () => {
-			if (cleanFolder(this.folder)) void this.host.setCodeFolder(cleanFolder(this.folder));
-			void navigator.clipboard.writeText(this.prompt()).then(() => new Notice("Prompt copied. Give it to an agent that has the design-canvas tools connected."));
-		});
-		const go = api ? buttons.createEl("button", { cls: "mod-cta", text: "Start building" }) : null;
-		const sync = () => {
-			if (go) go.disabled = this.starting || !isFolder(cleanFolder(this.folder));
-		};
 		const start = async () => {
 			if (!go || this.starting || !check()) return;
 			this.starting = true;
@@ -141,7 +194,9 @@ export class BuildCodeModal extends Modal {
 				const dir = cleanFolder(this.folder);
 				await this.host.setCodeFolder(dir);
 				if (!(await this.host.ensureServer())) throw new Error("The agent server couldn't start. Check its port in settings.");
-				await launchAgents(this.host, this.file, `Build ${n.name}`, [{ name: `Build ${n.name}`, frames: [n.id], prompt: this.prompt(), args: ["--add-dir", dir] }], this.model);
+				const file = this.view.file;
+				if (!file) throw new Error("The design has no file.");
+				await launchAgents(this.host, file, `Build ${n.name}`, [{ name: `Build ${n.name}`, frames: [n.id], prompt: this.prompt(), args: ["--add-dir", dir] }], this.model);
 				new Notice(`Started an agent in Terminus to build ${n.name}.`);
 				this.close();
 			} catch (err) {
@@ -151,18 +206,15 @@ export class BuildCodeModal extends Modal {
 			}
 		};
 		go?.addEventListener("click", () => void start());
-		extra.addEventListener("keydown", (e) => {
-			if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-				e.preventDefault();
-				void start();
-			}
-		});
+		for (const el of [folder, extra] as HTMLElement[])
+			el.addEventListener("keydown", (e: KeyboardEvent) => {
+				if (e.key === "Enter" && (e.metaKey || e.ctrlKey || el === folder)) {
+					e.preventDefault();
+					void start();
+				}
+			});
 		check();
 		sync();
 		window.setTimeout(() => (this.folder ? extra : folder).focus(), 0);
-	}
-
-	onClose(): void {
-		this.contentEl.empty();
 	}
 }

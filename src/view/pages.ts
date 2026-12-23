@@ -52,12 +52,10 @@ export class PagesPanel {
 		for (const page of ed.pages) {
 			const row = this.list.createDiv({ cls: "dc-page-row" });
 			row.dataset.id = page.id;
-			row.toggleClass("is-current", page.id === ed.pageId);
-			setIcon(row.createSpan({ cls: "dc-page-icon" }), page.id === ed.pageId ? "check" : "file");
+			const current = page.id === ed.pageId;
+			row.toggleClass("is-current", current);
+			if (current) row.setAttr("aria-current", "page");
 			row.createSpan({ cls: "dc-page-name", text: page.name });
-			const count = page.children.length;
-			row.createSpan({ cls: "dc-page-count", text: count ? String(count) : "" });
-			row.setAttr("aria-label", `${page.name}, ${count} ${count === 1 ? "layer" : "layers"}`);
 			const more = row.createSpan({ cls: "dc-page-more clickable-icon", attr: { "aria-label": "Page options" } });
 			setIcon(more, "ellipsis");
 			more.addEventListener("click", (e) => {
@@ -166,7 +164,6 @@ export interface PagesSectionState {
 export class PagesSection {
 	private readonly head: HTMLElement;
 	private readonly label: HTMLElement;
-	private readonly countEl: HTMLElement;
 	private readonly chevron: HTMLElement;
 	private readonly body: HTMLElement;
 	private readonly panel: PagesPanel;
@@ -183,7 +180,6 @@ export class PagesSection {
 		this.chevron = this.head.createSpan({ cls: "dc-pages-chevron" });
 		setIcon(this.chevron, "chevron-right");
 		this.label = this.head.createSpan({ cls: "dc-pages-label" });
-		this.countEl = this.head.createSpan({ cls: "dc-pages-count" });
 		const add = this.head.createSpan({ cls: "dc-pages-add clickable-icon", attr: { "aria-label": "Add page", role: "button" } });
 		setIcon(add, "plus");
 		add.addEventListener("click", (e) => {
@@ -233,9 +229,8 @@ export class PagesSection {
 		// Folded, the header says which page is showing; open, the list does.
 		this.label.setText(open ? "Pages" : this.editor.page.name);
 		this.label.toggleClass("is-page", !open);
-		this.countEl.setText(open || n > 1 ? String(n) : "");
 		setTooltip(this.head, open ? "Hide pages" : n > 1 ? `Page ${this.editor.doc.pages.indexOf(this.editor.pageId) + 1} of ${n}: show all pages` : "Show pages");
-		// Until resized by hand, the list fits its pages, up to about six rows.
+		// Until resized by hand, the list fits its pages, up to about six rows; resized, it fits them up to that height.
 		const h = this.state().height;
 		this.el.toggleClass("is-sized", h !== undefined);
 		if (h !== undefined) this.el.setCssProps({ "--dc-pages-height": `${h}px` });
@@ -247,6 +242,8 @@ export class PagesSection {
 		e.preventDefault();
 		const start = e.clientY;
 		const from = this.body.getBoundingClientRect().height;
+		// Taller than the pages need shows nothing more, so the drag stops there.
+		const need = this.body.scrollHeight;
 		// Room for at least one row, and never more than most of the panel.
 		const max = Math.max(80, (this.el.parentElement?.getBoundingClientRect().height ?? 600) * 0.7);
 		let height = from;
@@ -259,7 +256,7 @@ export class PagesSection {
 		}
 		grip.addClass("is-dragging");
 		const move = (ev: PointerEvent) => {
-			height = Math.round(Math.min(max, Math.max(36, from + ev.clientY - start)));
+			height = Math.round(Math.min(max, need, Math.max(36, from + ev.clientY - start)));
 			this.el.addClass("is-sized");
 			this.el.setCssProps({ "--dc-pages-height": `${height}px` });
 		};

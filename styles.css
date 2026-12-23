@@ -326,12 +326,6 @@ body.dc-scrubbing * {
 	font-weight: var(--font-medium);
 }
 
-.dc-pages-count {
-	color: var(--text-faint);
-	font-weight: var(--font-normal);
-	font-variant-numeric: tabular-nums;
-}
-
 .dc-pages-add.clickable-icon {
 	display: flex;
 	padding: 3px;
@@ -353,9 +347,9 @@ body.dc-scrubbing * {
 	overflow-y: auto;
 }
 
+/* A height set by hand is a limit: the list never shows more room than its pages need. */
 .dc-pages-section.is-open.is-sized .dc-pages-body {
-	height: var(--dc-pages-height);
-	max-height: none;
+	max-height: var(--dc-pages-height);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -394,12 +388,13 @@ body.dc-scrubbing * {
 	padding: 2px 6px 8px;
 }
 
+/* Names line up with the section's label; the current page reads strongest, without a fill, so it doesn't look selected. */
 .dc-page-row {
 	display: flex;
 	align-items: center;
 	gap: 8px;
 	height: 28px;
-	padding: 0 8px;
+	padding: 0 4px 0 20px;
 	border-radius: 6px;
 	font-size: var(--font-ui-small);
 	color: var(--text-muted);
@@ -413,11 +408,7 @@ body.dc-scrubbing * {
 
 .dc-page-row.is-current {
 	color: var(--text-normal);
-	font-weight: var(--font-medium);
-}
-
-.dc-page-row.is-current .dc-page-icon {
-	color: var(--interactive-accent);
+	font-weight: var(--font-semibold);
 }
 
 .dc-page-row.is-dragging {
@@ -432,27 +423,11 @@ body.dc-scrubbing * {
 	box-shadow: inset 0 -2px 0 var(--interactive-accent);
 }
 
-.dc-page-icon {
-	display: flex;
-	color: var(--text-faint);
-}
-
-.dc-page-icon svg {
-	width: 14px;
-	height: 14px;
-}
-
 .dc-page-name {
 	flex: 1;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-}
-
-.dc-page-count {
-	color: var(--text-faint);
-	font-size: var(--font-ui-smaller);
-	font-variant-numeric: tabular-nums;
 }
 
 .dc-page-more.clickable-icon {
@@ -468,10 +443,6 @@ body.dc-scrubbing * {
 
 .dc-page-row:hover .dc-page-more {
 	visibility: visible;
-}
-
-.dc-page-row:hover .dc-page-count {
-	display: none;
 }
 
 .dc-float-title-count {
@@ -3553,22 +3524,6 @@ button.dc-dropdown.dc-team-lean {
 	width: 100%;
 	min-height: 76px;
 	resize: vertical;
-}
-
-.dc-team-input {
-	width: 100%;
-	font-family: var(--font-monospace);
-	font-size: var(--font-ui-small);
-}
-
-.dc-team-field-hint {
-	margin: 4px 0 14px;
-	color: var(--text-faint);
-	font-size: var(--font-ui-smaller);
-}
-
-.dc-team-field-hint.is-error {
-	color: var(--text-error);
 }
 
 .dc-team-foot {
@@ -7012,5 +6967,242 @@ body.dc-dragging-toolbar * {
 
 	.dc-history-summary {
 		padding-left: 12px;
+	}
+}
+
+/* Build in your codebase. */
+.dc-build-modal {
+	width: min(500px, 92vw);
+}
+
+.dc-build {
+	display: flex;
+	flex-direction: column;
+	gap: 18px;
+}
+
+/* The frame: its picture on a quiet tile, its name and where it comes from. */
+.dc-build-frame {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+}
+
+.dc-build-thumb {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 72px;
+	height: 72px;
+	padding: 8px;
+	border-radius: var(--radius-m);
+	background: var(--background-secondary);
+	box-shadow: inset 0 0 0 1px var(--background-modifier-border);
+	overflow: hidden;
+}
+
+.dc-build-thumb img {
+	max-width: 100%;
+	max-height: 100%;
+	border-radius: 3px;
+	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+}
+
+.dc-build-thumb.is-loading img {
+	visibility: hidden;
+}
+
+.dc-build-about {
+	min-width: 0;
+}
+
+.dc-build-name {
+	overflow: hidden;
+	color: var(--text-normal);
+	font-size: var(--font-ui-medium);
+	font-weight: var(--font-semibold);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.dc-build-meta {
+	margin-top: 2px;
+	overflow: hidden;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+	font-variant-numeric: tabular-nums;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* What the agent does: a short numbered list under a hairline. */
+.dc-build-steps {
+	margin: 0;
+	padding: 14px 0 0;
+	border-top: 1px solid var(--background-modifier-border);
+	counter-reset: dc-step;
+	list-style: none;
+}
+
+.dc-build-steps li {
+	display: flex;
+	gap: 10px;
+	padding: 3px 0;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+	line-height: 1.45;
+	counter-increment: dc-step;
+}
+
+.dc-build-steps li::before {
+	content: counter(dc-step);
+	flex: none;
+	width: 1ch;
+	color: var(--text-faint);
+	font-variant-numeric: tabular-nums;
+}
+
+/* Fields. */
+.dc-build-field {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.dc-build-label {
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+	color: var(--text-normal);
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-medium);
+}
+
+.dc-build-optional {
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+	font-weight: var(--font-normal);
+}
+
+/* The folder: an icon, the path, and whether it was found, in one box. */
+.dc-build-input {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 0 10px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--input-radius, var(--radius-s));
+	background: var(--background-modifier-form-field);
+	transition: border-color 120ms ease-out, box-shadow 120ms ease-out;
+}
+
+.dc-build-input:focus-within {
+	border-color: var(--background-modifier-border-focus);
+}
+
+.dc-build-input.is-error {
+	border-color: var(--text-error);
+}
+
+.dc-build-input input[type="text"] {
+	flex: 1;
+	min-width: 0;
+	height: var(--input-height);
+	padding: 0;
+	border: none;
+	background: none;
+	box-shadow: none;
+	font-family: var(--font-monospace);
+	font-size: var(--font-ui-small);
+}
+
+.dc-build-input input[type="text"]:focus {
+	box-shadow: none;
+}
+
+.dc-build-input-icon,
+.dc-build-input-state {
+	display: flex;
+	flex: none;
+	color: var(--text-faint);
+}
+
+.dc-build-input-icon svg,
+.dc-build-input-state svg {
+	width: 15px;
+	height: 15px;
+}
+
+.dc-build-input.is-ok .dc-build-input-state {
+	color: var(--color-green);
+}
+
+.dc-build-input.is-error .dc-build-input-state {
+	color: var(--text-error);
+}
+
+.dc-build-hint {
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+}
+
+.dc-build-hint:empty {
+	display: none;
+}
+
+.dc-build-input.is-error + .dc-build-hint {
+	color: var(--text-error);
+}
+
+.dc-build-extra {
+	width: 100%;
+	min-height: 64px;
+	resize: vertical;
+}
+
+/* How it runs, and the actions. */
+.dc-build-foot {
+	display: flex;
+	align-items: center;
+	gap: 16px;
+	margin-top: 20px;
+	padding-top: 14px;
+	border-top: 1px solid var(--background-modifier-border);
+}
+
+.dc-build-where {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+
+.dc-build-where.is-off {
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+	line-height: 1.4;
+}
+
+.dc-build-dot {
+	flex: none;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--color-green);
+}
+
+.dc-build-buttons {
+	display: flex;
+	flex: none;
+	gap: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.dc-build-input {
+		transition: none;
 	}
 }

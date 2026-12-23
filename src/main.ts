@@ -464,7 +464,7 @@ export default class DesignCanvasPlugin extends Plugin {
 	/** Asks where to build a frame in code, then starts an agent on it in Terminus or copies its prompt. */
 	buildInCode(view: DesignView, frameId: string): void {
 		if (!view.file) return;
-		new BuildCodeModal(this.teamHost(), view.editor, view.file, frameId).open();
+		new BuildCodeModal(this.teamHost(), view, frameId).open();
 	}
 
 	/** Asks how to design a note, then starts an agent on it in Terminus. */
