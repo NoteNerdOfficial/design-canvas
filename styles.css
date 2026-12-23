@@ -349,8 +349,13 @@ body.dc-scrubbing * {
 
 .dc-pages-section.is-open .dc-pages-body {
 	display: block;
-	height: var(--dc-pages-height, 132px);
+	max-height: 182px;
 	overflow-y: auto;
+}
+
+.dc-pages-section.is-open.is-sized .dc-pages-body {
+	height: var(--dc-pages-height);
+	max-height: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

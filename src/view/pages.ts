@@ -235,7 +235,10 @@ export class PagesSection {
 		this.label.toggleClass("is-page", !open);
 		this.countEl.setText(open || n > 1 ? String(n) : "");
 		setTooltip(this.head, open ? "Hide pages" : n > 1 ? `Page ${this.editor.doc.pages.indexOf(this.editor.pageId) + 1} of ${n}: show all pages` : "Show pages");
-		this.el.setCssProps({ "--dc-pages-height": `${this.state().height ?? 132}px` });
+		// Until resized by hand, the list fits its pages, up to about six rows.
+		const h = this.state().height;
+		this.el.toggleClass("is-sized", h !== undefined);
+		if (h !== undefined) this.el.setCssProps({ "--dc-pages-height": `${h}px` });
 		this.panel.setVisible(open);
 	}
 
@@ -247,21 +250,31 @@ export class PagesSection {
 		// Room for at least one row, and never more than most of the panel.
 		const max = Math.max(80, (this.el.parentElement?.getBoundingClientRect().height ?? 600) * 0.7);
 		let height = from;
-		grip.setPointerCapture(e.pointerId);
+		// Moves and the release are followed on the whole document, so the drag ends even if capture is lost.
+		const doc = grip.doc;
+		try {
+			grip.setPointerCapture(e.pointerId);
+		} catch {
+			// Capture is a nicety; the document listeners do the work.
+		}
 		grip.addClass("is-dragging");
 		const move = (ev: PointerEvent) => {
 			height = Math.round(Math.min(max, Math.max(36, from + ev.clientY - start)));
+			this.el.addClass("is-sized");
 			this.el.setCssProps({ "--dc-pages-height": `${height}px` });
 		};
 		const up = () => {
-			grip.removeEventListener("pointermove", move);
-			grip.removeEventListener("pointerup", up);
-			grip.removeEventListener("pointercancel", up);
+			doc.removeEventListener("pointermove", move);
+			doc.removeEventListener("pointerup", up);
+			doc.removeEventListener("pointercancel", up);
+			grip.removeEventListener("lostpointercapture", up);
+			if (!grip.hasClass("is-dragging")) return;
 			grip.removeClass("is-dragging");
 			this.save({ ...this.state(), height });
 		};
-		grip.addEventListener("pointermove", move);
-		grip.addEventListener("pointerup", up);
-		grip.addEventListener("pointercancel", up);
+		doc.addEventListener("pointermove", move);
+		doc.addEventListener("pointerup", up);
+		doc.addEventListener("pointercancel", up);
+		grip.addEventListener("lostpointercapture", up);
 	}
 }
