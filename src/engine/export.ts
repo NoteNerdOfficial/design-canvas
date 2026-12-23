@@ -1,4 +1,5 @@
 import { iconSvgBody } from "./icons";
+import { PdfPage, buildPdf, deflate, splitRgba } from "./pdf";
 import { Doc } from "./document";
 import { Rect, multiply } from "./geometry";
 import { ImageSource, imagePathsIn, imageRect } from "./images";
@@ -50,7 +51,43 @@ function subtree(doc: Doc, ids: string[]): DNode[] {
 }
 
 /** Renders nodes to a PNG at the given scale, after their images have loaded. */
-export async function exportPng(doc: Doc, ids: string[], measurer: TextMeasurer, scale = 2, images: ImageSource | null = null, type: "image/png" | "image/jpeg" = "image/png", shaders: ShaderSource | null = null): Promise<ArrayBuffer> {
+export type RasterType = "image/png" | "image/jpeg" | "image/webp";
+
+export async function exportPng(doc: Doc, ids: string[], measurer: TextMeasurer, scale = 2, images: ImageSource | null = null, type: RasterType = "image/png", shaders: ShaderSource | null = null): Promise<ArrayBuffer> {
+	const canvas = await renderToCanvas(doc, ids, measurer, scale, images, type === "image/jpeg", shaders);
+	// WebP at high quality: close to lossless, a fraction of the PNG's size.
+	const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, type === "image/webp" ? 0.95 : 0.92));
+	if (!blob || (type !== "image/png" && blob.type !== type)) throw new Error(`Could not encode the image as ${type.split("/")[1].toUpperCase()}`);
+	return blob.arrayBuffer();
+}
+
+/**
+ * A PDF with one page per layer, each the layer's own size (1 px = 1 pt,
+ * as on screen), drawn at the given scale for sharpness.
+ */
+export async function exportPdf(doc: Doc, ids: string[], measurer: TextMeasurer, scale = 2, images: ImageSource | null = null, shaders: ShaderSource | null = null, title = ""): Promise<ArrayBuffer> {
+	const pages: PdfPage[] = [];
+	for (const id of ids) {
+		const b = exportBounds(doc, [id]);
+		const canvas = await renderToCanvas(doc, [id], measurer, scale, images, false, shaders);
+		const ctx = canvas.getContext("2d");
+		if (!ctx) throw new Error("Canvas 2D is not available");
+		const px = splitRgba(ctx.getImageData(0, 0, canvas.width, canvas.height).data);
+		pages.push({
+			width: Math.max(1, b.width),
+			height: Math.max(1, b.height),
+			pixelWidth: canvas.width,
+			pixelHeight: canvas.height,
+			rgb: await deflate(px.rgb),
+			alpha: px.alpha ? await deflate(px.alpha) : undefined,
+		});
+	}
+	const bytes = buildPdf(pages, { title });
+	return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+}
+
+/** Draws layers onto a fresh canvas the size of their bounds times the scale. */
+async function renderToCanvas(doc: Doc, ids: string[], measurer: TextMeasurer, scale: number, images: ImageSource | null, opaque: boolean, shaders: ShaderSource | null): Promise<HTMLCanvasElement> {
 	if (images) await Promise.all(imagePathsIn(subtree(doc, ids)).map((p) => images.load(p)));
 	if (shaders) await loadShaders(doc, ids, shaders);
 	const b = exportBounds(doc, ids);
@@ -60,7 +97,7 @@ export async function exportPng(doc: Doc, ids: string[], measurer: TextMeasurer,
 	const ctx = canvas.getContext("2d");
 	if (!ctx) throw new Error("Canvas 2D is not available");
 	// JPEG has no transparency: what isn't drawn is white, not black.
-	if (type === "image/jpeg") {
+	if (opaque) {
 		ctx.fillStyle = "#ffffff";
 		ctx.fillRect(0, 0, canvas.width, canvas.height);
 	}
@@ -70,9 +107,7 @@ export async function exportPng(doc: Doc, ids: string[], measurer: TextMeasurer,
 		ctx.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
 		drawNode(ctx, doc, id, { measurer, scale, images, shaders });
 	}
-	const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, 0.92));
-	if (!blob) throw new Error("Could not encode the image");
-	return blob.arrayBuffer();
+	return canvas;
 }
 
 function paintAttr(color: string, opacity: number, kind: "fill" | "stroke"): string {

@@ -2,7 +2,7 @@ import type { ToolbarDock } from "../settings";
 import { Menu, Notice, Platform, Scope, TFile, TextFileView, WorkspaceLeaf, normalizePath, setIcon, setTooltip } from "obsidian";
 import { emptyFile } from "../engine/document";
 import { Camera, Editor, Tool } from "../engine/editor";
-import { exportPng, exportSvg, svgImageData } from "../engine/export";
+import { exportPdf, exportPng, exportSvg, svgImageData } from "../engine/export";
 import { Point } from "../engine/geometry";
 import { Interaction } from "../engine/interaction";
 import { ViewerInput } from "../engine/viewer-input";
@@ -1830,12 +1830,21 @@ export class DesignView extends TextFileView {
 		}
 		const saved: string[] = [];
 		try {
+			if (format === "pdf") {
+				// One document, a page per layer, named after the layer or, for several, the design.
+				const one = ids.length === 1 ? ed.doc.must(ids[0]).name : (this.file?.basename ?? "Design");
+				const base = one.replace(/[\\/:*?"<>|#^[\]]/g, "-").trim() || "Design";
+				const path = normalizePath(await this.app.fileManager.getAvailablePathForAttachment(`${base}.pdf`, this.file?.path));
+				await this.app.vault.createBinary(path, await exportPdf(ed.doc, ids, this.measurer, scale, this.images, this.shaders, one));
+				new Notice(ids.length === 1 ? `Exported ${path}` : `Exported ${ids.length} pages to ${path}`);
+				return;
+			}
 			for (const id of ids) {
 				const base = ed.doc.must(id).name.replace(/[\\/:*?"<>|#^[\]]/g, "-").trim() || "layer";
 				const suffix = format !== "svg" && scale !== 1 ? `@${scale}x` : "";
 				const path = normalizePath(await this.app.fileManager.getAvailablePathForAttachment(`${base}${suffix}.${format}`, this.file?.path));
 				if (format === "svg") await this.app.vault.create(path, exportSvg(ed.doc, [id], this.measurer, await svgImageData(ed.doc, [id], this.images), { shaders: this.shaders }));
-				else await this.app.vault.createBinary(path, await exportPng(ed.doc, [id], this.measurer, scale, this.images, format === "jpg" ? "image/jpeg" : "image/png", this.shaders));
+				else await this.app.vault.createBinary(path, await exportPng(ed.doc, [id], this.measurer, scale, this.images, format === "jpg" ? "image/jpeg" : format === "webp" ? "image/webp" : "image/png", this.shaders));
 				saved.push(path);
 			}
 			new Notice(saved.length === 1 ? `Exported ${saved[0]}` : `Exported ${saved.length} files next to ${saved[0].split("/").slice(0, -1).join("/") || "the vault root"}`);

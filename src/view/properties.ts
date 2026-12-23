@@ -19,7 +19,7 @@ import { BUILTIN_EFFECTS, BUILTIN_SHADERS, builtinEffect, builtinShader, default
 import { Field, colorField, iconButton, numberField, segmented } from "./fields";
 import { PopMenu, dropdown } from "./popover";
 
-export type ExportFormat = "png" | "jpg" | "svg";
+export type ExportFormat = "png" | "jpg" | "webp" | "svg" | "pdf";
 
 export interface PropertiesHost {
 	readonly app: App;
@@ -962,23 +962,30 @@ export class PropertiesPanel {
 			{ title: "Scale" },
 		);
 		scale.set(String(PropertiesPanel.exportScale));
+		let relabel = () => {};
 		const format = dropdown<ExportFormat>(
 			row,
 			[
 				{ value: "png", label: "PNG" },
 				{ value: "jpg", label: "JPG" },
+				{ value: "webp", label: "WebP" },
 				{ value: "svg", label: "SVG" },
+				{ value: "pdf", label: "PDF" },
 			],
 			(v) => {
 				PropertiesPanel.exportFormat = v;
 				scale.el.toggleClass("is-disabled", v === "svg");
+				relabel();
 			},
 			{ title: "Format" },
 		);
 		format.set(PropertiesPanel.exportFormat);
 		scale.el.toggleClass("is-disabled", PropertiesPanel.exportFormat === "svg");
 		const count = this.editor.topSelection().length || nodes.length;
-		const b = body.createEl("button", { cls: "dc-btn dc-wide", text: count > 1 ? `Export ${count} layers` : `Export ${nodes[0]?.name ?? "layer"}` });
+		// Several layers make one PDF, a page each; other formats save a file each.
+		const label = () => (count > 1 ? (PropertiesPanel.exportFormat === "pdf" ? `Export ${count} pages as one PDF` : `Export ${count} layers`) : `Export ${nodes[0]?.name ?? "layer"}`);
+		const b = body.createEl("button", { cls: "dc-btn dc-wide", text: label() });
+		relabel = () => b.setText(label());
 		b.addEventListener("click", () => this.host.exportLayers(PropertiesPanel.exportScale, PropertiesPanel.exportFormat));
 	}
 

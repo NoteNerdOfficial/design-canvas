@@ -186,7 +186,8 @@ The **Inspect** tab at the top of the right panel shows sizes and positions with
 
 ### Export
 
-- PNG with every fill and effect
+- PNG, JPG or WebP with every fill and effect, at 0.5x to 4x
+- PDF: select several frames to get one document with a page each, every page the frame's size
 - SVG with gradients, shadows, inner shadows and blurs; shader fills come in as pictures
 - HTML or JSX with CSS: flexbox from auto layout, CSS grid from grid layout, custom properties from tokens
 
