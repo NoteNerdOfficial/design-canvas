@@ -1,9 +1,10 @@
-import { App, TFile, WorkspaceLeaf, normalizePath } from "obsidian";
+import { App, FileSystemAdapter, TFile, WorkspaceLeaf, normalizePath } from "obsidian";
 import { isEffectProgram, shaderParams, shaderRunner } from "../engine/shader";
 import { AgentOp, applyAgentOps, describeVariables, summarize } from "../engine/agent";
 import { VIEWPORTS, addCapturesToDesign, captureAddress, captureOffscreen } from "../capture/capturer";
 import { exportBounds, exportPng } from "../engine/export";
 import { toCode } from "../engine/code";
+import { handoffText } from "./handoff";
 import { GUIDE_TOPICS, topicList, topicText } from "./guides";
 import { DESIGN_EXTENSION, DesignView, VIEW_TYPE_DESIGN } from "../view/DesignView";
 import { CallContext, ToolDef, ToolResult } from "./protocol";
@@ -40,7 +41,7 @@ edit operations (ids may be "$ref" to use something created earlier in the same 
 
 To bring in a drawing or a design from another app, read guide with topic "converting"; import_svg turns SVG into editable layers. To start from an existing web page, call capture_website: it adds the page as frames of editable layers that you can then read and edit. Its repeated parts become components, and its repeated colours, font sizes, radii and spacing become variables in a "Captured styles" collection (see get_variables) that the layers are bound to.
 
-To build the design in code, get_code returns HTML or JSX with CSS for a frame.
+To build the design in code, read guide topic "code", then call get_handoff on the frame: it returns the picture, notes, tokens, components and reference code in one go. get_code returns just the HTML or JSX with CSS.
 
 props: name, x, y, width, height, rotation, opacity (0-1), visible, cornerRadius, cornerRadii ([top-left, top-right, bottom-right, bottom-left] or null), clipsContent,
 ellipse arcs: arcStart (degrees from 3 o'clock, clockwise), arcSweep (360 is a whole ellipse), arcInner (0-1, the hole's size: rings and donut charts),
@@ -69,6 +70,18 @@ export interface ToolHost {
 	createDesign(path?: string): Promise<TFile>;
 	/** The folder of decision templates. */
 	decisionFolder(): string;
+}
+
+/** Layers as a PNG, base64, no larger than 1600 px on a side. */
+async function pngOf(view: DesignView, ids: string[], wanted: number): Promise<{ data: string; width: number; height: number; scale: number }> {
+	const ed = view.editor;
+	const b = exportBounds(ed.doc, ids);
+	const scale = Math.min(wanted, 1600 / Math.max(1, b.width, b.height));
+	const png = await exportPng(ed.doc, ids, view.measurer, scale, view.images, "image/png", view.shaders);
+	const bytes = new Uint8Array(png);
+	let bin = "";
+	for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+	return { data: btoa(bin), width: b.width, height: b.height, scale };
 }
 
 function text(value: unknown): ToolResult {
@@ -593,6 +606,39 @@ export function createTools(host: ToolHost): ToolDef[] {
 			},
 		},
 		{
+			name: "get_handoff",
+			title: "Hand a frame over to build in code",
+			description:
+				"Everything to build a frame in a codebase, in one call: a picture of it, the notes behind it (brief, copy, decisions, open comments), its tokens, the components it uses with their props, its images with their paths on disk, and generated JSX or HTML with CSS as a reference. Read guide topic \"code\" first.",
+			inputSchema: {
+				type: "object",
+				properties: { file: FILE, id: { type: "string", description: "The frame, usually a top-level frame." }, format: { type: "string", enum: ["jsx", "html"], description: "The reference code's format. Default jsx." } },
+				required: ["id"],
+			},
+			annotations: { readOnlyHint: true },
+			run: async (args, ctx) => {
+				const view = await designViewFor(host.app, fileFor(ctx, str(args, "file")));
+				const ed = view.editor;
+				const id = str(args, "id") ?? "";
+				const n = ed.doc.get(id);
+				if (!n) throw new Error(`No layer ${id}`);
+				if (!view.file) throw new Error("The design has no file.");
+				act(ctx, view, { doing: "Handing over", target: quote(n.name), ids: [id], mood: "reading" });
+				const format = args.format === "html" ? "html" : "jsx";
+				const code = toCode(ed.doc, id, { format });
+				const adapter = host.app.vault.adapter;
+				const onDisk = (p: string) => (adapter instanceof FileSystemAdapter ? adapter.getFullPath(p) : null);
+				const notes = await contextForAgent(host.app, view.file, ed.doc, id);
+				const shot = await pngOf(view, [id], 2);
+				return {
+					content: [
+						{ type: "image", data: shot.data, mimeType: "image/png" },
+						{ type: "text", text: handoffText({ design: view.file.path, node: n, code, format, notes, imagePath: onDisk, shotScale: shot.scale }) },
+					],
+				};
+			},
+		},
+		{
 			name: "screenshot",
 			title: "Screenshot",
 			description: "Renders layers (or everything on the page) to a PNG so you can check how the design looks.",
@@ -612,17 +658,11 @@ export function createTools(host: ToolHost): ToolDef[] {
 				for (const id of ids) if (!ed.doc.get(id)) throw new Error(`No layer ${id}`);
 				if (!ids.length) return text("The page is empty.");
 				act(ctx, view, { doing: "Taking a look at", target: ids.length === 1 ? quote(ed.doc.must(ids[0]).name) : quote(ed.page.name), ids, expression: "cool" });
-				const b = exportBounds(ed.doc, ids);
-				const wanted = typeof args.scale === "number" && args.scale > 0 ? args.scale : 1;
-				const scale = Math.min(wanted, 1600 / Math.max(1, b.width, b.height));
-				const png = await exportPng(ed.doc, ids, view.measurer, scale, view.images, "image/png", view.shaders);
-				const bytes = new Uint8Array(png);
-				let bin = "";
-				for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+				const shot = await pngOf(view, ids, typeof args.scale === "number" && args.scale > 0 ? args.scale : 1);
 				return {
 					content: [
-						{ type: "image", data: btoa(bin), mimeType: "image/png" },
-						{ type: "text", text: `${Math.round(b.width)} × ${Math.round(b.height)} at scale ${Math.round(scale * 100) / 100}` },
+						{ type: "image", data: shot.data, mimeType: "image/png" },
+						{ type: "text", text: `${Math.round(shot.width)} × ${Math.round(shot.height)} at scale ${Math.round(shot.scale * 100) / 100}` },
 					],
 				};
 			},

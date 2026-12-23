@@ -8,6 +8,23 @@ import { BUILTIN_EFFECTS, BUILTIN_SHADERS, shaderParams } from "../engine/shader
  */
 
 export const GUIDE_TOPICS: Record<string, { title: string; text: string | (() => string) }> = {
+	code: {
+		title: "Building a design in code",
+		text: `How to turn a frame into code in the user's codebase.
+
+1. Learn the codebase before reading the design: the framework, how styles are written (CSS files, CSS modules, utility classes, styled components), the components that already exist, and where the theme or tokens live.
+2. Call get_handoff on the frame. It returns a picture of the frame (what to match), the notes behind it (brief, copy, decisions, open comments), the components it uses with their props, its images with their paths on disk, and reference code.
+3. Build it the codebase's way:
+- The reference code is generated: use it for structure and values, then write the code as the codebase would. Don't paste it in whole.
+- Layer names became elements: layers named Button, Nav, Header, Footer, Sidebar, Section, List or Form are those elements; the largest text sizes are headings. Check that this matches what the screen means.
+- Components in the design are components in the reference (JSX): text layers became props, variants became a prop per variant property. Map each to the codebase's own component when one exists.
+- Tokens: the reference's CSS custom properties are the design's variables, with a block for each mode (light and dark). Use the codebase's matching tokens; add new ones only where there is no match.
+- Sizes: the design has fixed sizes where the screen was drawn at one width. Keep widths fluid (flex, grid, max-width) unless the design fixed them on purpose, such as icons and avatars.
+- Images: copy them from their paths on disk into the codebase's assets.
+- Prototype links (interactions) say where buttons and links go; wire them to the codebase's routes.
+4. Run the app if you can, look at the screen and compare it with the picture. Fix spacing, type and colour that differ.
+5. Say which files you added or changed. If something in the design can't be built as drawn, say what and why, rather than leaving it out quietly.`,
+	},
 	principles: {
 		title: "Design principles",
 		text: `How to make screens that look considered rather than assembled.
