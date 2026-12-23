@@ -255,11 +255,18 @@ export interface LinkCurve {
 	dir: 1 | -1;
 }
 
-/** The curve of an arrow from one box to another, in screen space: out of the side facing the target, into its near edge. */
+/**
+ * The curve of an arrow from one box to another, in screen space: out of the
+ * side facing the target, into its near edge close to the top, so arrows
+ * curve clear of what lies between instead of running through it. Arrows
+ * going back land a little lower than arrows going forward, so a pair of
+ * screens linked both ways shows two arrows, not one.
+ */
 export function linkCurve(a: Rect, b: Rect): LinkCurve {
 	const forward = b.x + b.width / 2 >= a.x + a.width / 2;
 	const start = { x: forward ? a.x + a.width : a.x, y: a.y + a.height / 2 };
-	const ty = Math.min(Math.max(start.y, b.y + Math.min(16, b.height / 2)), b.y + b.height - Math.min(16, b.height / 2));
+	const inset = forward ? Math.min(28, b.height / 4) : Math.min(56, b.height / 3);
+	const ty = b.y + inset;
 	const end = { x: forward ? b.x : b.x + b.width, y: ty };
 	const bend = Math.max(40, Math.abs(end.x - start.x) / 2) * (forward ? 1 : -1);
 	return { start, c1: { x: start.x + bend, y: start.y }, c2: { x: end.x - bend, y: end.y }, end, dir: forward ? 1 : -1 };

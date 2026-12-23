@@ -1052,10 +1052,8 @@ export class DesignView extends TextFileView {
 		sep();
 		this.toolButtons.set("note", button("sticky-note", "Sticky note (N)", () => pick("note")));
 		if (Platform.isDesktopApp) button("globe", "Capture a website", () => void this.plugin.openCapture(this.file?.path));
-		button("shapes", "Assets: components and tokens", () => {
-			this.openLeft("assets");
-		});
 		button("search", "Find (⌘F)", () => this.openFind());
+		button("history", "Version history", () => this.showHistory());
 		this.commentButton = button("message-circle", "Comment (C)", () => {
 			this.setCommenting(!this.comments?.active);
 			this.canvasEl?.focus();
@@ -1576,6 +1574,10 @@ export class DesignView extends TextFileView {
 		);
 		if (has) menu.addItem((i) => i.setTitle("Paste to replace").setHint("⇧⌘R").setIcon("replace").onClick(() => void this.pasteReplace()));
 		menu.addItem((i) => i.setTitle("Place image…").setIcon("image").onClick(() => void this.placeImage(this.worldAt(e))));
+		if (!has) {
+			menu.addSeparator();
+			menu.addItem((i) => i.setTitle("Version history").setIcon("history").onClick(() => this.showHistory()));
+		}
 		if (has) {
 			const linked = nodes.length === 1 ? nodes[0].link : undefined;
 			if (linked) {

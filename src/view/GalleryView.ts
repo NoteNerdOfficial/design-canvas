@@ -1,4 +1,4 @@
-import { ItemView, Keymap, Menu, TFile, WorkspaceLeaf, debounce, moment, setIcon, type PaneType } from "obsidian";
+import { ItemView, Keymap, Menu, TFile, WorkspaceLeaf, debounce, moment, setIcon, setTooltip, type PaneType } from "obsidian";
 import { designFolders, filterDesigns, folderOf, type GalleryEntry } from "../engine/gallery";
 import type DesignCanvasPlugin from "../main";
 import { DESIGN_EXTENSION } from "./DesignView";
@@ -123,7 +123,9 @@ export class GalleryView extends ItemView {
 	}
 
 	private card(e: GalleryEntry): void {
-		const card = this.grid.createEl("button", { cls: "dc-gallery-card", attr: { role: "listitem", "data-path": e.path, "aria-label": `Open ${e.name}` } });
+		// The card opens the design; beside it, a button for the rest of what can be done with it.
+		const item = this.grid.createDiv({ cls: "dc-gallery-item", attr: { role: "listitem" } });
+		const card = item.createEl("button", { cls: "dc-gallery-card", attr: { "data-path": e.path, "aria-label": `Open ${e.name}` } });
 		const thumb = card.createDiv({ cls: "dc-gallery-thumb" });
 		thumb.createEl("canvas");
 		const meta = card.createDiv({ cls: "dc-gallery-meta" });
@@ -138,6 +140,14 @@ export class GalleryView extends ItemView {
 		card.addEventListener("contextmenu", (ev) => {
 			ev.preventDefault();
 			this.menu(e.path, ev);
+		});
+		const more = item.createEl("button", { cls: "dc-gallery-more clickable-icon", attr: { "aria-label": `More for ${e.name}`, "aria-haspopup": "menu" } });
+		setIcon(more, "ellipsis");
+		setTooltip(more, "Open, copy link, version history…");
+		more.addEventListener("click", (ev) => {
+			ev.stopPropagation();
+			more.addClass("is-open");
+			this.menu(e.path, more, () => more.removeClass("is-open"));
 		});
 		this.observer?.observe(card);
 	}
@@ -163,7 +173,7 @@ export class GalleryView extends ItemView {
 		if (file) void this.app.workspace.getLeaf(where).openFile(file);
 	}
 
-	private menu(path: string, e: MouseEvent): void {
+	private menu(path: string, e: MouseEvent | HTMLElement, onClose?: () => void): void {
 		const file = this.app.vault.getFileByPath(path);
 		if (!file) return;
 		const menu = new PopMenu();
@@ -176,12 +186,15 @@ export class GalleryView extends ItemView {
 		item("Copy link", "link", () => void navigator.clipboard.writeText(this.app.fileManager.generateMarkdownLink(file, "")));
 		item("Version history", "history", () => this.plugin.showHistory(file));
 		menu.addSeparator();
-		const at = { x: e.clientX, y: e.clientY };
+		const r = e instanceof HTMLElement ? e.getBoundingClientRect() : null;
+		const at = r ? { x: r.left, y: r.bottom + 4 } : { x: (e as MouseEvent).clientX, y: (e as MouseEvent).clientY };
 		item("More file actions…", "more-horizontal", () => {
 			const more = new Menu();
 			this.app.workspace.trigger("file-menu", more, file, "design-canvas-gallery");
 			more.showAtPosition(at);
 		});
-		menu.showAtMouseEvent(e);
+		if (onClose) menu.onClose(onClose);
+		if (e instanceof HTMLElement) menu.showAt(e, "below");
+		else menu.showAtMouseEvent(e);
 	}
 }

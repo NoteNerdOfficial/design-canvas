@@ -153,7 +153,7 @@ The **Notes** tab in the left panel shows what a design, or the selected frame, 
 
 ### Version history
 
-A design's history comes from Git. Choose **Version history** from the tab's menu, the command palette or a design's right-click menu in **All designs**, and its commits open in a tab, following the design through renames. Pick one to see it beside the commit before, or beside the design as it is now, with what changed marked: added layers in green, removed in red and changed in amber. **Uncommitted changes** sits at the top while the design differs from its last commit; **Commit…** commits that design alone. Any commit can be restored.
+A design's history comes from Git. Click the history button in the toolbar (or choose **Version history** from the canvas's right-click menu, the tab's menu, the command palette, or a design's **⋯** menu in **All designs**), and its commits open in a tab, following the design through renames. Pick one to see it beside the commit before, or beside the design as it is now, with what changed marked: added layers in green, removed in red and changed in amber. **Uncommitted changes** sits at the top while the design differs from its last commit; **Commit…** commits that design alone. Any commit can be restored.
 
 Commit however you like: from here, from the terminal, or with a Git plugin that commits on a schedule. If the vault isn't a Git repository yet, the tab offers to set one up. History needs the desktop app and Git installed.
 

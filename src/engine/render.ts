@@ -1089,7 +1089,8 @@ export class Renderer {
 		const links = visibleLinks(editor);
 		const drag = editor.protoDrag;
 		const picked = editor.protoLink;
-		const fade = editor.protoMode || editor.showLinks;
+		// With every link showing, the selection's stay at full strength and the rest step back; with nothing selected, all are full.
+		const fade = (editor.protoMode || editor.showLinks) && editor.selection.length > 0;
 		ctx.save();
 		const head = (c: LinkCurve) => {
 			ctx.beginPath();
@@ -1099,11 +1100,24 @@ export class Renderer {
 			ctx.closePath();
 			ctx.fill();
 		};
-		const line = (c: LinkCurve, dashed: boolean) => {
-			ctx.setLineDash(dashed ? [5, 4] : []);
+		const path = (c: LinkCurve) => {
 			ctx.beginPath();
 			ctx.moveTo(c.start.x, c.start.y);
 			ctx.bezierCurveTo(c.c1.x, c.c1.y, c.c2.x, c.c2.y, c.end.x - 6 * c.dir, c.end.y);
+		};
+		// A canvas-coloured outline under each arrow keeps it readable over any layer, accent-coloured buttons included.
+		const line = (c: LinkCurve, dashed: boolean) => {
+			const width = ctx.lineWidth;
+			const colour = ctx.strokeStyle;
+			ctx.setLineDash([]);
+			ctx.strokeStyle = theme.canvas;
+			ctx.lineWidth = width + 3;
+			path(c);
+			ctx.stroke();
+			ctx.strokeStyle = colour;
+			ctx.lineWidth = width;
+			ctx.setLineDash(dashed ? [6, 4] : []);
+			path(c);
 			ctx.stroke();
 			ctx.setLineDash([]);
 		};
@@ -1112,13 +1126,18 @@ export class Renderer {
 			const isMoving = drag && drag.index !== null && drag.from === l.from && drag.index === l.index;
 			if (isMoving) continue;
 			const related = editor.selection.includes(l.from) || editor.selection.some((s) => editor.doc.isAncestor(s, l.from));
-			ctx.globalAlpha = !fade || related || isPicked ? 1 : 0.45;
+			ctx.globalAlpha = !fade || related || isPicked ? 1 : 0.4;
 			ctx.strokeStyle = theme.accent;
 			ctx.fillStyle = theme.accent;
-			ctx.lineWidth = isPicked ? 2.5 : 1.5;
+			ctx.lineWidth = isPicked ? 2.75 : 2;
 			line(l.curve, l.action !== "navigate");
 			ctx.beginPath();
+			ctx.arc(l.curve.start.x, l.curve.start.y, 5, 0, Math.PI * 2);
+			ctx.fillStyle = theme.canvas;
+			ctx.fill();
+			ctx.beginPath();
 			ctx.arc(l.curve.start.x, l.curve.start.y, 3.5, 0, Math.PI * 2);
+			ctx.fillStyle = theme.accent;
 			ctx.fill();
 			head(l.curve);
 			if (isPicked) {
