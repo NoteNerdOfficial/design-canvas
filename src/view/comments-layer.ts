@@ -107,6 +107,12 @@ export class CommentsLayer {
 		this.captureEl.remove();
 	}
 
+	/** Hides the pins (and any open thread) for a clear view of the design. */
+	setPinsHidden(hidden: boolean): void {
+		this.pinsEl.toggleClass("is-hidden", hidden);
+		if (hidden) this.closePop();
+	}
+
 	setMode(on: boolean): void {
 		if (this.active === on) return;
 		this.active = on;

@@ -20,6 +20,7 @@ An infinite canvas with pages, frames and the tools you would expect, laid out w
 - Move, scale, frame, rectangle, ellipse, polygon, star, line, arrow, pen, text, icon, image and sticky note tools
 - Smart guides, equal-spacing guides, distance measuring, pixel grid and snapping
 - Pages, a layers panel with drag to reorder, find, align and distribute
+- Two floating panels you can widen by dragging their edge and hide one at a time; `⌘ \` hides everything, toolbar included, and brings it all back
 
 ### Auto layout
 
@@ -142,7 +143,7 @@ The **Notes** tab in the left panel shows what a design, or the selected frame, 
 ![The Notes tab for a Cart frame: one decision, a sprint review note that embeds the frame, and three notes linked from its layers, beside the Cart frame on the canvas with a decision mark next to its name](docs/media/notes-tab.png)
 
 - **Decisions.** Choose **New decision for this frame** to start a note beside the design, linked to the frame. Frames show how many decisions and linked notes they have next to their name, such as **1 decision** and **3 links**; click either to see them in the Notes tab. Decisions start from your own templates. The arrow beside the button lists them and has **Edit the template**, which copies the built-in one into your templates folder to change. Add more and choose between them; the folder is set in settings. Templates can use `{{frame}}`, `{{design}}`, `{{designLink}}`, `{{title}}` and `{{date}}`.
-- **Comments are notes.** Press `C` (or the speech bubble in the toolbar) and click a layer to pin a comment to it, with a priority if it matters. Each comment is a small note in a **Comments** folder beside the design, so you can open, search and link it like any other. Pins are red while open and turn grey once resolved. Click one to read the thread with the layer it's about, reply (`⌘ ↩`), step through comments, or **Resolve & next**. The Notes tab counts what's open and filters by open or resolved. Set **Your name** in settings so others sharing the vault can tell who wrote what. Agents read open comments with the rest of the context, and can comment, reply and resolve; their comments are marked as written by an agent.
+- **Comments are notes.** Press `C` (or the speech bubble in the toolbar) and click a layer to pin a comment to it, with a priority if it matters. Each comment is a small note in a **Comments** folder beside the design, so you can open, search and link it like any other. Pins take your accent colour while open and turn grey once resolved; hide them with `⇧ C` for a clear view. Click one to read the thread with the layer it's about, reply (`⌘ ↩`), step through comments, or **Resolve & next**. The **Comments** tab in the left panel opens with the comment tool, lists every thread, counts what's open and filters by open or resolved. Set **Your name** in settings so others sharing the vault can tell who wrote what. Agents read open comments with the rest of the context, and can comment, reply and resolve; their comments are marked as written by an agent.
 - **Context for every layer.** At the top of the right panel, **Context** links the selected layer to a note: a brief, research or a spec. Agents read it before they design, and it shows in the Notes tab.
 - **Text from notes.** Link a text layer to a note's section (`Copy deck#Hero`), block (`Copy deck#^tagline`) or property, and the two stay in step both ways: edit the copy in the note and every design that uses it follows, or edit the text on the canvas and the note is updated. Link it however suits you:
   - **Choose from a list.** Under **Context** at the top of the right panel, **Text from note** lets you pick the note, then the part of it. Each part shows the words it holds.
@@ -236,11 +237,12 @@ The agents start as Claude Code sessions in a new Terminus group. Each gets a co
 | Scale | `K` | Group | `⌘ G` | Zoom | `⌘` scroll |
 | Frame | `F` | Frame selection | `⌥ ⌘ G` | Zoom to fit | `⇧ 1` |
 | Rectangle | `R` | Auto layout | `⇧ A` | Zoom to selection | `⇧ 2` |
-| Ellipse | `O` | Use as mask | `⌃ ⌘ M` | Hide panels | `⌘ \` |
+| Ellipse | `O` | Use as mask | `⌃ ⌘ M` | Hide or show all panels | `⌘ \` |
 | Text | `T` | Create component | `⌥ ⌘ K` | Show grid | `⌘ '` |
 | Pen | `P` | Find | `⌘ F` | Hide agent character | `⇧ ⌘ \` |
 | Comment | `C` | Paste to replace | `⇧ ⌘ R` | Page map | `⇧ M` |
 | | | Prototype tab | `⇧ E` | Show all links | `⇧ P` |
+| | | | | Hide comments | `⇧ C` |
 
 With nothing selected, the properties panel lists every shortcut.
 

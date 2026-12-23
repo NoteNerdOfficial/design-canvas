@@ -28,8 +28,11 @@ export class NotesPanel {
 		private readonly onNewDecision: (frame: string | null) => void,
 		/** The folder decision templates are kept in. */
 		private readonly templateFolder: () => string,
+		/** Notes shows decisions and the notes around the design; Comments shows its comment threads. */
+		private readonly kind: "notes" | "comments" = "notes",
 	) {
 		el.addClass("dc-notes");
+		if (kind === "comments") el.addClass("dc-comments-tab");
 	}
 
 	setVisible(v: boolean): void {
@@ -57,6 +60,7 @@ export class NotesPanel {
 	private render(): void {
 		const file = this.file();
 		if (!file) return;
+		if (this.kind === "comments") return this.renderComments(file);
 		const ed = this.editor;
 		const scope = this.scope();
 		const ctx = designContext(this.app, file, ed.doc, scope);
@@ -82,15 +86,31 @@ export class NotesPanel {
 		setIcon(more, "chevron-down");
 		more.addEventListener("click", () => this.templateMenu(more, frame));
 
-		const total = ctx.decisions.length + ctx.usedIn.length + ctx.fromLayers.length + ctx.comments.length;
+		const total = ctx.decisions.length + ctx.usedIn.length + ctx.fromLayers.length;
 		if (!total) return this.renderEmpty(frame);
-		this.comments(ctx.comments);
 		this.group("Decisions", "scale", ctx.decisions);
 		this.group("Used in", "file-text", ctx.usedIn);
 		this.group("Linked from layers", "link", ctx.fromLayers);
 	}
 
-	/** Which comments the Notes tab shows: all of them, or only open or resolved ones. */
+	/** The Comments tab: every thread on the design, whatever is selected. */
+	private renderComments(file: TFile): void {
+		const refs = designContext(this.app, file, this.editor.doc, null).comments;
+		const sig = JSON.stringify([this.commentFilter, refs]);
+		if (sig === this.signature) return;
+		this.signature = sig;
+		this.el.empty();
+		if (!refs.length) {
+			const empty = this.el.createDiv({ cls: "dc-notes-empty dc-co-start" });
+			setIcon(empty.createDiv({ cls: "dc-co-start-icon" }), "message-circle");
+			empty.createDiv({ cls: "dc-co-start-title", text: "No comments yet" });
+			empty.createDiv({ cls: "dc-co-start-text", text: "Press C, then click a layer to pin a comment to it. Each one is a note beside the design, so agents and teammates can reply." });
+			return;
+		}
+		this.comments(refs);
+	}
+
+	/** Which comments the Comments tab shows: all of them, or only open or resolved ones. */
 	private commentFilter: "all" | "open" | "resolved" = "all";
 
 	/**

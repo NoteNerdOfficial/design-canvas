@@ -56,6 +56,8 @@ export interface PropertiesHost {
 	/** Plays the prototype, from this frame or the first one. */
 	play(from?: string): void;
 	togglePanels(): void;
+	/** Hides the properties panel on its own. */
+	hideRight(): void;
 	openDesignSystems(): void;
 	viewOptions(): ViewOptions;
 	setViewOptions(patch: Partial<ViewOptions>): void;
@@ -342,7 +344,8 @@ const SHORTCUTS: Record<string, [string, string[], string?][]> = {
 		["Page map", ["⇧ M"]],
 		["Prototype tab", ["⇧ E"]],
 		["Show all prototype links", ["⇧ P"]],
-		["Hide panels", ["⌘ \\"]],
+		["Show or hide comments", ["⇧ C"]],
+		["Hide or show all panels", ["⌘ \\"]],
 		["Hide agent character", ["⇧ ⌘ \\"]],
 		["Show grid", ["⌘ '"]],
 		["Snap to grid", ["⇧ ⌘ '"]],
@@ -526,7 +529,7 @@ export class PropertiesPanel {
 			head.createSpan({ cls: "dc-props-name", text: `${nodes.length} selected` });
 		}
 		this.modeSwitch(head);
-		iconButton(head, "panel-right-close", "Hide panels and toolbar (⌘\\)", () => this.host.togglePanels(), "dc-props-head-toggle");
+		iconButton(head, "panel-right-close", "Hide this panel", () => this.host.hideRight(), "dc-props-head-toggle");
 		const canMake = nodes.every((n) => !n.isComponent && !n.isComponentSet && !n.instanceOf && !(n.sourceId && instanceRootOf(ed.doc, n.id)));
 		if (canMake && this.host.panelMode() === "design") {
 			const b = this.el.createEl("button", { cls: "dc-btn dc-props-make" });
@@ -1452,7 +1455,7 @@ export class PropertiesPanel {
 			else name.value = ed.page.name;
 		});
 		this.modeSwitch(head);
-		iconButton(head, "panel-right-close", "Hide panels and toolbar (⌘\\)", () => this.host.togglePanels(), "dc-props-head-toggle");
+		iconButton(head, "panel-right-close", "Hide this panel", () => this.host.hideRight(), "dc-props-head-toggle");
 	}
 
 	/** Read-only facts for developers: sizes, type, colours with their tokens, and the layer's CSS. Click a value to copy it. */

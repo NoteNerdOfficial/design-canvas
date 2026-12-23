@@ -14,7 +14,7 @@ export interface DesignCanvasSettings {
 	/** Folder of decision templates; empty uses a Decisions folder in the template folder. */
 	decisionTemplateFolder: string;
 	/** Floating panels the user collapsed, and the left panel's open tab. */
-	panels: { left: boolean; right: boolean; tab: string; leftWidth?: number; folded?: Record<string, boolean> };
+	panels: { left: boolean; right: boolean; tab: string; leftWidth?: number; rightWidth?: number; /** Everything hidden for a clear canvas (⌘\\), whatever each panel is set to. */ hidden?: boolean; folded?: Record<string, boolean> };
 	/** Show a small map of the page in the canvas's corner. */
 	minimap?: boolean;
 	/** Show a character on the canvas that follows what an agent is doing. */
@@ -31,6 +31,8 @@ export interface DesignCanvasSettings {
 	teamModel: string;
 	/** The name put on comments and replies you write; empty leaves them unsigned. */
 	commentAuthor: string;
+	/** Comment pins are hidden on the canvas. */
+	commentPinsHidden?: boolean;
 }
 
 export const DEFAULT_SETTINGS: DesignCanvasSettings = {

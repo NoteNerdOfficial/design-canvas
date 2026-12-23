@@ -129,6 +129,7 @@ export class DesignView extends TextFileView {
 	private findBox: FindBox | null = null;
 	private assets: AssetsPanel | null = null;
 	private notes: NotesPanel | null = null;
+	private commentList: NotesPanel | null = null;
 	/** Keeps text layers that take their words from notes in step with them. */
 	readonly noteText: NoteTextSync;
 	private zoomLabel: HTMLElement | null = null;
@@ -141,6 +142,7 @@ export class DesignView extends TextFileView {
 		bodies: Map<string, HTMLElement>;
 		labels: Map<string, string>;
 		restore?: HTMLElement;
+		restoreRight?: HTMLElement;
 	} | null = null;
 	private stageEl: HTMLElement | null = null;
 	/** One character per agent: "main" for one using the main token, else the agent's id. */
@@ -186,6 +188,8 @@ export class DesignView extends TextFileView {
 			if (!this.interaction || this.loadError) return undefined;
 			if (!this.containerEl.contains(document.activeElement) && document.activeElement !== document.body) return undefined;
 			if (this.panelFieldUndo(evt)) return false;
+			// A focused panel edge takes the arrow keys to change the panel's width.
+			if (document.activeElement?.hasClass("dc-float-resize")) return undefined;
 			return handleKeyDown(evt, this.editor, this.interaction, this.keyHost) ? false : undefined;
 		});
 	}
@@ -233,6 +237,7 @@ export class DesignView extends TextFileView {
 			this.editor.emit("overlay");
 			new Notice(this.editor.showLinks ? "Showing every prototype link (⇧P to hide)" : "Showing the selection's links");
 		},
+		toggleCommentPins: () => this.setCommentPins(!!this.plugin.settings.commentPinsHidden),
 		togglePrototype: () => this.setPanelMode(this.panelMode() === "prototype" ? "design" : "prototype"),
 		commentMode: (on?: boolean) => {
 			const c = this.comments;
@@ -242,7 +247,7 @@ export class DesignView extends TextFileView {
 				c.setMode(false);
 				return true;
 			}
-			c.setMode(!c.active);
+			this.setCommenting(!c.active);
 			return true;
 		},
 		exportSelection: (format: "png" | "svg") => void this.exportSelection(format),
@@ -572,6 +577,7 @@ export class DesignView extends TextFileView {
 		this.canvasEl = canvas;
 		this.comments = new CommentsLayer(stage, canvas, this.app, this.editor, () => this.file, (path) => void this.openNotePath(path), () => this.plugin.settings.commentAuthor);
 		this.comments.onChange = () => this.updateCommentButton();
+		this.comments.setPinsHidden(!!this.plugin.settings.commentPinsHidden);
 		this.register(() => this.comments?.dispose());
 		this.renderer = new Renderer(canvas, this.editor);
 		this.interaction = new Interaction(canvas, stage, this.editor, this.renderer, {
@@ -579,8 +585,7 @@ export class DesignView extends TextFileView {
 			renameLabel: (id) => this.renameFrame(id),
 			openLink: (link, split) => this.openLink(link, split),
 			openNotes: () => {
-				if (!this.plugin.settings.panels.left) this.showPanels(true);
-				this.showTab("notes");
+				this.openLeft("notes");
 			},
 		});
 		this.layers = new LayersPanel(layersEl, this.editor);
@@ -588,6 +593,7 @@ export class DesignView extends TextFileView {
 			app: this.app,
 			exportSelection: (f) => (f === "code" ? this.showCode() : void this.exportSelection(f)),
 			togglePanels: () => this.togglePanels(),
+			hideRight: () => this.setPanel("right", false),
 			viewOptions: () => this.plugin.settings.view,
 			setViewOptions: (patch) => void this.plugin.setViewOptions(patch),
 			openDesignSystems: () => this.openDesignSystems(),
@@ -636,8 +642,7 @@ export class DesignView extends TextFileView {
 			play: (from) => this.play(from),
 			startCrop: (id) => this.interaction?.crop.start(id),
 			showNotes: () => {
-				if (!this.plugin.settings.panels.left) this.showPanels(true);
-				this.showTab("notes");
+				this.openLeft("notes");
 			},
 			linkResolves: (link) => /^[a-z][a-z0-9+.-]*:\/\//i.test(link) || !!this.app.metadataCache.getFirstLinkpathDest(splitLink(link).path, this.file?.path ?? ""),
 			imageUrl: (path) => {
@@ -1048,12 +1053,11 @@ export class DesignView extends TextFileView {
 		this.toolButtons.set("note", button("sticky-note", "Sticky note (N)", () => pick("note")));
 		if (Platform.isDesktopApp) button("globe", "Capture a website", () => void this.plugin.openCapture(this.file?.path));
 		button("shapes", "Assets: components and tokens", () => {
-			if (!this.plugin.settings.panels.left) this.showPanels(true);
-			this.showTab("assets");
+			this.openLeft("assets");
 		});
 		button("search", "Find (⌘F)", () => this.openFind());
 		this.commentButton = button("message-circle", "Comment (C)", () => {
-			this.comments?.setMode(!this.comments.active);
+			this.setCommenting(!this.comments?.active);
 			this.canvasEl?.focus();
 		});
 		sep();
@@ -1078,7 +1082,7 @@ export class DesignView extends TextFileView {
 		this.editor.panelMode = mode;
 		this.editor.inspectMode = mode === "inspect";
 		if (mode !== "prototype") this.editor.protoLink = null;
-		if (!this.plugin.settings.panels.right) this.showPanels(true);
+		if (this.plugin.settings.panels.hidden || !this.plugin.settings.panels.right) this.setPanel("right", true);
 		this.props?.render();
 		this.editor.emit("overlay");
 	}
@@ -1150,6 +1154,7 @@ export class DesignView extends TextFileView {
 		const tabs = head.createDiv({ cls: "dc-float-tabs" });
 		const layersEl = left.createDiv({ cls: "dc-float-body" });
 		const right = root.createDiv({ cls: "dc-float dc-float-right" });
+		this.buildPanelResizer(right, root, "right");
 		const propsEl = right.createDiv({ cls: "dc-float-body" });
 		this.panelEls = { left, right, title, actions, tabs, bodies: new Map([["layers", layersEl]]), labels: new Map() };
 		this.addPanelTab("layers", "Layers", "layers");
@@ -1158,22 +1163,36 @@ export class DesignView extends TextFileView {
 		this.addPanelTab("assets", "Assets", "shapes", assetsEl);
 		const notesEl = left.createDiv({ cls: "dc-float-body is-hidden" });
 		this.notes = new NotesPanel(notesEl, this.app, this.editor, () => this.file, this, (frame) => this.file && startDecision(this.app, this.file, frame, this.plugin.decisionTemplateFolder()), () => this.plugin.decisionTemplateFolder());
-		this.notes.onComment = (path) => this.comments?.reveal(path);
 		this.addPanelTab("notes", "Notes", "notebook-text", notesEl);
+		const commentsEl = left.createDiv({ cls: "dc-float-body is-hidden" });
+		this.commentList = new NotesPanel(commentsEl, this.app, this.editor, () => this.file, this, () => {}, () => this.plugin.decisionTemplateFolder(), "comments");
+		this.commentList.onComment = (path) => {
+			this.setCommentPins(true);
+			this.comments?.reveal(path);
+		};
+		this.addPanelTab("comments", "Comments", "message-circle", commentsEl);
 		this.register(this.editor.on("selection", () => this.notes?.refresh()));
+		this.register(this.editor.on("doc", (info) => !info?.live && this.commentList?.refresh()));
 		this.register(this.editor.on("doc", (info) => !info?.live && this.notes?.refresh()));
 		this.register(this.editor.on("page", () => this.updatePanelTitle()));
 		this.register(this.editor.on("doc", () => this.updatePanelTitle()));
 		const collapse = head.createEl("button", { cls: "dc-float-collapse clickable-icon" });
 		setIcon(collapse, "panel-left-close");
-		setTooltip(collapse, "Hide panels and toolbar (⌘\\)");
-		collapse.addEventListener("click", () => this.togglePanels());
+		setTooltip(collapse, "Hide this panel");
+		collapse.addEventListener("click", () => this.setPanel("left", false));
+		// Brings back the left panel, or everything after ⌘\.
 		const restore = stage.createEl("button", { cls: "dc-float-restore clickable-icon" });
 		setIcon(restore, "panel-left-open");
-		setTooltip(restore, "Show panels and toolbar (⌘\\)");
-		restore.addEventListener("click", () => this.togglePanels());
+		restore.addEventListener("click", () => (this.plugin.settings.panels.hidden ? this.togglePanels() : this.setPanel("left", true)));
+		const restoreRight = stage.createEl("button", { cls: "dc-float-restore is-right clickable-icon", attr: { "aria-label": "Show the properties panel" } });
+		setIcon(restoreRight, "panel-right-open");
+		setTooltip(restoreRight, "Show the properties panel", { placement: "left" });
+		restoreRight.addEventListener("click", () => this.setPanel("right", true));
 		this.panelEls.restore = restore;
-		this.showPanels(state.left, false);
+		this.panelEls.restoreRight = restoreRight;
+		// Before panels hid one at a time, both off meant everything hidden.
+		if (!state.left && !state.right && state.hidden === undefined) Object.assign(state, { left: true, right: true, hidden: true });
+		this.applyPanels();
 		const observer = new ResizeObserver(() => this.updateInsets());
 		observer.observe(left);
 		observer.observe(right);
@@ -1226,6 +1245,34 @@ export class DesignView extends TextFileView {
 		} else {
 			p.title.createSpan({ text: p.labels.get(id) ?? "" });
 		}
+		if (id === "comments") {
+			const shown = !this.plugin.settings.commentPinsHidden;
+			const b = p.actions.createEl("button", { cls: "clickable-icon dc-co-pins-toggle", attr: { "aria-label": shown ? "Hide comments on the canvas" : "Show comments on the canvas" } });
+			setIcon(b, shown ? "eye" : "eye-off");
+			setTooltip(b, shown ? "Hide comments on the canvas" : "Show comments on the canvas");
+			b.toggleClass("is-active", !shown);
+			b.addEventListener("click", () => this.setCommentPins(!!this.plugin.settings.commentPinsHidden));
+		}
+	}
+
+	/** Shows or hides the comment pins on the canvas, remembered for every design. */
+	setCommentPins(show: boolean): void {
+		const s = this.plugin.settings;
+		this.comments?.setPinsHidden(!show);
+		if (!!s.commentPinsHidden === !show) return;
+		s.commentPinsHidden = !show;
+		void this.plugin.saveSettings();
+		if (this.currentTab === "comments") this.updatePanelTitle();
+	}
+
+	/** Comment mode on or off; turning it on shows the pins and the Comments tab. */
+	private setCommenting(on: boolean): void {
+		const c = this.comments;
+		if (!c) return;
+		c.setMode(on);
+		if (!on) return;
+		this.setCommentPins(true);
+		if (!this.plugin.settings.panels.hidden) this.openLeft("comments");
 	}
 
 	showTab(id: string, save = true): void {
@@ -1235,6 +1282,7 @@ export class DesignView extends TextFileView {
 		for (const [k, el] of p.bodies) el.toggleClass("is-hidden", k !== id);
 		this.assets?.setVisible(id === "assets");
 		this.notes?.setVisible(id === "notes");
+		this.commentList?.setVisible(id === "comments");
 		PagePopover.open?.hide();
 		this.currentTab = id;
 		this.updatePanelTitle();
@@ -1315,8 +1363,7 @@ export class DesignView extends TextFileView {
 
 	/** Adds a page after the current one and opens the switcher to name it. */
 	addPage(): void {
-		if (!this.plugin.settings.panels.left) this.showPanels(true);
-		this.showTab("layers");
+		this.openLeft("layers");
 		const title = this.panelEls?.title;
 		if (title) new PagePopover(title, this.editor, true);
 		else this.editor.addPage();
@@ -1328,24 +1375,51 @@ export class DesignView extends TextFileView {
 		this.editor.showPage(pages[(i + d + pages.length) % pages.length]);
 	}
 
-	/** Shows or hides both floating panels, for a clear view of the canvas. */
+	/** ⌘\\: hides everything for a clear canvas, or brings everything back. */
 	togglePanels(): void {
-		this.showPanels(!this.plugin.settings.panels.left);
+		const p = this.plugin.settings.panels;
+		const allBack = p.hidden || (!p.left && !p.right);
+		if (allBack) Object.assign(p, { hidden: false, left: true, right: true });
+		else p.hidden = true;
+		void this.plugin.saveSettings();
+		this.applyPanels();
 	}
 
-	private showPanels(show: boolean, save = true): void {
+	/** Shows or hides one panel. Showing one also brings back the toolbar if everything was hidden. */
+	setPanel(side: "left" | "right", show: boolean): void {
+		const p = this.plugin.settings.panels;
+		if (show && p.hidden) {
+			p.hidden = false;
+			// Coming back from hiding everything shows only the panel asked for, if the other was closed before.
+		}
+		if (p[side] === show && !show) return;
+		p[side] = show;
+		void this.plugin.saveSettings();
+		this.applyPanels();
+	}
+
+	/** Shows the left panel on a tab, for buttons that lead to one. */
+	private openLeft(tab: string): void {
+		if (this.plugin.settings.panels.hidden || !this.plugin.settings.panels.left) this.setPanel("left", true);
+		this.showTab(tab);
+	}
+
+	private applyPanels(): void {
 		const p = this.panelEls;
 		if (!p) return;
-		p.left.toggleClass("is-hidden", !show);
-		p.right.toggleClass("is-hidden", !show);
-		p.restore?.toggleClass("is-hidden", show);
-		// Hidden means everything: the toolbar and zoom control too, for a clear canvas.
-		p.left.parentElement?.toggleClass("is-ui-hidden", !show);
-		if (save) {
-			this.plugin.settings.panels.left = show;
-			this.plugin.settings.panels.right = show;
-			void this.plugin.saveSettings();
+		const s = this.plugin.settings.panels;
+		const all = !!s.hidden;
+		p.left.toggleClass("is-hidden", all || !s.left);
+		p.right.toggleClass("is-hidden", all || !s.right);
+		p.restore?.toggleClass("is-hidden", !all && s.left);
+		p.restoreRight?.toggleClass("is-hidden", all || s.right);
+		if (p.restore) {
+			const tip = all ? "Show panels and toolbar (⌘\\)" : "Show the layers panel";
+			setTooltip(p.restore, tip, { placement: "right" });
+			p.restore.setAttr("aria-label", tip);
 		}
+		// Hidden means everything: the toolbar and zoom control too, for a clear canvas.
+		p.left.parentElement?.toggleClass("is-ui-hidden", all);
 		this.updateInsets();
 	}
 
@@ -1354,9 +1428,12 @@ export class DesignView extends TextFileView {
 	 * every design. Double-click the edge to go back to the usual width;
 	 * with the edge focused, the arrow keys change it too.
 	 */
-	private buildPanelResizer(panel: HTMLElement, root: HTMLElement): void {
-		const DEFAULT = 240;
-		const MIN = 200;
+	private buildPanelResizer(panel: HTMLElement, root: HTMLElement, side: "left" | "right" = "left"): void {
+		const DEFAULT = side === "left" ? 240 : 256;
+		const MIN = side === "left" ? 200 : 240;
+		const key = side === "left" ? "leftWidth" : "rightWidth";
+		// Dragging away from the panel's own side widens it.
+		const sign = side === "left" ? 1 : -1;
 		// At most half the view (before the view has a size, the largest allowed).
 		const max = () => {
 			const w = root.getBoundingClientRect().width;
@@ -1364,18 +1441,18 @@ export class DesignView extends TextFileView {
 		};
 		const apply = (w: number) => {
 			const width = Math.round(Math.max(MIN, Math.min(max(), w)));
-			root.style.setProperty("--dc-left-width", `${width}px`);
+			root.style.setProperty(`--dc-${side}-width`, `${width}px`);
 			handle.setAttr("aria-valuenow", String(width));
 			this.updateInsets();
 			return width;
 		};
 		const save = (w: number) => {
-			this.plugin.settings.panels.leftWidth = w === DEFAULT ? undefined : w;
+			this.plugin.settings.panels[key] = w === DEFAULT ? undefined : w;
 			void this.plugin.saveSettings();
 		};
-		const handle = panel.createDiv({ cls: "dc-float-resize", attr: { role: "separator", "aria-orientation": "vertical", "aria-label": "Panel width", "aria-valuemin": String(MIN), tabindex: "0" } });
-		setTooltip(handle, "Drag to resize. Double-click to reset.", { placement: "right", delay: 600 });
-		window.requestAnimationFrame(() => apply(this.plugin.settings.panels.leftWidth ?? DEFAULT));
+		const handle = panel.createDiv({ cls: `dc-float-resize is-${side}`, attr: { role: "separator", "aria-orientation": "vertical", "aria-label": "Panel width", "aria-valuemin": String(MIN), tabindex: "0" } });
+		setTooltip(handle, "Drag to resize. Double-click to reset.", { placement: side === "left" ? "right" : "left", delay: 600 });
+		window.requestAnimationFrame(() => apply(this.plugin.settings.panels[key] ?? DEFAULT));
 		handle.addEventListener("pointerdown", (e) => {
 			if (e.button !== 0) return;
 			e.preventDefault();
@@ -1384,7 +1461,7 @@ export class DesignView extends TextFileView {
 			const start = panel.getBoundingClientRect().width;
 			root.addClass("is-resizing-panel");
 			let width = start;
-			const move = (ev: PointerEvent) => (width = apply(start + ev.clientX - startX));
+			const move = (ev: PointerEvent) => (width = apply(start + sign * (ev.clientX - startX)));
 			const up = () => {
 				handle.removeEventListener("pointermove", move);
 				handle.removeEventListener("pointerup", up);
@@ -1402,7 +1479,7 @@ export class DesignView extends TextFileView {
 			e.preventDefault();
 			e.stopPropagation();
 			const step = e.shiftKey ? 48 : 16;
-			save(apply(panel.getBoundingClientRect().width + (e.key === "ArrowRight" ? step : -step)));
+			save(apply(panel.getBoundingClientRect().width + sign * (e.key === "ArrowRight" ? step : -step)));
 		});
 	}
 

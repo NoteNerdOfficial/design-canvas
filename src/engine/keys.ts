@@ -21,6 +21,8 @@ export interface KeyHost {
 	toggleLinks?(): void;
 	/** Switches the right panel to prototyping and back. */
 	togglePrototype?(): void;
+	/** Shows or hides the comment pins on the canvas. */
+	toggleCommentPins?(): void;
 	/** Turns comment mode on or off; with on false, says whether it was on. */
 	commentMode?(on?: boolean): boolean;
 }
@@ -161,6 +163,7 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 	}
 	if (code === "KeyE" && e.shiftKey && !mod && !e.altKey && host.togglePrototype) return run(() => host.togglePrototype?.());
 	if (code === "KeyP" && e.shiftKey && !mod && !e.altKey && host.toggleLinks) return run(() => host.toggleLinks?.());
+	if (code === "KeyC" && !mod && e.shiftKey && !e.altKey && host.toggleCommentPins) return run(() => host.toggleCommentPins?.());
 	if (code === "KeyC" && !mod && !e.shiftKey && !e.altKey && host.commentMode) return run(() => host.commentMode?.(true));
 
 	switch (key) {

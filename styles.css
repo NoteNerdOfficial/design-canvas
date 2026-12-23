@@ -150,7 +150,12 @@ body.dc-scrubbing * {
 
 .dc-float-right {
 	right: 12px;
-	width: 256px;
+	width: var(--dc-right-width, 256px);
+}
+
+/* With the properties panel closed, the zoom control makes room for the button that reopens it. */
+.dc-root:has(.dc-float-restore.is-right:not(.is-hidden)) .dc-zoom {
+	right: 46px;
 }
 
 /* Narrow tabs: the panels stop above the toolbar. */
@@ -455,6 +460,7 @@ button.dc-float-title-button:hover {
 	position: absolute;
 	top: 12px;
 	left: 12px;
+	color: var(--text-muted);
 	z-index: 2;
 	background: var(--background-primary);
 	border: 1px solid var(--background-modifier-border);
@@ -2257,6 +2263,11 @@ kbd.dc-kbd {
 	max-width: 220px;
 }
 
+.dc-float-restore.is-right.clickable-icon {
+	left: auto;
+	right: 12px;
+}
+
 /* Everything hidden for a clear canvas; a faint button brings it back. */
 .dc-root.is-ui-hidden .dc-toolbar,
 .dc-root.is-ui-hidden .dc-zoom {
@@ -3215,6 +3226,12 @@ button.dc-point-done:hover {
 	touch-action: none;
 }
 
+/* The right panel's handle is on its left edge. */
+.dc-float-resize.is-right {
+	right: auto;
+	left: 0;
+}
+
 .dc-float-resize::after {
 	content: "";
 	position: absolute;
@@ -3225,6 +3242,11 @@ button.dc-point-done:hover {
 	border-radius: 1px;
 	background: transparent;
 	transition: background-color 150ms ease-out;
+}
+
+.dc-float-resize.is-right::after {
+	right: auto;
+	left: 2px;
 }
 
 .dc-float-resize:hover::after,
@@ -5132,8 +5154,8 @@ button.dc-inspect-row:hover {
 .dc-comment-pins,
 .dc-co-pop,
 .dc-co-panel {
-	--dc-co-pin: #d4421e;
-	--dc-co-pin-soft: rgba(212, 66, 30, 0.1);
+	--dc-co-pin: var(--interactive-accent);
+	--dc-co-pin-soft: color-mix(in srgb, var(--interactive-accent) 10%, transparent);
 	--dc-co-done: #6b7076;
 	--dc-co-ease: cubic-bezier(0.22, 1, 0.36, 1);
 	--dc-co-high-fg: #a3123f;
@@ -5150,7 +5172,7 @@ button.dc-inspect-row:hover {
 .theme-dark .dc-comment-pins,
 .theme-dark .dc-co-pop,
 .theme-dark .dc-co-panel {
-	--dc-co-pin-soft: rgba(212, 66, 30, 0.18);
+	--dc-co-pin-soft: color-mix(in srgb, var(--interactive-accent) 18%, transparent);
 	--dc-co-done: #7d858e;
 	--dc-co-high-fg: #ff9ab8;
 	--dc-co-high-bg: rgba(224, 37, 94, 0.16);
@@ -5215,6 +5237,10 @@ button.dc-inspect-row:hover {
 	stroke: var(--background-primary);
 }
 
+.dc-comment-pin[data-resolved] span {
+	color: #fff;
+}
+
 .dc-comment-pin[data-resolved] svg path {
 	fill: var(--dc-co-done);
 }
@@ -5228,7 +5254,7 @@ button.dc-inspect-row:hover {
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	color: #fff;
+	color: var(--text-on-accent);
 	font-size: 12px;
 	font-weight: 650;
 	font-variant-numeric: tabular-nums;
@@ -5585,7 +5611,7 @@ button.dc-co-pri {
 	align-items: center;
 	gap: 6px;
 	background: var(--dc-co-pin);
-	color: #fff;
+	color: var(--text-on-accent);
 }
 
 .dc-co-pop button.dc-co-primary:hover {
@@ -5628,8 +5654,8 @@ button.dc-co-pri {
 	height: 15px;
 	padding: 0 4px;
 	border-radius: 8px;
-	background: #d4421e;
-	color: #fff;
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
 	font-size: 9.5px;
 	font-weight: 700;
 	line-height: 15px;
@@ -5638,7 +5664,7 @@ button.dc-co-pri {
 	pointer-events: none;
 }
 
-/* Comments in the Notes tab. */
+/* The Comments tab. */
 .dc-co-panel-head {
 	padding: 2px 4px 8px;
 }
@@ -5648,13 +5674,14 @@ button.dc-co-pri {
 	font-weight: var(--font-semibold);
 }
 
+/* All, Open, Resolved: the same pill as the panel tabs, the chosen one raised in it. */
 .dc-co-filter {
 	display: flex;
 	gap: 2px;
 	padding: 2px;
-	margin: 0 0 6px;
-	border: 1px solid var(--background-modifier-border);
-	border-radius: 999px;
+	margin: 0 0 8px;
+	border-radius: 8px;
+	background: var(--background-modifier-hover);
 }
 
 .dc-co-panel button.dc-co-filter-opt {
@@ -5665,20 +5692,25 @@ button.dc-co-pri {
 	gap: 5px;
 	height: 24px;
 	padding: 0 8px;
-	border-radius: 999px;
+	border-radius: 6px;
 	background: transparent;
 	box-shadow: none;
 	color: var(--text-muted);
 	font-size: var(--font-ui-smaller);
+	transition: background-color 150ms ease-out, color 150ms ease-out;
 }
 
 .dc-co-panel button.dc-co-filter-opt:hover {
-	background: var(--background-modifier-hover);
+	background: transparent;
+	color: var(--text-normal);
 }
 
-.dc-co-panel button.dc-co-filter-opt.is-active {
-	background: var(--dc-co-pin);
-	color: #fff;
+.dc-co-panel button.dc-co-filter-opt.is-active,
+.dc-co-panel button.dc-co-filter-opt.is-active:hover {
+	background: var(--background-primary);
+	color: var(--interactive-accent);
+	box-shadow: var(--shadow-s);
+	font-weight: var(--font-semibold);
 }
 
 .dc-co-filter-n {
@@ -5715,7 +5747,7 @@ button.dc-co-pri {
 	margin-top: 1px;
 	border-radius: 50%;
 	background: var(--dc-co-pin);
-	color: #fff;
+	color: var(--text-on-accent);
 	font-size: 11px;
 	font-weight: 650;
 	font-variant-numeric: tabular-nums;
@@ -6062,4 +6094,45 @@ button.dc-co-pri {
 
 .dc-history-setup-sub {
 	font-size: var(--font-ui-small);
+}
+
+.dc-comment-pins.is-hidden {
+	display: none;
+}
+
+/* The Comments tab with nothing in it yet. */
+.dc-co-start {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 6px;
+	padding: 32px 20px;
+	text-align: center;
+}
+
+.dc-co-start-icon {
+	display: flex;
+	color: var(--interactive-accent);
+	margin-bottom: 4px;
+}
+
+.dc-co-start-icon svg {
+	width: 22px;
+	height: 22px;
+}
+
+.dc-co-start-title {
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-semibold);
+	color: var(--text-normal);
+}
+
+.dc-co-start-text {
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+	line-height: 1.45;
+}
+
+.dc-comments-tab .dc-co-panel {
+	padding-top: 4px;
 }
