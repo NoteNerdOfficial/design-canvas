@@ -1,4 +1,4 @@
-import { setIcon } from "obsidian";
+import { setIcon, setTooltip } from "obsidian";
 import type { Editor } from "../engine/editor";
 import { PopMenu } from "./popover";
 
@@ -151,70 +151,117 @@ export class PagesPanel {
 	}
 }
 
+export interface PagesSectionState {
+	/** Open or folded; unset follows the design (open when it has more than one page). */
+	open?: boolean;
+	/** Height of the list when open, in pixels. */
+	height?: number;
+}
+
 /**
- * The page switcher under the layers panel's title: the pages, with
- * everything the list can do, and Add page at the foot.
+ * Pages at the top of the Layers tab: a header (fold, count, add page),
+ * the list, and a handle under it to make the list taller or shorter.
+ * Folded, the header names the current page and clicking it opens the list.
  */
-export class PagePopover {
-	static open: PagePopover | null = null;
-	onHide: (() => void) | null = null;
-	private readonly el: HTMLElement;
+export class PagesSection {
+	private readonly head: HTMLElement;
+	private readonly label: HTMLElement;
+	private readonly countEl: HTMLElement;
+	private readonly chevron: HTMLElement;
+	private readonly body: HTMLElement;
 	private readonly panel: PagesPanel;
-	private readonly cleanup: (() => void)[] = [];
+	private readonly off: (() => void)[] = [];
 
-	constructor(private readonly anchor: HTMLElement, editor: Editor, addFirst = false) {
-		PagePopover.open?.hide();
-		PagePopover.open = this;
-		const doc = anchor.doc;
-		this.el = doc.body.createDiv({ cls: "dc-pop dc-page-pop" });
-		const head = this.el.createDiv({ cls: "dc-page-pop-head" });
-		head.createSpan({ text: "Pages" });
-		head.createSpan({ cls: "dc-page-pop-count", text: String(editor.doc.pages.length) });
-		this.panel = new PagesPanel(this.el.createDiv(), editor);
-		this.panel.onPick = () => this.hide();
-		this.panel.setVisible(true);
-		const add = this.el.createDiv({ cls: "dc-pop-item dc-page-add" });
-		setIcon(add.createSpan({ cls: "dc-pop-icon" }), "plus");
-		add.createSpan({ cls: "dc-pop-title", text: "Add page" });
-		add.addEventListener("click", () => this.panel.add());
-		this.place();
-		const down = (e: PointerEvent) => {
-			const t = e.target as HTMLElement;
-			// Clicks in this popover, its own menus, or on the title that opened it leave it open.
-			if (this.el.contains(t) || t.closest?.(".dc-pop") || anchor.contains(t)) return;
-			this.hide();
-		};
-		const key = (e: KeyboardEvent) => {
-			if (e.key === "Escape" && !this.el.querySelector(".dc-page-rename") && !PopMenu.open) {
-				e.stopPropagation();
-				this.hide();
-			}
-		};
-		const resize = () => this.hide();
-		doc.addEventListener("pointerdown", down, true);
-		doc.addEventListener("keydown", key, true);
-		doc.defaultView?.addEventListener("resize", resize);
-		this.cleanup.push(
-			() => doc.removeEventListener("pointerdown", down, true),
-			() => doc.removeEventListener("keydown", key, true),
-			() => doc.defaultView?.removeEventListener("resize", resize),
-			editor.on("doc", () => window.requestAnimationFrame(() => this.el.isConnected && this.place())),
-		);
-		if (addFirst) this.panel.add();
+	constructor(
+		private readonly el: HTMLElement,
+		private readonly editor: Editor,
+		private readonly state: () => PagesSectionState,
+		private readonly save: (next: PagesSectionState) => void,
+	) {
+		el.addClass("dc-pages-section");
+		this.head = el.createDiv({ cls: "dc-pages-head", attr: { role: "button", tabindex: "0" } });
+		this.chevron = this.head.createSpan({ cls: "dc-pages-chevron" });
+		setIcon(this.chevron, "chevron-right");
+		this.label = this.head.createSpan({ cls: "dc-pages-label" });
+		this.countEl = this.head.createSpan({ cls: "dc-pages-count" });
+		const add = this.head.createSpan({ cls: "dc-pages-add clickable-icon", attr: { "aria-label": "Add page", role: "button" } });
+		setIcon(add, "plus");
+		add.addEventListener("click", (e) => {
+			e.stopPropagation();
+			this.add();
+		});
+		this.head.addEventListener("click", () => this.setOpen(!this.isOpen()));
+		this.head.addEventListener("keydown", (e) => {
+			if (e.key !== "Enter" && e.key !== " ") return;
+			e.preventDefault();
+			this.setOpen(!this.isOpen());
+		});
+		this.body = el.createDiv({ cls: "dc-pages-body" });
+		this.panel = new PagesPanel(this.body, editor);
+		const grip = el.createDiv({ cls: "dc-pages-grip", attr: { "aria-label": "Drag to resize the pages list" } });
+		grip.addEventListener("pointerdown", (e) => this.resize(e, grip));
+		this.off.push(editor.on("page", () => this.update()), editor.on("doc", (info) => !info?.live && this.update()));
+		this.update();
 	}
 
-	hide(): void {
-		if (PagePopover.open === this) PagePopover.open = null;
-		for (const fn of this.cleanup.splice(0)) fn();
+	dispose(): void {
+		for (const fn of this.off) fn();
 		this.panel.dispose();
-		this.el.remove();
-		this.onHide?.();
 	}
 
-	private place(): void {
-		const a = this.anchor.getBoundingClientRect();
-		this.el.style.left = `${a.left}px`;
-		this.el.style.top = `${a.bottom + 4}px`;
-		this.el.style.width = `${Math.max(220, a.width)}px`;
+	isOpen(): boolean {
+		return this.state().open ?? this.editor.doc.pages.length > 1;
+	}
+
+	setOpen(open: boolean): void {
+		this.save({ ...this.state(), open });
+		this.update();
+	}
+
+	/** Adds a page after the current one, with the list open to name it. */
+	add(): void {
+		if (!this.isOpen()) this.setOpen(true);
+		this.panel.add();
+		this.update();
+	}
+
+	private update(): void {
+		const open = this.isOpen();
+		const n = this.editor.doc.pages.length;
+		this.el.toggleClass("is-open", open);
+		this.head.setAttr("aria-expanded", String(open));
+		// Folded, the header says which page is showing; open, the list does.
+		this.label.setText(open ? "Pages" : this.editor.page.name);
+		this.label.toggleClass("is-page", !open);
+		this.countEl.setText(open || n > 1 ? String(n) : "");
+		setTooltip(this.head, open ? "Hide pages" : n > 1 ? `Page ${this.editor.doc.pages.indexOf(this.editor.pageId) + 1} of ${n}: show all pages` : "Show pages");
+		this.el.setCssProps({ "--dc-pages-height": `${this.state().height ?? 132}px` });
+		this.panel.setVisible(open);
+	}
+
+	private resize(e: PointerEvent, grip: HTMLElement): void {
+		if (!this.isOpen()) return;
+		e.preventDefault();
+		const start = e.clientY;
+		const from = this.body.getBoundingClientRect().height;
+		// Room for at least one row, and never more than most of the panel.
+		const max = Math.max(80, (this.el.parentElement?.getBoundingClientRect().height ?? 600) * 0.7);
+		let height = from;
+		grip.setPointerCapture(e.pointerId);
+		grip.addClass("is-dragging");
+		const move = (ev: PointerEvent) => {
+			height = Math.round(Math.min(max, Math.max(36, from + ev.clientY - start)));
+			this.el.setCssProps({ "--dc-pages-height": `${height}px` });
+		};
+		const up = () => {
+			grip.removeEventListener("pointermove", move);
+			grip.removeEventListener("pointerup", up);
+			grip.removeEventListener("pointercancel", up);
+			grip.removeClass("is-dragging");
+			this.save({ ...this.state(), height });
+		};
+		grip.addEventListener("pointermove", move);
+		grip.addEventListener("pointerup", up);
+		grip.addEventListener("pointercancel", up);
 	}
 }

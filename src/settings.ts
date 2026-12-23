@@ -14,7 +14,7 @@ export interface DesignCanvasSettings {
 	/** Folder of decision templates; empty uses a Decisions folder in the template folder. */
 	decisionTemplateFolder: string;
 	/** Floating panels the user collapsed, and the left panel's open tab. */
-	panels: { left: boolean; right: boolean; tab: string; leftWidth?: number; rightWidth?: number; /** Everything hidden for a clear canvas (⌘\\), whatever each panel is set to. */ hidden?: boolean; folded?: Record<string, boolean> };
+	panels: { left: boolean; right: boolean; tab: string; leftWidth?: number; rightWidth?: number; /** Everything hidden for a clear canvas (⌘\\), whatever each panel is set to. */ hidden?: boolean; folded?: Record<string, boolean>; /** The Pages section at the top of the Layers tab. */ pages?: { open?: boolean; height?: number } };
 	/** Show a small map of the page in the canvas's corner. */
 	minimap?: boolean;
 	/** Show a character on the canvas that follows what an agent is doing. */

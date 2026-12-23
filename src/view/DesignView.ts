@@ -18,7 +18,7 @@ import { FindBox } from "./find";
 import { PopMenu, closeMenus } from "./popover";
 import type { PenEditMode } from "../engine/pen";
 import type { ExportFormat, PanelMode } from "./properties";
-import { PagePopover } from "./pages";
+import { PagesSection } from "./pages";
 import { DesignSystemsModal } from "./design-systems-modal";
 import { importSvg } from "../engine/svg-import";
 import { AgentCompanion, Expression, Mood } from "./agent-companion";
@@ -121,6 +121,7 @@ export class DesignView extends TextFileView {
 	readonly viewer = Platform.isMobile;
 	private viewerInput: ViewerInput | null = null;
 	private layers: LayersPanel | null = null;
+	private pagesSection: PagesSection | null = null;
 	private props: PropertiesPanel | null = null;
 	private toolbarEl: HTMLElement | null = null;
 	private canvasEl: HTMLCanvasElement | null = null;
@@ -593,7 +594,21 @@ export class DesignView extends TextFileView {
 				this.openLeft("notes");
 			},
 		});
-		this.layers = new LayersPanel(layersEl, this.editor);
+		// The Layers tab: pages on top (fixed), the layer list under them (scrolls).
+		layersEl.addClass("dc-layers-tab");
+		const pagesEl = layersEl.createDiv();
+		const listEl = layersEl.createDiv({ cls: "dc-layers-scroll" });
+		this.pagesSection = new PagesSection(
+			pagesEl,
+			this.editor,
+			() => this.plugin.settings.panels.pages ?? {},
+			(next) => {
+				this.plugin.settings.panels.pages = next;
+				void this.plugin.saveSettings();
+			},
+		);
+		this.register(() => this.pagesSection?.dispose());
+		this.layers = new LayersPanel(listEl, this.editor);
 		this.props = new PropertiesPanel(propsEl, this.editor, {
 			app: this.app,
 			exportSelection: (f) => (f === "code" ? this.showCode() : void this.exportSelection(f)),
@@ -802,7 +817,6 @@ export class DesignView extends TextFileView {
 		this.renderer?.dispose();
 		this.layers?.dispose();
 		this.assets?.dispose();
-		PagePopover.open?.hide();
 		for (const { c } of this.companions.values()) c.dispose();
 		this.companions.clear();
 		closeMenus();
@@ -1340,36 +1354,14 @@ export class DesignView extends TextFileView {
 		this.showTab(this.plugin.settings.panels.tab, false);
 	}
 
-	/**
-	 * The header's title: on Layers, the current page, which opens the page
-	 * switcher (pages, rename, reorder, add); elsewhere the panel's name.
-	 */
+	/** The header's title: the open tab's name. Pages have their own section in the Layers tab. */
 	private updatePanelTitle(): void {
 		const p = this.panelEls;
 		if (!p) return;
 		const id = this.currentTab;
 		p.title.empty();
 		p.actions.empty();
-		const ed = this.editor;
-		if (id === "layers") {
-			const b = p.title.createEl("button", { cls: "dc-float-title-button" });
-			b.setAttr("aria-haspopup", "true");
-			b.setAttr("aria-expanded", "false");
-			setIcon(b.createSpan({ cls: "dc-float-title-icon" }), "file");
-			b.createSpan({ cls: "dc-float-title-name", text: ed.page.name });
-			setIcon(b.createSpan({ cls: "dc-float-title-chevron" }), "chevron-down");
-			const n = ed.doc.pages.length;
-			setTooltip(b, n > 1 ? `Page ${ed.doc.pages.indexOf(ed.pageId) + 1} of ${n}` : "Pages");
-			b.addEventListener("click", () => {
-				if (PagePopover.open) PagePopover.open.hide();
-				else {
-					b.setAttr("aria-expanded", "true");
-					new PagePopover(p.title, ed).onHide = () => b.isConnected && b.setAttr("aria-expanded", "false");
-				}
-			});
-		} else {
-			p.title.createSpan({ text: p.labels.get(id) ?? "" });
-		}
+		p.title.createSpan({ text: id === "layers" ? "Layers" : (p.labels.get(id) ?? "") });
 	}
 
 	/** Shows or hides the comment pins on the canvas, remembered for every design. */
@@ -1400,7 +1392,6 @@ export class DesignView extends TextFileView {
 		this.assets?.setVisible(id === "assets");
 		this.notes?.setVisible(id === "notes");
 		this.commentList?.setVisible(id === "comments");
-		PagePopover.open?.hide();
 		this.currentTab = id;
 		this.updatePanelTitle();
 		for (const b of Array.from(p.tabs.children) as HTMLElement[]) b.toggleClass("is-active", b.dataset.tab === id);
@@ -1478,11 +1469,10 @@ export class DesignView extends TextFileView {
 		for (const { c } of this.companions.values()) c.hide();
 	}
 
-	/** Adds a page after the current one and opens the switcher to name it. */
+	/** Adds a page after the current one, in the Layers tab's Pages section, ready to name. */
 	addPage(): void {
 		this.openLeft("layers");
-		const title = this.panelEls?.title;
-		if (title) new PagePopover(title, this.editor, true);
+		if (this.pagesSection) this.pagesSection.add();
 		else this.editor.addPage();
 	}
 

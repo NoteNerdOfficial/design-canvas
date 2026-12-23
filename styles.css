@@ -200,58 +200,6 @@ body.dc-scrubbing * {
 	text-overflow: ellipsis;
 }
 
-button.dc-float-title-button {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	min-width: 0;
-	max-width: 100%;
-	height: 28px;
-	margin-left: -6px;
-	padding: 0 6px 0 6px;
-	border-radius: 7px;
-	background: transparent;
-	box-shadow: none;
-	font: inherit;
-	color: inherit;
-	transition: background-color 150ms ease-out;
-}
-
-.dc-float-title-icon {
-	flex: none;
-	display: flex;
-	color: var(--text-muted);
-}
-
-.dc-float-title-icon svg {
-	width: 14px;
-	height: 14px;
-}
-
-button.dc-float-title-button[aria-expanded="true"] {
-	background: var(--background-modifier-hover);
-}
-
-.dc-float-title-name {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-
-button.dc-float-title-button:hover {
-	background: var(--background-modifier-hover);
-}
-
-.dc-float-title-chevron {
-	display: flex;
-	color: var(--text-faint);
-}
-
-.dc-float-title-chevron svg {
-	width: 12px;
-	height: 12px;
-}
-
 .dc-float-actions,
 .dc-float-tabs {
 	flex: none;
@@ -302,6 +250,138 @@ button.dc-float-title-button:hover {
 .dc-float-tab svg {
 	width: 15px;
 	height: 15px;
+}
+
+/* The Layers tab: the Pages section stays put, the layer list scrolls under it. */
+.dc-float-body.dc-layers-tab:not(.is-hidden) {
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+}
+
+.dc-layers-scroll {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	overflow-x: hidden;
+}
+
+.dc-pages-section {
+	flex: none;
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.dc-pages-head {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	height: 30px;
+	margin: 4px 6px 2px;
+	padding: 0 4px 0 2px;
+	border-radius: 6px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	font-weight: var(--font-semibold);
+	cursor: var(--cursor);
+	user-select: none;
+}
+
+.dc-pages-head:hover {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+}
+
+.dc-pages-head:focus-visible {
+	box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
+	outline: none;
+}
+
+.dc-pages-chevron {
+	display: flex;
+	color: var(--text-faint);
+	transition: transform 120ms ease-out;
+}
+
+.dc-pages-chevron svg {
+	width: 14px;
+	height: 14px;
+}
+
+.dc-pages-section.is-open .dc-pages-chevron {
+	transform: rotate(90deg);
+}
+
+.dc-pages-label {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* Folded, the header names the page that is showing, in the list's own type. */
+.dc-pages-label.is-page {
+	color: var(--text-normal);
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-medium);
+}
+
+.dc-pages-count {
+	color: var(--text-faint);
+	font-weight: var(--font-normal);
+	font-variant-numeric: tabular-nums;
+}
+
+.dc-pages-add.clickable-icon {
+	display: flex;
+	padding: 3px;
+	margin-left: 2px;
+}
+
+.dc-pages-add svg {
+	width: 14px;
+	height: 14px;
+}
+
+.dc-pages-body {
+	display: none;
+}
+
+.dc-pages-section.is-open .dc-pages-body {
+	display: block;
+	height: var(--dc-pages-height, 132px);
+	overflow-y: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.dc-pages-chevron {
+		transition: none;
+	}
+}
+
+/* The handle under the list: drag it to make the list taller or shorter. */
+.dc-pages-grip {
+	display: none;
+	height: 6px;
+	margin-bottom: -3px;
+	position: relative;
+	z-index: 1;
+	cursor: row-resize;
+}
+
+.dc-pages-section.is-open .dc-pages-grip {
+	display: block;
+}
+
+.dc-pages-grip:hover::after,
+.dc-pages-grip.is-dragging::after {
+	content: "";
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 2px;
+	height: 2px;
+	background: var(--interactive-accent);
 }
 
 /* Pages list. */
@@ -387,50 +467,6 @@ button.dc-float-title-button:hover {
 
 .dc-page-row:hover .dc-page-count {
 	display: none;
-}
-
-/* The page switcher under the layers panel's title. */
-.dc-pop.dc-page-pop {
-	padding: 4px 0 4px;
-}
-
-.dc-page-pop .dc-pages-list {
-	padding: 0 4px;
-}
-
-.dc-page-pop-head {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	padding: 6px 12px 6px;
-	font-size: var(--font-ui-smaller);
-	font-weight: var(--font-medium);
-	color: var(--text-muted);
-}
-
-.dc-page-pop-count {
-	font-variant-numeric: tabular-nums;
-	color: var(--text-faint);
-}
-
-.dc-page-pop .dc-page-add {
-	margin: 4px 4px 0;
-	color: var(--text-muted);
-	position: relative;
-}
-
-.dc-page-pop .dc-page-add::before {
-	content: "";
-	position: absolute;
-	left: 4px;
-	right: 4px;
-	top: -3px;
-	border-top: 1px solid var(--background-modifier-border);
-}
-
-.dc-page-pop .dc-page-add:hover {
-	background: var(--background-modifier-hover);
-	color: var(--text-normal);
 }
 
 .dc-float-title-count {
@@ -1826,7 +1862,6 @@ kbd.dc-kbd {
 
 /* Viewer (phones and tablets) */
 
-
 .dc-viewer .dc-canvas {
 	touch-action: none;
 	-webkit-touch-callout: none;
@@ -2384,7 +2419,6 @@ kbd.dc-kbd {
   to { transform: scale(3.4); opacity: 0; }
 }
 
-
 /* The agent's cursor (browser/agentCursor.ts), in pixel art: a pointer whose
    tip sits on the point it acted at, a companion in the agent's colour that
    never stands still, and a speech bubble. Nothing here takes pointer events. */
@@ -2842,13 +2876,11 @@ kbd.dc-kbd {
     animation: none;
   }
 
-
   .dc-agent .buddy-frame-1,
   .dc-agent-ripple {
     opacity: 0;
   }
 }
-
 
 /* ---------------------------------------------------------------- design systems picker */
 .dc-systems-modal {

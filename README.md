@@ -19,7 +19,7 @@ An infinite canvas with pages, frames and the tools you would expect, laid out w
 **Canvas and tools**
 - Move, scale, frame, rectangle, ellipse, polygon, star, line, arrow, pen, text, icon, image and sticky note tools
 - Smart guides, equal-spacing guides, distance measuring, pixel grid and snapping
-- Pages, a layers panel with drag to reorder (click a layer to select it and bring it into view, a frame or group again to open or close it; auto layout frames show which way they flow: stacked, side by side or a grid, and hovering one shows its padding, gaps and children on the canvas), find, align and distribute
+- Pages listed at the top of the Layers tab (fold them to a single row, drag the edge to resize, + to add), a layers panel with drag to reorder (click a layer to select it and bring it into view, a frame or group again to open or close it; auto layout frames show which way they flow: stacked, side by side or a grid, and hovering one shows its padding, gaps and children on the canvas), find, align and distribute
 - Two floating panels you can widen by dragging their edge and hide one at a time; `⌘ \` hides everything, toolbar included, and brings it all back
 - A toolbar you can put on any edge: drag its grip to the top, bottom or either side (it sits beside the panel there), or right-click it and pick a position
 
