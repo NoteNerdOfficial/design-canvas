@@ -211,7 +211,9 @@ export class BuildCodeModal extends Modal {
 				if (!(await this.host.ensureServer())) throw new Error("The agent server couldn't start. Check its port in settings.");
 				const file = this.view.file;
 				if (!file) throw new Error("The design has no file.");
-				await launchAgents(this.host, file, `Build ${n.name}`, [{ name: `Build ${n.name}`, frames: [n.id], prompt: this.prompt(), args: ["--add-dir", dir] }], this.model);
+				// Started in the codebase, Claude Code reads its CLAUDE.md and settings; an older Terminus can only open the folder to it.
+				const inCodebase = (terminusApi(this.app)?.version ?? 0) >= 3;
+				await launchAgents(this.host, file, `Build ${n.name}`, [{ name: `Build ${n.name}`, frames: [n.id], prompt: this.prompt(), ...(inCodebase ? { cwd: dir } : { args: ["--add-dir", dir] }) }], this.model);
 				new Notice(`Started an agent in Terminus to build ${n.name}.`);
 				this.close();
 			} catch (err) {

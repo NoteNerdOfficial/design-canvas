@@ -25,7 +25,8 @@ interface TerminusApi {
 	version: number;
 	startAgents(spec: {
 		group: { name: string; note?: string };
-		agents: { name: string; prompt: string; args?: string[]; color?: string }[];
+		/** cwd is taken from version 3 on. */
+		agents: { name: string; prompt: string; args?: string[]; color?: string; cwd?: string }[];
 	}): Promise<{ groupId: string; terminals: { name: string; id: string }[] }>;
 	showTerminal?(id: string): Promise<boolean>;
 }
@@ -139,7 +140,7 @@ function makeVariationFrames(ed: Editor, frameId: string, count: number): string
  * its frames (or, with no frames, to the whole design), its colour and a
  * configuration file only it is started with.
  */
-export async function launchAgents(host: TeamHost, file: TFile, group: string, specs: { name: string; frames: string[]; prompt: string; args?: string[] }[], model?: string): Promise<{ terminals: { name: string; id: string }[] }> {
+export async function launchAgents(host: TeamHost, file: TFile, group: string, specs: { name: string; frames: string[]; prompt: string; args?: string[]; cwd?: string }[], model?: string): Promise<{ terminals: { name: string; id: string }[] }> {
 	const api = terminusApi(host.app);
 	if (!api) throw new Error("Terminus isn't installed, turned on, or new enough.");
 	const adapter = host.app.vault.adapter;
@@ -155,7 +156,7 @@ export async function launchAgents(host: TeamHost, file: TFile, group: string, s
 		const rel = `${dir}/${agent.id}.json`;
 		await adapter.write(rel, JSON.stringify(config, null, 2));
 		agents.push(agent);
-		launches.push({ name: sp.name, color: color.name, prompt: sp.prompt, args: [...modelArgs(model), "--mcp-config", adapter.getFullPath(rel), "--allowedTools", "mcp__design-canvas", ...(sp.args ?? [])] });
+		launches.push({ name: sp.name, color: color.name, prompt: sp.prompt, args: [...modelArgs(model), "--mcp-config", adapter.getFullPath(rel), "--allowedTools", "mcp__design-canvas", ...(sp.args ?? [])], ...(sp.cwd ? { cwd: sp.cwd } : {}) });
 	}
 	await host.addAgents(agents);
 	const res = await api.startAgents({ group: { name: group, note: file.path }, agents: launches });
