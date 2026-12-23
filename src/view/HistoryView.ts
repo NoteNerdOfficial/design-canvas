@@ -51,6 +51,8 @@ export class HistoryView extends ItemView {
 	/** Shared by both panes, so the same spot lines up before and after: the world point at the centre, and the zoom. */
 	private cam = { x: 0, y: 0, zoom: 1 };
 	private needsFit = true;
+	/** The view was zoomed or panned by hand, so a resize keeps it rather than fitting again. */
+	private camMoved = false;
 	/** Side by side, or one view with a divider to drag between before and after. */
 	private mode: "side" | "swipe" = "side";
 	/** Where the divider is in swipe mode, from 0 (all after) to 1 (all before). */
@@ -265,7 +267,10 @@ export class HistoryView extends ItemView {
 		restore.addEventListener("click", () => void this.restore());
 
 		this.observer?.disconnect();
-		this.observer = new ResizeObserver(() => this.draw());
+		this.observer = new ResizeObserver(() => {
+			if (!this.camMoved) this.needsFit = true;
+			this.draw();
+		});
 		this.observer.observe(panes);
 	}
 
@@ -628,6 +633,7 @@ export class HistoryView extends ItemView {
 		const zoom = Math.min(16, Math.max(0.02, this.cam.zoom * factor));
 		this.cam = { zoom, x: wx - (p.x - box.width / 2) / zoom, y: wy - (p.y - box.height / 2) / zoom };
 		this.needsFit = false;
+		this.camMoved = true;
 		this.updateZoomLabel();
 		this.draw();
 	}
@@ -654,6 +660,7 @@ export class HistoryView extends ItemView {
 					this.cam.x += e.deltaX / this.cam.zoom;
 					this.cam.y += e.deltaY / this.cam.zoom;
 					this.needsFit = false;
+					this.camMoved = true;
 					this.draw();
 				}
 			},
@@ -676,6 +683,7 @@ export class HistoryView extends ItemView {
 				this.cam.x = start.cx - dx / this.cam.zoom;
 				this.cam.y = start.cy - dy / this.cam.zoom;
 				this.needsFit = false;
+				this.camMoved = true;
 				this.draw();
 			};
 			const up = (e: PointerEvent) => {
@@ -785,7 +793,10 @@ export class HistoryView extends ItemView {
 
 	private paintAll(): void {
 		if (!this.panes) return;
-		if (this.needsFit && this.fit()) this.needsFit = false;
+		if (this.needsFit && this.fit()) {
+			this.needsFit = false;
+			this.camMoved = false;
+		}
 		const swipe = this.mode === "swipe";
 		const before = { doc: this.older, ids: this.topIds(this.older), marks: this.marks(this.older, "before") };
 		const after = { doc: this.newer, ids: this.topIds(this.newer), marks: this.marks(this.newer, "after") };

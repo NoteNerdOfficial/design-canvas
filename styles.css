@@ -6035,6 +6035,7 @@ button.dc-co-pri {
 	display: flex;
 	flex-direction: column;
 	padding: 0;
+	container: dc-history / inline-size;
 }
 
 .dc-history-head {
@@ -6254,7 +6255,7 @@ button.dc-co-pri {
 }
 
 .dc-history-nav-where {
-	flex: 1;
+	flex: 1 1 140px;
 	min-width: 0;
 	display: flex;
 	align-items: baseline;
@@ -6313,7 +6314,7 @@ button.dc-co-pri {
 /* The list of changes beside the panes. */
 .dc-history-changes {
 	flex: none;
-	width: 280px;
+	width: clamp(180px, 24%, 280px);
 	overflow-y: auto;
 	padding: 0 8px 12px 10px;
 	border-left: 1px solid var(--background-modifier-border);
@@ -6506,8 +6507,10 @@ button.dc-co-pri {
 	min-width: 0;
 	min-height: 0;
 	display: grid;
-	grid-template-columns: 1fr 1fr;
+	/* minmax(0, …): a column may shrink below its canvas, which is redrawn to fit. */
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 	gap: 12px;
+	overflow: hidden;
 	outline: none;
 	cursor: grab;
 }
@@ -6522,7 +6525,7 @@ button.dc-co-pri {
 
 /* Swipe: one view, before on the left of the divider and after on the right. */
 .dc-history-panes.is-swipe {
-	grid-template-columns: 1fr;
+	grid-template-columns: minmax(0, 1fr);
 }
 
 .dc-history-panes.is-swipe .dc-history-pane:first-child {
@@ -6580,6 +6583,7 @@ button.dc-co-pri {
 	display: flex;
 	flex-direction: column;
 	gap: 6px;
+	min-width: 0;
 	min-height: 0;
 }
 
@@ -6587,6 +6591,22 @@ button.dc-co-pri {
 	display: flex;
 	align-items: baseline;
 	gap: 8px;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+.dc-history-pane-title {
+	flex: none;
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.dc-history-pane-sub {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 .dc-history-pane-title {
@@ -6601,7 +6621,9 @@ button.dc-co-pri {
 }
 
 .dc-history-canvas {
+	position: relative;
 	flex: 1;
+	min-width: 0;
 	min-height: 0;
 	overflow: hidden;
 	border-radius: var(--radius-m);
@@ -6609,7 +6631,10 @@ button.dc-co-pri {
 	border: 1px solid var(--background-modifier-border);
 }
 
+/* Out of the flow, so the canvas never decides how big its pane is: the pane decides, and the canvas is redrawn to match. */
 .dc-history-canvas canvas {
+	position: absolute;
+	inset: 0;
 	display: block;
 }
 
@@ -6879,4 +6904,60 @@ body.dc-dragging-toolbar * {
 .dc-root[data-toolbar="left"] .dc-toolbar.dc-point-bar,
 .dc-root[data-toolbar="right"] .dc-toolbar.dc-point-bar {
 	bottom: 16px;
+}
+
+/* ------------------------------------------------------------ history in a narrow tab */
+
+.dc-history-nav,
+.dc-history-foot {
+	flex-wrap: wrap;
+}
+
+.dc-history-legend {
+	flex-wrap: wrap;
+	min-width: 0;
+}
+
+/* Medium: the commit list narrows and the list of changes moves under the comparison, so the two sides keep their width. */
+@container dc-history (max-width: 900px) {
+	.dc-history-list {
+		width: 200px;
+	}
+
+	.dc-history-stage {
+		flex-direction: column;
+		padding: 0 12px;
+		gap: 8px;
+	}
+
+	.dc-history-changes {
+		width: auto;
+		max-height: 34%;
+		padding: 8px 0 0;
+		border-left: none;
+		border-top: 1px solid var(--background-modifier-border);
+	}
+}
+
+/* Narrow: everything in one column. Commits on top, then before above after. */
+@container dc-history (max-width: 640px) {
+	.dc-history-body {
+		flex-direction: column;
+	}
+
+	.dc-history-list {
+		width: auto;
+		max-height: 140px;
+		border-right: none;
+		border-bottom: 1px solid var(--background-modifier-border);
+	}
+
+	.dc-history-panes:not(.is-swipe) {
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+	}
+
+	.dc-history-summary {
+		padding-left: 12px;
+	}
 }
