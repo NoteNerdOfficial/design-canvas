@@ -19,7 +19,7 @@ An infinite canvas with pages, frames and the tools you would expect, laid out w
 **Canvas and tools**
 - Move, scale, frame, rectangle, ellipse, polygon, star, line, arrow, pen, text, icon, image and sticky note tools
 - Smart guides, equal-spacing guides, distance measuring, pixel grid and snapping
-- Pages, a layers panel with drag to reorder (click a frame or group to open it, again to close it; auto layout frames show which way they flow: stacked, side by side or a grid), find, align and distribute
+- Pages, a layers panel with drag to reorder (click a layer to select it and bring it into view, a frame or group again to open or close it; auto layout frames show which way they flow: stacked, side by side or a grid, and hovering one shows its padding, gaps and children on the canvas), find, align and distribute
 - Two floating panels you can widen by dragging their edge and hide one at a time; `⌘ \` hides everything, toolbar included, and brings it all back
 - A toolbar you can put on any edge: drag its grip to the top, bottom or either side (it sits beside the panel there), or right-click it and pick a position
 
@@ -168,7 +168,7 @@ Put `![[Showcase.design#Agent scene]]` in a note and the frame shows there, effe
 
 ### Capture a website
 
-Enter an address, choose a width and capture the page as editable layers: text you can edit, auto layout where the page uses flexbox, and its repeated colours, sizes and spacing as tokens.
+Enter a web address, a local server (`localhost:3000`, a network address, or just `:3000`) or an HTML file (a full path, a `file://` link, or one picked from the vault), choose a width and capture the page as editable layers: text you can edit, auto layout where the page uses flexbox, and its repeated colours, sizes and spacing as tokens.
 
 ![The capture tab loading a landing page, then the design it was captured into, with a card's title selected in the layers panel](docs/media/website-capture.gif)
 
@@ -256,7 +256,7 @@ With nothing selected, the properties panel lists every shortcut.
 Your designs are plain files in your vault, and nothing is sent anywhere unless you ask:
 
 - **Agent server:** off until you turn it on. It listens only on `127.0.0.1` and needs a token you can change at any time.
-- **Website capture:** loads the address you enter and saves that page's images into your vault.
+- **Website capture:** loads the address you enter and saves that page's images into your vault. HTML files on your computer are read from disk.
 - **Icon sets:** downloaded from the jsDelivr CDN only when you choose a set in **Download icon sets**.
 - **Version history:** read from Git on this computer with `git log`, `git show` and `git status`. The plugin commits only when you choose **Commit…**, and it never fetches or pushes.
 
