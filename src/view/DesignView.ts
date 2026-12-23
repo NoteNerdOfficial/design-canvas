@@ -1170,6 +1170,8 @@ export class DesignView extends TextFileView {
 			this.setCommentPins(true);
 			this.comments?.reveal(path);
 		};
+		this.commentList.pinsHidden = () => !!this.plugin.settings.commentPinsHidden;
+		this.commentList.setPinsShown = (show) => this.setCommentPins(show);
 		this.addPanelTab("comments", "Comments", "message-circle", commentsEl);
 		this.register(this.editor.on("selection", () => this.notes?.refresh()));
 		this.register(this.editor.on("doc", (info) => !info?.live && this.commentList?.refresh()));
@@ -1245,14 +1247,6 @@ export class DesignView extends TextFileView {
 		} else {
 			p.title.createSpan({ text: p.labels.get(id) ?? "" });
 		}
-		if (id === "comments") {
-			const shown = !this.plugin.settings.commentPinsHidden;
-			const b = p.actions.createEl("button", { cls: "clickable-icon dc-co-pins-toggle", attr: { "aria-label": shown ? "Hide comments on the canvas" : "Show comments on the canvas" } });
-			setIcon(b, shown ? "eye" : "eye-off");
-			setTooltip(b, shown ? "Hide comments on the canvas" : "Show comments on the canvas");
-			b.toggleClass("is-active", !shown);
-			b.addEventListener("click", () => this.setCommentPins(!!this.plugin.settings.commentPinsHidden));
-		}
 	}
 
 	/** Shows or hides the comment pins on the canvas, remembered for every design. */
@@ -1262,7 +1256,7 @@ export class DesignView extends TextFileView {
 		if (!!s.commentPinsHidden === !show) return;
 		s.commentPinsHidden = !show;
 		void this.plugin.saveSettings();
-		if (this.currentTab === "comments") this.updatePanelTitle();
+		this.commentList?.refresh(true);
 	}
 
 	/** Comment mode on or off; turning it on shows the pins and the Comments tab. */

@@ -49,6 +49,22 @@ export function closeMenus(): void {
 	PopMenu.open?.hide();
 }
 
+/** Eats the click that ends a press, so a button that closed its menu does not reopen it. */
+function swallowNextClick(target: HTMLElement): void {
+	const eat = (e: MouseEvent) => {
+		e.stopImmediatePropagation();
+		e.preventDefault();
+		done();
+	};
+	const done = () => {
+		target.removeEventListener("click", eat, true);
+		window.clearTimeout(timer);
+	};
+	target.addEventListener("click", eat, true);
+	// A press that never becomes a click (dragged away) stops waiting.
+	const timer = window.setTimeout(done, 600);
+}
+
 export class PopMenu {
 	/** The one menu open at a time. */
 	static open: PopMenu | null = null;
@@ -100,7 +116,7 @@ export class PopMenu {
 	showAt(anchor: HTMLElement, prefer: "below" | "above" = "below", matchWidth = false): void {
 		const doc = anchor.doc;
 		const a = anchor.getBoundingClientRect();
-		const el = this.build(doc);
+		const el = this.build(doc, anchor);
 		if (matchWidth) el.style.minWidth = `${a.width}px`;
 		const r = el.getBoundingClientRect();
 		const vh = doc.documentElement.clientHeight;
@@ -121,7 +137,7 @@ export class PopMenu {
 		this.onHide?.();
 	}
 
-	private build(doc: Document): HTMLElement {
+	private build(doc: Document, anchor?: HTMLElement): HTMLElement {
 		PopMenu.open?.hide();
 		PopMenu.open = this;
 		const el = doc.body.createDiv({ cls: "dc-pop" });
@@ -162,7 +178,10 @@ export class PopMenu {
 		}
 		// Close on a press outside, Escape, scrolling the page or losing the window.
 		const down = (e: PointerEvent) => {
-			if (!el.contains(e.target as Node)) this.hide();
+			if (el.contains(e.target as Node)) return;
+			// Pressing the button that opened the menu closes it, and the click that follows must not open it again.
+			if (anchor?.contains(e.target as Node)) swallowNextClick(anchor);
+			this.hide();
 		};
 		const key = (e: KeyboardEvent) => this.key(e);
 		const blur = () => this.hide();

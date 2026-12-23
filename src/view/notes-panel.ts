@@ -15,6 +15,9 @@ export class NotesPanel {
 	private visible = false;
 	/** Shows a comment's thread at its pin. */
 	onComment: (path: string) => void = () => {};
+	/** Whether comment pins are hidden on the canvas, and the way to change it, for the Comments tab's eye. */
+	pinsHidden: () => boolean = () => false;
+	setPinsShown: (show: boolean) => void = () => {};
 	private frame = 0;
 	private signature = "";
 
@@ -96,7 +99,7 @@ export class NotesPanel {
 	/** The Comments tab: every thread on the design, whatever is selected. */
 	private renderComments(file: TFile): void {
 		const refs = designContext(this.app, file, this.editor.doc, null).comments;
-		const sig = JSON.stringify([this.commentFilter, refs]);
+		const sig = JSON.stringify([this.commentFilter, this.pinsHidden(), refs]);
 		if (sig === this.signature) return;
 		this.signature = sig;
 		this.el.empty();
@@ -123,11 +126,11 @@ export class NotesPanel {
 		const open = refs.filter((r) => !r.resolved).length;
 		const resolved = refs.length - open;
 		const g = this.el.createDiv({ cls: "dc-notes-group dc-co-panel" });
-		const h = g.createDiv({ cls: "dc-co-panel-head" });
-		h.createDiv({ cls: "dc-co-panel-title", text: [open ? `${open} open` : "", resolved ? `${resolved} resolved` : ""].filter(Boolean).join(", ") || "Comments" });
-		const seg = g.createDiv({ cls: "dc-co-filter", attr: { role: "tablist" } });
+		// One row of controls: which comments to list, and whether their pins show on the canvas.
+		const bar = g.createDiv({ cls: "dc-co-bar" });
+		const seg = bar.createDiv({ cls: "dc-co-filter", attr: { role: "tablist", "aria-label": "Show comments" } });
 		for (const [key, label, n] of [["all", "All", refs.length], ["open", "Open", open], ["resolved", "Resolved", resolved]] as const) {
-			const b = seg.createEl("button", { cls: "dc-co-filter-opt", attr: { role: "tab" } });
+			const b = seg.createEl("button", { cls: "dc-co-filter-opt", attr: { role: "tab", "aria-selected": String(this.commentFilter === key) } });
 			b.createSpan({ text: label });
 			b.createSpan({ cls: "dc-co-filter-n", text: String(n) });
 			b.toggleClass("is-active", this.commentFilter === key);
@@ -137,35 +140,58 @@ export class NotesPanel {
 				this.render();
 			});
 		}
+		const hidden = this.pinsHidden();
+		const eye = bar.createEl("button", { cls: "dc-co-eye clickable-icon", attr: { "aria-pressed": String(hidden), "aria-label": hidden ? "Show comments on the canvas (⇧C)" : "Hide comments on the canvas (⇧C)" } });
+		setIcon(eye, hidden ? "eye-off" : "eye");
+		setTooltip(eye, hidden ? "Show comments on the canvas (⇧C)" : "Hide comments on the canvas (⇧C)");
+		eye.toggleClass("is-active", hidden);
+		eye.addEventListener("click", () => this.setPinsShown(hidden));
+		if (hidden) {
+			const note = g.createDiv({ cls: "dc-co-hidden-note" });
+			setIcon(note.createSpan({ cls: "dc-co-hidden-icon" }), "eye-off");
+			note.createSpan({ text: "Hidden on the canvas" });
+			const show = note.createEl("button", { cls: "dc-co-hidden-show", text: "Show" });
+			show.addEventListener("click", () => this.setPinsShown(true));
+		}
 		const shown = refs.filter((r) => this.commentFilter === "all" || (this.commentFilter === "open") === !r.resolved);
 		if (!shown.length) g.createDiv({ cls: "dc-co-empty", text: this.commentFilter === "open" ? "Nothing left open." : "Nothing resolved yet." });
+		const list = g.createDiv({ cls: "dc-co-list" });
 		for (const r of shown) {
 			const num = refs.indexOf(r) + 1;
-			const row = g.createDiv({ cls: "dc-co-row", attr: { tabindex: "0", role: "button" } });
+			const row = list.createDiv({ cls: "dc-co-row", attr: { tabindex: "0", role: "button" } });
 			if (r.resolved) row.dataset.resolved = "";
-			row.createSpan({ cls: "dc-co-num", text: String(num) });
+			const badge = row.createSpan({ cls: "dc-co-num", text: String(num) });
+			badge.setAttr("aria-label", `Comment ${num}`);
 			const main = row.createDiv({ cls: "dc-co-row-main" });
 			const meta = main.createDiv({ cls: "dc-co-meta" });
 			meta.createSpan({ cls: "dc-co-author", text: r.author ?? (r.agent ? "Agent" : "You") });
 			if (r.agent) meta.createSpan({ cls: "dc-co-agent", text: "Agent" });
-			if (r.priority) {
-				const p = meta.createSpan({ cls: "dc-co-row-pri" });
-				p.dataset.level = r.priority;
-				p.setText(`${r.priority === "high" ? "↑" : r.priority === "low" ? "↓" : "–"} ${r.priority}`);
-			}
 			if (r.created) meta.createSpan({ cls: "dc-co-time", text: window.moment(r.created).format("D MMM") });
 			const text = main.createDiv({ cls: "dc-co-row-text", text: r.title.replace(/^.*? - /, "") });
 			const file = this.app.vault.getFileByPath(r.path);
 			if (file) void this.app.vault.cachedRead(file).then((c) => text.setText(parseThread(c).text || text.getText()));
-			main.createDiv({ cls: "dc-co-row-quote", text: r.layerName ? r.layerName : "A layer that was removed" });
-			if (r.resolved) main.createDiv({ cls: "dc-co-row-state", text: "Resolved" });
-			setTooltip(row, "Click to show it on the canvas · right-click for more");
-			const show = () => this.onComment(r.path);
-			row.addEventListener("click", show);
+			// What it is on, how much it matters, and whether it is done, in one quiet line.
+			const foot = main.createDiv({ cls: "dc-co-row-foot" });
+			const on = foot.createSpan({ cls: "dc-co-on" });
+			setIcon(on.createSpan({ cls: "dc-co-foot-icon" }), r.layerName ? "square-dashed-mouse-pointer" : "circle-off");
+			on.createSpan({ cls: "dc-co-on-name", text: r.layerName ?? "Removed layer" });
+			if (r.priority) {
+				const p = foot.createSpan({ cls: "dc-co-row-pri" });
+				p.dataset.level = r.priority;
+				p.setText(r.priority[0].toUpperCase() + r.priority.slice(1));
+			}
+			if (r.resolved) {
+				const done = foot.createSpan({ cls: "dc-co-done-tag" });
+				setIcon(done.createSpan({ cls: "dc-co-foot-icon" }), "check");
+				done.createSpan({ text: "Resolved" });
+			}
+			setTooltip(row, "Show it on the canvas · right-click for more", { delay: 600 });
+			const showIt = () => this.onComment(r.path);
+			row.addEventListener("click", showIt);
 			row.addEventListener("keydown", (e) => {
 				if (e.key === "Enter" || e.key === " ") {
 					e.preventDefault();
-					show();
+					showIt();
 				}
 			});
 			row.addEventListener("contextmenu", (e) => {
