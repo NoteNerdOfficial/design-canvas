@@ -68,6 +68,9 @@ const VEC: Record<Direction, [number, number]> = { left: [-1, 0], right: [1, 0],
  * transitions; overlays open over them; long frames scroll; back retraces
  * the way it came.
  */
+/** Actions that change what's on screen; a click runs at most one of them. */
+const SCREEN_ACTIONS = new Set<Interaction["action"]>(["navigate", "back", "overlay", "swap", "close"]);
+
 export class Player {
 	readonly el: HTMLElement;
 	readonly flow: Flow;
@@ -301,7 +304,22 @@ export class Player {
 		}
 		e.preventDefault();
 		e.stopPropagation();
-		for (const i of liveInteractions(this.doc, found.node, ["click"])) void this.run(i, found.screen);
+		void this.runAll(liveInteractions(this.doc, found.node, ["click"]), found.screen);
+	}
+
+	/**
+	 * A layer's actions, one after another. Only one may change the screen:
+	 * the first that does ends the run, so "back" and "navigate" on the same
+	 * button don't animate over each other; a back with nowhere to go falls
+	 * through to the next. Nothing starts while a screen change is under way.
+	 */
+	private async runAll(list: Interaction[], from: Screen | null): Promise<void> {
+		if (this.busy) return;
+		for (const i of list) {
+			const changes = SCREEN_ACTIONS.has(i.action);
+			const done = await this.run(i, from);
+			if (changes && done) return;
+		}
 	}
 
 	private move(e: MouseEvent): void {
@@ -316,9 +334,9 @@ export class Player {
 		if (found?.node.id === this.hovered?.id) return;
 		const was = this.hovered;
 		this.hovered = found ? { id: found.node.id, screen: found.screen } : null;
-		if (was) for (const i of liveInteractions(this.doc, this.doc.must(was.id), ["leave"])) void this.run(i, was.screen);
+		if (was && this.doc.get(was.id)) void this.runAll(liveInteractions(this.doc, this.doc.must(was.id), ["leave"]), was.screen);
 		if (!found) return;
-		for (const i of liveInteractions(this.doc, found.node, ["enter"])) void this.run(i, found.screen);
+		void this.runAll(liveInteractions(this.doc, found.node, ["enter"]), found.screen);
 		const hover = liveInteractions(this.doc, found.node, ["hover"])[0];
 		if (hover && !this.hoverUndo) {
 			const rect = this.rectOf(found.node, found.screen);
@@ -331,7 +349,7 @@ export class Player {
 	private leaveAll(): void {
 		const was = this.hovered;
 		this.hovered = null;
-		if (was && this.doc.get(was.id)) for (const i of liveInteractions(this.doc, this.doc.must(was.id), ["leave"])) void this.run(i, was.screen);
+		if (was && this.doc.get(was.id)) void this.runAll(liveInteractions(this.doc, this.doc.must(was.id), ["leave"]), was.screen);
 		if (this.hoverUndo) {
 			const undo = this.hoverUndo;
 			this.hoverUndo = null;
@@ -414,7 +432,7 @@ export class Player {
 			case "scroll":
 				return this.scrollTo(i, from);
 			case "navigate": {
-				if (!i.target) return false;
+				if (!i.target || this.busy) return false;
 				const keep = i.keepScroll && this.base ? { x: this.base.scroller.scrollLeft, y: this.base.scroller.scrollTop } : null;
 				for (const o of this.overlays.splice(0)) {
 					o.layer.remove();
@@ -652,6 +670,7 @@ export class Player {
 	}
 
 	restart(first: string): void {
+		if (this.busy) return;
 		for (const o of this.overlays.splice(0)) {
 			o.layer.remove();
 			this.dropScreen(o.screen);
