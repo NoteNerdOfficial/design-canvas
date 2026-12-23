@@ -137,7 +137,7 @@ export class BuildCodeModal extends Modal {
 			box.toggleClass("is-error", !!p && !ok);
 			state.empty();
 			if (p) setIcon(state, ok ? "check" : "circle-alert");
-			hint.setText(!p ? "The folder of the app to build it in." : ok ? "" : "There's no folder at that path on this computer.");
+			hint.setText(!p ? "The folder of the app to build it in." : !ok ? "There's no folder at that path on this computer." : api ? "The first time, Claude Code asks you to trust this folder." : "");
 			return ok;
 		};
 
