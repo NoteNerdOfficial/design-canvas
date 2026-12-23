@@ -34,8 +34,11 @@ describe("code export", () => {
 		const { ed, id } = card();
 		const { markup, css, page } = toCode(ed.doc, id);
 		expect(markup).toContain('<div class="sign-in-card mode-dark">');
-		expect(markup).toContain('<p class="title">Welcome &lt;back&gt;</p>');
-		expect(markup).toContain('<div class="button">');
+		// The largest text is the heading; a layer named Button is a button, its label a span.
+		expect(markup).toContain('<h1 class="title">Welcome &lt;back&gt;</h1>');
+		expect(markup).toContain('<button class="button" type="button">');
+		expect(markup).toContain('<span class="label">Sign in</span>');
+		expect(css).toMatch(/\.button \{[^}]*appearance: none;[^}]*border: none;/s);
 		expect(css).toMatch(/\.sign-in-card \{[^}]*display: flex;[^}]*flex-direction: column;[^}]*gap: 12px;[^}]*padding: 24px 24px 24px 24px;/s);
 		// The stroke does not change the layout.
 		expect(css).toMatch(/\.sign-in-card \{[^}]*box-shadow: inset 0 0 0 1px #e2e0ea;/s);
@@ -64,9 +67,70 @@ describe("code export", () => {
 		]);
 		const out = toCode(ed.doc, r.created.f, { assetUrl: (p) => `../${p}` });
 		expect(out.assets).toEqual(["img/a b.png"]);
-		expect(out.css).toContain('url("../img/a%20b.png")');
-		expect(out.css).toContain("background-size: contain;");
+		// A layer that is only a picture is an image.
+		expect(out.markup).toContain('<img class="photo" src="../img/a%20b.png" alt="Photo">');
+		expect(out.css).toMatch(/\.photo \{[^}]*object-fit: contain;/s);
 		expect(out.markup).toContain('class="photo-2"');
+	});
+});
+
+describe("code from components", () => {
+	function shop() {
+		const ed = new Editor(emptyFile(), measurer);
+		const a = applyAgentOps(ed, [
+			{ op: "create", type: "frame", ref: "a", props: { name: "Tone=Plain", width: 80, height: 24, fill: "#eeeeee", layout: { direction: "horizontal", padding: 4 } } },
+			{ op: "create", type: "text", parent: "$a", props: { name: "Label", text: "New" } },
+			{ op: "create", type: "frame", ref: "b", props: { name: "Tone=Loud", x: 100, width: 80, height: 24, fill: "#ff0055", layout: { direction: "horizontal", padding: 4 } } },
+			{ op: "create", type: "text", parent: "$b", props: { name: "Label", text: "New" } },
+			{ op: "create_component", id: "$a" },
+			{ op: "create_component", id: "$b" },
+		]).created;
+		ed.select([a.a, a.b]);
+		ed.combineAsVariants();
+		const set = ed.doc.must(ed.doc.must(a.a).parent ?? "");
+		applyAgentOps(ed, [{ op: "update", id: set.id, props: { name: "Tag" } }]);
+		const r = applyAgentOps(ed, [
+			{ op: "create", type: "frame", ref: "page", props: { name: "Product list", y: 200, width: 320, height: 200, layout: { direction: "vertical", gap: 8 } } },
+			{ op: "create_instance", main: a.a, parent: "$page", x: 0, y: 0, ref: "i1" },
+			{ op: "create_instance", main: a.b, parent: "$page", x: 0, y: 0, ref: "i2" },
+		]);
+		return { ed, r };
+	}
+
+	it("writes a component once and uses it, with its variant and changed text as props", () => {
+		const { ed, r } = shop();
+		const label = ed.doc.descendants(r.created.i2).find((n) => n.type === "text");
+		if (!label) throw new Error("no label");
+		applyAgentOps(ed, [{ op: "update", id: label.id, props: { text: "Sale" } }]);
+		const out = toCode(ed.doc, r.created.page, { format: "jsx" });
+		expect(out.markup.match(/export function Tag\(/g)?.length).toBe(1);
+		expect(out.markup).toContain('export function Tag({ tone = "Plain", label = "New", className }) {');
+		expect(out.markup).toContain('if (tone === "Loud") {');
+		expect(out.markup).toContain("{label}");
+		// The frame is named "Product list", so the uses are list items.
+		expect(out.markup).toContain('<li className="tag"><Tag tone="Plain" /></li>');
+		expect(out.markup).toContain('<li className="tag-2"><Tag tone="Loud" label="Sale" /></li>');
+		expect(out.components).toEqual([{ name: "Tag", props: ["label"], variants: { tone: ["Plain", "Loud"] } }]);
+		// The list frame's own function comes last and has a name of its own.
+		expect(out.markup).toMatch(/export function ProductList\(\) \{[\s\S]*$/);
+	});
+
+	it("keeps HTML whole, with no component functions", () => {
+		const { ed, r } = shop();
+		const out = toCode(ed.doc, r.created.page);
+		expect(out.markup).not.toContain("<Tag");
+		expect(out.markup).toContain('data-component="Tone=Plain"');
+	});
+
+	it("makes a list of a frame named List", () => {
+		const ed = new Editor(emptyFile(), measurer);
+		const r = applyAgentOps(ed, [
+			{ op: "create", type: "frame", ref: "l", props: { name: "Menu list", width: 200, height: 100, layout: { direction: "vertical" } } },
+			{ op: "create", type: "frame", parent: "$l", props: { name: "Row", width: 200, height: 30 } },
+		]);
+		const out = toCode(ed.doc, r.created.l);
+		expect(out.markup).toMatch(/^<ul class="menu-list">\n\t<li class="row"><\/li>/);
+		expect(out.css).toMatch(/\.menu-list \{[^}]*list-style: none;/s);
 	});
 });
 
