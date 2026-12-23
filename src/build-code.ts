@@ -120,7 +120,7 @@ export class BuildCodeModal extends Modal {
 		where.createSpan({
 			text: api
 				? `One Claude Code session${on ? ` on ${on.label}` : ""} in Terminus, with the codebase folder open to it. Design tools run without asking; changes to your code ask first.`
-				: "To start the agent here, install Terminus. Or copy the prompt for an agent of your own that has the design-canvas tools connected.",
+				: "To start the agent here, install or update Terminus. Or copy the prompt for an agent of your own that has the design-canvas tools connected.",
 		});
 		const buttons = foot.createDiv({ cls: "dc-team-buttons" });
 		const copy = buttons.createEl("button", { text: "Copy prompt" });

@@ -122,6 +122,16 @@ describe("code from components", () => {
 		expect(out.markup).toContain('data-component="Tone=Plain"');
 	});
 
+	it("leaves a shape named Button a div, since it holds no label", () => {
+		const ed = new Editor(emptyFile(), measurer);
+		const r = applyAgentOps(ed, [
+			{ op: "create", type: "frame", ref: "f", props: { name: "Cart", width: 320, height: 200 } },
+			{ op: "create", type: "rect", parent: "$f", props: { name: "Place order button", width: 240, height: 48, fill: "#5b4bdb" } },
+		]);
+		const out = toCode(ed.doc, r.created.f);
+		expect(out.markup).toContain('<div class="place-order-button"></div>');
+	});
+
 	it("makes a list of a frame named List", () => {
 		const ed = new Editor(emptyFile(), measurer);
 		const r = applyAgentOps(ed, [

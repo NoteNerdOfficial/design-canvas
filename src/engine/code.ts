@@ -161,7 +161,8 @@ class Writer {
 			const level = n.textStyle ? this.headings.get(n.textStyle.fontSize) : undefined;
 			return level ? `h${level}` : "p";
 		}
-		const words = this.meaning(n);
+		// Only a frame or group can hold a button's or a list's content; a lone shape named Button is its background.
+		const words = n.type === "frame" || n.type === "group" ? this.meaning(n) : "";
 		for (const [re, tag] of NAMED_TAGS) {
 			if (!re.test(words)) continue;
 			if (tag === "button" && ctx.inControl) break;
