@@ -143,7 +143,9 @@ The **Notes** tab in the left panel shows what a design, or the selected frame, 
 
 ### Version history
 
-Every design keeps its past versions on this device: one each time it opens, and one at most every ten minutes while you work. Choose **Version history** from the tab's menu, the command palette or a design's right-click menu in **All designs**. Pick a version to see it beside how the design is now, with what changed marked: added layers in green, removed in red and changed in amber. **Save this version…** keeps one under a name. **Restore this version** brings it back; how the design was is saved first, as **Before restoring**. If your vault is a Git repository, its commits of the design are listed too.
+A design's history comes from Git. Choose **Version history** from the tab's menu, the command palette or a design's right-click menu in **All designs**, and its commits open in a tab, following the design through renames. Pick one to see it beside the commit before, or beside the design as it is now, with what changed marked: added layers in green, removed in red and changed in amber. **Uncommitted changes** sits at the top while the design differs from its last commit; **Commit…** commits that design alone. Any commit can be restored.
+
+Commit however you like: from here, from the terminal, or with a Git plugin that commits on a schedule. If the vault isn't a Git repository yet, the tab offers to set one up. History needs the desktop app and Git installed.
 
 ### Embed designs in notes
 
@@ -239,7 +241,7 @@ Your designs are plain files in your vault, and nothing is sent anywhere unless 
 - **Agent server:** off until you turn it on. It listens only on `127.0.0.1` and needs a token you can change at any time.
 - **Website capture:** loads the address you enter and saves that page's images into your vault.
 - **Icon sets:** downloaded from the jsDelivr CDN only when you choose a set in **Download icon sets**.
-- **Version history:** kept in the plugin's folder on this device. When the vault is a Git repository, the plugin runs `git log` and `git show` locally to list past commits; it never fetches or pushes.
+- **Version history:** read from Git on this computer with `git log`, `git show` and `git status`. The plugin commits only when you choose **Commit…**, and it never fetches or pushes.
 
 There is no telemetry.
 

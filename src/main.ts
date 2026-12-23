@@ -1,5 +1,4 @@
-import { HistoryModal } from "./view/history-modal";
-import { VersionStore } from "./history-store";
+import { HistoryView, VIEW_TYPE_HISTORY, openHistory } from "./view/HistoryView";
 import { Keymap, Menu, Notice, Platform, Plugin, TAbstractFile, WorkspaceLeaf, TFile, TFolder, normalizePath } from "obsidian";
 import { setIconProvider } from "./engine/icons";
 import { NewDesignModal } from "./view/new-design-modal";
@@ -25,35 +24,19 @@ export default class DesignCanvasPlugin extends Plugin {
 	/** Last camera per file path, kept for the session. */
 	readonly cameras = new Map<string, Camera>();
 	settings: DesignCanvasSettings = { ...DEFAULT_SETTINGS };
-	/** Past versions of designs, kept on this device. */
-	history!: VersionStore;
 	private mcp: McpHttpServer | null = null;
 	private mcpError = "";
 	/** The design used most recently, the default target for captures. */
 	lastDesignPath: string | null = null;
 
-	/** Shows a design's past versions beside how it is now. */
+	/** Shows a design's Git history, drawn, in a tab. */
 	showHistory(file: TFile): void {
-		let view: DesignView | null = null;
-		this.app.workspace.iterateAllLeaves((l) => {
-			if (!view && l.view instanceof DesignView && l.view.file?.path === file.path) view = l.view;
-		});
-		const open: DesignView | null = view;
-		if (open) return (open as DesignView).showHistory();
-		void this.app.vault.read(file).then((content) => new HistoryModal(this.app, file, this.history, () => content).open());
+		void openHistory(this, file);
 	}
 
 	async onload(): Promise<void> {
 		// Icon layers draw from the app's icon library.
 		setIconProvider(iconSvg);
-		this.history = new VersionStore(this.app, this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`);
-		// A version every ten minutes while a design is being changed, and its history follows it when it moves.
-		this.registerEvent(
-			this.app.vault.on("modify", (f) => {
-				if (f instanceof TFile && f.extension === DESIGN_EXTENSION && this.history.due(f.path)) void this.app.vault.cachedRead(f).then((c) => this.history.save(f.path, c));
-			}),
-		);
-		this.registerEvent(this.app.vault.on("rename", (f, old) => f instanceof TFile && f.extension === DESIGN_EXTENSION && void this.history.rename(old, f.path)));
 		const saved = (await this.loadData()) as Partial<DesignCanvasSettings> | null;
 		this.settings = {
 			...DEFAULT_SETTINGS,
@@ -95,6 +78,7 @@ export default class DesignCanvasPlugin extends Plugin {
 		this.addCommand({ id: "icon-sets", name: "Download icon sets", callback: () => new IconSetsModal(this.app).open() });
 
 		this.registerView(VIEW_TYPE_DESIGN, (leaf) => new DesignView(leaf, this));
+		this.registerView(VIEW_TYPE_HISTORY, (leaf) => new HistoryView(leaf, this));
 		this.registerExtensions([DESIGN_EXTENSION], VIEW_TYPE_DESIGN);
 		this.registerView(VIEW_TYPE_GALLERY, (leaf) => new GalleryView(leaf, this));
 		// Shader programs open as plain text, so they can be edited beside the design.

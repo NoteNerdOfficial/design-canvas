@@ -50,7 +50,6 @@ import { PlayModal, openPrototypeLink } from "./player";
 import { RenameLayersModal } from "./rename-modal";
 import { Minimap } from "./minimap";
 import { CommentsLayer } from "./comments-layer";
-import { HistoryModal } from "./history-modal";
 import { MATCH_LABELS, matchOptions, matchingLayers } from "../engine/matching";
 import { flowFrames, topFrameOf } from "../engine/prototype";
 import { NoteTextSync } from "./note-sync";
@@ -274,10 +273,9 @@ export class DesignView extends TextFileView {
 		b.setAttr("aria-label", n ? `Comment (C), ${n} open` : "Comment (C)");
 	}
 
-	/** Past versions of this design beside how it is now. */
+	/** This design's Git history, drawn. */
 	showHistory(): void {
-		if (!this.file) return;
-		new HistoryModal(this.app, this.file, this.plugin.history, () => JSON.stringify(this.editor.doc.toFile(), null, "\t") + "\n", this.editor.pageId).open();
+		if (this.file) this.plugin.showHistory(this.file);
 	}
 
 	/** Opens a note in the tab already showing it, or a new tab, keeping the design open. */
@@ -889,8 +887,6 @@ export class DesignView extends TextFileView {
 			if (!this.viewer) this.noteText.schedule();
 			this.updateDecisions();
 			this.comments?.refresh();
-			// How the design was when it opened, kept in its history.
-			if (clear && this.file && !this.viewer) void this.plugin.history.save(this.file.path, data);
 		} catch (err) {
 			this.loadError = err instanceof Error ? err.message : String(err);
 			this.contentEl.addClass("is-load-error");

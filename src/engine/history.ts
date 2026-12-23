@@ -45,38 +45,3 @@ export function outermost(doc: Doc, ids: string[]): string[] {
 		return true;
 	});
 }
-
-export interface SnapshotName {
-	time: number;
-	name: string | null;
-}
-
-/** Snapshot files are named by time, with an optional name: 1734870000000--Before%20launch.design */
-export function snapshotFileName(time: number, name: string | null): string {
-	return `${time}${name ? `--${encodeURIComponent(name)}` : ""}.json`;
-}
-
-export function parseSnapshotFileName(file: string): SnapshotName | null {
-	const m = /^(\d+)(?:--(.+))?\.json$/.exec(file);
-	if (!m) return null;
-	let name: string | null = null;
-	if (m[2]) {
-		try {
-			name = decodeURIComponent(m[2]);
-		} catch {
-			name = m[2];
-		}
-	}
-	return { time: Number(m[1]), name };
-}
-
-/** Auto snapshots past the newest keep, to delete; named ones are kept. */
-export function autoToPrune(entries: SnapshotName[], keep: number): SnapshotName[] {
-	const autos = entries.filter((e) => !e.name).sort((a, b) => b.time - a.time);
-	return autos.slice(keep);
-}
-
-/** A folder name for a design's history, from its path. */
-export function historyKey(path: string): string {
-	return path.replace(/\.design$/, "").replace(/[\\/:*?"<>|]/g, "_");
-}
