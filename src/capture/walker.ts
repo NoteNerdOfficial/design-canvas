@@ -253,12 +253,14 @@ async function walkPage(opts: { maxNodes: number; scrollForLazy: boolean }): Pro
 			const url = new URL(bgUrl, document.baseURI).href;
 			const nat = bgSizes.get(url);
 			const sized = cs.backgroundSize !== "auto" && cs.backgroundSize !== "auto auto";
-			// A small image repeated across its box is a texture; one image can't stand in for it, so it's left out.
-			const tiles = !sized && cs.backgroundRepeat !== "no-repeat" && !!nat && (nat.w < r.width * 0.75 || nat.h < r.height * 0.75);
-			if (!tiles) {
-				style.backgroundImage = url;
-				if (cs.backgroundSize === "contain") style.backgroundFit = "fit";
-			}
+			// A small image repeated across its box is a texture: it becomes a tiled fill, at its own size or the size the page gives it.
+			const tileW = sized ? /^([\d.]+)px/.exec(cs.backgroundSize)?.[1] : null;
+			const tiles = (!sized || !!tileW) && cs.backgroundRepeat !== "no-repeat" && !!nat && (nat.w < r.width * 0.75 || nat.h < r.height * 0.75);
+			style.backgroundImage = url;
+			if (tiles) {
+				style.backgroundFit = "tile";
+				if (tileW && nat) style.backgroundScale = parseFloat(tileW) / nat.w;
+			} else if (cs.backgroundSize === "contain") style.backgroundFit = "fit";
 		}
 		else if (cs.backgroundImage.includes("gradient")) {
 			// Gradients become their first colour.
@@ -271,6 +273,7 @@ async function walkPage(opts: { maxNodes: number; scrollForLazy: boolean }): Pro
 		if (bw[0] > 0 && bw.every((w) => w === bw[0]) && bc.every((c) => c === bc[0]) && bs.every((s) => s !== "none" && s !== "hidden") && !transparent(bc[0])) {
 			style.borderWidth = bw[0];
 			style.borderColor = bc[0];
+			if (bs[0] === "dashed" || bs[0] === "dotted") style.borderDash = bs[0];
 		}
 		const radius = px(cs.borderTopLeftRadius);
 		if (radius > 0) style.radius = Math.min(radius, Math.min(box.w, box.h) / 2);

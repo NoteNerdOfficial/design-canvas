@@ -23,11 +23,15 @@ export interface CapturedStyle {
 	background?: string;
 	backgroundImage?: string;
 	/** "fit" when the page sizes the background to fit inside its box (contain). */
-	backgroundFit?: "fit";
+	backgroundFit?: "fit" | "tile";
+	/** Tiled backgrounds: each tile's size as a multiple of the image's own. */
+	backgroundScale?: number;
 	color?: string;
 	opacity?: number;
 	borderWidth?: number;
 	borderColor?: string;
+	/** Dashed or dotted borders. */
+	borderDash?: "dashed" | "dotted";
 	radius?: number;
 	shadow?: string;
 	clip?: boolean;

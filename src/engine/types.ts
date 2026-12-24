@@ -9,8 +9,8 @@ export interface SolidPaint {
 	visible: boolean;
 }
 
-/** fill covers the shape; fit shows all of the image; crop places it where crop says. */
-export type ImageScaleMode = "fill" | "fit" | "crop";
+/** fill covers the shape; fit shows all of the image; crop places it where crop says; tile repeats it at its own size times scale. */
+export type ImageScaleMode = "fill" | "fit" | "crop" | "tile";
 
 /** An image from the vault, drawn inside the layer's shape. */
 export interface ImagePaint {
@@ -21,6 +21,8 @@ export interface ImagePaint {
 	mode: ImageScaleMode;
 	/** Crop mode: where the whole image sits, as fractions of the layer's width and height; the shape shows the part inside it. */
 	crop?: { x: number; y: number; width: number; height: number };
+	/** Tile mode: the size of each tile, as a multiple of the image's own size. 1 when left out. */
+	scale?: number;
 	opacity: number;
 	visible: boolean;
 }
@@ -93,11 +95,30 @@ export type BooleanOp = "union" | "subtract" | "intersect" | "exclude";
 
 export const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif"];
 
+/** Where a stroke sits on a closed shape's outline: centred on it, inside it or outside it. */
+export type StrokeAlign = "center" | "inside" | "outside";
+/** How a stroke's corners are drawn. */
+export type StrokeJoin = "miter" | "round" | "bevel";
+/** How the ends of an open stroke, and of each dash, are drawn. */
+export type StrokeCap = "butt" | "round" | "square";
+/** solid draws one line; dashed repeats a dash and a gap; custom repeats any list of dashes and gaps. */
+export type StrokeStyle = "solid" | "dashed" | "custom";
+
 export interface Stroke {
 	color: string;
 	opacity: number;
 	width: number;
 	visible: boolean;
+	/** Closed shapes only; lines and open paths are always centred. Centred when left out. */
+	align?: StrokeAlign;
+	/** Rounded for lines, paths, stars and combined shapes when left out, mitred for the rest. */
+	join?: StrokeJoin;
+	/** Butt when left out (round on lines with an arrowhead). */
+	cap?: StrokeCap;
+	/** Solid when left out. */
+	style?: StrokeStyle;
+	/** Dashed or custom: the lengths of dash, gap, dash, gap… repeated along the outline. */
+	dash?: number[];
 }
 
 export interface DropShadow {

@@ -18,9 +18,16 @@ export function imagePathsIn(nodes: Iterable<{ fills: { type: string; path?: str
 	return [...out];
 }
 
+/** A tile's scale, kept to a usable range. */
+export function tileScale(scale: number | undefined): number {
+	return Number.isFinite(scale) && scale! > 0 ? Math.min(100, Math.max(0.01, scale!)) : 1;
+}
+
 /** Draw rectangle for an image in a box: fill covers it, fit shows it whole. */
-export function imageRect(iw: number, ih: number, w: number, h: number, mode: "fill" | "fit" | "crop", crop?: { x: number; y: number; width: number; height: number }): { x: number; y: number; width: number; height: number } {
+export function imageRect(iw: number, ih: number, w: number, h: number, mode: "fill" | "fit" | "crop" | "tile", crop?: { x: number; y: number; width: number; height: number }, scale = 1): { x: number; y: number; width: number; height: number } {
 	if (mode === "crop" && crop) return { x: crop.x * w, y: crop.y * h, width: crop.width * w, height: crop.height * h };
+	// Tile: the first tile, at the top left; the rest repeat from it.
+	if (mode === "tile") return { x: 0, y: 0, width: Math.max(1, (iw || w) * tileScale(scale)), height: Math.max(1, (ih || h) * tileScale(scale)) };
 	if (iw <= 0 || ih <= 0) return { x: 0, y: 0, width: w, height: h };
 	const s = mode !== "fit" ? Math.max(w / iw, h / ih) : Math.min(w / iw, h / ih);
 	const dw = iw * s;

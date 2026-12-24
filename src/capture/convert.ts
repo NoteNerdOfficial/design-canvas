@@ -165,8 +165,13 @@ function build(c: CapturedNode, opts: ConvertOptions): Built | null {
 		fills: [],
 	});
 	if (bg) n.fills.push({ type: "solid", color: bg.hex, opacity: bg.alpha, visible: true });
-	if (bgImage) n.fills.push({ type: "image", path: bgImage, mode: s.backgroundFit ?? "fill", opacity: 1, visible: true });
-	if (border) n.strokes = [{ color: border.hex, opacity: border.alpha, width: s.borderWidth ?? 1, visible: true }];
+	if (bgImage) n.fills.push({ type: "image", path: bgImage, mode: s.backgroundFit ?? "fill", ...(s.backgroundFit === "tile" && s.backgroundScale && Math.abs(s.backgroundScale - 1) > 0.01 ? { scale: s.backgroundScale } : {}), opacity: 1, visible: true });
+	if (border) {
+		const w = s.borderWidth ?? 1;
+		// Borders sit inside the box; dotted ones are round dashes as long as they are wide.
+		const dash = s.borderDash === "dotted" ? { style: "custom" as const, dash: [0, w * 2], cap: "round" as const } : s.borderDash === "dashed" ? { style: "dashed" as const, dash: [w * 3, w * 3] } : {};
+		n.strokes = [{ color: border.hex, opacity: border.alpha, width: w, visible: true, align: "inside", ...dash }];
+	}
 	if (shadow) n.effects = [shadow];
 	if (s.opacity !== undefined && s.opacity < 1) n.opacity = s.opacity;
 	return { node: n, children: kids, ax: c.x, ay: c.y, style: s, kind: c.kind };

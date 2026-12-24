@@ -8,6 +8,8 @@ import { parseVariant } from "./components";
 import { iconSvgBody } from "./icons";
 import { areaPathData, cachedBooleanArea } from "./boolean";
 import { gradientCss, representativeColor, shaderFallbackCss } from "./paint";
+import { strokeAlign, strokeCap, strokeDash, strokeJoin } from "./stroke";
+import { tileScale } from "./images";
 
 export type CodeFormat = "html" | "jsx";
 
@@ -15,6 +17,8 @@ export interface CodeOptions {
 	format?: CodeFormat;
 	/** The URL to use for an image in the vault; the vault path by default. */
 	assetUrl?(path: string): string;
+	/** An image's own size, for tiled fills whose tiles are scaled; tiles are drawn at the image's size without it. */
+	imageSize?(path: string): { width: number; height: number } | null;
 }
 
 export interface CodeResult {
@@ -208,6 +212,12 @@ class Writer {
 					const pos = (o: number, size: number) => (Math.abs(1 - size) < 1e-6 ? "0%" : `${num((o / (1 - size)) * 100)}%`);
 					return { image: `url("${encodeURI(url)}")`, size: `${num(f.crop.width * 100)}% ${num(f.crop.height * 100)}%`, position: `${pos(f.crop.x, f.crop.width)} ${pos(f.crop.y, f.crop.height)}` };
 				}
+				if (f.mode === "tile") {
+					const own = this.opts.imageSize?.(f.path);
+					const k = tileScale(f.scale);
+					const size = own && k !== 1 ? `${px(own.width * k)} ${px(own.height * k)}` : "auto";
+					return { image: `url("${encodeURI(url)}")`, size, position: "0 0", repeat: "repeat" };
+				}
 				return { image: `url("${encodeURI(url)}")`, size: f.mode === "fit" ? "contain" : "cover" };
 			}
 			// A shader runs only in the design; its colours stand in as a gradient.
@@ -219,7 +229,8 @@ class Writer {
 		if (layers.length === 1 && !layers[0].image) return [`background: ${(layers[0] as { color: string }).color};`];
 		const images = layers.map((l) => l.image ?? `linear-gradient(${(l as { color: string }).color}, ${(l as { color: string }).color})`);
 		const positions = layers.map((l) => (l as { position?: string }).position ?? "center");
-		return [`background-image: ${images.join(", ")};`, `background-size: ${layers.map((l) => l.size).join(", ")};`, `background-position: ${positions.every((p) => p === "center") ? "center" : positions.join(", ")};`, "background-repeat: no-repeat;"];
+		const repeats = layers.map((l) => (l as { repeat?: string }).repeat ?? "no-repeat");
+		return [`background-image: ${images.join(", ")};`, `background-size: ${layers.map((l) => l.size).join(", ")};`, `background-position: ${positions.every((p) => p === "center") ? "center" : positions.join(", ")};`, `background-repeat: ${repeats.every((r) => r === "no-repeat") ? "no-repeat" : repeats.join(", ")};`];
 	}
 
 	private shadowCss(n: DNode, inner: string[]): string[] {
@@ -331,7 +342,15 @@ class Writer {
 		const attrs = [
 			boolean ? `d="${areaPathData(cachedBooleanArea(this.doc, n))}" fill-rule="evenodd"` : `d="${pathData(n)}"`,
 			`fill="${fillColor}"`,
-			...(stroke ? [`stroke="${this.bound(n, `strokes.${n.strokes.indexOf(stroke)}.color`, color(stroke.color, stroke.opacity))}"`, `stroke-width="${num(sw)}"`, `stroke-linejoin="round"`, `stroke-linecap="round"`] : []),
+			...(stroke
+				? [
+						`stroke="${this.bound(n, `strokes.${n.strokes.indexOf(stroke)}.color`, color(stroke.color, stroke.opacity))}"`,
+						`stroke-width="${num(sw)}"`,
+						`stroke-linejoin="${strokeJoin(n, stroke)}"`,
+						`stroke-linecap="${n.type === "line" && !stroke.cap ? "round" : strokeCap(n, stroke)}"`,
+						...(strokeDash(stroke) ? [`stroke-dasharray="${strokeDash(stroke)!.map(num).join(" ")}"`] : []),
+					]
+				: []),
 		];
 		const vb = `${num(-reach)} ${num(-reach)} ${num(n.width + reach * 2)} ${num(n.height + reach * 2)}`;
 		return `${pad}<svg ${attr} viewBox="${vb}" aria-hidden="true"><path ${attrs.join(" ")} /></svg>`;
@@ -369,15 +388,29 @@ class Writer {
 			css.push(...this.shadowCss(n, []));
 		} else if (n.type === "line") {
 			const s = strokes[0];
-			if (s) css.push(`border-top: ${px(s.width)} solid ${this.bound(n, "strokes.0.color", color(s.color, s.opacity))};`, "height: 0;");
+			if (s) css.push(`border-top: ${px(s.width)} ${strokeDash(s) ? "dashed" : "solid"} ${this.bound(n, `strokes.${n.strokes.indexOf(s)}.color`, color(s.color, s.opacity))};`, "height: 0;");
 		} else {
 			css.push(...this.paintCss(n, n.fills));
 			if (n.type === "ellipse") css.push("border-radius: 50%;");
 			else if (mixedRadii(n)) css.push(`border-radius: ${radiiOf(n).map(px).join(" ")};`);
 			else if (n.cornerRadius > 0) css.push(`border-radius: ${n.bindings?.cornerRadius ? this.bound(n, "cornerRadius", px(n.cornerRadius)) : px(n.cornerRadius)};`);
-			// Strokes sit inside the shape and do not change the layout.
-			const inner = strokes.map((s, i) => `inset 0 0 0 ${px(s.width)} ${this.bound(n, `strokes.${i}.color`, color(s.color, s.opacity))}`);
+			// Solid strokes are box shadows, so they don't change the layout: inset for inside, spread for outside, half of each for centred.
+			// CSS can dash only one outline, so the first dashed stroke becomes an outline (custom dashes as plain dashes).
+			const solid = strokes.filter((st) => !strokeDash(st));
+			const dashed = strokes.find((st) => strokeDash(st));
+			const inner = solid.flatMap((st) => {
+				const c = this.bound(n, `strokes.${n.strokes.indexOf(st)}.color`, color(st.color, st.opacity));
+				const a = strokeAlign(n, st);
+				if (a === "inside") return [`inset 0 0 0 ${px(st.width)} ${c}`];
+				if (a === "outside") return [`0 0 0 ${px(st.width)} ${c}`];
+				return [`inset 0 0 0 ${px(st.width / 2)} ${c}`, `0 0 0 ${px(st.width / 2)} ${c}`];
+			});
 			css.push(...this.shadowCss(n, inner));
+			if (dashed) {
+				const a = strokeAlign(n, dashed);
+				const offset = a === "inside" ? -dashed.width : a === "outside" ? 0 : -dashed.width / 2;
+				css.push(`outline: ${px(dashed.width)} dashed ${this.bound(n, `strokes.${n.strokes.indexOf(dashed)}.color`, color(dashed.color, dashed.opacity))};`, `outline-offset: ${px(offset)};`);
+			}
 			if (n.type === "frame" && n.clipsContent) css.push("overflow: hidden;");
 		}
 		if (n.opacity < 1) css.push(`opacity: ${num(n.opacity)};`);

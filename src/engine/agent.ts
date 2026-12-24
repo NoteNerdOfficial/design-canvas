@@ -203,15 +203,15 @@ function applyProps(n: DNode, props: AgentProps, where: string, frameRef: (targe
 			case "stroke": {
 				if (value === null) n.strokes = [];
 				else {
-					const s = typeof value === "string" ? { color: value } : (value as { color: string; width?: number });
-					n.strokes = [{ color: hex(s.color, at), opacity: 1, width: s.width ?? 1, visible: true }];
+					const s: Partial<Stroke> & { color: string } = typeof value === "string" ? { color: value } : (value as Stroke);
+					n.strokes = [{ color: hex(s.color, at), opacity: 1, width: s.width ?? 1, visible: true, ...strokeOptions(s, at) }];
 				}
 				continue;
 			}
 			case "fills":
 				if (!Array.isArray(value)) throw new OpError(`${at}: expected a list`);
 				n.fills = (value as Paint[]).map((p, i): Paint => {
-					if (p.type === "image") return { type: "image", path: String(p.path), mode: p.mode === "fit" ? "fit" : "fill", opacity: p.opacity ?? 1, visible: p.visible ?? true };
+					if (p.type === "image") return { type: "image", path: String(p.path), mode: p.mode === "fit" || p.mode === "tile" ? p.mode : "fill", ...(p.mode === "tile" && typeof p.scale === "number" && p.scale > 0 ? { scale: p.scale } : {}), opacity: p.opacity ?? 1, visible: p.visible ?? true };
 					if (p.type === "gradient") {
 						try {
 							return parseGradient(p as unknown as Record<string, unknown>, hex, `${at}.${i}`);
@@ -228,7 +228,7 @@ function applyProps(n: DNode, props: AgentProps, where: string, frameRef: (targe
 				continue;
 			case "strokes":
 				if (!Array.isArray(value)) throw new OpError(`${at}: expected a list`);
-				n.strokes = (value as Stroke[]).map((s, i) => ({ color: hex(s.color, `${at}.${i}.color`), opacity: s.opacity ?? 1, width: s.width ?? 1, visible: s.visible ?? true }));
+				n.strokes = (value as Stroke[]).map((s, i) => ({ color: hex(s.color, `${at}.${i}.color`), opacity: s.opacity ?? 1, width: s.width ?? 1, visible: s.visible ?? true, ...strokeOptions(s, `${at}.${i}`) }));
 				continue;
 			case "textStyle": {
 				const base: TextStyle = n.textStyle ?? { fontFamily: "Inter", fontSize: 16, fontWeight: 400, lineHeight: null, letterSpacing: 0, align: "left" };
@@ -569,7 +569,7 @@ export function summarize(ed: Editor, id: string, depth: number): Record<string,
 		if (n.opacity !== 1) out.opacity = n.opacity;
 		const fills = n.fills.filter((f) => f.visible).map((f) => (f.type === "solid" ? (f.opacity === 1 ? f.color : `${f.color} ${Math.round(f.opacity * 100)}%`) : f.type === "gradient" ? gradientCss(f) : f.type === "shader" ? `shader:${f.shader}` : `image:${f.path}`));
 		if (fills.length) out.fills = fills;
-		const strokes = n.strokes.filter((s) => s.visible).map((s) => `${s.width}px ${s.color}`);
+		const strokes = n.strokes.filter((s) => s.visible).map((s) => [`${s.width}px ${s.color}`, s.align && s.align !== "center" ? s.align : "", s.style && s.style !== "solid" ? `${s.style}${s.dash ? ` ${s.dash.join(" ")}` : ""}` : ""].filter(Boolean).join(" "));
 		if (strokes.length) out.strokes = strokes;
 		if (n.cornerRadius) out.cornerRadius = n.cornerRadius;
 		if (n.blendMode && n.blendMode !== "normal") out.blendMode = n.blendMode;
@@ -640,4 +640,25 @@ function variableByName(doc: Doc, name: string): Variable | null {
 		if (v) return v;
 	}
 	return null;
+}
+
+/** A stroke's optional settings from an agent, checked. */
+function strokeOptions(s: Partial<Stroke>, at: string): Partial<Stroke> {
+	const out: Partial<Stroke> = {};
+	const pick = <K extends "align" | "join" | "cap" | "style">(key: K, allowed: readonly Stroke[K][]) => {
+		const v = s[key];
+		if (v === undefined) return;
+		if (!allowed.includes(v)) throw new OpError(`${at}.${key}: expected one of ${allowed.join(", ")}`);
+		out[key] = v;
+	};
+	pick("align", ["center", "inside", "outside"]);
+	pick("join", ["miter", "round", "bevel"]);
+	pick("cap", ["butt", "round", "square"]);
+	pick("style", ["solid", "dashed", "custom"]);
+	if (s.dash !== undefined) {
+		if (!Array.isArray(s.dash) || s.dash.some((v) => typeof v !== "number" || !(v >= 0))) throw new OpError(`${at}.dash: expected a list of lengths, such as [4, 2]`);
+		out.dash = s.dash.slice(0, 16);
+		if (!out.style) out.style = s.dash.length > 2 ? "custom" : "dashed";
+	}
+	return out;
 }

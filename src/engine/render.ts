@@ -15,6 +15,7 @@ import { invert, multiply } from "./geometry";
 import { flowsOf, linkCurve, looseCurve, type LinkCurve } from "./prototype";
 import { linkHandle, screenBox, visibleLinks } from "./proto-edit";
 import { imageFillOf } from "./crop";
+import { strokeAlign, strokeCap, strokeDash, strokeJoin } from "./stroke";
 import type { PenOverlay } from "./pen";
 
 /** Marks main components, component sets and instances. */
@@ -78,14 +79,29 @@ function ruleOf(n: DNode): CanvasFillRule {
 }
 
 /** Draws an image fill clipped to the shape that is already the current path. */
+/** Repeats an image across a box, one tile of the given size after another, from the top left. */
+function drawTiles(ctx: CanvasRenderingContext2D, img: HTMLImageElement, tw: number, th: number, w: number, h: number): void {
+	// Past a few thousand tiles a pattern is cheaper; below it, drawing each keeps them crisp at any zoom.
+	if ((w / tw) * (h / th) > 4000) {
+		const pattern = ctx.createPattern(img, "repeat");
+		if (!pattern) return;
+		pattern.setTransform(new DOMMatrix().scale(tw / img.naturalWidth, th / img.naturalHeight));
+		ctx.fillStyle = pattern;
+		ctx.fillRect(0, 0, w, h);
+		return;
+	}
+	for (let y = 0; y < h; y += th) for (let x = 0; x < w; x += tw) ctx.drawImage(img, x, y, tw, th);
+}
+
 function drawImageFill(ctx: CanvasRenderingContext2D, n: DNode, f: ImagePaint, opts: DrawOptions): void {
 	const img = opts.images?.get(f.path) ?? null;
 	ctx.save();
 	ctx.clip(ruleOf(n));
 	if (f.opacity < 1) ctx.globalAlpha *= Math.max(0, f.opacity);
 	if (img && img.naturalWidth > 0) {
-		const r = imageRect(img.naturalWidth, img.naturalHeight, n.width, n.height, f.mode, f.crop);
-		ctx.drawImage(img, r.x, r.y, r.width, r.height);
+		const r = imageRect(img.naturalWidth, img.naturalHeight, n.width, n.height, f.mode, f.crop, f.scale);
+		if (f.mode === "tile") drawTiles(ctx, img, r.width, r.height, n.width, n.height);
+		else ctx.drawImage(img, r.x, r.y, r.width, r.height);
 	} else if (img && img.complete && /\.svg$/i.test(f.path)) {
 		// An SVG with no size of its own (a viewBox only) loads with none; it fills the layer.
 		ctx.drawImage(img, 0, 0, n.width, n.height);
@@ -417,18 +433,26 @@ function strokeShape(ctx: CanvasRenderingContext2D, doc: Doc, n: DNode): void {
 	const strokes = n.strokes.filter((s) => s.visible && s.width > 0);
 	if (!strokes.length || n.type === "text" || (n.type === "group" && !n.booleanOp)) return;
 	if (!outline(ctx, doc, n)) return;
-	ctx.save();
-	if (n.type === "line" || n.type === "polygon" || n.type === "path" || n.type === "group") {
-		// Arrowheads, star points and combined shapes look right with rounded joins.
-		ctx.lineJoin = "round";
-		ctx.lineCap = n.lineStart === "arrow" || n.lineEnd === "arrow" ? "round" : "butt";
-	}
 	for (const s of strokes) {
+		ctx.save();
+		const align = strokeAlign(n, s);
+		if (align !== "center") {
+			// Inside or outside: draw it twice as wide, centred, and keep only the half on that side.
+			if (align === "outside") {
+				const far = Math.max(n.width, n.height) * 4 + s.width * 4 + 1000;
+				ctx.rect(-far, -far, n.width + far * 2, n.height + far * 2);
+				ctx.clip("evenodd");
+			} else ctx.clip(ruleOf(n));
+			outline(ctx, doc, n);
+		}
+		ctx.lineJoin = strokeJoin(n, s);
+		ctx.lineCap = strokeCap(n, s);
+		ctx.setLineDash(strokeDash(s) ?? []);
 		ctx.strokeStyle = rgba(s.color, s.opacity);
-		ctx.lineWidth = s.width;
+		ctx.lineWidth = align === "center" ? s.width : s.width * 2;
 		ctx.stroke();
+		ctx.restore();
 	}
-	ctx.restore();
 }
 
 /** Offscreen layers for masks, one pair per nesting level. */

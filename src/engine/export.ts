@@ -5,7 +5,8 @@ import { Rect, multiply } from "./geometry";
 import { ImageSource, imagePathsIn, imageRect } from "./images";
 import { drawNode } from "./render";
 import { TextMeasurer, layoutNodeText, lineHeightOf } from "./text";
-import { DNode, GradientPaint, Paint, ShaderPaint } from "./types";
+import { DNode, GradientPaint, Paint, ShaderPaint, Stroke } from "./types";
+import { strokeAlign, strokeCap, strokeDash, strokeJoin, strokeReach } from "./stroke";
 import { areaPathData, cachedBooleanArea } from "./boolean";
 import { linearEnds, sortedStops } from "./paint";
 import { ShaderSource, effectReach, shaderBody, shaderClock, shaderRunner } from "./shader";
@@ -35,7 +36,7 @@ export function exportBounds(doc: Doc, ids: string[]): Rect {
 			else if (e.type === "layer-blur") pad = Math.max(pad, e.radius * 2);
 			else if (e.type === "shader") pad = Math.max(pad, effectReach(e));
 		}
-		const sw = Math.max(0, ...n.strokes.filter((s) => s.visible).map((s) => s.width / 2));
+		const sw = Math.max(0, ...n.strokes.filter((s) => s.visible).map((s) => strokeReach(n, s)));
 		pad += sw;
 		minX = Math.min(minX, b.x - pad);
 		minY = Math.min(minY, b.y - pad);
@@ -168,18 +169,18 @@ export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, image
 	let uid = 0;
 
 	const shape = (n: DNode, attrs: string): string => {
-		if (n.type === "group" && n.booleanOp) return `<path d="${areaPathData(cachedBooleanArea(doc, n))}" fill-rule="evenodd" stroke-linejoin="round" ${attrs}/>`;
+		if (n.type === "group" && n.booleanOp) return `<path d="${areaPathData(cachedBooleanArea(doc, n))}" fill-rule="evenodd" ${attrs}/>`;
 		switch (n.type) {
 			case "ellipse":
 				if (isArc(n)) return `<path d="${arcPathData(n)}" ${attrs}/>`;
 				return `<ellipse cx="${num(n.width / 2)}" cy="${num(n.height / 2)}" rx="${num(n.width / 2)}" ry="${num(n.height / 2)}" ${attrs}/>`;
 			case "line":
-				if (n.lineStart === "arrow" || n.lineEnd === "arrow") return `<path d="${pathData(n)}" fill="none" stroke-linejoin="round" stroke-linecap="round" ${attrs}/>`;
+				if (n.lineStart === "arrow" || n.lineEnd === "arrow") return `<path d="${pathData(n)}" fill="none" ${attrs}/>`;
 				return `<line x1="0" y1="0" x2="${num(n.width)}" y2="0" ${attrs}/>`;
 			case "polygon":
-				return `<path d="${pathData(n)}" stroke-linejoin="round" ${attrs}/>`;
+				return `<path d="${pathData(n)}" ${attrs}/>`;
 			case "path":
-				return `<path d="${pathData(n) ?? ""}" stroke-linejoin="round" stroke-linecap="round" ${attrs}/>`;
+				return `<path d="${pathData(n) ?? ""}" ${attrs}/>`;
 			default: {
 				if (mixedRadii(n)) return `<path d="${roundRectPath(n.width, n.height, radiiOf(n))}" ${attrs}/>`;
 				const r = radiiOf(n)[0];
@@ -222,9 +223,41 @@ export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, image
 		}
 		const data = imageData.get(f.path);
 		if (!data) return "";
-		const r = imageRect(data.w, data.h, n.width, n.height, f.mode, f.crop);
+		const r = imageRect(data.w, data.h, n.width, n.height, f.mode, f.crop, f.scale);
 		const op = f.opacity < 1 ? ` opacity="${num(f.opacity)}"` : "";
+		if (f.mode === "tile") {
+			const pid = `p${uid++}`;
+			defs.push(`<pattern id="${pid}" patternUnits="userSpaceOnUse" width="${num(r.width)}" height="${num(r.height)}"><image href="${data.url}" width="${num(r.width)}" height="${num(r.height)}" preserveAspectRatio="none"/></pattern>`);
+			return shape(n, `fill="url(#${pid})"${op}`);
+		}
 		return clipped(`<image href="${data.url}" x="${num(r.x)}" y="${num(r.y)}" width="${num(r.width)}" height="${num(r.height)}" preserveAspectRatio="none"${op}/>`);
+	};
+
+	/** One stroke as SVG: inside and outside strokes are drawn twice as wide and clipped or masked to their side. */
+	const strokePart = (n: DNode, s: Stroke): string => {
+		const align = strokeAlign(n, s);
+		const dash = strokeDash(s);
+		const width = align === "center" ? s.width : s.width * 2;
+		const join = strokeJoin(n, s);
+		const cap = strokeCap(n, s);
+		const attrs = [
+			'fill="none"',
+			paintAttr(s.color, s.opacity, "stroke"),
+			`stroke-width="${num(width)}"`,
+			...(join !== "miter" ? [`stroke-linejoin="${join}"`] : []),
+			...(cap !== "butt" ? [`stroke-linecap="${cap}"`] : []),
+			...(dash ? [`stroke-dasharray="${dash.map(num).join(" ")}"`] : []),
+		].join(" ");
+		const drawn = shape(n, attrs);
+		if (align === "center") return drawn;
+		const id = `s${uid++}`;
+		if (align === "inside") {
+			defs.push(`<clipPath id="${id}">${shape(n, "")}</clipPath>`);
+			return `<g clip-path="url(#${id})">${drawn}</g>`;
+		}
+		const far = Math.max(n.width, n.height) + s.width * 4 + 10;
+		defs.push(`<mask id="${id}" maskUnits="userSpaceOnUse" x="${num(-far)}" y="${num(-far)}" width="${num(n.width + far * 2)}" height="${num(n.height + far * 2)}"><rect x="${num(-far)}" y="${num(-far)}" width="${num(n.width + far * 2)}" height="${num(n.height + far * 2)}" fill="#fff"/>${shape(n, 'fill="#000"')}</mask>`);
+		return `<g mask="url(#${id})">${drawn}</g>`;
 	};
 
 	/** Children in order, the layers above a mask wrapped in an SVG mask of it. */
@@ -328,7 +361,7 @@ export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, image
 		}
 		parts.push(children);
 		if (n.type !== "text" && (n.type !== "group" || n.booleanOp)) {
-			for (const s of strokes) parts.push(shape(n, `fill="none" ${paintAttr(s.color, s.opacity, "stroke")} stroke-width="${num(s.width)}"`));
+			for (const s of strokes) parts.push(strokePart(n, s));
 		}
 		const op = n.opacity < 1 ? ` opacity="${num(n.opacity)}"` : "";
 		const blend = n.blendMode && n.blendMode !== "normal" ? ` style="mix-blend-mode:${n.blendMode}"` : "";
