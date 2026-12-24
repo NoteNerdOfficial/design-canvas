@@ -1289,13 +1289,16 @@ export class Editor {
 		return id;
 	}
 
-	addVariable(type: VariableType, name?: string): string {
+	/** Adds a variable to a collection (the first when left out), named after a group when given one ("brand/"). */
+	addVariable(type: VariableType, name?: string, collectionId?: string): string {
 		const id = newId();
 		this.editVariables("Add variable", (cols) => {
-			const c = cols[0];
-			const base = name ?? (type === "color" ? "color" : "number");
+			const c = cols.find((x) => x.id === collectionId) ?? cols[0];
+			// A name ending in a slash is a group: the new variable goes in it with a numbered name.
+			const group = name?.endsWith("/") ? name : "";
+			const base = group ? `${group}${type === "color" ? "color" : "number"}` : name ?? (type === "color" ? "color" : "number");
 			let k = c.variables.length + 1;
-			let final = name ?? `${base}-${k}`;
+			let final = name && !group ? name : `${base}-${k}`;
 			while (c.variables.some((v) => v.name === final)) final = `${base}-${++k}`;
 			const values: Record<string, string | number> = {};
 			c.modes.forEach((m, i) => (values[m.id] = type === "color" ? (i === 0 ? "#000000" : "#ffffff") : 8));
@@ -1344,13 +1347,20 @@ export class Editor {
 		});
 	}
 
-	addMode(name?: string): void {
+	addMode(name?: string, collectionId?: string): void {
 		this.editVariables("Add mode", (cols) => {
-			const c = cols[0];
+			const c = cols.find((x) => x.id === collectionId) ?? cols[0];
 			const mode = { id: newId(), name: name ?? `Mode ${c.modes.length + 1}` };
 			const from = c.modes[c.modes.length - 1]?.id;
 			c.modes.push(mode);
 			for (const v of c.variables) v.values[mode.id] = from !== undefined ? v.values[from] : v.type === "color" ? "#000000" : 0;
+		});
+	}
+
+	renameCollection(collectionId: string, name: string): void {
+		this.editVariables("Rename collection", (cols) => {
+			const c = cols.find((x) => x.id === collectionId);
+			if (c) c.name = name;
 		});
 	}
 

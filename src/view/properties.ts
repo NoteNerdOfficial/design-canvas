@@ -5,18 +5,24 @@ import { App, Notice, setIcon, setTooltip } from "obsidian";
 import type { CodeFormat } from "../engine/code";
 import { Editor, ViewOptions } from "../engine/editor";
 import { instanceRootOf, parseVariant, variantProperties } from "../engine/components";
-import { collections, findVariable, getPath } from "../engine/variables";
+import { collections, findVariable, getPath, modeFor, variableLeaf } from "../engine/variables";
+import { openVariablePicker } from "./variable-picker";
 import { hasLayout, sizingOf } from "../engine/layout";
 import { apply } from "../engine/geometry";
 import { describeFrom } from "./copy-link";
-import { AutoLayout, BLEND_MODES, BlendMode, BooleanOp, VariableType, DNode, BackgroundBlur, DropShadow, Effect, InnerShadow, GradientPaint, HConstraint, VConstraint, ImagePaint, ImageScaleMode, LayerBlur, LayoutAlign, LayoutDirection, Paint, ShaderEffect, ShaderPaint, ShaderPlay, SizingMode, TextFrom, TextResize, TextStyle, Interaction, OverlayPosition, Easing, TransitionType, Direction, Trigger } from "../engine/types";
+import { AutoLayout, BLEND_MODES, BlendMode, BooleanOp, VariableType, DNode, BackgroundBlur, DropShadow, Effect, InnerShadow, GradientPaint, HConstraint, VConstraint, ImagePaint, ImageScaleMode, LayerBlur, LayoutAlign, LayoutDirection, Paint, ShaderEffect, ShaderPaint, ShaderPlay, SizingMode, Stroke, StrokeAlign, StrokeCap, StrokeJoin, StrokeStyle, TextFrom, TextResize, TextStyle, Interaction, OverlayPosition, Easing, TransitionType, Direction, Trigger } from "../engine/types";
 import { ACTIONS, EASINGS, TRANSITION_TYPES, TRIGGERS, easingFn, flowFrames, flowsOf, interactionsOf, setInteractions, topFrameOf, transitionOf, overlayOf } from "../engine/prototype";
 import { applyStyle, createStyle, deleteStyle, detachStyle, findStyle, matchesStyle, nextStyleName, renameStyle, resetToStyle, sharedStyles, styleIdOf, updateStyleFrom, type StyleKind } from "../engine/styles";
 import { promptName } from "./prompt";
 import { inspect, ownCss } from "../engine/inspect";
 import { gradientCss, shaderFallbackCss, sortedStops } from "../engine/paint";
 import { BUILTIN_EFFECTS, BUILTIN_SHADERS, builtinEffect, builtinShader, defaultEffect, defaultShader, isShaderFile, shaderBody, shaderParams, shaderRunner } from "../engine/shader";
-import { Field, colorField, iconButton, numberField, segmented } from "./fields";
+import { Field, colorField, colorFieldDefaults, formatNumber, iconButton, numberField, segmented } from "./fields";
+import { Floater } from "./floater";
+import { colorPicker } from "./color-picker";
+import { topColors } from "../engine/color";
+import { defaultDash, isOpenOutline, parseDash, strokeAlign, strokeCap, strokeJoin } from "../engine/stroke";
+import { registerPanelIcons } from "./stroke-icons";
 import { PopMenu, dropdown } from "./popover";
 
 export type ExportFormat = "png" | "jpg" | "webp" | "svg" | "pdf";
@@ -354,6 +360,10 @@ export class PropertiesPanel {
 	static codeFormat: CodeFormat = "html";
 	static exportScale = 2;
 	static exportFormat: ExportFormat = "png";
+	/** Whether stroke style, joins and ends are shown. */
+	static strokeMore = false;
+	/** The gradient stop being edited in the fill editor. */
+	static gradientStop = 0;
 	private fields: Field[] = [];
 	/** Padding shown per side even when opposite sides match. */
 	private padSides = false;
@@ -361,6 +371,7 @@ export class PropertiesPanel {
 	private frame = 0;
 
 	constructor(private readonly el: HTMLElement, private readonly editor: Editor, private readonly host: PropertiesHost) {
+		registerPanelIcons();
 		el.addClass("dc-props");
 		editor.on("selection", () => this.schedule());
 		editor.on("doc", () => this.schedule());
@@ -414,7 +425,7 @@ export class PropertiesPanel {
 			return JSON.stringify(["page", ed.pageId, ed.page.name, collections(ed.doc).map((c) => [c.name, c.variables.length, c.modes.map((m) => m.name), c.variables.filter((v) => v.type === "color").slice(0, 4).map((v) => v.values[c.modes[0]?.id ?? ""])])]);
 		}
 		return JSON.stringify(
-			nodes.map((n) => [n.id, n.type, n.fills.map((f) => (f.type === "gradient" ? [f.kind, f.stops.length] : f.type === "shader" ? [f.shader, f.colors.length, this.editor.shaders?.get(f.shader)?.length ?? -1] : f.type)), n.layout?.direction, n.booleanOp ?? null, !!n.isMask, n.strokes.length, n.effects.map((e) => e.type), n.parent, !!n.layout, hasLayout(this.editor.doc.get(n.parent)), !!n.isComponent, !!n.isComponentSet, n.instanceOf, n.sourceId]),
+			nodes.map((n) => [n.id, n.type, n.fills.map((f) => (f.type === "gradient" ? [f.kind, f.stops.length] : f.type === "shader" ? [f.shader, f.colors.length, this.editor.shaders?.get(f.shader)?.length ?? -1] : f.type === "image" ? [f.type, f.mode] : f.type)), n.layout?.direction, n.booleanOp ?? null, !!n.isMask, n.strokes.map((st) => st.style ?? "solid"), n.effects.map((e) => e.type), n.parent, !!n.layout, hasLayout(this.editor.doc.get(n.parent)), !!n.isComponent, !!n.isComponentSet, n.instanceOf, n.sourceId]),
 		);
 	}
 
@@ -452,6 +463,36 @@ export class PropertiesPanel {
 	}
 
 	render(): void {
+		// A fill editor that was open comes back after the rebuild, for the same layers.
+		const reopen = this.paintPop?.floater.isOpen ? this.paintPop : null;
+		if (this.paintPop) {
+			this.rebuilding = true;
+			this.paintPop.floater.close();
+			this.rebuilding = false;
+			this.paintPop = null;
+		}
+		this.renderPanel();
+		if (!reopen || reopen.ids !== this.ids().join()) return;
+		const row = this.el.querySelector<HTMLElement>(`.dc-paint-row[data-fill="${reopen.index}"]`);
+		const anchor = row?.querySelector<HTMLElement>(".dc-swatch, .dc-paint-chip");
+		if (anchor) this.openPaintEditor(reopen.index, anchor, true);
+	}
+
+	/** The colours this design uses most, offered as swatches in colour pickers. */
+	private documentColors(): string[] {
+		const out: string[] = [];
+		for (const n of this.editor.doc.nodes.values()) {
+			for (const f of n.fills) {
+				if (f.type === "solid") out.push(f.color);
+				else if (f.type === "gradient") for (const st of f.stops) out.push(st.color);
+			}
+			for (const st of n.strokes) out.push(st.color);
+		}
+		return topColors(out, 16);
+	}
+
+	private renderPanel(): void {
+		colorFieldDefaults.swatches = () => this.documentColors();
 		const nodes = this.nodes();
 		this.signature = this.signatureOf(nodes);
 		this.fields = [];
@@ -1109,48 +1150,63 @@ export class PropertiesPanel {
 	 * A button that binds a property to a variable. Bound, it shows the
 	 * variable's name; the menu picks another, makes one or unbinds.
 	 */
+	/**
+	 * The variable control inside a field: a diamond at its end, shown on hover
+	 * and in the accent colour once a variable is bound, when the field shows
+	 * the variable's name instead of its value. It opens a searchable picker.
+	 */
 	private bindButton(row: HTMLElement, path: string, type: VariableType): void {
 		const ed = this.editor;
-		const b = row.createEl("button", { cls: "dc-bind clickable-icon" });
-		const icon = b.createSpan({ cls: "dc-bind-icon" });
-		setIcon(icon, "variable");
-		const label = b.createSpan({ cls: "dc-bind-name" });
+		const fields = row.querySelectorAll<HTMLElement>(type === "color" ? ".dc-color" : ".dc-num");
+		const host = fields[fields.length - 1] ?? row;
+		host.addClass("dc-bindable-field");
+		const name = createSpan({ cls: "dc-bind-name" });
+		// The name sits where the value is typed.
+		const input = host.querySelector(type === "color" ? ".dc-hex" : ".dc-num-input");
+		if (input) input.after(name);
+		else host.appendChild(name);
+		const b = host.createEl("button", { cls: "dc-bind" });
 		const bound = () => {
 			const id = ed.boundVariable(this.ids(), path);
 			return id ? findVariable(ed.doc, id)?.variable ?? null : null;
 		};
-		b.addEventListener("click", (e) => {
-			const menu = new PopMenu();
-			const c = collections(ed.doc)[0];
-			const vars = (c?.variables ?? []).filter((v) => v.type === type);
+		const open = () => {
 			const cur = bound();
-			for (const v of vars) menu.addItem((i) => i.setTitle(v.name).setChecked(cur?.id === v.id).onClick(() => ed.bindVariable(this.ids(), path, v.id)));
-			if (vars.length) menu.addSeparator();
-			menu.addItem((i) =>
-				i
-					.setTitle(type === "color" ? "New colour variable" : "New number variable")
-					.setIcon("plus")
-					.onClick(() => {
-						const first = this.nodes()[0];
-						const value = first ? getPath(first, path) : undefined;
-						const id = ed.addVariable(type);
-						const col = collections(ed.doc)[0];
-						if (value !== undefined) for (const m of col.modes) ed.setVariableValue(id, m.id, value as string | number);
-						ed.bindVariable(this.ids(), path, id);
-					}),
-			);
-			if (cur) menu.addItem((i) => i.setTitle("Detach variable").setIcon("unlink").onClick(() => ed.bindVariable(this.ids(), path, null)));
-			menu.addItem((i) => i.setTitle("Edit variables").setIcon("settings-2").onClick(() => this.host.openVariables()));
-			menu.showAtMouseEvent(e);
+			const first = this.nodes()[0];
+			openVariablePicker(host, {
+				collections: collections(ed.doc),
+				type,
+				current: cur?.id ?? null,
+				modeOf: (c) => (first ? modeFor(ed.doc, first.id, c) : c.modes[0]?.id ?? ""),
+				pick: (id) => ed.bindVariable(this.ids(), path, id),
+				detach: () => ed.bindVariable(this.ids(), path, null),
+				create: () => {
+					const value = first ? getPath(first, path) : undefined;
+					const id = ed.addVariable(type);
+					const col = collections(ed.doc)[0];
+					if (value !== undefined) for (const m of col.modes) ed.setVariableValue(id, m.id, value as string | number);
+					ed.bindVariable(this.ids(), path, id);
+				},
+				edit: () => this.host.openVariables(),
+			});
+		};
+		b.addEventListener("click", (e) => {
+			e.stopPropagation();
+			open();
 		});
+		name.addEventListener("click", open);
 		const f: Field = {
 			el: b,
 			update: () => {
 				const v = bound();
-				b.toggleClass("is-bound", !!v);
+				host.toggleClass("is-bound", !!v);
 				row.toggleClass("is-bound", !!v);
-				label.setText(v ? v.name : "");
-				b.setAttr("aria-label", v ? `Bound to ${v.name}` : "Bind to a variable");
+				setIcon(b, v ? "dc-variable-bound" : "dc-variable");
+				name.setText(v ? variableLeaf(v.name) : "");
+				name.title = v ? v.name : "";
+				const label = v ? `Bound to ${v.name}. Change or detach the variable` : "Use a variable";
+				b.setAttr("aria-label", label);
+				setTooltip(b, label);
 			},
 		};
 		f.update();
@@ -1544,7 +1600,12 @@ export class PropertiesPanel {
 			for (const s of styles) {
 				menu.addItem((i) => {
 					i.setTitle(s.name).setChecked(s.id === id).onClick(() => applyStyle(ed, ids, s.id));
-					if (s.text) i.setHint(`${s.text.fontSize} · ${s.text.fontWeight}`);
+					if (s.text) {
+						// The name set in the style itself, capped so a display size still fits the menu.
+						const t = s.text;
+						i.setTitleStyle({ fontFamily: `"${t.fontFamily}", var(--font-interface)`, fontWeight: String(t.fontWeight), fontSize: `${Math.max(11, Math.min(20, t.fontSize))}px`, lineHeight: "1.25", letterSpacing: t.letterSpacing ? `${Math.max(-1, Math.min(2, t.letterSpacing))}px` : "" });
+						i.setHint(`${formatNumber(t.fontSize)}${t.lineHeight !== null ? `/${formatNumber(t.lineHeight)}` : ""} · ${t.fontWeight}`);
+					}
 					else if (s.effects) i.setHint(`${s.effects.length} effect${s.effects.length === 1 ? "" : "s"}`);
 				});
 			}
@@ -2122,14 +2183,11 @@ export class PropertiesPanel {
 		};
 		const solid = at("solid");
 		const image = at("image");
-		// Top paint first, as it is drawn last.
+		// Top paint first, as it is drawn last. Each row opens its paint in a floating editor.
 		for (let i = kinds.length - 1; i >= 0; i--) {
 			const kind = kinds[i];
-			const row = body.createDiv({ cls: "dc-paint-row" });
-			this.paintTypeButton(row, i, kind);
-			if (kind === "image") {
-				this.renderImageFill(row, body, i, image);
-			} else if (kind === "solid") {
+			const row = body.createDiv({ cls: "dc-paint-row", attr: { "data-fill": String(i) } });
+			if (kind === "solid") {
 				this.add(
 					colorField(row, {
 						get: () => common(this.nodes(), (n) => solid(n, i)?.color ?? null),
@@ -2138,58 +2196,129 @@ export class PropertiesPanel {
 								const f = solid(n, i);
 								if (f) f.color = hex;
 							}, `fill-color-${i}`),
+						open: (sw) => this.openPaintEditor(i, sw),
+						label: "Edit fill",
 					}),
-				);
+				).el.addClass("dc-grow");
 				this.bindButton(row, `fills.${i}.color`, "color");
 			} else {
-				const chip = row.createDiv({ cls: "dc-paint-chip dc-grow" });
-				const swatch = chip.createDiv({ cls: "dc-paint-chip-swatch" });
+				const chip = row.createEl("button", { cls: "dc-paint-chip dc-grow", attr: { "aria-haspopup": "dialog" } });
+				const swatch = chip.createSpan({ cls: "dc-paint-chip-swatch" });
 				const label = chip.createSpan({ cls: "dc-paint-chip-label" });
+				chip.addEventListener("click", (e) => {
+					e.stopPropagation();
+					this.openPaintEditor(i, chip);
+				});
 				this.add({
 					el: chip,
 					update: () => {
 						const f = this.nodes()[0]?.fills[i];
 						if (!f) return;
-						swatch.setCssProps({ "--dc-paint": paintPreview(f) });
-						label.setText(f.type === "shader" ? "Shader" : (PAINT_KINDS.find((k) => k.value === kind)?.label ?? "Gradient").replace(" gradient", ""));
+						if (f.type === "image") {
+							const p = common(this.nodes(), (n) => image(n, i)?.path ?? null);
+							const url = p ? this.host.imageUrl(p) : null;
+							swatch.setCssProps({ "--dc-paint": url ? `center / cover no-repeat url("${url}")` : "transparent" });
+							label.setText(p ? (p.split("/").pop() ?? p) : "Mixed images");
+							chip.title = p ?? "";
+						} else {
+							swatch.setCssProps({ "--dc-paint": paintPreview(f) });
+							label.setText(f.type === "shader" ? "Shader" : (PAINT_KINDS.find((k) => k.value === kind)?.label ?? "Gradient"));
+						}
+						chip.setAttr("aria-label", `Edit fill: ${label.getText()}`);
 					},
 				}).update();
 			}
-			this.add(numberField(row, ed, { label: "", suffix: "%", scale: 100, min: 0, max: 1, precision: 0, get: () => common(this.nodes(), (n) => n.fills[i]?.opacity ?? null), set: (v) => this.edit((n) => n.fills[i] && (n.fills[i].opacity = v), `fill-op-${i}`) }));
+			this.add(numberField(row, ed, { label: "", tooltip: "Fill opacity", suffix: "%", scale: 100, min: 0, max: 1, precision: 0, get: () => common(this.nodes(), (n) => n.fills[i]?.opacity ?? null), set: (v) => this.edit((n) => n.fills[i] && (n.fills[i].opacity = v), `fill-op-${i}`) })).el.addClass("dc-paint-opacity");
 			this.visibilityToggle(row, () => common(this.nodes(), (n) => n.fills[i]?.visible ?? true), (v) => this.edit((n) => n.fills[i] && (n.fills[i].visible = v), `fill-vis-${i}`));
 			iconButton(row, "minus", "Remove fill", () => this.edit((n) => n.fills.splice(i, 1), "remove-fill"));
-			if (kind === "linear" || kind === "radial" || kind === "angular") this.renderGradient(body, i);
-			if (kind === "shader") this.renderShader(body, i);
 		}
 	}
 
-	/** The square at the start of a fill row: shows the paint's kind and switches it. */
-	private paintTypeButton(row: HTMLElement, i: number, kind: string): void {
-		const info = PAINT_KINDS.find((k) => k.value === kind) ?? PAINT_KINDS[0];
-		const b = iconButton(row, info.icon, `${info.label}: change the kind of fill`, (e) => {
-			const menu = new PopMenu();
-			for (const k of PAINT_KINDS) {
-				if (k.value === "image" && this.nodes().some((n) => n.type === "text")) continue;
-				if (k.value === "shader" && this.nodes().some((n) => n.type === "text")) continue;
-				menu.addItem((it) =>
-					it.setTitle(k.label).setIcon(k.icon).setChecked(k.value === kind).onClick(() => {
-						if (k.value === kind) return;
-						if (k.value === "image") {
-							void this.host.chooseImage().then((path) => {
-								if (path) this.edit((n) => n.fills[i] && (n.fills[i] = { type: "image", path, mode: "fill", opacity: n.fills[i].opacity, visible: n.fills[i].visible }), `fill-kind-${i}`);
-							});
-							return;
-						}
-						this.edit((n) => {
-							const next = n.fills[i] && convertPaint(n.fills[i], k.value);
-							if (next) n.fills[i] = next;
-						}, `fill-kind-${i}`);
-					}),
-				);
-			}
-			menu.showAtMouseEvent(e);
-		}, "dc-paint-kind");
-		b.setAttr("data-kind", kind);
+	/** The fill editor open now, so it can be put back after the panel is rebuilt. */
+	private paintPop: { floater: Floater; index: number; ids: string } | null = null;
+	private rebuilding = false;
+
+	/**
+	 * Edits one fill in a floating panel: its kind along the top, then the
+	 * colour picker, gradient, image or shader settings for that kind.
+	 */
+	private openPaintEditor(i: number, anchor: HTMLElement, quiet = false): void {
+		if (this.paintPop?.floater.isOpen && this.paintPop.index === i) {
+			this.paintPop.floater.close();
+			return;
+		}
+		const nodes = this.nodes();
+		const kind = common(nodes, (n) => (n.fills[i] ? paintKind(n.fills[i]) : null));
+		if (!kind) return;
+		const row = anchor.closest(".dc-paint-row");
+		row?.addClass("is-editing");
+		const floater = new Floater(
+			anchor,
+			(el) => {
+				const head = el.createDiv({ cls: "dc-paint-head" });
+				const tabs = head.createDiv({ cls: "dc-paint-kinds", attr: { role: "tablist", "aria-label": "Kind of fill" } });
+				const text = nodes.some((n) => n.type === "text");
+				for (const k of PAINT_KINDS) {
+					if (text && (k.value === "image" || k.value === "shader")) continue;
+					const b = tabs.createEl("button", { cls: "dc-paint-kind-tab", attr: { role: "tab", "aria-selected": String(k.value === kind), "aria-label": k.label } });
+					if (k.value === kind) b.addClass("is-active");
+					setIcon(b, k.icon);
+					setTooltip(b, k.label);
+					b.addEventListener("click", () => this.setPaintKind(i, kind, k.value));
+				}
+				head.createDiv({ cls: "dc-paint-title", text: PAINT_KINDS.find((k) => k.value === kind)?.label ?? "Fill" });
+				const body = el.createDiv({ cls: "dc-paint-body" });
+				if (kind === "solid") {
+					const solid = (n: DNode) => {
+						const f = n.fills[i];
+						return f && f.type === "solid" ? f : null;
+					};
+					this.add(
+						colorPicker(body, {
+							get: () => common(this.nodes(), (n) => solid(n)?.color ?? null),
+							set: (hex) =>
+								this.edit((n) => {
+									const f = solid(n);
+									if (f) f.color = hex;
+								}, `fill-color-${i}`),
+							alpha: { get: () => common(this.nodes(), (n) => n.fills[i]?.opacity ?? null), set: (v) => this.edit((n) => n.fills[i] && (n.fills[i].opacity = v), `fill-op-${i}`) },
+							swatches: colorFieldDefaults.swatches,
+						}),
+					);
+				} else if (kind === "image") {
+					this.renderImageFill(body, i, (n, k) => {
+						const f = n.fills[k];
+						return f && f.type === "image" ? f : null;
+					});
+				} else if (kind === "shader") this.renderShader(body, i);
+				else this.renderGradient(body, i);
+			},
+			{
+				label: "Fill",
+				cls: "dc-props dc-paint-pop",
+				quiet,
+				onClose: () => {
+					row?.removeClass("is-editing");
+					if (!this.rebuilding) this.paintPop = null;
+				},
+			},
+		);
+		this.paintPop = { floater, index: i, ids: this.ids().join() };
+	}
+
+	/** Changes a fill's kind, keeping its colours where it can. */
+	private setPaintKind(i: number, from: string, to: string): void {
+		if (from === to) return;
+		if (to === "image") {
+			void this.host.chooseImage().then((path) => {
+				if (path) this.edit((n) => n.fills[i] && (n.fills[i] = { type: "image", path, mode: "fill", opacity: n.fills[i].opacity, visible: n.fills[i].visible }), `fill-kind-${i}`);
+			});
+			return;
+		}
+		this.edit((n) => {
+			const next = n.fills[i] && convertPaint(n.fills[i], to);
+			if (next) n.fills[i] = next;
+		}, `fill-kind-${i}`);
 	}
 
 	/** A gradient's direction and its colour stops. */
@@ -2201,6 +2330,15 @@ export class PropertiesPanel {
 		};
 		const first = () => grad(this.nodes()[0]);
 		const wrap = body.createDiv({ cls: "dc-gradient" });
+		// The stop being edited, kept across rebuilds of the editor.
+		const count = first()?.stops.length ?? 0;
+		let sel = Math.min(PropertiesPanel.gradientStop, Math.max(0, count - 1));
+		const select = (k: number) => {
+			sel = PropertiesPanel.gradientStop = Math.max(0, k);
+			Array.from(markers.children).forEach((m, j) => m.toggleClass("is-selected", j === sel));
+			picker.update();
+			list.querySelectorAll(".dc-paint-row").forEach((r, j) => r.toggleClass("is-selected", j === sel));
+		};
 		const bar = wrap.createDiv({ cls: "dc-gradient-bar" });
 		const markers = bar.createDiv({ cls: "dc-gradient-markers" });
 		const edit = (fn: (g: GradientPaint) => void, key: string) =>
@@ -2212,25 +2350,42 @@ export class PropertiesPanel {
 			const g = first();
 			if (!g) return;
 			bar.setCssProps({ "--dc-paint": gradientCss({ ...g, kind: "linear", angle: 90, opacity: 1 }) });
+			// Moved in place while the count stays, so a stop being dragged keeps its pointer.
+			if (markers.children.length === g.stops.length) {
+				g.stops.forEach((st, idx) => {
+					const m = markers.children[idx] as HTMLElement;
+					m.setCssProps({ "--dc-at": `${st.offset * 100}%`, "--dc-stop": st.color });
+					m.setAttr("aria-label", `Stop at ${Math.round(st.offset * 100)}%`);
+					m.toggleClass("is-selected", idx === sel);
+				});
+				return;
+			}
 			markers.empty();
-			sortedStops(g.stops).forEach((st) => {
+			g.stops.forEach((st, idx) => {
 				const m = markers.createDiv({ cls: "dc-gradient-stop", attr: { "aria-label": `Stop at ${Math.round(st.offset * 100)}%` } });
+				if (idx === sel) m.addClass("is-selected");
 				m.setCssProps({ "--dc-at": `${st.offset * 100}%`, "--dc-stop": st.color });
 				// Drag a stop along the bar to move it.
 				m.addEventListener("pointerdown", (e) => {
 					e.preventDefault();
 					e.stopPropagation();
-					const idx = g.stops.indexOf(st);
 					const rect = bar.getBoundingClientRect();
+					if (idx !== sel) select(idx);
+					let at = first()?.stops[idx]?.offset ?? st.offset;
 					m.setPointerCapture(e.pointerId);
 					const move = (ev: PointerEvent) => {
 						const t = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
-						edit((gg) => gg.stops[idx] && (gg.stops[idx].offset = Math.round(t * 1000) / 1000), `grad-stop-pos-${i}-${idx}`);
+						at = Math.round(t * 1000) / 1000;
+						edit((gg) => gg.stops[idx] && (gg.stops[idx].offset = at), `grad-stop-pos-${i}-${idx}`);
 					};
 					const up = () => {
 						m.removeEventListener("pointermove", move);
 						m.removeEventListener("pointerup", up);
+						// Sorting moves the stop in the list; the selection follows it.
+						const moved = first()?.stops[idx];
 						edit((gg) => (gg.stops = sortedStops(gg.stops)), `grad-sort-${i}`);
+						const now = first()?.stops.findIndex((x) => x.offset === at && x.color === moved?.color) ?? -1;
+						if (now >= 0) select(now);
 					};
 					m.addEventListener("pointermove", move);
 					m.addEventListener("pointerup", up);
@@ -2240,12 +2395,14 @@ export class PropertiesPanel {
 		// Click the bar to add a stop there, in the colour the gradient has at that spot.
 		bar.addEventListener("pointerdown", (e) => {
 			const rect = bar.getBoundingClientRect();
-			const t = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+			const t = Math.round(Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width))) * 1000) / 1000;
 			edit((g) => {
 				const stops = sortedStops(g.stops);
 				const after = stops.find((s) => s.offset >= t) ?? stops[stops.length - 1];
-				g.stops = sortedStops([...stops, { offset: Math.round(t * 1000) / 1000, color: after.color, opacity: after.opacity }]);
+				g.stops = sortedStops([...stops, { offset: t, color: after.color, opacity: after.opacity }]);
 			}, "grad-add");
+			// The new stop is selected once the editor is rebuilt for it.
+			PropertiesPanel.gradientStop = first()?.stops.findIndex((x) => x.offset === t) ?? 0;
 		});
 		this.add({ el: bar, update: paintBar }).update();
 
@@ -2256,13 +2413,25 @@ export class PropertiesPanel {
 		iconButton(actions, "arrow-left-right", "Reverse the colours", () => edit((g) => (g.stops = sortedStops(g.stops.map((s) => ({ ...s, offset: 1 - s.offset })))), "grad-flip"));
 		if (kind === "linear") iconButton(actions, "rotate-cw", "Turn 90°", () => edit((g) => (g.angle = (g.angle + 90) % 360), "grad-turn"));
 
-		const stops = first()?.stops.length ?? 0;
+		const stopOf = (n: DNode) => grad(n)?.stops[sel] ?? null;
+		const picker = colorPicker(wrap, {
+			get: () => common(this.nodes(), (n) => stopOf(n)?.color ?? null),
+			set: (hex) => edit((g) => g.stops[sel] && (g.stops[sel].color = hex), `grad-color-${i}-${sel}`),
+			alpha: { get: () => common(this.nodes(), (n) => stopOf(n)?.opacity ?? null), set: (v) => edit((g) => g.stops[sel] && (g.stops[sel].opacity = v), `grad-op-${i}-${sel}`) },
+			swatches: colorFieldDefaults.swatches,
+		});
+		this.add(picker);
+
+		const stops = count;
+		wrap.createDiv({ cls: "dc-gradient-stops-label", text: "Stops" });
 		const list = wrap.createDiv({ cls: "dc-gradient-stops" });
 		for (let k = 0; k < stops; k++) {
 			const r = list.createDiv({ cls: "dc-paint-row" });
+			if (k === sel) r.addClass("is-selected");
+			r.addEventListener("pointerdown", () => k !== sel && select(k));
 			const stop = (n: DNode) => grad(n)?.stops[k] ?? null;
 			this.add(numberField(r, ed, { label: "", tooltip: "Position", suffix: "%", scale: 100, min: 0, max: 1, precision: 0, get: () => common(this.nodes(), (n) => stop(n)?.offset ?? null), set: (v) => edit((g) => g.stops[k] && (g.stops[k].offset = v), `grad-pos-${i}-${k}`) })).el.addClass("dc-stop-pos");
-			this.add(colorField(r, { get: () => common(this.nodes(), (n) => stop(n)?.color ?? null), set: (hex) => edit((g) => g.stops[k] && (g.stops[k].color = hex), `grad-color-${i}-${k}`) }));
+			this.add(colorField(r, { get: () => common(this.nodes(), (n) => stop(n)?.color ?? null), set: (hex) => edit((g) => g.stops[k] && (g.stops[k].color = hex), `grad-color-${i}-${k}`), open: () => select(k), label: "Edit this stop's colour" }));
 			this.add(numberField(r, ed, { label: "", tooltip: "Stop opacity", suffix: "%", scale: 100, min: 0, max: 1, precision: 0, get: () => common(this.nodes(), (n) => stop(n)?.opacity ?? null), set: (v) => edit((g) => g.stops[k] && (g.stops[k].opacity = v), `grad-op-${i}-${k}`) }));
 			const rm = iconButton(r, "minus", "Remove stop", () => edit((g) => g.stops.length > 2 && g.stops.splice(k, 1), "grad-remove"));
 			if (stops <= 2) rm.addClass("is-disabled");
@@ -2405,28 +2574,32 @@ export class PropertiesPanel {
 		for (const p of src ? shaderParams(src) : []) param(p.name, p.label, { min: p.min, max: p.max, fallback: p.value });
 	}
 
-	private renderImageFill(row: HTMLElement, body: HTMLElement, i: number, image: (n: DNode, i: number) => ImagePaint | null): void {
+	/** An image fill: a preview to replace it from, then how it fills the shape. */
+	private renderImageFill(body: HTMLElement, i: number, image: (n: DNode, i: number) => ImagePaint | null): void {
 		const path = () => common(this.nodes(), (n) => image(n, i)?.path ?? null);
-		const info = row.createDiv({ cls: "dc-image-fill" });
-		const thumb = info.createDiv({ cls: "dc-image-thumb" });
-		const label = info.createSpan({ cls: "dc-image-name" });
-		const replace = () =>
+		const info = body.createEl("button", { cls: "dc-image-preview", attr: { "aria-label": "Replace image" } });
+		const thumb = info.createDiv({ cls: "dc-image-preview-img" });
+		const label = info.createDiv({ cls: "dc-image-preview-bar" });
+		const name = label.createSpan({ cls: "dc-image-name" });
+		label.createSpan({ cls: "dc-image-replace", text: "Replace" });
+		info.addEventListener("click", () =>
 			void this.host.chooseImage().then((p) => {
 				if (p)
 					this.edit((n) => {
 						const f = image(n, i);
 						if (f) f.path = p;
 					}, `fill-image-${i}`);
-			});
-		info.addEventListener("click", replace);
-		info.setAttr("aria-label", "Replace image");
+			}),
+		);
 		const f: Field = {
 			el: info,
 			update: () => {
 				const p = path();
 				const url = p ? this.host.imageUrl(p) : null;
+				const mode = common(this.nodes(), (n) => image(n, i)?.mode ?? null);
 				thumb.setCssProps({ "--dc-thumb": url ? `url("${url}")` : "none" });
-				label.setText(p ? p.split("/").pop() ?? p : "Mixed");
+				thumb.dataset.mode = mode ?? "fill";
+				name.setText(p ? (p.split("/").pop() ?? p) : "Mixed images");
 				info.title = p ?? "";
 			},
 		};
@@ -2440,10 +2613,18 @@ export class PropertiesPanel {
 					{ value: "fill", icon: "expand", tooltip: "Fill: cover the shape" },
 					{ value: "fit", icon: "shrink", tooltip: "Fit: show the whole image" },
 					{ value: "crop", icon: "crop", tooltip: "Crop: drag the image, scale it by its corners (or double-click the layer)" },
+					{ value: "tile", icon: "dc-tile", tooltip: "Tile: repeat the image at its own size" },
 				],
 				() => common(this.nodes(), (n) => image(n, i)?.mode ?? null),
 				(v) => {
 					const nodes = this.nodes();
+					if (v === "tile") {
+						this.edit((n) => {
+							const img = image(n, i);
+							if (img) img.mode = "tile";
+						}, `fill-mode-${i}`);
+						return;
+					}
 					if (v === "crop") {
 						if (nodes.length === 1) this.host.startCrop(nodes[0].id);
 						return;
@@ -2455,28 +2636,187 @@ export class PropertiesPanel {
 				},
 			),
 		);
+		if (common(this.nodes(), (n) => image(n, i)?.mode ?? null) === "tile") {
+			this.add(
+				numberField(modeRow, this.editor, {
+					label: "icon:scaling",
+					tooltip: "Tile size, as a share of the image's own size",
+					suffix: "%",
+					scale: 100,
+					min: 0.01,
+					max: 100,
+					precision: 0,
+					get: () => common(this.nodes(), (n) => image(n, i)?.scale ?? 1),
+					set: (v) =>
+						this.edit((n) => {
+							const img = image(n, i);
+							if (img) img.scale = v;
+						}, `fill-scale-${i}`),
+				}),
+			).el.addClass("dc-tile-scale");
+		}
 	}
 
 	private renderStrokes(nodes: DNode[]): void {
 		const ed = this.editor;
 		const count = common(nodes, (n) => n.strokes.length);
+		// Closed shapes start with the stroke inside, so it never changes the layer's size.
+		const fresh = (n: DNode): Stroke => ({ color: "#000000", opacity: 1, width: 1, visible: true, ...(isOpenOutline(n) || n.type === "group" || n.type === "polygon" ? {} : { align: "inside" as const }) });
 		const body = this.section("Stroke", (actions) => {
-			iconButton(actions, "plus", "Add stroke", () => this.edit((n) => n.strokes.push({ color: "#000000", opacity: 1, width: 1, visible: true }), "add-stroke"));
+			iconButton(actions, "plus", "Add stroke", () => this.edit((n) => n.strokes.push(fresh(n)), "add-stroke"));
 		});
 		if (count === null) {
 			body.createDiv({ cls: "dc-hint", text: "Layers have different strokes." });
 			return;
 		}
+		const open = nodes.every((n) => isOpenOutline(n));
+		const anyOpen = nodes.some((n) => isOpenOutline(n));
 		for (let i = count - 1; i >= 0; i--) {
+			const get = <T,>(fn: (s: Stroke, n: DNode) => T) => common(this.nodes(), (n) => (n.strokes[i] ? fn(n.strokes[i], n) : null));
+			const set = (fn: (s: Stroke, n: DNode) => void, key: string) => this.edit((n) => n.strokes[i] && fn(n.strokes[i], n), `${key}-${i}`);
 			const row = body.createDiv({ cls: "dc-paint-row" });
-			this.add(colorField(row, { get: () => common(this.nodes(), (n) => n.strokes[i]?.color ?? null), set: (hex) => this.edit((n) => n.strokes[i] && (n.strokes[i].color = hex), `stroke-color-${i}`) }));
+			this.add(colorField(row, { get: () => get((s) => s.color), set: (hex) => set((s) => (s.color = hex), "stroke-color"), alpha: { get: () => get((s) => s.opacity), set: (v) => set((s) => (s.opacity = v), "stroke-op") }, label: "Stroke colour" })).el.addClass("dc-grow");
 			this.bindButton(row, `strokes.${i}.color`, "color");
-			this.add(numberField(row, ed, { label: "", suffix: "%", scale: 100, min: 0, max: 1, precision: 0, get: () => common(this.nodes(), (n) => n.strokes[i]?.opacity ?? null), set: (v) => this.edit((n) => n.strokes[i] && (n.strokes[i].opacity = v), `stroke-op-${i}`) }));
-			this.visibilityToggle(row, () => common(this.nodes(), (n) => n.strokes[i]?.visible ?? true), (v) => this.edit((n) => n.strokes[i] && (n.strokes[i].visible = v), `stroke-vis-${i}`));
+			this.add(numberField(row, ed, { label: "", tooltip: "Stroke opacity", suffix: "%", scale: 100, min: 0, max: 1, precision: 0, get: () => get((s) => s.opacity), set: (v) => set((s) => (s.opacity = v), "stroke-op") })).el.addClass("dc-paint-opacity");
+			this.visibilityToggle(row, () => get((s) => s.visible) ?? true, (v) => set((s) => (s.visible = v), "stroke-vis"));
 			iconButton(row, "minus", "Remove stroke", () => this.edit((n) => n.strokes.splice(i, 1), "remove-stroke"));
-			const row2 = body.createDiv({ cls: "dc-grid2" });
-			this.add(numberField(row2, ed, { label: "icon:minus", tooltip: "Stroke width", min: 0, get: () => common(this.nodes(), (n) => n.strokes[i]?.width ?? null), set: (v) => this.edit((n) => n.strokes[i] && (n.strokes[i].width = v), `stroke-w-${i}`) }));
+
+			// Weight and where it sits, then the rest behind a toggle.
+			const main = body.createDiv({ cls: "dc-stroke-main" });
+			this.add(numberField(main, ed, { label: "icon:dc-stroke-center", tooltip: "Weight", min: 0, get: () => get((s) => s.width), set: (v) => set((s) => (s.width = v), "stroke-w") }));
+			if (!open) {
+				const pos = segmented<StrokeAlign>(
+					main,
+					[
+						{ value: "inside", icon: "dc-stroke-inside", tooltip: "Inside" },
+						{ value: "center", icon: "dc-stroke-center", tooltip: "Center" },
+						{ value: "outside", icon: "dc-stroke-outside", tooltip: "Outside" },
+					],
+					() => get((s, n) => strokeAlign(n, s)),
+					(v) => set((s, n) => (isOpenOutline(n) ? undefined : v === "center" ? delete s.align : (s.align = v)), "stroke-align"),
+				);
+				pos.el.addClass("dc-stroke-align");
+				if (anyOpen) setTooltip(pos.el, "Lines and open paths keep their stroke centred");
+				this.add(pos);
+			}
+			const more = iconButton(main, "sliders-horizontal", "Stroke style, joins and ends", () => {
+				PropertiesPanel.strokeMore = !PropertiesPanel.strokeMore;
+				this.render();
+			}, "dc-stroke-more");
+			more.toggleClass("is-active", PropertiesPanel.strokeMore);
+			more.setAttr("aria-expanded", String(PropertiesPanel.strokeMore));
+			if (PropertiesPanel.strokeMore) this.renderStrokeOptions(body, i, get, set);
 		}
+	}
+
+	/** A stroke's style (with its dashes), joins and ends. */
+	private renderStrokeOptions(
+		body: HTMLElement,
+		i: number,
+		get: <T>(fn: (s: Stroke, n: DNode) => T) => T | null,
+		set: (fn: (s: Stroke, n: DNode) => void, key: string) => void,
+	): void {
+		const ed = this.editor;
+		const box = body.createDiv({ cls: "dc-stroke-options" });
+		const line = (label: string) => {
+			const row = box.createDiv({ cls: "dc-prop-row" });
+			row.createSpan({ cls: "dc-prop-label", text: label });
+			return row.createDiv({ cls: "dc-prop-control dc-row" });
+		};
+		const style = get((s) => s.style ?? "solid");
+		const styleDd = dropdown<StrokeStyle>(
+			line("Style"),
+			[
+				{ value: "solid", label: "Solid" },
+				{ value: "dashed", label: "Dashed" },
+				{ value: "custom", label: "Custom" },
+			],
+			(v) =>
+				set((s) => {
+					if (v === "solid") {
+						delete s.style;
+						return;
+					}
+					// Keep the dashes already chosen; start from ones that suit the weight.
+					const dash = s.dash?.length ? s.dash : defaultDash(s.width);
+					s.style = v;
+					s.dash = v === "dashed" ? [dash[0], dash[1] ?? dash[0]] : dash;
+				}, "stroke-style"),
+			{ title: "Stroke style", cls: "dc-grow" },
+		);
+		this.add({ el: styleDd.el, update: () => styleDd.set(get((s) => s.style ?? "solid")) }).update();
+		if (style === "dashed") {
+			const dashes = box.createDiv({ cls: "dc-grid2 dc-stroke-dashes" });
+			const len = (k: 0 | 1, label: string, tip: string) =>
+				this.add(
+					numberField(dashes, ed, {
+						label,
+						tooltip: tip,
+						min: 0,
+						get: () => get((s) => (s.dash ?? defaultDash(s.width))[k] ?? (s.dash ?? defaultDash(s.width))[0]),
+						set: (v) =>
+							set((s) => {
+								const d = [...(s.dash ?? defaultDash(s.width))];
+								d[k] = v;
+								if (d.length < 2) d[1 - k] = d[k];
+								s.dash = d.slice(0, 2);
+							}, `stroke-dash-${k}`),
+					}),
+				);
+			len(0, "Dash", "Length of each dash");
+			len(1, "Gap", "Space between dashes");
+		} else if (style === "custom") {
+			const ctl = line("Dashes");
+			const input = ctl.createEl("input", { type: "text", cls: "dc-text-input dc-grow dc-dash-input", attr: { placeholder: "4 2 1 2", spellcheck: "false", "aria-label": "Dash and gap lengths" } });
+			setTooltip(input, "Lengths of dash, gap, dash, gap… repeated along the stroke");
+			const show = () => {
+				if (document.activeElement === input) return;
+				const d = get((s) => (s.dash ?? []).join(" "));
+				input.value = d ?? "";
+				input.placeholder = d === null ? "Mixed" : "4 2 1 2";
+			};
+			const commit = () => {
+				const d = parseDash(input.value);
+				if (d) set((s) => (s.dash = d), "stroke-dash");
+				input.toggleClass("is-invalid", !d && input.value.trim() !== "");
+			};
+			input.addEventListener("keydown", (e) => {
+				e.stopPropagation();
+				if (e.key === "Enter") {
+					commit();
+					input.blur();
+				}
+			});
+			input.addEventListener("blur", () => {
+				commit();
+				show();
+			});
+			this.add({ el: input, update: show }).update();
+		}
+		this.add(
+			segmented<StrokeJoin>(
+				line("Joins"),
+				[
+					{ value: "miter", icon: "dc-join-miter", tooltip: "Mitre: sharp corners" },
+					{ value: "round", icon: "dc-join-round", tooltip: "Round corners" },
+					{ value: "bevel", icon: "dc-join-bevel", tooltip: "Bevel: cut-off corners" },
+				],
+				() => get((s, n) => strokeJoin(n, s)),
+				(v) => set((s) => (s.join = v), "stroke-join"),
+			),
+		);
+		this.add(
+			segmented<StrokeCap>(
+				line("Ends"),
+				[
+					{ value: "butt", icon: "dc-cap-butt", tooltip: "Flat: stops at the end" },
+					{ value: "round", icon: "dc-cap-round", tooltip: "Round" },
+					{ value: "square", icon: "dc-cap-square", tooltip: "Square: reaches past the end" },
+				],
+				() => get((s, n) => strokeCap(n, s)),
+				(v) => set((s) => (s.cap = v), "stroke-cap"),
+			),
+		);
 	}
 
 	private renderEffects(nodes: DNode[]): void {

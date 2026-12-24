@@ -7,6 +7,7 @@ import { Point } from "../engine/geometry";
 import { Interaction } from "../engine/interaction";
 import { ViewerInput } from "../engine/viewer-input";
 import { handleKeyDown, handleKeyUp } from "../engine/keys";
+import { Floater } from "./floater";
 import { Renderer, Theme } from "../engine/render";
 import { CanvasTextMeasurer } from "../engine/text";
 import { splitLink } from "../engine/references";
@@ -188,6 +189,8 @@ export class DesignView extends TextFileView {
 		// A catch-all handler passes a key on to Obsidian's own hotkeys (such as the command palette) only by returning nothing.
 		this.scope.register(null, null, (evt) => {
 			if (!this.interaction || this.loadError) return undefined;
+			// A floating panel or menu takes Escape and its own keys.
+			if (Floater.open || PopMenu.open) return undefined;
 			if (!this.containerEl.contains(document.activeElement) && document.activeElement !== document.body) return undefined;
 			if (this.panelFieldUndo(evt)) return false;
 			// A focused panel edge takes the arrow keys to change the panel's width.

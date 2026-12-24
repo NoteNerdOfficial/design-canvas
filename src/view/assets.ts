@@ -7,7 +7,9 @@ import { Editor } from "../engine/editor";
 import { drawThumbnail } from "../engine/export";
 import { ImageSource } from "../engine/images";
 import { TextMeasurer } from "../engine/text";
-import { collections } from "../engine/variables";
+import { Variable, VariableCollection } from "../engine/types";
+import { collections, variableGroups, variableLeaf } from "../engine/variables";
+import { fitBackdrop } from "./thumb-contrast";
 
 /** Drag data type for placing a component from the assets list. */
 export const COMPONENT_DRAG_TYPE = "application/x-design-canvas-component";
@@ -202,35 +204,62 @@ export class AssetsPanel {
 				start.addEventListener("click", () => this.host.openDesignSystems());
 			}
 		}
-		let lastCol = "";
 		const multi = collections(ed.doc).length > 1;
-		for (const t of tokens) {
-			if (multi && t.collection.id !== lastCol) {
-				lastCol = t.collection.id;
-				tokSec.createDiv({ cls: "dc-asset-group", text: t.collection.name });
+		for (const col of collections(ed.doc)) {
+			const vars = tokens.filter((t) => t.collection.id === col.id).map((t) => t.variable);
+			if (!vars.length) continue;
+			if (multi) tokSec.createDiv({ cls: "dc-asset-group", text: col.name });
+			const groups = variableGroups(vars);
+			for (const g of groups) {
+				const key = `${col.id}/${g.name}`;
+				// Searching opens every group, so matches are never hidden.
+				const open = !!q.trim() || groups.length === 1 || !AssetsPanel.closed.has(key);
+				const list = groups.length > 1 ? this.tokenGroup(tokSec, g.name || "Other", g.variables.length, key, open) : tokSec;
+				if (!open) continue;
+				for (const v of g.variables) this.tokenRow(list, col, v, g.name && v.name.includes("/") ? variableLeaf(v.name) : v.name);
 			}
-			const mode = t.collection.modes[0];
-			const value = mode ? t.variable.values[mode.id] : undefined;
-			const row = tokSec.createDiv({ cls: "dc-token-row" });
-			if (t.variable.type === "color") {
-				const sw = row.createSpan({ cls: "dc-swatch" });
-				sw.style.setProperty("--dc-swatch", String(value ?? "transparent"));
-			} else {
-				setIcon(row.createSpan({ cls: "dc-token-icon" }), "ruler");
-			}
-			row.createSpan({ cls: "dc-token-name", text: t.variable.name });
-			const vals = row.createSpan({ cls: "dc-token-value" });
-			// Show every mode's value, so light and dark can be compared at a glance.
-			t.collection.modes.forEach((m, i) => {
-				const v = t.variable.values[m.id];
-				if (i) vals.createSpan({ cls: "dc-token-sep", text: " / " });
-				vals.createSpan({ text: v === undefined ? "–" : typeof v === "number" ? `${v}` : String(v).toUpperCase().replace(/^#/, "") });
-			});
-			if (t.collection.modes.length > 1) row.title = t.collection.modes.map((m) => `${m.name}: ${t.variable.values[m.id] ?? "–"}`).join("\n");
-			if (t.variable.type === "color") {
-				row.addClass("is-clickable");
-				row.addEventListener("click", () => this.applyColor(t.variable.id, t.variable.name));
-			}
+		}
+	}
+
+	/** Groups the user closed, kept while Obsidian runs. */
+	private static readonly closed = new Set<string>();
+
+	private tokenGroup(parent: HTMLElement, name: string, count: number, key: string, open: boolean): HTMLElement {
+		const head = parent.createEl("button", { cls: "dc-token-group", attr: { "aria-expanded": String(open) } });
+		setIcon(head.createSpan({ cls: "dc-token-group-chevron" }), open ? "chevron-down" : "chevron-right");
+		head.createSpan({ cls: "dc-token-group-name", text: name });
+		head.createSpan({ cls: "dc-token-group-count", text: String(count) });
+		head.addEventListener("click", () => {
+			if (open) AssetsPanel.closed.add(key);
+			else AssetsPanel.closed.delete(key);
+			this.signature = "";
+			this.render();
+		});
+		return parent.createDiv({ cls: "dc-token-group-body" });
+	}
+
+	private tokenRow(parent: HTMLElement, col: VariableCollection, v: Variable, label: string): void {
+		const mode = col.modes[0];
+		const value = mode ? v.values[mode.id] : undefined;
+		const row = parent.createDiv({ cls: "dc-token-row" });
+		if (v.type === "color") {
+			const sw = row.createSpan({ cls: "dc-swatch" });
+			sw.style.setProperty("--dc-swatch", String(value ?? "transparent"));
+		} else {
+			setIcon(row.createSpan({ cls: "dc-token-icon" }), "ruler");
+		}
+		row.createSpan({ cls: "dc-token-name", text: label, attr: { title: v.name } });
+		const vals = row.createSpan({ cls: "dc-token-value" });
+		// Show every mode's value, so light and dark can be compared at a glance.
+		col.modes.forEach((m, i) => {
+			const x = v.values[m.id];
+			if (i) vals.createSpan({ cls: "dc-token-sep", text: " / " });
+			vals.createSpan({ text: x === undefined ? "–" : typeof x === "number" ? `${x}` : String(x).toUpperCase().replace(/^#/, "") });
+		});
+		if (col.modes.length > 1) row.title = `${v.name}\n${col.modes.map((m) => `${m.name}: ${v.values[m.id] ?? "–"}`).join("\n")}`;
+		if (v.type === "color") {
+			row.addClass("is-clickable");
+			row.addEventListener("click", () => this.applyColor(v.id, v.name));
 		}
 	}
 
@@ -251,6 +280,7 @@ export class AssetsPanel {
 		canvas.width = Math.round(w * dpr);
 		canvas.height = Math.round(h * dpr);
 		drawThumbnail(canvas, this.editor.doc, id, this.host.measurer, this.host.images, 8 * dpr, this.editor.shaders);
+		fitBackdrop(canvas);
 	}
 
 	/** A larger picture of a component beside the panel, with its name and size. */
@@ -270,6 +300,7 @@ export class AssetsPanel {
 		canvas.width = Math.round(w * dpr);
 		canvas.height = Math.round(h * dpr);
 		drawThumbnail(canvas, this.editor.doc, id, this.host.measurer, this.host.images, 12 * dpr, this.editor.shaders);
+		fitBackdrop(canvas);
 		const meta = peek.createDiv({ cls: "dc-asset-peek-meta" });
 		meta.createSpan({ cls: "dc-asset-peek-name", text: name });
 		meta.createSpan({ cls: "dc-asset-peek-size", text: `${Math.round(main.width)} × ${Math.round(main.height)}` });

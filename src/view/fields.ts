@@ -1,5 +1,6 @@
 import { setIcon, setTooltip } from "obsidian";
 import { Editor } from "../engine/editor";
+import { ColorPickerOptions, openColorPicker } from "./color-picker";
 
 /** Evaluates simple arithmetic such as "120/2+8"; null when it is not a number. */
 export function evalNumber(input: string): number | null {
@@ -173,34 +174,55 @@ export function parseHex(input: string): string | null {
 
 export interface ColorFieldOptions {
 	get: () => string | null;
-	/** live is true while the picker is open; the final call has live false. */
+	/** live is true while dragging in the picker; the final call has live false. */
 	set: (hex: string, live: boolean) => void;
+	/** The colour's opacity, shown as a slider in the picker. */
+	alpha?: ColorPickerOptions["alpha"];
+	/** Opens something else from the swatch instead of the colour picker, such as the paint editor. */
+	open?: (swatch: HTMLElement) => void;
+	/** Accessible name of the swatch. */
+	label?: string;
 }
 
-/** A swatch that opens the system colour picker, plus a hex input. */
+/** Colours every picker offers as swatches; set by the panel for the open design. */
+export const colorFieldDefaults: { swatches: (() => string[]) | undefined } = { swatches: undefined };
+
+/** A swatch that opens the colour picker, plus a hex input. */
 export function colorField(parent: HTMLElement, o: ColorFieldOptions): Field {
 	const el = parent.createDiv({ cls: "dc-color" });
-	const swatch = el.createDiv({ cls: "dc-swatch" });
-	const picker = swatch.createEl("input", { type: "color", cls: "dc-swatch-input" });
+	const swatch = el.createEl("button", { cls: "dc-swatch", attr: { "aria-label": o.label ?? "Choose a colour", "aria-haspopup": "dialog" } });
 	const hex = el.createEl("input", { type: "text", cls: "dc-hex" });
 	hex.spellcheck = false;
+	let picker: ReturnType<typeof openColorPicker> | null = null;
 	const update = () => {
 		const c = o.get();
 		swatch.setCssProps({ "--dc-swatch": c ?? "transparent" });
 		swatch.toggleClass("is-mixed", c === null);
-		if (c) picker.value = c;
 		if (document.activeElement !== hex) {
 			hex.value = c ? c.replace("#", "").toUpperCase() : "";
 			hex.placeholder = c === null ? "Mixed" : "";
 		}
+		if (picker?.floater.isOpen) picker.update();
 	};
-	picker.addEventListener("input", () => {
-		o.set(picker.value, true);
-		update();
-	});
-	picker.addEventListener("change", () => {
-		o.set(picker.value, false);
-		update();
+	swatch.addEventListener("click", (e) => {
+		e.stopPropagation();
+		if (o.open) return o.open(swatch);
+		if (picker?.floater.isOpen) {
+			picker.floater.close();
+			picker = null;
+			return;
+		}
+		swatch.addClass("is-open");
+		picker = openColorPicker(swatch, {
+			get: o.get,
+			set: (h, live) => {
+				o.set(h, live);
+				update();
+			},
+			alpha: o.alpha,
+			swatches: colorFieldDefaults.swatches,
+		});
+		picker.floater.onClosed(() => swatch.removeClass("is-open"));
 	});
 	const commit = () => {
 		const c = parseHex(hex.value);

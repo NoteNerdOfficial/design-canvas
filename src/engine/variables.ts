@@ -116,3 +116,54 @@ export function unbindEdited(tx: Transaction, edited: ReadonlySet<string>): void
 		}
 	}
 }
+
+export interface VariableGroup {
+	/** The group's name, or "" for variables that share no group. */
+	name: string;
+	variables: Variable[];
+}
+
+/** A variable's name without its group: the part after the last slash. */
+export function variableLeaf(name: string): string {
+	const i = name.lastIndexOf("/");
+	return i >= 0 ? name.slice(i + 1) : name;
+}
+
+/**
+ * Sorts variables into groups for lists: by the path before the last slash
+ * when names have one ("color/brand/primary"), otherwise by a first word two
+ * or more names share ("primary", "primary-foreground"; "Text 1", "Text 2").
+ * The rest share one group with no name. Groups keep the order variables
+ * first appear in.
+ */
+export function variableGroups(vars: Variable[]): VariableGroup[] {
+	const word = (name: string) => /^[^\s\-_./]+/.exec(name.trim())?.[0].toLowerCase() ?? "";
+	const counts = new Map<string, number>();
+	for (const v of vars) if (!v.name.includes("/")) counts.set(word(v.name), (counts.get(word(v.name)) ?? 0) + 1);
+	const groups = new Map<string, Variable[]>();
+	const label = new Map<string, string>();
+	for (const v of vars) {
+		let key = "";
+		if (v.name.includes("/")) key = v.name.slice(0, v.name.lastIndexOf("/"));
+		else if ((counts.get(word(v.name)) ?? 0) >= 2) {
+			key = word(v.name);
+			// Shown with the capitals of the first name that has it.
+			if (!label.has(key)) label.set(key, /^[^\s\-_./]+/.exec(v.name.trim())?.[0] ?? key);
+		}
+		const list = groups.get(key) ?? [];
+		list.push(v);
+		groups.set(key, list);
+	}
+	const out = [...groups].map(([key, variables]) => ({ name: label.get(key) ?? key, variables }));
+	// The ungrouped rest goes last.
+	return [...out.filter((g) => g.name), ...out.filter((g) => !g.name)];
+}
+
+/** Whether a variable matches a search: by its name, or for colours by hex. */
+export function variableMatches(v: Variable, query: string, mode: string): boolean {
+	const q = query.trim().toLowerCase();
+	if (!q) return true;
+	if (v.name.toLowerCase().includes(q)) return true;
+	const value = v.values[mode];
+	return typeof value === "string" ? value.toLowerCase().replace("#", "").startsWith(q.replace("#", "")) : String(value) === q;
+}

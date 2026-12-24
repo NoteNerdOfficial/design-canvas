@@ -13,6 +13,10 @@ export class PopItem {
 	checked = false;
 	disabled = false;
 	action: ((e?: MouseEvent | KeyboardEvent) => void) | null = null;
+	/** Draws a preview before the title, such as a swatch or a type sample. */
+	preview: ((el: HTMLElement) => void) | null = null;
+	/** Styles the title itself, for example in a text style's own font. */
+	titleStyle: Record<string, string> | null = null;
 
 	setTitle(title: string): this {
 		this.title = title;
@@ -29,6 +33,14 @@ export class PopItem {
 	}
 	setChecked(checked: boolean | null): this {
 		this.checked = !!checked;
+		return this;
+	}
+	setPreview(fn: (el: HTMLElement) => void): this {
+		this.preview = fn;
+		return this;
+	}
+	setTitleStyle(style: Record<string, string>): this {
+		this.titleStyle = style;
 		return this;
 	}
 	setDisabled(disabled: boolean): this {
@@ -166,7 +178,9 @@ export class PopMenu {
 					setIcon(check, entry.icon);
 				}
 			} else if (entry.icon) setIcon(row.createSpan({ cls: "dc-pop-icon" }), entry.icon);
-			row.createSpan({ cls: "dc-pop-title", text: entry.title });
+			if (entry.preview) entry.preview(row.createSpan({ cls: "dc-pop-preview" }));
+			const title = row.createSpan({ cls: "dc-pop-title", text: entry.title });
+			if (entry.titleStyle) title.setCssStyles(entry.titleStyle);
 			if (entry.hint) row.createSpan({ cls: "dc-pop-hint", text: entry.hint });
 			const index = this.rows.length;
 			this.rows.push({ item: entry, el: row });
