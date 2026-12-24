@@ -9295,3 +9295,18 @@ button.dc-agent-handle.is-hidden:not(.clickable-icon),
 	white-space: normal;
 	line-height: 1.35;
 }
+
+/* Menus of choices with plain icons keep them at the usual size. */
+.dc-pop.dc-pop-plain-icons .dc-pop-icon {
+	width: 16px;
+	color: var(--text-muted);
+}
+
+.dc-pop.dc-pop-plain-icons .dc-pop-icon svg {
+	width: 14px;
+	height: 14px;
+}
+
+.dc-pop.dc-pop-plain-icons .dc-pop-item {
+	height: 28px;
+}

@@ -1056,7 +1056,7 @@ export class AgentRequests {
 				this.renderTab();
 				this.updateBanner();
 			},
-			{ title: "Send to", cls: "dc-agent-target" },
+			{ title: "Send to", cls: "dc-agent-target", plainIcons: true },
 		);
 		const chosen = this.target();
 		target.set(chosen);

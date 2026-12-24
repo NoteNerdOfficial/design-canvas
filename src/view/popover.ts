@@ -93,6 +93,8 @@ export class PopMenu {
 	private onHide: (() => void) | null = null;
 	/** Icons stay at the start and the tick goes at the end, for menus of choices with pictures. */
 	private checkAtEnd = false;
+	/** Extra classes for the menu, such as dc-pop-plain-icons. */
+	private cls = "";
 	private readonly cleanup: (() => void)[] = [];
 
 	addItem(fn: (item: PopItem) => void): this {
@@ -116,6 +118,11 @@ export class PopMenu {
 	/** Shows each item's icon at the start and the tick at the end. */
 	setCheckAtEnd(on = true): this {
 		this.checkAtEnd = on;
+		return this;
+	}
+
+	addClass(cls: string): this {
+		this.cls = `${this.cls} ${cls}`.trim();
 		return this;
 	}
 
@@ -166,7 +173,7 @@ export class PopMenu {
 	private build(doc: Document, anchor?: HTMLElement): HTMLElement {
 		PopMenu.open?.hide();
 		PopMenu.open = this;
-		const el = doc.body.createDiv({ cls: "dc-pop" });
+		const el = doc.body.createDiv({ cls: this.cls ? `dc-pop ${this.cls}` : "dc-pop" });
 		el.setAttr("role", "menu");
 		this.el = el;
 		this.rows = [];
@@ -290,7 +297,7 @@ export interface Dropdown<T extends string> {
 }
 
 /** A button that shows the chosen option and opens a menu of the others. */
-export function dropdown<T extends string>(parent: HTMLElement, options: DropdownOption<T>[], onChange: (value: T) => void, opts: { title?: string; cls?: string; iconOnly?: boolean } = {}): Dropdown<T> {
+export function dropdown<T extends string>(parent: HTMLElement, options: DropdownOption<T>[], onChange: (value: T) => void, opts: { title?: string; cls?: string; iconOnly?: boolean; plainIcons?: boolean } = {}): Dropdown<T> {
 	const el = parent.createEl("button", { cls: `dc-dropdown${opts.iconOnly ? " dc-dropdown-icon" : ""}${opts.cls ? ` ${opts.cls}` : ""}` });
 	if (opts.title) el.setAttr("aria-label", opts.title);
 	const icon = opts.iconOnly ? el.createSpan({ cls: "dc-dropdown-glyph" }) : null;
@@ -314,6 +321,8 @@ export function dropdown<T extends string>(parent: HTMLElement, options: Dropdow
 		e.preventDefault();
 		const menu = new PopMenu();
 		if (list.some((o) => o.icon)) menu.setCheckAtEnd();
+		// Plain icons stay small, where pictures of the choices are drawn large.
+		if (opts.plainIcons) menu.addClass("dc-pop-plain-icons");
 		for (const o of list) {
 			menu.addItem((i) => {
 				i.setTitle(o.label).setChecked(o.value === current).onClick(() => {
