@@ -129,7 +129,12 @@ class RequestEditor {
 	readonly el: HTMLElement;
 	private readonly list: HTMLElement;
 	private saved: Range | null = null;
-	private at: { node: Text; start: number; end: number; hits: DNode[]; i: number } | null = null;
+	/** The open suggestion list: layers after @, skills after /. */
+	private at: { node: Text; start: number; end: number; hits: Suggestion[]; i: number } | null = null;
+	/** Skills to offer after /; empty where there are none (or on mobile). */
+	skills: () => Skill[] = () => [];
+	/** Called with a skill picked from the / list. */
+	onSkill: (name: string) => void = () => {};
 
 	constructor(
 		parent: HTMLElement,
@@ -291,11 +296,22 @@ class RequestEditor {
 		const r = sel?.rangeCount ? sel.getRangeAt(0) : null;
 		const node = r?.startContainer;
 		if (!r || !(node instanceof Text) || !this.el.contains(node)) return void this.closeList();
-		const before = (node.textContent ?? "").slice(0, r.startOffset);
-		const m = /(?:^|\s)@([^@\n]{0,30})$/.exec(before.replace(/\u00a0/g, " "));
+		const before = (node.textContent ?? "").slice(0, r.startOffset).replace(/\u00a0/g, " ");
+		const at = /(?:^|\s)@([^@\n]{0,30})$/.exec(before);
+		const slash = at ? null : /(?:^|\s)\/([^\s/]{0,40})$/.exec(before);
+		const m = at ?? slash;
 		if (!m) return void this.closeList();
 		const q = m[1].toLowerCase().trim();
-		const hits = this.layersOnPage().filter((n) => n.name.toLowerCase().includes(q)).slice(0, 7);
+		const hits: Suggestion[] = at
+			? this.layersOnPage()
+					.filter((n) => n.name.toLowerCase().includes(q))
+					.slice(0, 7)
+					.map((n) => ({ label: n.name, icon: layerIcon(n), pick: () => this.mention(n.id) }))
+			: this.skills()
+					.filter((k) => k.name.toLowerCase().includes(q))
+					.sort((a, b) => Number(!a.name.toLowerCase().startsWith(q)) - Number(!b.name.toLowerCase().startsWith(q)))
+					.slice(0, 7)
+					.map((k) => ({ label: k.name, icon: "zap", hint: k.description, pick: () => this.onSkill(k.name) }));
 		if (!hits.length) return void this.closeList();
 		this.at = { node, start: r.startOffset - m[1].length - 1, end: r.startOffset, hits, i: 0 };
 		this.drawList();
@@ -309,11 +325,13 @@ class RequestEditor {
 		a.hits.forEach((n, i) => {
 			const row = this.list.createDiv({ cls: "dc-ask-mention-row", attr: { role: "option", "aria-selected": String(i === a.i) } });
 			row.toggleClass("is-active", i === a.i);
-			setIcon(row.createSpan({ cls: "dc-ask-mention-icon" }), layerIcon(n));
-			row.createSpan({ text: n.name });
+			setIcon(row.createSpan({ cls: "dc-ask-mention-icon" }), n.icon);
+			const text = row.createSpan({ cls: "dc-ask-mention-text" });
+			text.createSpan({ cls: "dc-ask-mention-name", text: n.label });
+			if (n.hint) text.createSpan({ cls: "dc-ask-mention-hint", text: n.hint });
 			row.addEventListener("pointerdown", (e) => {
 				e.preventDefault();
-				this.pickAt(n.id);
+				this.pickAt(n);
 			});
 		});
 	}
@@ -324,7 +342,7 @@ class RequestEditor {
 		if (e.key === "ArrowDown" || e.key === "ArrowUp") {
 			a.i = (a.i + (e.key === "ArrowDown" ? 1 : -1) + a.hits.length) % a.hits.length;
 			this.drawList();
-		} else if (e.key === "Enter" || e.key === "Tab") this.pickAt(a.hits[a.i].id);
+		} else if (e.key === "Enter" || e.key === "Tab") this.pickAt(a.hits[a.i]);
 		else return false;
 		e.preventDefault();
 		return true;
@@ -339,7 +357,7 @@ class RequestEditor {
 		return was;
 	}
 
-	private pickAt(id: string): void {
+	private pickAt(hit: Suggestion): void {
 		const a = this.at;
 		if (!a) return;
 		const r = activeDocument.createRange();
@@ -349,9 +367,19 @@ class RequestEditor {
 		const sel = activeWindow.getSelection();
 		sel?.removeAllRanges();
 		sel?.addRange(r);
+		this.saved = r.cloneRange();
 		this.closeList();
-		this.mention(id);
+		this.el.toggleClass("is-empty", this.isEmpty());
+		hit.pick();
 	}
+}
+
+/** A row of the @ or / list. */
+interface Suggestion {
+	label: string;
+	icon: string;
+	hint?: string;
+	pick: () => void;
 }
 
 /**
@@ -628,7 +656,9 @@ export class AgentRequests {
 		const head = pop.createDiv({ cls: "dc-ask-head" });
 		setIcon(head.createSpan({ cls: "dc-ask-head-icon" }), "sparkles");
 		const index = existing ? this.drafts().findIndex((x) => x.id === existing.id) + 1 : 0;
-		head.createSpan({ cls: "dc-ask-title", text: existing ? `Request ${index}` : "Ask an agent" });
+		head.createSpan({ cls: "dc-ask-about-label", text: existing ? `Request ${index} about` : "About" });
+		const chips = head.createDiv({ cls: "dc-ask-about" });
+		for (const id of about) chip(chips, ed.doc.get(id), id);
 		if (existing) {
 			const del = head.createEl("button", { cls: "dc-ask-icon-btn clickable-icon", attr: { "aria-label": "Delete this request" } });
 			setIcon(del, "trash-2");
@@ -641,44 +671,55 @@ export class AgentRequests {
 		setIcon(close, "x");
 		close.addEventListener("click", () => this.closePop(true));
 
-		const aboutRow = pop.createDiv({ cls: "dc-ask-about" });
-		aboutRow.createSpan({ cls: "dc-ask-about-label", text: "About" });
-		for (const id of about) chip(aboutRow, ed.doc.get(id), id);
-
-		const body = pop.createDiv({ cls: "dc-ask-body" });
-		this.box = new RequestEditor(body, ed, "What should change?", () => this.commit(), (files) => void this.attachFiles(files));
+		const field = pop.createDiv({ cls: "dc-ask-field" });
+		const body = field.createDiv({ cls: "dc-ask-body" });
+		const skills = Platform.isDesktopApp;
+		this.box = new RequestEditor(body, ed, skills ? "What should change?  @ layer  / skill" : "What should change?  @ layer", () => this.commit(), (files) => void this.attachFiles(files));
+		if (skills) {
+			let cache: Skill[] = [];
+			void this.host.skills().then((list) => (cache = list));
+			this.box.skills = () => cache;
+			this.box.onSkill = (name) => this.addAttachment({ kind: "skill", name });
+		}
 		if (existing) this.box.setParts(existing.parts);
 		this.attached = [...(existing?.attachments ?? [])];
-		this.attachedEl = pop.createDiv({ cls: "dc-ask-attached" });
+		this.attachedEl = field.createDiv({ cls: "dc-ask-attached" });
 		this.drawAttached();
-		const tip = pop.createDiv({ cls: "dc-ask-tip" });
-		tip.createSpan({ cls: "dc-ask-tip-dot" });
-		tip.appendText("Click layers to mention them, or type ");
-		tip.createEl("kbd", { text: "@" });
 
-		const actions = pop.createDiv({ cls: "dc-ask-actions" });
-		const attach = actions.createEl("button", { cls: "dc-ask-icon-btn clickable-icon", attr: { "aria-label": "Attach an image, a note, a file or a skill", "aria-haspopup": "menu" } });
-		setIcon(attach, "paperclip");
+		const bar = field.createDiv({ cls: "dc-ask-bar" });
+		const attach = bar.createEl("button", { cls: "dc-ask-icon-btn dc-ask-plus clickable-icon", attr: { "aria-label": "Attach an image, a note, a file or a skill", "aria-haspopup": "menu" } });
+		setIcon(attach, "plus");
 		attach.addEventListener("click", () => this.attachMenu(attach));
-		const copy = actions.createEl("button", { cls: "dc-ask-icon-btn clickable-icon", attr: { "aria-label": "Copy as a prompt for any agent" } });
-		setIcon(copy, "copy");
-		copy.addEventListener("click", () => {
-			const r = this.take();
-			if (r) void this.send([r], "copy");
-		});
-		const now = actions.createEl("button", { cls: "dc-ask-now" });
-		setIcon(now.createSpan({ cls: "dc-ask-btn-icon" }), "send");
-		now.createSpan({ text: "Send now" });
-		setTooltip(now, `Send just this one (⌘↵): ${this.targetLabel()}`);
+		const now = createEl("button", { cls: "dc-ask-send" });
+		const target = dropdown<RequestTarget>(
+			bar,
+			this.targetOptions(),
+			(v) => {
+				this.host.setTarget(v);
+				drawNow();
+				this.renderTab();
+				this.updateBanner();
+			},
+			{ title: "Send now to", cls: "dc-ask-target" },
+		);
+		target.set(this.target());
+		bar.createDiv({ cls: "dc-ask-grow" });
+		const add = bar.createEl("button", { cls: "dc-ask-add", text: existing ? "Save" : "Add to list" });
+		setTooltip(add, existing ? "Save (↵)" : "Add to the Agent tab to send later (↵)");
+		add.addEventListener("click", () => this.commit());
+		bar.appendChild(now);
+		const drawNow = () => {
+			const copy = this.target() === "copy";
+			now.empty();
+			setIcon(now, copy ? "copy" : "arrow-up");
+			now.setAttr("aria-label", copy ? "Copy as a prompt" : "Send now");
+			setTooltip(now, `${copy ? "Copy just this one" : "Send just this one"} (⌘↵): ${this.targetLabel()}`);
+		};
+		drawNow();
 		now.addEventListener("click", () => {
 			const r = this.take();
 			if (r) void this.send([r]);
 		});
-		actions.createDiv({ cls: "dc-ask-grow" });
-		const add = actions.createEl("button", { cls: "mod-cta dc-ask-add" });
-		add.createSpan({ text: existing ? "Save" : "Add to list" });
-		add.createEl("kbd", { text: "↵" });
-		add.addEventListener("click", () => this.commit());
 
 		// The app's hotkeys catch ⌘↩ and Escape before a text box does; a scope of our own takes them first.
 		const scope = new Scope(this.app.scope);
@@ -885,6 +926,15 @@ export class AgentRequests {
 	// ---------------------------------------------------------- where requests go
 
 	/** The chosen target; a session that has ended falls back to a new agent. */
+	/** Where requests can go: a new agent, each Claude session running in Terminus, or a copied prompt. */
+	private targetOptions(): { value: RequestTarget; label: string; icon: string; hint?: string }[] {
+		return [
+			{ value: "terminus", label: "New agent in Terminus", icon: "square-terminal" },
+			...this.host.runningAgents().map((a) => ({ value: `agent:${a.id}` as RequestTarget, label: a.name, icon: "bot", hint: [a.group, a.status].filter(Boolean).join(" · ") })),
+			{ value: "copy", label: "Copy prompt for any agent", icon: "copy" },
+		];
+	}
+
 	private target(): RequestTarget {
 		const t = this.host.target();
 		if (t.startsWith("agent:") && !this.host.runningAgents().some((a) => `agent:${a.id}` === t)) return "terminus";
@@ -1043,20 +1093,15 @@ export class AgentRequests {
 
 		const foot = root.createDiv({ cls: "dc-agent-foot" });
 		const row = foot.createDiv({ cls: "dc-agent-foot-row" });
-		const running = this.host.runningAgents();
 		const target = dropdown<RequestTarget>(
 			row,
-			[
-				{ value: "terminus", label: "New agent in Terminus", icon: "square-terminal" },
-				...running.map((a) => ({ value: `agent:${a.id}` as RequestTarget, label: a.name, icon: "bot", hint: [a.group, a.status].filter(Boolean).join(" · ") })),
-				{ value: "copy", label: "Copy prompt for any agent", icon: "copy" },
-			],
+			this.targetOptions(),
 			(v) => {
 				this.host.setTarget(v);
 				this.renderTab();
 				this.updateBanner();
 			},
-			{ title: "Send to", cls: "dc-agent-target", plainIcons: true },
+			{ title: "Send to", cls: "dc-agent-target" },
 		);
 		const chosen = this.target();
 		target.set(chosen);

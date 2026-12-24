@@ -297,7 +297,10 @@ export interface Dropdown<T extends string> {
 }
 
 /** A button that shows the chosen option and opens a menu of the others. */
-export function dropdown<T extends string>(parent: HTMLElement, options: DropdownOption<T>[], onChange: (value: T) => void, opts: { title?: string; cls?: string; iconOnly?: boolean; plainIcons?: boolean } = {}): Dropdown<T> {
+/** Icons that picture a choice rather than stand for it. */
+const PICTURE_ICON = /^dc-(stroke|join|cap)-/;
+
+export function dropdown<T extends string>(parent: HTMLElement, options: DropdownOption<T>[], onChange: (value: T) => void, opts: { title?: string; cls?: string; iconOnly?: boolean } = {}): Dropdown<T> {
 	const el = parent.createEl("button", { cls: `dc-dropdown${opts.iconOnly ? " dc-dropdown-icon" : ""}${opts.cls ? ` ${opts.cls}` : ""}` });
 	if (opts.title) el.setAttr("aria-label", opts.title);
 	const icon = opts.iconOnly ? el.createSpan({ cls: "dc-dropdown-glyph" }) : null;
@@ -320,9 +323,10 @@ export function dropdown<T extends string>(parent: HTMLElement, options: Dropdow
 	el.addEventListener("click", (e) => {
 		e.preventDefault();
 		const menu = new PopMenu();
-		if (list.some((o) => o.icon)) menu.setCheckAtEnd();
-		// Plain icons stay small, where pictures of the choices are drawn large.
-		if (opts.plainIcons) menu.addClass("dc-pop-plain-icons");
+		const icons = list.filter((o) => o.icon);
+		if (icons.length) menu.setCheckAtEnd();
+		// Pictures of the choices (how a stroke joins or ends) are drawn large; plain symbols keep the usual size.
+		if (icons.length && !icons.every((o) => PICTURE_ICON.test(o.icon ?? ""))) menu.addClass("dc-pop-plain-icons");
 		for (const o of list) {
 			menu.addItem((i) => {
 				i.setTitle(o.label).setChecked(o.value === current).onClick(() => {

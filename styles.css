@@ -8562,18 +8562,21 @@ button.dc-ask-pin.is-done:not(.clickable-icon),
 	}
 }
 
-/* The box. */
+/* The box: a chat input beside the selection. */
 .dc-ask-pop {
 	position: absolute;
 	z-index: 30;
-	width: 320px;
+	width: 340px;
 	display: flex;
 	flex-direction: column;
-	background: var(--background-primary);
+	gap: 6px;
+	padding: 6px;
+	background: color-mix(in srgb, var(--background-primary) 92%, transparent);
+	backdrop-filter: blur(14px);
 	border: 1px solid var(--background-modifier-border);
-	border-radius: 12px;
-	box-shadow: 0 1px 2px rgba(16, 18, 22, 0.06), 0 10px 28px -6px rgba(16, 18, 22, 0.32);
-	animation: dc-ask-rise 140ms var(--dc-ask-ease);
+	border-radius: 18px;
+	box-shadow: 0 1px 2px rgba(16, 18, 22, 0.06), 0 16px 40px -10px rgba(16, 18, 22, 0.45);
+	animation: dc-ask-rise 160ms var(--dc-ask-ease);
 }
 
 @keyframes dc-ask-rise {
@@ -8587,7 +8590,8 @@ button.dc-ask-pin.is-done:not(.clickable-icon),
 	display: flex;
 	align-items: center;
 	gap: 6px;
-	padding: 8px 8px 0 12px;
+	min-height: 26px;
+	padding: 0 2px 0 8px;
 }
 
 .dc-ask-head-icon {
@@ -8596,15 +8600,8 @@ button.dc-ask-pin.is-done:not(.clickable-icon),
 }
 
 .dc-ask-head-icon svg {
-	width: 14px;
-	height: 14px;
-}
-
-.dc-ask-title {
-	flex: 1;
-	font-size: var(--font-ui-small);
-	font-weight: 600;
-	color: var(--text-muted);
+	width: 13px;
+	height: 13px;
 }
 
 .dc-ask-pop button.dc-ask-icon-btn,
@@ -8612,12 +8609,14 @@ button.dc-ask-pin.is-done:not(.clickable-icon),
 	width: 24px;
 	height: 24px;
 	padding: 0;
+	border-radius: 50%;
 	color: var(--text-faint);
 }
 
 .dc-ask-pop button.dc-ask-icon-btn:hover,
 .dc-agent-tab button.dc-ask-icon-btn:hover {
 	color: var(--text-normal);
+	background: var(--background-modifier-hover);
 }
 
 .dc-ask-icon-btn svg {
@@ -8626,17 +8625,37 @@ button.dc-ask-pin.is-done:not(.clickable-icon),
 }
 
 .dc-ask-about {
+	flex: 1;
+	min-width: 0;
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 4px;
-	padding: 6px 12px 0;
+}
+
+.dc-agent-card .dc-ask-about {
+	flex: none;
 }
 
 .dc-ask-about-label {
 	font-size: var(--font-ui-smaller);
 	color: var(--text-faint);
-	margin-right: 2px;
+	white-space: nowrap;
+}
+
+/* The field: text, attachments and the bar, in one rounded well. */
+.dc-ask-field {
+	display: flex;
+	flex-direction: column;
+	border-radius: 13px;
+	background: var(--background-secondary);
+	border: 1px solid var(--background-modifier-border);
+	transition: border-color 120ms, box-shadow 120ms;
+}
+
+.dc-ask-field:focus-within {
+	border-color: color-mix(in srgb, var(--interactive-accent) 60%, var(--background-modifier-border));
+	box-shadow: 0 0 0 3px var(--dc-ask-soft);
 }
 
 /* A layer's chip, in the box, the about row and the Agent tab. */
@@ -8697,28 +8716,19 @@ button.dc-mention:not(.clickable-icon):hover {
 
 .dc-ask-body {
 	position: relative;
-	padding: 8px 12px 0;
 }
 
 .dc-ask-input {
-	min-height: 56px;
-	max-height: 180px;
+	min-height: 64px;
+	max-height: 200px;
 	overflow-y: auto;
-	padding: 7px 9px;
-	border-radius: 8px;
-	background: var(--background-modifier-form-field);
-	border: 1px solid var(--background-modifier-border);
-	font-size: var(--font-ui-small);
-	line-height: 1.65;
+	padding: 10px 12px 4px;
+	font-size: var(--font-ui-medium);
+	line-height: 1.6;
 	white-space: pre-wrap;
 	word-break: break-word;
 	outline: none;
 	cursor: text;
-}
-
-.dc-ask-input:focus {
-	border-color: var(--interactive-accent);
-	box-shadow: 0 0 0 2px var(--dc-ask-soft);
 }
 
 .dc-ask-input.is-empty::before {
@@ -8727,17 +8737,18 @@ button.dc-mention:not(.clickable-icon):hover {
 	pointer-events: none;
 }
 
+/* The @ and / list, under the text. */
 .dc-ask-mentions {
 	position: absolute;
-	left: 12px;
-	right: 12px;
-	top: calc(100% + 4px);
+	left: 6px;
+	right: 6px;
+	top: calc(100% + 2px);
 	z-index: 2;
 	padding: 4px;
 	background: var(--background-primary);
 	border: 1px solid var(--background-modifier-border);
-	border-radius: 8px;
-	box-shadow: 0 8px 20px -4px rgba(16, 18, 22, 0.3);
+	border-radius: 10px;
+	box-shadow: 0 10px 24px -6px rgba(16, 18, 22, 0.35);
 }
 
 .dc-ask-mentions.is-hidden {
@@ -8748,9 +8759,9 @@ button.dc-mention:not(.clickable-icon):hover {
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	height: 26px;
-	padding: 0 8px;
-	border-radius: 5px;
+	min-height: 28px;
+	padding: 3px 8px;
+	border-radius: 6px;
 	font-size: var(--font-ui-small);
 	cursor: pointer;
 }
@@ -8762,6 +8773,7 @@ button.dc-mention:not(.clickable-icon):hover {
 
 .dc-ask-mention-icon {
 	display: flex;
+	flex: none;
 	color: var(--text-faint);
 }
 
@@ -8770,65 +8782,108 @@ button.dc-mention:not(.clickable-icon):hover {
 	height: 13px;
 }
 
-.dc-ask-tip {
+.dc-ask-mention-text {
 	display: flex;
-	align-items: center;
-	gap: 5px;
-	padding: 6px 12px 0;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.dc-ask-mention-name,
+.dc-ask-mention-hint {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.dc-ask-mention-hint {
 	font-size: var(--font-ui-smaller);
-	color: var(--text-faint);
-}
-
-.dc-ask-tip-dot {
-	width: 6px;
-	height: 6px;
-	border-radius: 50%;
-	background: var(--interactive-accent);
-	animation: dc-ask-pulse 1.6s ease-in-out infinite;
-}
-
-@keyframes dc-ask-pulse {
-	50% {
-		opacity: 0.35;
-	}
-}
-
-.dc-ask-tip kbd,
-.dc-ask-add kbd {
-	font-family: var(--font-monospace);
-	font-size: 10px;
-	padding: 0 4px;
-	border-radius: 3px;
-	background: var(--background-modifier-hover);
 	color: var(--text-muted);
 }
 
-.dc-ask-actions {
+.dc-ask-field .dc-ask-attached {
+	padding: 4px 10px 0;
+}
+
+/* The bar: attach and where it goes on the left, add and send on the right. */
+.dc-ask-bar {
 	display: flex;
 	align-items: center;
 	gap: 4px;
-	padding: 10px 8px 8px 8px;
+	padding: 6px;
 }
 
 .dc-ask-grow {
 	flex: 1;
 }
 
-.dc-ask-pop button.dc-ask-now:not(.clickable-icon) {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
+.dc-ask-pop button.dc-ask-plus {
+	width: 28px;
 	height: 28px;
-	padding: 0 8px;
-	background: transparent;
+	border: 1px solid var(--background-modifier-border);
+	color: var(--text-muted);
+}
+
+.dc-ask-pop button.dc-ask-target:not(.clickable-icon) {
+	height: 28px;
+	max-width: 150px;
+	padding: 0 8px 0 10px;
+	border-radius: 14px;
+	border: none;
 	box-shadow: none;
+	background: transparent;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
+.dc-ask-pop button.dc-ask-target:not(.clickable-icon):hover,
+.dc-ask-pop button.dc-ask-target.is-open:not(.clickable-icon) {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+}
+
+.dc-ask-target .dc-dropdown-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.dc-ask-pop button.dc-ask-add:not(.clickable-icon) {
+	height: 28px;
+	padding: 0 10px;
+	border-radius: 14px;
+	border: none;
+	box-shadow: none;
+	background: transparent;
 	color: var(--text-muted);
 	font-size: var(--font-ui-small);
 }
 
-.dc-ask-pop button.dc-ask-now:not(.clickable-icon):hover {
+.dc-ask-pop button.dc-ask-add:not(.clickable-icon):hover {
 	background: var(--background-modifier-hover);
 	color: var(--text-normal);
+}
+
+.dc-ask-pop button.dc-ask-send:not(.clickable-icon) {
+	width: 30px;
+	height: 30px;
+	padding: 0;
+	border-radius: 50%;
+	border: none;
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+	box-shadow: 0 2px 6px -1px color-mix(in srgb, var(--interactive-accent) 60%, transparent);
+	transition: transform 120ms var(--dc-ask-ease), background 120ms;
+}
+
+.dc-ask-pop button.dc-ask-send:not(.clickable-icon):hover {
+	background: var(--interactive-accent-hover);
+	transform: translateY(-1px);
+}
+
+.dc-ask-send svg {
+	width: 16px;
+	height: 16px;
+	stroke-width: 2.5px;
 }
 
 .dc-ask-btn-icon {
@@ -8838,21 +8893,6 @@ button.dc-mention:not(.clickable-icon):hover {
 .dc-ask-btn-icon svg {
 	width: 14px;
 	height: 14px;
-}
-
-.dc-ask-pop button.dc-ask-add {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	height: 28px;
-	padding: 0 10px;
-	font-size: var(--font-ui-small);
-}
-
-.dc-ask-add kbd {
-	background: rgba(255, 255, 255, 0.18);
-	color: inherit;
-	opacity: 0.85;
 }
 
 /* Review mode's banner, at the top of the canvas. */
