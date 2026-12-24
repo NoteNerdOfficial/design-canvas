@@ -38,6 +38,14 @@ describe("handoff", () => {
 		const brief = codeBrief({ design: "App.design", frameId: "abc", frameName: "Profile", folder: "/code/app", extra: "Use our Card." });
 		expect(brief).toContain('Build the frame "Profile" from the design App.design in the codebase at /code/app.');
 		expect(brief).toContain('get_handoff with file "App.design" and id "abc"');
-		expect(brief).toContain("The user adds: Use our Card.");
+		expect(brief).toContain("The user adds (where this differs from the above, follow it): Use our Card.");
+		expect(brief).toContain("the codebase wins");
+	});
+
+	it("lets the design win when asked to match it exactly", () => {
+		const brief = codeBrief({ design: "App.design", frameId: "abc", frameName: "Profile", folder: "/code/app", match: "design" });
+		expect(brief).toContain("the design wins");
+		expect(brief).not.toContain("the codebase wins");
+		expect(brief).toContain("Don't change how existing components look");
 	});
 });

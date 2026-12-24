@@ -452,6 +452,11 @@ export default class DesignCanvasPlugin extends Plugin {
 				this.settings.codeFolder = folder;
 				await this.saveSettings();
 			},
+			codeMatch: this.settings.codeMatch ?? "codebase",
+			setCodeMatch: async (match) => {
+				this.settings.codeMatch = match;
+				await this.saveSettings();
+			},
 		};
 	}
 

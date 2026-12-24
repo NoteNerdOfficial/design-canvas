@@ -31,6 +31,8 @@ export interface DesignCanvasSettings {
 	teamModel: string;
 	/** The codebase folder used last to build a frame in code, as a full path. */
 	codeFolder?: string;
+	/** Which look wins when building in code: the codebase's (default) or the design's. */
+	codeMatch?: "codebase" | "design";
 	/** The name put on comments and replies you write; empty leaves them unsigned. */
 	commentAuthor: string;
 	/** Comment pins are hidden on the canvas. */

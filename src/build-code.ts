@@ -2,7 +2,7 @@ import { Modal, Notice, Platform, setIcon, setTooltip } from "obsidian";
 import { exportPng } from "./engine/export";
 import type { DesignView } from "./view/DesignView";
 import type { Editor } from "./engine/editor";
-import { codeBrief } from "./mcp/handoff";
+import { type CodeMatch, codeBrief } from "./mcp/handoff";
 import { TEAM_MODELS } from "./mcp/team-brief";
 import { dropdown } from "./view/popover";
 import { TERMINUS_FIX, type TeamHost, fixTerminus, launchAgents, terminusApi, terminusState, whenTerminusReady } from "./team";
@@ -30,10 +30,16 @@ function cleanFolder(input: string): string {
 }
 
 /** What the agent does, in order. */
-const STEPS: ((frame: string) => string)[] = [
+const STEPS: ((frame: string, match: CodeMatch) => string)[] = [
 	() => "Reads your codebase: its framework, components and tokens",
-	(frame) => `Builds ${frame} the way your code is written`,
-	() => "Checks the result against the picture above",
+	(frame, match) => (match === "design" ? `Builds ${frame} to look exactly like the design, in your code's conventions` : `Builds ${frame} with your components and tokens`),
+	(_, match) => (match === "design" ? "Checks the result against the picture above" : "Checks it against the picture and lists where it differs"),
+];
+
+/** The two answers to "where the design and your code differ". */
+const MATCHES: { value: CodeMatch; label: string; desc: string }[] = [
+	{ value: "codebase", label: "Keep your codebase's look", desc: "Your components and tokens stay as they are; the design gives the layout and content." },
+	{ value: "design", label: "Match the design exactly", desc: "Its colours, sizes and shapes win; new styles are added where your components differ." },
 ];
 
 /**
@@ -45,6 +51,7 @@ export class BuildCodeModal extends Modal {
 	private folder: string;
 	private extra = "";
 	private model: string;
+	private match: CodeMatch;
 	private starting = false;
 	private preview: string | null = null;
 
@@ -55,6 +62,7 @@ export class BuildCodeModal extends Modal {
 	) {
 		super(host.app);
 		this.folder = host.codeFolder;
+		this.match = host.codeMatch === "design" ? "design" : "codebase";
 		this.model = TEAM_MODELS.some((m) => m.value === host.model) ? host.model : "";
 	}
 
@@ -97,7 +105,7 @@ export class BuildCodeModal extends Modal {
 
 	private prompt(): string {
 		const n = this.ed.doc.must(this.frameId);
-		return codeBrief({ design: this.view.file?.path ?? "", frameId: n.id, frameName: n.name, folder: cleanFolder(this.folder) || "(the codebase's folder)", extra: this.extra });
+		return codeBrief({ design: this.view.file?.path ?? "", frameId: n.id, frameName: n.name, folder: cleanFolder(this.folder) || "(the codebase's folder)", extra: this.extra, match: this.match });
 	}
 
 	private render(): void {
@@ -119,7 +127,9 @@ export class BuildCodeModal extends Modal {
 
 		// What the agent does.
 		const steps = contentEl.createEl("ol", { cls: "dc-build-steps", attr: { "aria-label": "What the agent does" } });
-		for (const step of STEPS) steps.createEl("li", { text: step(n.name) });
+		const stepEls = STEPS.map(() => steps.createEl("li"));
+		const showSteps = () => STEPS.forEach((step, i) => stepEls[i].setText(step(n.name, this.match)));
+		showSteps();
 
 		// Where.
 		const field = contentEl.createDiv({ cls: "dc-build-field" });
@@ -141,13 +151,35 @@ export class BuildCodeModal extends Modal {
 			return ok;
 		};
 
+		// Which look wins. Instructions below can still say otherwise.
+		const look = contentEl.createEl("fieldset", { cls: "dc-build-field dc-build-match" });
+		look.createEl("legend", { cls: "dc-build-label", text: "Where the design and your code differ" });
+		const choices = look.createDiv({ cls: "dc-build-choices" });
+		for (const m of MATCHES) {
+			const choice = choices.createEl("label", { cls: "dc-build-choice" });
+			const radio = choice.createEl("input", { type: "radio", attr: { name: "dc-code-match", value: m.value } });
+			radio.checked = this.match === m.value;
+			choice.toggleClass("is-on", radio.checked);
+			const text = choice.createDiv({ cls: "dc-build-choice-text" });
+			text.createDiv({ cls: "dc-build-choice-label", text: m.label });
+			text.createDiv({ cls: "dc-build-choice-desc", text: m.desc });
+			radio.addEventListener("change", () => {
+				if (!radio.checked) return;
+				this.match = m.value;
+				void this.host.setCodeMatch(m.value);
+				for (const c of Array.from(choices.children)) c.toggleClass("is-on", c === choice);
+				showSteps();
+			});
+		}
+
 		// Anything else.
 		const notes = contentEl.createDiv({ cls: "dc-build-field" });
 		const lab = notes.createEl("label", { cls: "dc-build-label", attr: { for: "dc-code-extra" } });
 		lab.appendText("Instructions");
 		lab.createSpan({ cls: "dc-build-optional", text: "Optional" });
-		const extra = notes.createEl("textarea", { cls: "dc-build-extra", attr: { id: "dc-code-extra", rows: "2", placeholder: "For example: put it at /settings and reuse our card component." } });
+		const extra = notes.createEl("textarea", { cls: "dc-build-extra", attr: { id: "dc-code-extra", rows: "2", placeholder: "For example: put it at /settings and use the design's colours for the buttons." } });
 		extra.value = this.extra;
+		notes.createDiv({ cls: "dc-build-hint", text: "Where these differ from the choice above, they win." });
 		extra.addEventListener("input", () => (this.extra = extra.value));
 
 		// How: Terminus and its model, or the prompt to copy.

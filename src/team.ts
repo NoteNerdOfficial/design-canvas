@@ -1,4 +1,5 @@
 import { App, FileSystemAdapter, Modal, Notice, TFile, normalizePath, setIcon } from "obsidian";
+import type { CodeMatch } from "./mcp/handoff";
 import { dropdown } from "./view/popover";
 import type { AgentIdentity } from "./mcp/protocol";
 import { MAX_TEAM, TEAM_COLORS, TEAM_MODELS, type TeamMember, type TeamMode, VARIATION_LEANS, modelArgs, noteBrief, teamBrief } from "./mcp/team-brief";
@@ -98,6 +99,9 @@ export interface TeamHost {
 	/** The codebase folder used last to build a frame in code, as a full path. */
 	readonly codeFolder: string;
 	setCodeFolder(folder: string): Promise<void>;
+	/** Which look won last time a frame was built in code. */
+	readonly codeMatch: CodeMatch;
+	setCodeMatch(match: CodeMatch): Promise<void>;
 }
 
 function randomId(): string {

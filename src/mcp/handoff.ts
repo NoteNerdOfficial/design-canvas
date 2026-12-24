@@ -46,16 +46,34 @@ export function handoffText(o: { design: string; node: DNode; code: CodeResult; 
 }
 
 /** The first message for an agent building a frame in a codebase. */
-export function codeBrief(o: { design: string; frameId: string; frameName: string; folder: string; extra?: string }): string {
+/** Which look wins where the design and the codebase differ. */
+export type CodeMatch = "codebase" | "design";
+
+/** What the agent does where the design and the codebase differ, for each choice. */
+const MATCH_RULES: Record<CodeMatch, string[]> = {
+	codebase: [
+		"3. Build the frame in the codebase, in its own conventions, reusing its components and tokens.",
+		"   Where the design and the codebase differ, the codebase wins: use its components and tokens as they are (a button looks like the codebase's button, even if the design draws it in another colour or shape). Take the structure, content, layout and spacing from the design. Don't change existing components or tokens to match the design.",
+	],
+	design: [
+		"3. Build the frame in the codebase's conventions (its framework, file layout and way of writing styles), but make it look exactly like the design.",
+		"   Where the design and the codebase differ, the design wins: match its colours, type, sizes, radii and spacing. Reuse a codebase component when it can be styled to match (with a variant or props); otherwise add new styles or a new variant. Don't change how existing components look elsewhere in the app.",
+	],
+};
+
+export function codeBrief(o: { design: string; frameId: string; frameName: string; folder: string; extra?: string; match?: CodeMatch }): string {
+	const match = o.match ?? "codebase";
 	const lines = [
 		`Build the frame "${o.frameName}" from the design ${o.design} in the codebase at ${o.folder}. The design is in Obsidian; read it through the design-canvas tools.`,
 		"",
 		`1. Look around the codebase first: its framework, how it styles things, its components and its theme or tokens.`,
 		`2. Read the guide tool's topic "code", then call get_handoff with file "${o.design}" and id "${o.frameId}". It returns a picture of the frame, the notes behind it, its components and images, and reference code.`,
-		"3. Build the frame in the codebase, in its own conventions, reusing its components and tokens.",
-		"4. Run it if you can and compare it with the picture; fix what differs.",
+		...MATCH_RULES[match],
+		"4. Run it if you can and compare it with the picture; fix what differs" + (match === "codebase" ? ", apart from the differences the codebase's own look accounts for." : "."),
 	];
-	if (o.extra?.trim()) lines.push("", `The user adds: ${o.extra.trim()}`);
-	lines.push("", "When you're done, say in a few lines which files you added or changed, and anything in the design you couldn't match.");
+	if (o.extra?.trim()) lines.push("", `The user adds (where this differs from the above, follow it): ${o.extra.trim()}`);
+	lines.push("", match === "codebase"
+		? "When you're done, say in a few lines which files you added or changed, and list where your build looks different from the design because it uses the codebase's components or tokens."
+		: "When you're done, say in a few lines which files you added or changed, any styles or variants you added, and anything in the design you couldn't match.");
 	return lines.join("\n");
 }
