@@ -2,6 +2,7 @@ import { HistoryView, VIEW_TYPE_HISTORY, openHistory } from "./view/HistoryView"
 import { Keymap, Menu, Notice, Platform, Plugin, TAbstractFile, WorkspaceLeaf, TFile, TFolder, normalizePath } from "obsidian";
 import { setIconProvider } from "./engine/icons";
 import { NewDesignModal } from "./view/new-design-modal";
+import { registerPanelIcons } from "./view/stroke-icons";
 import { AGENT_LIFETIME_MS, NoteDesignModal, TeamModal, type TeamHost, launchAgents, terminusApi } from "./team";
 import { BuildCodeModal } from "./build-code";
 import type { AgentIdentity } from "./mcp/protocol";
@@ -39,6 +40,8 @@ export default class DesignCanvasPlugin extends Plugin {
 	async onload(): Promise<void> {
 		// Icon layers draw from the app's icon library.
 		setIconProvider(iconSvg);
+		// The plugin's own icons, for the toolbar and panels.
+		registerPanelIcons();
 		const saved = (await this.loadData()) as Partial<DesignCanvasSettings> | null;
 		this.settings = {
 			...DEFAULT_SETTINGS,
@@ -87,6 +90,7 @@ export default class DesignCanvasPlugin extends Plugin {
 		});
 		this.addCommand({ id: "ask-agent", name: "Ask an agent about the selection", checkCallback: (checking) => this.withView(checking, (v) => v.requests?.ask(), true) });
 		this.addCommand({ id: "review-for-agent", name: "Review for an agent: click layers to leave requests", checkCallback: (checking) => this.withView(checking, (v) => v.setReviewing(!v.requests?.review), true) });
+		this.addCommand({ id: "toggle-agent-pins", name: "Show or hide agent pins", checkCallback: (checking) => this.withView(checking, (v) => v.requests?.setPinsHidden(!v.requests.pinsHidden)) });
 		this.addCommand({ id: "send-to-agents", name: "Send selected frames to agents in Terminus", checkCallback: (checking) => this.withView(checking, (v) => this.openTeam(v), true) });
 		this.addCommand({ id: "open-welcome", name: "Open welcome design", callback: () => void openWelcome(this) });
 		this.addCommand({ id: "import-icons", name: "Import icons", callback: () => void importIcons(this.app) });
@@ -472,6 +476,11 @@ export default class DesignCanvasPlugin extends Plugin {
 	buildInCode(view: DesignView, frameId: string): void {
 		if (!view.file) return;
 		new BuildCodeModal(this.teamHost(), view, frameId).open();
+	}
+
+	/** Panel widths and size changed in settings: open designs follow. */
+	applyPanelPrefs(): void {
+		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DESIGN)) if (leaf.view instanceof DesignView) leaf.view.applyPanelPrefs();
 	}
 
 	/** Starts one agent in Terminus on a design, with requests as its first message. */

@@ -1,12 +1,12 @@
-import { App, Notice, Scope, TFile, setIcon, setTooltip } from "obsidian";
+import { App, FuzzySuggestModal, Notice, Platform, Scope, TFile, setIcon, setTooltip } from "obsidian";
 import type { Editor } from "../engine/editor";
 import type { DNode } from "../engine/types";
 import { apply, invert, unionRects } from "../engine/geometry";
-import { type AgentRequest, type RequestPart, type RequestTarget, cleanParts, isEmptyRequest, requestText, requestsPrompt } from "../engine/agent-requests";
+import { type AgentRequest, type Attachment, type PromptItem, type RequestPart, type RequestTarget, cleanParts, isEmptyRequest, isImagePath, requestText, requestsPrompt } from "../engine/agent-requests";
 import { parseThread } from "../engine/comment-text";
-import { makeComment } from "../comments";
+import { deleteComment, makeComment } from "../comments";
 import { layerIcon } from "./layers";
-import { dropdown } from "./popover";
+import { PopMenu, dropdown } from "./popover";
 
 /** What the requests need from the design view and the plugin. */
 export interface AgentRequestsHost {
@@ -23,6 +23,86 @@ export interface AgentRequestsHost {
 	/** Shows the Agent tab in the right panel. */
 	openTab(): void;
 	revealComment(path: string): void;
+	/** Claude sessions running in Terminus now; empty when Terminus can't list them. */
+	runningAgents(): RunningAgent[];
+	/** Sends a message to a running session; false when it has ended. */
+	sendToAgent(id: string, text: string): Promise<boolean>;
+	/** Skills the user's agents can use; empty where they can't be read (mobile). */
+	skills(): Promise<Skill[]>;
+	/** A vault path's full path on disk, on desktop. */
+	fullPath(path: string): string | undefined;
+	/** Remembers whether agent pins are hidden, and hides sent ones among the comments. */
+	setPinsHidden(hidden: boolean): void;
+}
+
+export interface RunningAgent {
+	id: string;
+	name: string;
+	group: string | null;
+	status: string;
+}
+
+export interface Skill {
+	name: string;
+	description: string;
+}
+
+/** Picks a file from the vault: notes, images, anything. */
+class VaultFileModal extends FuzzySuggestModal<TFile> {
+	constructor(
+		app: App,
+		private readonly done: (path: string | null) => void,
+	) {
+		super(app);
+		this.setPlaceholder("Attach a note, image or other file from the vault");
+	}
+	private chosen = false;
+	getItems(): TFile[] {
+		return this.app.vault.getFiles().sort((a, b) => b.stat.mtime - a.stat.mtime);
+	}
+	getItemText(f: TFile): string {
+		return f.path;
+	}
+	onChooseItem(f: TFile): void {
+		this.chosen = true;
+		this.done(f.path);
+	}
+	onClose(): void {
+		super.onClose();
+		// A choice is made after the close: let it land first.
+		window.setTimeout(() => !this.chosen && this.done(null), 0);
+	}
+}
+
+/** Picks a skill for the agent to use. */
+class SkillModal extends FuzzySuggestModal<Skill> {
+	constructor(
+		app: App,
+		private readonly list: Skill[],
+		private readonly done: (name: string | null) => void,
+	) {
+		super(app);
+		this.setPlaceholder("Ask the agent to use a skill");
+	}
+	private chosen = false;
+	getItems(): Skill[] {
+		return this.list;
+	}
+	getItemText(s: Skill): string {
+		return `${s.name} ${s.description}`;
+	}
+	renderSuggestion(m: { item: Skill }, el: HTMLElement): void {
+		el.createDiv({ text: m.item.name });
+		if (m.item.description) el.createEl("small", { cls: "dc-ask-skill-desc", text: m.item.description });
+	}
+	onChooseItem(s: Skill): void {
+		this.chosen = true;
+		this.done(s.name);
+	}
+	onClose(): void {
+		super.onClose();
+		window.setTimeout(() => !this.chosen && this.done(null), 0);
+	}
 }
 
 function newId(): string {
@@ -56,6 +136,7 @@ class RequestEditor {
 		private readonly editor: Editor,
 		placeholder: string,
 		private readonly onEnter: () => void,
+		private readonly onFiles: (files: File[]) => void = () => {},
 	) {
 		this.el = parent.createDiv({ cls: "dc-ask-input", attr: { contenteditable: "true", role: "textbox", "aria-multiline": "true", "aria-label": "Request", "data-placeholder": placeholder } });
 		this.list = parent.createDiv({ cls: "dc-ask-mentions is-hidden", attr: { role: "listbox" } });
@@ -73,7 +154,20 @@ class RequestEditor {
 				this.onEnter();
 			}
 		});
+		this.el.addEventListener("drop", (e) => {
+			const files = Array.from(e.dataTransfer?.files ?? []);
+			if (!files.length) return;
+			e.preventDefault();
+			this.onFiles(files);
+		});
 		this.el.addEventListener("paste", (e) => {
+			// A pasted screenshot or file is attached rather than typed.
+			const files = Array.from(e.clipboardData?.files ?? []);
+			if (files.length) {
+				e.preventDefault();
+				this.onFiles(files);
+				return;
+			}
 			// Plain text only: pasted formatting would come back as stray markup.
 			e.preventDefault();
 			const text = e.clipboardData?.getData("text/plain") ?? "";
@@ -267,6 +361,8 @@ class RequestEditor {
  */
 export class AgentRequests {
 	review = false;
+	/** Pins for agent requests are hidden on the canvas (the Agent tab's eye). */
+	pinsHidden = false;
 	/** Called when the list, review mode or the box changes. */
 	onChange: () => void = () => {};
 	private readonly pinsEl: HTMLElement;
@@ -277,6 +373,9 @@ export class AgentRequests {
 	private box: RequestEditor | null = null;
 	/** What the open box writes: a new request, or one already in the list. */
 	private draft: { about: string[]; pin?: AgentRequest["pin"]; id?: string } | null = null;
+	/** What the open box sends along: files and skills. */
+	private attached: Attachment[] = [];
+	private attachedEl: HTMLElement | null = null;
 	private frame = 0;
 	private sending = false;
 	private tabEl: HTMLElement | null = null;
@@ -387,12 +486,23 @@ export class AgentRequests {
 		return node ? { node, world } : null;
 	}
 
+	/** Shows or hides the agent pins on the canvas: those waiting and those sent. */
+	setPinsHidden(hidden: boolean): void {
+		this.pinsHidden = hidden;
+		this.pinsEl.toggleClass("is-hidden", hidden);
+		this.host.setPinsHidden(hidden);
+		this.renderTab();
+		this.onChange();
+	}
+
 	// ---------------------------------------------------------- review mode
 
 	setReview(on: boolean): void {
 		if (this.review === on) return;
 		this.review = on;
 		if (!on && this.pop) this.closePop(true);
+		// Reviewing with the pins hidden would leave each new one invisible.
+		if (on && this.pinsHidden) this.setPinsHidden(false);
 		this.updateCapture();
 		this.updateBanner();
 		this.stage.toggleClass("is-reviewing", on);
@@ -418,13 +528,13 @@ export class AgentRequests {
 		}
 		const b = this.banner;
 		b.empty();
-		setIcon(b.createSpan({ cls: "dc-ask-banner-icon" }), "message-square-text");
+		setIcon(b.createSpan({ cls: "dc-ask-banner-icon" }), "dc-agent-review");
 		b.createSpan({ cls: "dc-ask-banner-title", text: "Reviewing" });
 		const n = this.drafts().length;
 		b.createSpan({ cls: "dc-ask-banner-count", text: n ? `${n} request${n === 1 ? "" : "s"}` : "Click layers to leave requests" });
 		const send = b.createEl("button", { cls: "dc-ask-banner-send", text: n ? `Send ${n}` : "Send" });
 		send.disabled = !n || this.sending;
-		setTooltip(send, this.host.target() === "copy" ? "Copy them as one prompt" : "Send them to a new agent in Terminus");
+		setTooltip(send, `Send them: ${this.targetLabel()}`);
 		send.addEventListener("click", () => void this.sendDrafts());
 		const done = b.createEl("button", { cls: "dc-ask-banner-done", text: "Done" });
 		setTooltip(done, "Stop reviewing (Esc). Requests stay in the Agent tab.");
@@ -466,7 +576,9 @@ export class AgentRequests {
 			if (r.id === this.draft?.id) return;
 			const p = this.pinPoint(r);
 			if (!p) return;
-			const pin = this.pinsEl.createEl("button", { cls: "dc-ask-pin", text: String(i + 1), attr: { "aria-label": `Request ${i + 1}: ${requestText(r.parts, (id) => this.editor.doc.get(id)?.name)}` } });
+			const pin = this.pinsEl.createEl("button", { cls: "dc-ask-pin", attr: { "aria-label": `Request for an agent ${i + 1}, not sent yet: ${requestText(r.parts, (id) => this.editor.doc.get(id)?.name)}` } });
+			setIcon(pin.createSpan({ cls: "dc-ask-pin-icon" }), "sparkles");
+			pin.createSpan({ text: String(i + 1) });
 			pin.setCssStyles({ left: `${p.x}px`, top: `${p.y}px` });
 			pin.addEventListener("pointerdown", (e) => e.stopPropagation());
 			pin.addEventListener("click", (e) => {
@@ -477,7 +589,12 @@ export class AgentRequests {
 		// The open box's own pin, for a new request in review mode.
 		if (this.draft && !this.draft.id && this.draft.pin) {
 			const p = this.pinPoint(this.draft);
-			if (p) this.pinsEl.createDiv({ cls: "dc-ask-pin is-new", text: String(this.drafts().length + 1) }).setCssStyles({ left: `${p.x}px`, top: `${p.y}px` });
+			if (p) {
+				const pin = this.pinsEl.createDiv({ cls: "dc-ask-pin is-new" });
+				setIcon(pin.createSpan({ cls: "dc-ask-pin-icon" }), "sparkles");
+				pin.createSpan({ text: String(this.drafts().length + 1) });
+				pin.setCssStyles({ left: `${p.x}px`, top: `${p.y}px` });
+			}
 		}
 		if (this.pop && this.draft) this.placePop();
 	}
@@ -529,14 +646,20 @@ export class AgentRequests {
 		for (const id of about) chip(aboutRow, ed.doc.get(id), id);
 
 		const body = pop.createDiv({ cls: "dc-ask-body" });
-		this.box = new RequestEditor(body, ed, "What should change?", () => this.commit());
+		this.box = new RequestEditor(body, ed, "What should change?", () => this.commit(), (files) => void this.attachFiles(files));
 		if (existing) this.box.setParts(existing.parts);
+		this.attached = [...(existing?.attachments ?? [])];
+		this.attachedEl = pop.createDiv({ cls: "dc-ask-attached" });
+		this.drawAttached();
 		const tip = pop.createDiv({ cls: "dc-ask-tip" });
 		tip.createSpan({ cls: "dc-ask-tip-dot" });
 		tip.appendText("Click layers to mention them, or type ");
 		tip.createEl("kbd", { text: "@" });
 
 		const actions = pop.createDiv({ cls: "dc-ask-actions" });
+		const attach = actions.createEl("button", { cls: "dc-ask-icon-btn clickable-icon", attr: { "aria-label": "Attach an image, a note, a file or a skill", "aria-haspopup": "menu" } });
+		setIcon(attach, "paperclip");
+		attach.addEventListener("click", () => this.attachMenu(attach));
 		const copy = actions.createEl("button", { cls: "dc-ask-icon-btn clickable-icon", attr: { "aria-label": "Copy as a prompt for any agent" } });
 		setIcon(copy, "copy");
 		copy.addEventListener("click", () => {
@@ -546,7 +669,7 @@ export class AgentRequests {
 		const now = actions.createEl("button", { cls: "dc-ask-now" });
 		setIcon(now.createSpan({ cls: "dc-ask-btn-icon" }), "send");
 		now.createSpan({ text: "Send now" });
-		setTooltip(now, `Send just this one (⌘↵)${this.host.target() === "copy" ? ": copies it as a prompt" : " to a new agent in Terminus"}`);
+		setTooltip(now, `Send just this one (⌘↵): ${this.targetLabel()}`);
 		now.addEventListener("click", () => {
 			const r = this.take();
 			if (r) void this.send([r]);
@@ -572,7 +695,7 @@ export class AgentRequests {
 		// A press outside the box, the canvas and the Layers list closes it, keeping what was written.
 		const away = (e: PointerEvent) => {
 			const t = e.target as HTMLElement;
-			if (pop.contains(t) || t === this.captureEl || t.closest?.(".dc-layer, .dc-ask-pin, .dc-pop, .dc-agent-handle")) return;
+			if (pop.contains(t) || t === this.captureEl || t.closest?.(".dc-layer, .dc-ask-pin, .dc-pop, .dc-agent-handle, .modal-container")) return;
 			this.closePop(true);
 		};
 		window.setTimeout(() => activeDocument.addEventListener("pointerdown", away, true), 0);
@@ -624,14 +747,15 @@ export class AgentRequests {
 	private take(): AgentRequest | null {
 		const d = this.draft;
 		const parts = this.box?.parts() ?? [];
-		if (!d || isEmptyRequest(parts)) {
+		if (!d || (isEmptyRequest(parts) && !this.attached.length)) {
 			new Notice("Write what should change first.");
 			this.box?.focus(false);
 			return null;
 		}
 		const list = this.list();
 		const old = d.id ? list.find((r) => r.id === d.id) : undefined;
-		const r: AgentRequest = old ? { ...old, parts } : { id: newId(), page: this.editor.pageId, about: d.about, parts, pin: d.pin, created: Date.now() };
+		const attachments = this.attached.length ? [...this.attached] : undefined;
+		const r: AgentRequest = old ? { ...old, parts, attachments } : { id: newId(), page: this.editor.pageId, about: d.about, parts, attachments, pin: d.pin, created: Date.now() };
 		this.save(old ? list.map((x) => (x.id === r.id ? r : x)) : [...list, r]);
 		this.closePop(false);
 		return r;
@@ -647,7 +771,7 @@ export class AgentRequests {
 
 	/** Closes the box; with keep, what was written stays in the list. */
 	closePop(keep: boolean): void {
-		if (keep && this.pop && this.box && this.draft && !this.box.isEmpty()) {
+		if (keep && this.pop && this.box && this.draft && (!this.box.isEmpty() || this.attached.length)) {
 			this.take();
 			return;
 		}
@@ -657,6 +781,8 @@ export class AgentRequests {
 		this.pop = null;
 		this.box = null;
 		this.draft = null;
+		this.attached = [];
+		this.attachedEl = null;
 		if (this.editor.hover) {
 			this.editor.hover = null;
 			this.editor.emit("overlay");
@@ -664,6 +790,112 @@ export class AgentRequests {
 		this.updateCapture();
 		this.schedule();
 		this.onChange();
+	}
+
+	// ---------------------------------------------------------- attachments
+
+	private attachMenu(anchor: HTMLElement): void {
+		const menu = new PopMenu();
+		menu.addItem((i) => i.setTitle("Image or file from your computer…").setIcon("upload").onClick(() => this.pickFromComputer()));
+		menu.addItem((i) => i.setTitle("Note or file from the vault…").setIcon("file-text").onClick(() => new VaultFileModal(this.app, (path) => this.afterPick(path ? { kind: "file", path } : null)).open()));
+		if (Platform.isDesktopApp) menu.addItem((i) => i.setTitle("Skill…").setIcon("zap").onClick(() => void this.pickSkill()));
+		menu.showAt(anchor, "above");
+	}
+
+	private afterPick(a: Attachment | null): void {
+		if (a) this.addAttachment(a);
+		this.box?.focus();
+	}
+
+	private addAttachment(a: Attachment): void {
+		const same = (x: Attachment) => (x.kind === "file" && a.kind === "file" ? x.path === a.path : x.kind === "skill" && a.kind === "skill" && x.name === a.name);
+		if (!this.attached.some(same)) this.attached.push(a);
+		this.drawAttached();
+		this.placePop();
+	}
+
+	private pickFromComputer(): void {
+		const input = createEl("input", { type: "file" });
+		input.multiple = true;
+		input.addEventListener("change", () => void this.attachFiles(Array.from(input.files ?? [])));
+		input.click();
+	}
+
+	private async pickSkill(): Promise<void> {
+		const list = await this.host.skills();
+		if (!list.length) return void new Notice("No skills found. Skills are folders with a SKILL.md in ~/.claude/skills or a project's .claude/skills.");
+		new SkillModal(this.app, list, (name) => this.afterPick(name ? { kind: "skill", name } : null)).open();
+	}
+
+	/** Saves files from the computer (chosen, pasted or dropped) in the vault's attachment folder, then attaches them. */
+	private async attachFiles(files: File[]): Promise<void> {
+		const design = this.host.file();
+		for (const f of files) {
+			try {
+				const ext = f.name.includes(".") ? "" : `.${(f.type.split("/")[1] ?? "png").replace("jpeg", "jpg")}`;
+				const name = f.name && f.name !== "image.png" ? f.name : `Pasted image ${window.moment().format("YYYYMMDDHHmmss")}.png`;
+				const path = await this.app.fileManager.getAvailablePathForAttachment(name + ext, design?.path ?? "");
+				const saved = await this.app.vault.createBinary(path, await f.arrayBuffer());
+				this.addAttachment({ kind: "file", path: saved.path });
+			} catch (err) {
+				new Notice(`Couldn't attach ${f.name || "the file"}: ${err instanceof Error ? err.message : String(err)}`);
+			}
+		}
+		this.box?.focus();
+	}
+
+	/** An attachment's chip: an image's thumbnail, else an icon, and its name. */
+	private attachmentChip(parent: HTMLElement, a: Attachment, onRemove?: () => void): void {
+		const c = parent.createDiv({ cls: "dc-ask-file" });
+		if (a.kind === "file") {
+			const f = this.app.vault.getAbstractFileByPath(a.path);
+			if (f instanceof TFile && isImagePath(a.path)) c.createEl("img", { cls: "dc-ask-file-thumb", attr: { src: this.app.vault.getResourcePath(f), alt: "" } });
+			else setIcon(c.createSpan({ cls: "dc-ask-file-icon" }), /\.md$/i.test(a.path) ? "file-text" : "file");
+			c.createSpan({ cls: "dc-ask-file-name", text: a.path.split("/").pop() ?? a.path });
+			setTooltip(c, a.path);
+			if (!(f instanceof TFile)) c.addClass("is-missing");
+		} else {
+			setIcon(c.createSpan({ cls: "dc-ask-file-icon" }), "zap");
+			c.createSpan({ cls: "dc-ask-file-name", text: a.name });
+			setTooltip(c, `Use the skill "${a.name}"`);
+		}
+		if (onRemove) {
+			const x = c.createEl("button", { cls: "dc-ask-file-remove clickable-icon", attr: { "aria-label": "Remove" } });
+			setIcon(x, "x");
+			x.addEventListener("click", (e) => {
+				e.stopPropagation();
+				onRemove();
+			});
+		}
+	}
+
+	private drawAttached(): void {
+		const el = this.attachedEl;
+		if (!el) return;
+		el.empty();
+		el.toggleClass("is-empty", !this.attached.length);
+		for (const a of this.attached) {
+			this.attachmentChip(el, a, () => {
+				this.attached = this.attached.filter((x) => x !== a);
+				this.drawAttached();
+			});
+		}
+	}
+
+	// ---------------------------------------------------------- where requests go
+
+	/** The chosen target; a session that has ended falls back to a new agent. */
+	private target(): RequestTarget {
+		const t = this.host.target();
+		if (t.startsWith("agent:") && !this.host.runningAgents().some((a) => `agent:${a.id}` === t)) return "terminus";
+		return t;
+	}
+
+	private targetLabel(t: RequestTarget = this.target()): string {
+		if (t === "copy") return "copies it as a prompt";
+		if (t === "terminus") return "starts a new agent in Terminus";
+		const a = this.host.runningAgents().find((x) => `agent:${x.id}` === t);
+		return `sends it to ${a?.name ?? "the session"} in Terminus`;
 	}
 
 	remove(id: string): void {
@@ -683,9 +915,15 @@ export class AgentRequests {
 	 * Pins each request as a comment, then starts an agent on them in
 	 * Terminus or copies the prompt. The comments are what the agent answers.
 	 */
-	async send(reqs: AgentRequest[], via: RequestTarget = this.host.target()): Promise<void> {
+	async send(reqs: AgentRequest[], via: RequestTarget = this.target()): Promise<void> {
 		const file = this.host.file();
 		if (!file || !reqs.length || this.sending) return;
+		const agent = via.startsWith("agent:") ? this.host.runningAgents().find((a) => `agent:${a.id}` === via) : undefined;
+		if (via.startsWith("agent:") && !agent) {
+			new Notice("That session isn't running any more. Choose where to send them.");
+			this.host.openTab();
+			return;
+		}
 		const problem = via === "terminus" ? this.host.terminusProblem() : null;
 		if (problem) {
 			new Notice(`${problem.why} The requests are kept in the Agent tab.`);
@@ -696,24 +934,32 @@ export class AgentRequests {
 		this.updateBanner();
 		const ed = this.editor;
 		try {
-			const items = [];
+			const items: PromptItem[] = [];
 			const done: AgentRequest[] = [];
 			for (const r of reqs) {
 				const about = r.about.filter((id) => ed.doc.get(id));
 				const layer = r.pin && ed.doc.get(r.pin.layer) ? r.pin.layer : about[0];
 				const text = requestText(r.parts, this.nameOf);
 				const also = about.length > 1 ? ` (also about ${about.slice(1).map((id) => `"${ed.doc.must(id).name}"`).join(", ")})` : "";
+				const files = (r.attachments ?? []).flatMap((a) => (a.kind === "file" ? [a.path] : []));
+				const skills = (r.attachments ?? []).flatMap((a) => (a.kind === "skill" ? [a.name] : []));
+				// The comment shows what was attached: images and notes embedded, skills named.
+				const extra = [...files.map((f) => `![[${f}]]`), ...skills.map((n) => `Skill: ${n}`)].join("\n");
 				let comment: string | undefined;
 				if (layer) {
 					const at = r.pin && r.pin.layer === layer ? { x: r.pin.x, y: r.pin.y } : { x: 1, y: 0 };
-					const note = await makeComment(this.app, file, ed.doc, layer, at, text + also, { author: this.host.author() || undefined });
+					const note = await makeComment(this.app, file, ed.doc, layer, at, `${text || "See attached"}${also}${extra ? `\n\n${extra}` : ""}`, { author: this.host.author() || undefined, forAgent: true });
 					comment = note.path;
 				}
-				items.push({ about: about.map((id) => ({ id, name: ed.doc.must(id).name })), text: requestText(r.parts, this.nameOf, true), comment });
+				items.push({ about: about.map((id) => ({ id, name: ed.doc.must(id).name })), text: requestText(r.parts, this.nameOf, true) || "See the attachments.", files: files.map((path) => ({ path, full: this.host.fullPath(path) })), skills, comment });
 				done.push({ ...r, sent: Date.now(), via, comment });
 			}
-			const prompt = requestsPrompt({ file: file.path, page: reqs.every((r) => r.page === ed.pageId) ? ed.page.name : undefined, items });
-			if (via === "copy") {
+			const prompt = requestsPrompt({ file: file.path, page: reqs.every((r) => r.page === ed.pageId) ? ed.page.name : undefined, items, existing: !!agent });
+			const what = reqs.length === 1 ? "the request" : `${reqs.length} requests`;
+			if (agent) {
+				if (!(await this.host.sendToAgent(agent.id, prompt))) throw new Error(`${agent.name} isn't running any more`);
+				new Notice(`Sent ${what} to ${agent.name} in Terminus. It picks ${reqs.length === 1 ? "it" : "them"} up as soon as it's free.`);
+			} else if (via === "copy") {
 				await navigator.clipboard.writeText(prompt);
 				new Notice(`Copied ${reqs.length === 1 ? "the request" : `${reqs.length} requests`} as a prompt. Each is pinned as a comment for the agent to answer.`);
 			} else {
@@ -752,10 +998,14 @@ export class AgentRequests {
 		ask.addEventListener("click", () => this.ask());
 		const rev = top.createEl("button", { cls: "dc-agent-action" });
 		rev.toggleClass("is-active", this.review);
-		setIcon(rev.createSpan({ cls: "dc-ask-btn-icon" }), "message-square-text");
+		setIcon(rev.createSpan({ cls: "dc-ask-btn-icon" }), "dc-agent-review");
 		rev.createSpan({ text: this.review ? "Reviewing" : "Review" });
 		setTooltip(rev, this.review ? "Stop reviewing (Esc)" : "Click layers on the canvas to leave requests");
 		rev.addEventListener("click", () => this.setReview(!this.review));
+		const eye = top.createEl("button", { cls: "dc-ask-icon-btn clickable-icon dc-agent-eye", attr: { "aria-label": this.pinsHidden ? "Show agent pins on the canvas" : "Hide agent pins on the canvas", "aria-pressed": String(this.pinsHidden) } });
+		setIcon(eye, this.pinsHidden ? "eye-off" : "eye");
+		setTooltip(eye, this.pinsHidden ? "Show agent pins on the canvas" : "Hide agent pins on the canvas");
+		eye.addEventListener("click", () => this.setPinsHidden(!this.pinsHidden));
 
 		const list = root.createDiv({ cls: "dc-agent-list" });
 		if (!drafts.length && !sent.length) {
@@ -767,26 +1017,38 @@ export class AgentRequests {
 			const h = list.createDiv({ cls: "dc-agent-subhead" });
 			h.createSpan({ text: "To send" });
 			h.createSpan({ cls: "dc-agent-subhead-count", text: String(drafts.length) });
+			const clear = h.createEl("button", { cls: "dc-agent-clear", text: "Clear" });
+			setTooltip(clear, "Remove every request waiting to be sent");
+			clear.addEventListener("click", () => this.save(this.list().filter((r) => r.sent)));
 			drafts.forEach((r, i) => this.card(list, r, i + 1));
 		}
 		if (sent.length) {
 			const h = list.createDiv({ cls: "dc-agent-subhead" });
 			h.createSpan({ text: "Sent" });
-			const finished = sent.filter((r) => this.isDone(r));
-			if (finished.length) {
-				const clear = h.createEl("button", { cls: "dc-agent-clear", text: "Clear done" });
-				setTooltip(clear, "Take finished requests off this list. Their comments stay.");
-				clear.addEventListener("click", () => this.save(this.list().filter((r) => !finished.includes(r))));
-			}
+			h.createSpan({ cls: "dc-agent-subhead-count", text: String(sent.length) });
+			const clear = h.createEl("button", { cls: "dc-agent-clear", text: "Clear" });
+			setTooltip(clear, "Take sent requests off this list. Their comments stay on the canvas.");
+			clear.addEventListener("click", () => this.save(this.list().filter((r) => !r.sent)));
+			const more = h.createEl("button", { cls: "dc-ask-icon-btn clickable-icon dc-agent-clear-more", attr: { "aria-label": "More ways to clear" } });
+			setIcon(more, "more-horizontal");
+			more.addEventListener("click", () => {
+				const m = new PopMenu();
+				const done = sent.filter((r) => this.isDone(r));
+				m.addItem((i) => i.setTitle(`Clear done only (${done.length})`).setIcon("check-check").setDisabled(!done.length).onClick(() => this.save(this.list().filter((r) => !done.includes(r)))));
+				m.addItem((i) => i.setTitle("Clear and move their comments to the trash").setIcon("trash-2").onClick(() => void this.clearWithComments(sent)));
+				m.showAt(more, "below");
+			});
 			[...sent].reverse().forEach((r) => this.card(list, r, 0));
 		}
 
 		const foot = root.createDiv({ cls: "dc-agent-foot" });
 		const row = foot.createDiv({ cls: "dc-agent-foot-row" });
+		const running = this.host.runningAgents();
 		const target = dropdown<RequestTarget>(
 			row,
 			[
 				{ value: "terminus", label: "New agent in Terminus", icon: "square-terminal" },
+				...running.map((a) => ({ value: `agent:${a.id}` as RequestTarget, label: a.name, icon: "bot", hint: [a.group, a.status].filter(Boolean).join(" · ") })),
 				{ value: "copy", label: "Copy prompt for any agent", icon: "copy" },
 			],
 			(v) => {
@@ -796,20 +1058,38 @@ export class AgentRequests {
 			},
 			{ title: "Send to", cls: "dc-agent-target" },
 		);
-		target.set(this.host.target());
-		const problem = this.host.target() === "terminus" ? this.host.terminusProblem() : null;
+		const chosen = this.target();
+		target.set(chosen);
+		const problem = chosen === "terminus" ? this.host.terminusProblem() : null;
 		const go = row.createEl("button", { cls: "mod-cta dc-agent-send" });
 		if (problem) {
 			go.setText(problem.action);
 			setTooltip(go, problem.why);
 			go.addEventListener("click", () => this.host.fixTerminus());
 		} else {
-			setIcon(go.createSpan({ cls: "dc-ask-btn-icon" }), this.host.target() === "copy" ? "copy" : "send");
-			go.createSpan({ text: drafts.length ? `${this.host.target() === "copy" ? "Copy" : "Send"} ${drafts.length}` : this.host.target() === "copy" ? "Copy" : "Send" });
+			const verb = chosen === "copy" ? "Copy" : "Send";
+			setIcon(go.createSpan({ cls: "dc-ask-btn-icon" }), chosen === "copy" ? "copy" : "send");
+			go.createSpan({ text: drafts.length ? `${verb} ${drafts.length}` : verb });
+			setTooltip(go, this.targetLabel(chosen).replace(/^./, (c) => c.toUpperCase()));
 			go.disabled = !drafts.length || this.sending;
 			go.addEventListener("click", () => void this.sendDrafts());
 		}
 		foot.createDiv({ cls: "dc-agent-foot-note", text: "Each request is pinned as a comment; the agent answers there." });
+	}
+
+	/** Takes sent requests off the list and moves the comments they became to the trash. */
+	private async clearWithComments(reqs: AgentRequest[]): Promise<void> {
+		const ids = new Set(reqs.map((r) => r.id));
+		this.save(this.list().filter((r) => !ids.has(r.id)));
+		let n = 0;
+		for (const r of reqs) {
+			const f = r.comment ? this.app.vault.getAbstractFileByPath(r.comment) : null;
+			if (f instanceof TFile) {
+				await deleteComment(this.app, f);
+				n++;
+			}
+		}
+		new Notice(n ? `Cleared, and moved ${n} comment${n === 1 ? "" : "s"} to the trash.` : "Cleared.");
 	}
 
 	private isDone(r: AgentRequest): boolean {
@@ -851,6 +1131,10 @@ export class AgentRequests {
 					if (ed.doc.get(p.layer)) ed.select([p.layer]);
 				});
 			}
+		}
+		if (r.attachments?.length) {
+			const files = card.createDiv({ cls: "dc-ask-attached" });
+			for (const a of r.attachments) this.attachmentChip(files, a);
 		}
 		if (r.sent && r.comment) {
 			const path = r.comment;

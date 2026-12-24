@@ -40,13 +40,24 @@ export interface DesignCanvasSettings {
 	commentPinsHidden?: boolean;
 	/** Requests for agents, by design path: those waiting to be sent and those sent. */
 	agentRequests?: Record<string, AgentRequest[]>;
+	/** Agent pins (requests waiting and sent) are hidden on the canvas. */
+	agentPinsHidden?: boolean;
 	/** Where requests go: a new agent in Terminus (default) or a copied prompt. */
 	agentTarget?: RequestTarget;
+	/** How big the panels' contents are drawn; regular when unset. */
+	panelSize?: PanelSize;
 	/** Which edge of the canvas the toolbar sits on; bottom when unset. */
 	toolbarDock?: ToolbarDock;
 }
 
 export type ToolbarDock = "bottom" | "top" | "left" | "right";
+
+export type PanelSize = "small" | "regular" | "large";
+
+/** The panels' widths until the user changes them, by dragging an edge or in settings. */
+export const DEFAULT_PANEL_WIDTH = { left: 240, right: 300 } as const;
+/** The narrowest and widest a panel may be. */
+export const PANEL_WIDTH_LIMITS = { left: { min: 200, max: 560 }, right: { min: 240, max: 560 } } as const;
 
 export const DEFAULT_SETTINGS: DesignCanvasSettings = {
 	mcpEnabled: false,
@@ -119,6 +130,51 @@ export class DesignCanvasSettingTab extends PluginSettingTab {
 			.setName("Welcome design")
 			.setDesc("Samples of every effect and shader fill, layout, components, tokens and agents, with things to try. Made in your vault the first time you open it.")
 			.addButton((b) => b.setButtonText("Open").onClick(() => void openWelcome(this.plugin)));
+
+		new Setting(containerEl).setName("Panels").setHeading();
+		const width = (side: "left" | "right", name: string, desc: string) => {
+			const key = side === "left" ? "leftWidth" : "rightWidth";
+			const def = DEFAULT_PANEL_WIDTH[side];
+			const lim = PANEL_WIDTH_LIMITS[side];
+			const setting = new Setting(containerEl).setName(name).setDesc(`${desc} ${def} pixels unless you change it. Dragging a panel's edge changes it too.`);
+			let slider: { setValue(v: number): unknown } | null = null;
+			setting.addSlider((sl) =>
+				(slider = sl)
+					.setLimits(lim.min, lim.max, 4)
+					.setValue(s.panels[key] ?? def)
+					.onChange(async (v) => {
+						s.panels[key] = v === def ? undefined : v;
+						await this.plugin.saveSettings();
+						this.plugin.applyPanelPrefs();
+					}),
+			);
+			setting.addExtraButton((b) =>
+				b
+					.setIcon("rotate-ccw")
+					.setTooltip(`Back to ${def} pixels`)
+					.onClick(async () => {
+						s.panels[key] = undefined;
+						await this.plugin.saveSettings();
+						this.plugin.applyPanelPrefs();
+						slider?.setValue(def);
+					}),
+			);
+		};
+		width("left", "Layers panel width", "The left panel, with layers, assets and notes:");
+		width("right", "Properties panel width", "The right panel, with design, prototype, inspect and agent tabs:");
+		new Setting(containerEl)
+			.setName("Panel size")
+			.setDesc("How big text, fields and buttons are in the panels.")
+			.addDropdown((d) =>
+				d
+					.addOptions({ small: "Small", regular: "Regular", large: "Large" })
+					.setValue(s.panelSize ?? "regular")
+					.onChange(async (v) => {
+						s.panelSize = v === "regular" ? undefined : (v as PanelSize);
+						await this.plugin.saveSettings();
+						this.plugin.applyPanelPrefs();
+					}),
+			);
 
 		new Setting(containerEl).setName("Templates").setHeading();
 		new Setting(containerEl)

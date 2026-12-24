@@ -1,5 +1,5 @@
-import type { ToolbarDock } from "../settings";
-import { Menu, Notice, Platform, Scope, TFile, TextFileView, WorkspaceLeaf, normalizePath, setIcon, setTooltip } from "obsidian";
+import { DEFAULT_PANEL_WIDTH, PANEL_WIDTH_LIMITS, type ToolbarDock } from "../settings";
+import { FileSystemAdapter, Menu, Notice, Platform, Scope, TFile, TextFileView, WorkspaceLeaf, normalizePath, setIcon, setTooltip } from "obsidian";
 import { emptyFile } from "../engine/document";
 import { Camera, Editor, Tool } from "../engine/editor";
 import { exportPdf, exportPng, exportSvg, svgImageData } from "../engine/export";
@@ -24,7 +24,8 @@ import { DesignSystemsModal } from "./design-systems-modal";
 import { importSvg } from "../engine/svg-import";
 import { AgentCompanion, Expression, Mood } from "./agent-companion";
 import type { AgentIdentity } from "../mcp/protocol";
-import { TERMINUS_FIX, fixTerminus, teamFrames, terminusState } from "../team";
+import { TERMINUS_FIX, fixTerminus, teamFrames, terminusApi, terminusState } from "../team";
+import { listSkills } from "../skills";
 import { AgentRequests } from "./agent-requests";
 import { client } from "../mcp/protocol";
 import { unionRects } from "../engine/geometry";
@@ -561,6 +562,8 @@ export class DesignView extends TextFileView {
 	async onOpen(): Promise<void> {
 		this.containerEl.addClass("dc-view");
 		const root = this.contentEl.createDiv({ cls: "dc-root" });
+		const size = this.plugin.settings.panelSize;
+		if (size && size !== "regular") root.addClass(`dc-size-${size}`);
 		if (this.viewer) {
 			root.addClass("dc-viewer");
 			const stage = root.createDiv({ cls: "dc-stage" });
@@ -1117,7 +1120,7 @@ export class DesignView extends TextFileView {
 			this.setCommenting(!this.comments?.active);
 			this.canvasEl?.focus();
 		});
-		if (!this.viewer) this.reviewButton = button("message-square-text", "Review for an agent: click layers to leave requests", () => this.setReviewing(!this.requests?.review));
+		if (!this.viewer) this.reviewButton = button("dc-agent-review", "Review for an agent: click layers to leave requests", () => this.setReviewing(!this.requests?.review));
 		sep();
 		button("play", "Play prototype", () => this.play());
 		this.updateToolbar();
@@ -1409,6 +1412,12 @@ export class DesignView extends TextFileView {
 		if (on && this.panelMode() !== "agent") this.setPanelMode("agent");
 	}
 
+	/** The vault's folder on disk, on desktop. */
+	private vaultBase(): string {
+		const a = this.app.vault.adapter;
+		return a instanceof FileSystemAdapter ? a.getBasePath() : "";
+	}
+
 	/** Requests for agents on this design, kept in the plugin's settings by design path. */
 	private makeRequests(stage: HTMLElement, canvas: HTMLElement): AgentRequests {
 		const s = this.plugin.settings;
@@ -1445,7 +1454,28 @@ export class DesignView extends TextFileView {
 			startAgent: (file, prompt) => this.plugin.startRequestAgent(file, prompt),
 			openTab: () => this.setPanelMode("agent"),
 			revealComment: (path) => this.comments?.reveal(path),
+			runningAgents: () => {
+				if (!Platform.isDesktopApp) return [];
+				try {
+					return terminusApi(this.app)?.listAgents?.() ?? [];
+				} catch {
+					return [];
+				}
+			},
+			sendToAgent: async (id, text) => (await terminusApi(this.app)?.sendToAgent?.(id, text)) ?? false,
+			skills: async () => (Platform.isDesktopApp ? listSkills([this.vaultBase(), s.codeFolder ?? ""]) : []),
+			setPinsHidden: (hidden) => {
+				this.comments?.setHideForAgent(hidden);
+				if (!!s.agentPinsHidden === hidden) return;
+				s.agentPinsHidden = hidden || undefined;
+				void this.plugin.saveSettings();
+			},
+			fullPath: (path) => {
+				const a = this.app.vault.adapter;
+				return a instanceof FileSystemAdapter ? a.getFullPath(path) : undefined;
+			},
 		});
+		if (s.agentPinsHidden) r.setPinsHidden(true);
 		r.onChange = () => {
 			// The Agent tab's count is on the panel's tab switch.
 			const n = r.drafts().length;
@@ -1622,15 +1652,16 @@ export class DesignView extends TextFileView {
 	 * with the edge focused, the arrow keys change it too.
 	 */
 	private buildPanelResizer(panel: HTMLElement, root: HTMLElement, side: "left" | "right" = "left"): void {
-		const DEFAULT = side === "left" ? 240 : 280;
-		const MIN = side === "left" ? 200 : 240;
+		const DEFAULT = DEFAULT_PANEL_WIDTH[side];
+		const MIN = PANEL_WIDTH_LIMITS[side].min;
+		const MAX = PANEL_WIDTH_LIMITS[side].max;
 		const key = side === "left" ? "leftWidth" : "rightWidth";
 		// Dragging away from the panel's own side widens it.
 		const sign = side === "left" ? 1 : -1;
 		// At most half the view (before the view has a size, the largest allowed).
 		const max = () => {
 			const w = root.getBoundingClientRect().width;
-			return w > 0 ? Math.max(MIN, Math.min(560, w * 0.5)) : 560;
+			return w > 0 ? Math.max(MIN, Math.min(MAX, w * 0.5)) : MAX;
 		};
 		const apply = (w: number) => {
 			const width = Math.round(Math.max(MIN, Math.min(max(), w)));
@@ -1645,6 +1676,7 @@ export class DesignView extends TextFileView {
 		};
 		const handle = panel.createDiv({ cls: `dc-float-resize is-${side}`, attr: { role: "separator", "aria-orientation": "vertical", "aria-label": "Panel width", "aria-valuemin": String(MIN), tabindex: "0" } });
 		setTooltip(handle, "Drag to resize. Double-click to reset.", { placement: side === "left" ? "right" : "left", delay: 600 });
+		this.panelWidthAppliers[side] = () => apply(this.plugin.settings.panels[key] ?? DEFAULT);
 		window.requestAnimationFrame(() => apply(this.plugin.settings.panels[key] ?? DEFAULT));
 		handle.addEventListener("pointerdown", (e) => {
 			if (e.button !== 0) return;
@@ -1674,6 +1706,19 @@ export class DesignView extends TextFileView {
 			const step = e.shiftKey ? 48 : 16;
 			save(apply(panel.getBoundingClientRect().width + sign * (e.key === "ArrowRight" ? step : -step)));
 		});
+	}
+
+	private panelWidthAppliers: Partial<Record<"left" | "right", () => void>> = {};
+
+	/** Applies the panel widths and size from settings. */
+	applyPanelPrefs(): void {
+		this.panelWidthAppliers.left?.();
+		this.panelWidthAppliers.right?.();
+		const size = this.plugin.settings.panelSize ?? "regular";
+		const root = this.contentEl.querySelector<HTMLElement>(".dc-root");
+		root?.toggleClass("dc-size-small", size === "small");
+		root?.toggleClass("dc-size-large", size === "large");
+		this.updateInsets();
 	}
 
 	/** Tells the editor which parts of the canvas the panels cover, and keeps the toolbar centred in the rest. */
@@ -1875,10 +1920,37 @@ export class DesignView extends TextFileView {
 		const has = ed.selection.length > 0 && !!this.requests && !this.viewer;
 		if (!team && !build && !has) return false;
 		menu.addHeading("Agents");
-		if (has) menu.addItem((i) => i.setTitle("Ask an agent…").setIcon("sparkles").onClick(() => this.requests?.ask()));
-		menu.addItem((i) => i.setTitle(this.requests?.review ? "Stop reviewing" : "Review for an agent").setIcon("message-square-text").onClick(() => this.setReviewing(!this.requests?.review)));
-		if (build) menu.addItem((i) => i.setTitle("Build in your codebase…").setIcon("bot").onClick(() => this.plugin.buildInCode(this, ed.topSelection()[0])));
-		if (team) menu.addItem((i) => i.setTitle("Send to agents in Terminus…").setIcon("users").onClick(() => this.plugin.openTeam(this)));
+		if (has)
+			menu.addItem((i) =>
+				i
+					.setTitle("Ask an agent about this…")
+					.setDescription("Write a change for an agent, then send it or add it to the list")
+					.setIcon("sparkles")
+					.onClick(() => this.requests?.ask()),
+			);
+		menu.addItem((i) =>
+			i
+				.setTitle(this.requests?.review ? "Stop reviewing" : "Review with pins")
+				.setDescription(this.requests?.review ? "Your requests stay in the Agent tab" : "Click layers to leave requests, then send them all at once")
+				.setIcon("dc-agent-review")
+				.onClick(() => this.setReviewing(!this.requests?.review)),
+		);
+		if (build)
+			menu.addItem((i) =>
+				i
+					.setTitle("Build it in your codebase…")
+					.setDescription("An agent turns this into code in your project")
+					.setIcon("bot")
+					.onClick(() => this.plugin.buildInCode(this, ed.topSelection()[0])),
+			);
+		if (team)
+			menu.addItem((i) =>
+				i
+					.setTitle("Split frames across agents…")
+					.setDescription("Each selected frame gets its own agent in Terminus")
+					.setIcon("users")
+					.onClick(() => this.plugin.openTeam(this)),
+			);
 		return true;
 	}
 

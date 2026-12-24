@@ -15,6 +15,8 @@ export interface AgentRequest {
 	/** The layers it is about: the selection when it was written, or the layer its pin is on. */
 	about: string[];
 	parts: RequestPart[];
+	/** Images, notes and other files from the vault, and skills, sent along with it. */
+	attachments?: Attachment[];
 	/** Where its pin sits: a layer and a point as fractions of its size. */
 	pin?: { layer: string; x: number; y: number };
 	created: number;
@@ -24,8 +26,17 @@ export interface AgentRequest {
 	comment?: string;
 }
 
-/** Where requests go: a new agent started in Terminus, or a prompt copied for any agent. */
-export type RequestTarget = "terminus" | "copy";
+/** Where requests go: a new agent started in Terminus, a session already running there (by its terminal id), or a prompt copied for any agent. */
+export type RequestTarget = "terminus" | "copy" | `agent:${string}`;
+
+/** A vault file (an image, a note, anything) or a skill the agent should use. */
+export type Attachment = { kind: "file"; path: string } | { kind: "skill"; name: string };
+
+const IMAGE = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
+
+export function isImagePath(path: string): boolean {
+	return IMAGE.test(path);
+}
 
 /** Joins neighbouring text, turns non-breaking spaces into spaces and trims the ends. */
 export function cleanParts(parts: RequestPart[]): RequestPart[] {
@@ -84,14 +95,22 @@ export function requestText(parts: RequestPart[], nameOf: (id: string) => string
 export interface PromptItem {
 	about: { id: string; name: string }[];
 	text: string;
+	/** Files with their vault path and, on desktop, their full path on disk. */
+	files?: { path: string; full?: string }[];
+	skills?: string[];
 	/** The comment note the request became, for the agent to answer. */
 	comment?: string;
 }
 
-/** The first message for an agent: what to change, where, and how to report back. */
-export function requestsPrompt(o: { file: string; page?: string; items: PromptItem[] }): string {
+/**
+ * The message for an agent: what to change, where, and how to report back.
+ * For a session that was already running, it says where it comes from and
+ * that it needs the design-canvas tools.
+ */
+export function requestsPrompt(o: { file: string; page?: string; items: PromptItem[]; existing?: boolean }): string {
 	const many = o.items.length > 1;
 	const lines = [
+		...(o.existing ? ["From Design Canvas in Obsidian. This needs the design-canvas MCP tools; if you don't have them, say so and stop.", ""] : []),
 		`Make ${many ? `these ${o.items.length} changes` : "this change"} to the design ${o.file} in Obsidian, through the design-canvas tools. Pass file: "${o.file}" to every tool.`,
 		`Start with the guide tool. Look at each layer named below with screenshot before and after you change it; get_tree with its id shows what's inside.${o.page ? ` They are on the page "${o.page}".` : ""}`,
 		"",
@@ -100,7 +119,15 @@ export function requestsPrompt(o: { file: string; page?: string; items: PromptIt
 	o.items.forEach((it, i) => {
 		const on = it.about.length ? it.about.map((a) => `"${a.name}" (${a.id})`).join(", ") : "the page";
 		lines.push(`${many ? `${i + 1}. ` : ""}On ${on}: ${it.text}`);
-		if (it.comment) lines.push(`${many ? "   " : ""}Pinned as the comment ${it.comment}.`);
+		const pad = many ? "   " : "";
+		for (const f of it.files ?? []) {
+			const where = f.full ? `${f.full} (vault: ${f.path})` : f.path;
+			if (isImagePath(f.path)) lines.push(`${pad}Attached image: ${where}. Look at it.`);
+			else if (/\.md$/i.test(f.path)) lines.push(`${pad}Attached note: read it with read_note ("${f.path}").`);
+			else lines.push(`${pad}Attached file: ${where}.`);
+		}
+		if (it.skills?.length) lines.push(`${pad}Use the skill${it.skills.length > 1 ? "s" : ""} ${it.skills.map((n) => `"${n}"`).join(", ")}.`);
+		if (it.comment) lines.push(`${pad}Pinned as the comment ${it.comment}.`);
 	});
 	const commented = o.items.some((it) => it.comment);
 	lines.push("");

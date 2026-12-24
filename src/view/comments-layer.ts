@@ -67,6 +67,8 @@ export class CommentsLayer {
 	private frame = 0;
 	private readonly off: (() => void)[] = [];
 	active = false;
+	/** Requests sent to agents are hidden with the Agent tab's pins toggle. */
+	hideForAgent = false;
 	/** Called when comment mode turns on or off, and when the open count changes. */
 	onChange: () => void = () => {};
 
@@ -113,6 +115,11 @@ export class CommentsLayer {
 	setPinsHidden(hidden: boolean): void {
 		this.pinsEl.toggleClass("is-hidden", hidden);
 		if (hidden) this.closePop();
+	}
+
+	setHideForAgent(hidden: boolean): void {
+		this.hideForAgent = hidden;
+		this.schedule();
 	}
 
 	setMode(on: boolean): void {
@@ -177,6 +184,21 @@ export class CommentsLayer {
 		this.refs.forEach((r, i) => {
 			const p = this.screenOf(r);
 			if (!p) return;
+			if (r.forAgent) {
+				// A request sent to an agent: the agent pin's pill, solid now it's sent.
+				if (this.hideForAgent) return;
+				const pin = this.pinsEl.createEl("button", { cls: `dc-ask-pin is-sent${r.resolved ? " is-done" : ""}`, attr: { "aria-label": `Request for an agent, comment ${i + 1}${r.resolved ? ", done" : ""}` } });
+				if (r.path === this.openPath) pin.dataset.selected = "";
+				setIcon(pin.createSpan({ cls: "dc-ask-pin-icon" }), r.resolved ? "check" : "sparkles");
+				pin.createSpan({ text: String(i + 1) });
+				pin.setCssStyles({ left: `${p.x}px`, top: `${p.y}px` });
+				pin.addEventListener("pointerdown", (e) => e.stopPropagation());
+				pin.addEventListener("click", (e) => {
+					e.stopPropagation();
+					void this.showThread(r, false);
+				});
+				return;
+			}
 			const pin = this.pinsEl.createEl("button", { cls: "dc-comment-pin", attr: { "aria-label": `Comment ${i + 1}${r.resolved ? ", resolved" : ""}` } });
 			if (r.resolved) pin.dataset.resolved = "";
 			if (r.path === this.openPath) pin.dataset.selected = "";

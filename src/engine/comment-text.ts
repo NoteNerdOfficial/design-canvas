@@ -25,7 +25,7 @@ function yamlString(v: string): string {
 }
 
 /** A new comment note's text. */
-export function commentNote(opts: { designLink: string; layerId: string; frame: string; x: number; y: number; date: string; text: string; author?: string; agent?: boolean; priority?: CommentPriority | null }): string {
+export function commentNote(opts: { designLink: string; layerId: string; frame: string; x: number; y: number; date: string; text: string; author?: string; agent?: boolean; priority?: CommentPriority | null; forAgent?: boolean }): string {
 	const round = (v: number) => Math.round(v * 1000) / 1000;
 	return [
 		"---",
@@ -39,6 +39,7 @@ export function commentNote(opts: { designLink: string; layerId: string; frame: 
 		...(opts.priority ? [`priority: ${opts.priority}`] : []),
 		...(opts.author ? [`author: ${yamlString(opts.author)}`] : []),
 		...(opts.agent ? ["agent: true"] : []),
+		...(opts.forAgent ? ["for: agent"] : []),
 		`created: ${opts.date}`,
 		"---",
 		"",
@@ -78,7 +79,9 @@ export function addReply(content: string, date: string, text: string, author?: s
 
 /** A short title from the comment's first words, safe as a file name. */
 export function commentTitle(frame: string, text: string): string {
-	const words = text.replace(/[\\/:*?"<>|#^[\]]/g, " ").trim().split(/\s+/).slice(0, 6).join(" ");
+	// The first line names it: embeds and notes below it don't.
+	const first = text.trim().split(/\r?\n/)[0] ?? "";
+	const words = first.replace(/[\\/:*?"<>|#^[\]]/g, " ").trim().split(/\s+/).slice(0, 6).join(" ");
 	return `${frame} - ${words || "comment"}`.slice(0, 80).trim();
 }
 

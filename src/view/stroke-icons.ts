@@ -21,6 +21,8 @@ const ICONS: Record<string, string> = {
 	"dc-arc-start": '<path d="M78 34 A34 34 0 1 0 84 54" fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round"/><path d="M50 50 H86" stroke="currentColor" stroke-width="8" stroke-linecap="round"/><path d="M66 20 80 34 64 44" fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>',
 	"dc-arc-sweep": '<circle cx="50" cy="50" r="34" fill="none" stroke="currentColor" stroke-width="8"/><path d="M50 50 V16 A34 34 0 1 1 16 50 Z" fill="currentColor"/>',
 	"dc-arc-ratio": '<circle cx="50" cy="50" r="34" fill="none" stroke="currentColor" stroke-width="8"/><circle cx="50" cy="50" r="15" fill="none" stroke="currentColor" stroke-width="8"/>',
+	// Requests for agents: a speech bubble with a four-pointed star in it.
+	"dc-agent-review": '<path d="M88 63 A8 8 0 0 1 80 71 H30 L13 88 V21 A8 8 0 0 1 21 13 H80 A8 8 0 0 1 88 21 Z" fill="none" stroke="currentColor" stroke-width="8" stroke-linejoin="round"/><path d="M50 23 C52 34 55 37 66 40 C55 43 52 46 50 57 C48 46 45 43 34 40 C45 37 48 34 50 23 Z" fill="currentColor"/>',
 	// Tile: four repeats of one square.
 	"dc-tile": '<g fill="none" stroke="currentColor" stroke-width="8"><rect x="16" y="16" width="30" height="30" rx="4"/><rect x="54" y="16" width="30" height="30" rx="4"/><rect x="16" y="54" width="30" height="30" rx="4"/><rect x="54" y="54" width="30" height="30" rx="4"/></g>',
 };

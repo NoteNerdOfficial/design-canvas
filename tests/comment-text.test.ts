@@ -19,3 +19,17 @@ describe("comment notes", () => {
 		expect(commentTitle("Home", "Is this [[right]]? / maybe: not")).toBe("Home - Is this right maybe not");
 	});
 });
+
+describe("comments for agents", () => {
+	it("marks a request for an agent in the front matter", () => {
+		const note = commentNote({ designLink: "Shop.design", layerId: "a", frame: "Home", x: 0, y: 0, date: "2026-12-24", text: "Rounder", forAgent: true });
+		expect(note).toContain("for: agent");
+		expect(commentNote({ designLink: "Shop.design", layerId: "a", frame: "Home", x: 0, y: 0, date: "2026-12-24", text: "Rounder" })).not.toContain("for: agent");
+	});
+});
+
+describe("comment titles", () => {
+	it("come from the first line only", () => {
+		expect(commentTitle("Card", "Match this\n\n![[shot.png]]\nSkill: x")).toBe("Card - Match this");
+	});
+});

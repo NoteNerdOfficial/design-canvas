@@ -30,6 +30,9 @@ interface TerminusApi {
 		agents: { name: string; prompt: string; args?: string[]; color?: string; cwd?: string }[];
 	}): Promise<{ groupId: string; terminals: { name: string; id: string }[] }>;
 	showTerminal?(id: string): Promise<boolean>;
+	/** From version 4: the Claude sessions running now, and a way to message one. */
+	listAgents?(): { id: string; name: string; group: string | null; status: string; cwd: string | null }[];
+	sendToAgent?(id: string, text: string, options?: { show?: boolean }): Promise<boolean>;
 }
 
 /** Terminus's API, when it's installed, turned on and new enough to start agents. */

@@ -10,6 +10,8 @@ export class PopItem {
 	title = "";
 	icon: string | null = null;
 	hint = "";
+	/** A short line under the title saying what the item does. */
+	description = "";
 	checked = false;
 	disabled = false;
 	action: ((e?: MouseEvent | KeyboardEvent) => void) | null = null;
@@ -29,6 +31,10 @@ export class PopItem {
 	/** A shortcut or value shown on the right. */
 	setHint(hint: string): this {
 		this.hint = hint;
+		return this;
+	}
+	setDescription(text: string): this {
+		this.description = text;
 		return this;
 	}
 	setChecked(checked: boolean | null): this {
@@ -189,8 +195,13 @@ export class PopMenu {
 				}
 			} else if (entry.icon) setIcon(row.createSpan({ cls: "dc-pop-icon" }), entry.icon);
 			if (entry.preview) entry.preview(row.createSpan({ cls: "dc-pop-preview" }));
-			const title = row.createSpan({ cls: "dc-pop-title", text: entry.title });
+			const textEl = entry.description ? row.createSpan({ cls: "dc-pop-text" }) : row;
+			const title = textEl.createSpan({ cls: "dc-pop-title", text: entry.title });
 			if (entry.titleStyle) title.setCssStyles(entry.titleStyle);
+			if (entry.description) {
+				row.addClass("has-description");
+				textEl.createSpan({ cls: "dc-pop-description", text: entry.description });
+			}
 			if (entry.hint) row.createSpan({ cls: "dc-pop-hint", text: entry.hint });
 			if (this.checkAtEnd) {
 				const tick = row.createSpan({ cls: "dc-pop-check dc-pop-check-end" });

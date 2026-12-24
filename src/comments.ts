@@ -21,6 +21,8 @@ export interface CommentAuthor {
 	/** Written by an agent rather than a person. */
 	agent?: boolean;
 	priority?: CommentPriority | null;
+	/** A request for an agent, sent from the Agent tab. */
+	forAgent?: boolean;
 }
 
 export async function makeComment(app: App, design: TFile, doc: Doc, layerId: string, at: { x: number; y: number }, text: string, who: CommentAuthor = {}): Promise<TFile> {
@@ -39,6 +41,7 @@ export async function makeComment(app: App, design: TFile, doc: Doc, layerId: st
 		author: who.author,
 		agent: who.agent,
 		priority: who.priority,
+		forAgent: who.forAgent,
 	});
 	return app.vault.create(normalizePath(availablePath(app, folder, commentTitle(frame, text), "md")), content);
 }

@@ -32,6 +32,8 @@ export interface NoteRef {
 	author?: string;
 	agent?: boolean;
 	priority?: "high" | "medium" | "low";
+	/** Comments: a request for an agent, sent from the Agent tab. */
+	forAgent?: boolean;
 }
 
 export interface DesignContext {
@@ -128,7 +130,7 @@ export function designContext(app: App, design: TFile, doc: Doc, scope?: string 
 			const frameId = layerId && doc.get(layerId) ? topFrameOf(doc, layerId) : null;
 			if (scope && frameId && frameId !== frame && frameId !== scope) continue;
 			const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0.5);
-			comments.push({ path: source, title: file.basename, subpath: "", via: "comment", layerId, layerName: layerId ? doc.get(layerId)?.name : undefined, frameId, resolved: fm.resolved === true, at: { x: num(fm.x), y: num(fm.y) }, created: file.stat.ctime, author: typeof fm.author === "string" ? fm.author : undefined, agent: fm.agent === true, priority: priorityOf(fm.priority) });
+			comments.push({ path: source, title: file.basename, subpath: "", via: "comment", layerId, layerName: layerId ? doc.get(layerId)?.name : undefined, frameId, resolved: fm.resolved === true, at: { x: num(fm.x), y: num(fm.y) }, created: file.stat.ctime, author: typeof fm.author === "string" ? fm.author : undefined, agent: fm.agent === true, priority: priorityOf(fm.priority), forAgent: fm.for === "agent" });
 			continue;
 		}
 		const decision = isDecision(app, file);

@@ -45,3 +45,29 @@ describe("agent requests", () => {
 		expect(p).toContain("say in a few lines");
 	});
 });
+
+describe("agent request prompts with attachments", () => {
+	it("lists images, notes, files and skills, and says where a message to a running session comes from", () => {
+		const p = requestsPrompt({
+			file: "d.design",
+			existing: true,
+			items: [
+				{
+					about: [{ id: "a", name: "Header" }],
+					text: "Like this",
+					files: [
+						{ path: "img/shot.png", full: "/vault/img/shot.png" },
+						{ path: "Notes/Brief.md", full: "/vault/Notes/Brief.md" },
+						{ path: "data.csv" },
+					],
+					skills: ["impeccable"],
+				},
+			],
+		});
+		expect(p.startsWith("From Design Canvas")).toBe(true);
+		expect(p).toContain("Attached image: /vault/img/shot.png (vault: img/shot.png). Look at it.");
+		expect(p).toContain('Attached note: read it with read_note ("Notes/Brief.md").');
+		expect(p).toContain("Attached file: data.csv.");
+		expect(p).toContain('Use the skill "impeccable".');
+	});
+});

@@ -150,7 +150,7 @@ body.dc-scrubbing * {
 
 .dc-float-right {
 	right: 12px;
-	width: var(--dc-right-width, 280px);
+	width: var(--dc-right-width, 300px);
 }
 
 /* With the properties panel closed, the zoom control makes room for the button that reopens it. */
@@ -8477,42 +8477,88 @@ button.dc-agent-handle.is-open:not(.clickable-icon) {
 	overflow: hidden;
 }
 
-/* A tag whose sharp corner, bottom left, is the point it's about. */
-.dc-ask-pins .dc-ask-pin {
+/*
+ * Agent pins: a pill with a sparkle and a number, so they never read as
+ * comments (a numbered tag). Its sharp corner, bottom left, is the point.
+ * Waiting to be sent: outlined and dashed. Sent: solid. Done: grey, ticked.
+ */
+.dc-ask-pins.is-hidden {
+	display: none;
+}
+
+.dc-ask-pin {
+	--dc-ask-grad: linear-gradient(135deg, var(--interactive-accent), color-mix(in srgb, var(--interactive-accent) 45%, #ff4fa0));
 	position: absolute;
-	width: 24px;
-	height: 24px;
-	padding: 0;
-	transform: translate(-1px, -23px);
+	height: 22px;
+	padding: 0 7px 0 5px;
+	transform: translate(-1px, -21px);
 	display: flex;
 	align-items: center;
-	justify-content: center;
-	border: none;
-	border-radius: 12px 12px 12px 3px;
-	background: var(--interactive-accent);
-	color: var(--text-on-accent);
+	gap: 3px;
+	border: 1.5px dashed var(--interactive-accent);
+	border-radius: 11px 11px 11px 3px;
+	background: var(--background-primary);
+	color: var(--interactive-accent);
 	font-size: 11px;
 	font-weight: 700;
 	font-variant-numeric: tabular-nums;
-	box-shadow: 0 0 0 2px var(--background-primary), 0 3px 8px rgba(0, 0, 0, 0.3);
+	line-height: 1;
+	box-shadow: 0 3px 8px rgba(0, 0, 0, 0.28);
 	pointer-events: auto;
 	cursor: pointer;
-	transition: transform 150ms var(--dc-ask-ease);
+	transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.dc-ask-pins .dc-ask-pin:hover {
-	transform: translate(-1px, -25px);
+button.dc-ask-pin:not(.clickable-icon) {
+	height: 22px;
+	padding: 0 7px 0 5px;
+	border: 1.5px dashed var(--interactive-accent);
+	background: var(--background-primary);
+	color: var(--interactive-accent);
+	box-shadow: 0 3px 8px rgba(0, 0, 0, 0.28);
+	font-size: 11px;
+}
+
+.dc-ask-pin:hover {
+	transform: translate(-1px, -23px);
+}
+
+.dc-ask-pin .dc-ask-pin-icon {
+	display: flex;
+}
+
+.dc-ask-pin .dc-ask-pin-icon svg {
+	width: 11px;
+	height: 11px;
+	stroke-width: 2.5px;
+}
+
+button.dc-ask-pin.is-sent:not(.clickable-icon),
+.dc-ask-pin.is-sent {
+	border: none;
+	background: var(--dc-ask-grad);
+	color: #fff;
+	box-shadow: 0 0 0 2px var(--background-primary), 0 3px 8px rgba(0, 0, 0, 0.3);
+}
+
+button.dc-ask-pin.is-done:not(.clickable-icon),
+.dc-ask-pin.is-done {
+	background: #6b7076;
+}
+
+.dc-ask-pin[data-selected] {
+	box-shadow: 0 0 0 2px var(--background-primary), 0 0 0 4px var(--interactive-accent), 0 3px 8px rgba(0, 0, 0, 0.3);
 }
 
 .dc-ask-pins .dc-ask-pin.is-new {
 	pointer-events: none;
-	animation: dc-ask-drop 180ms var(--dc-ask-ease);
+	animation: dc-ask-drop 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes dc-ask-drop {
 	from {
 		opacity: 0;
-		transform: translate(-1px, -33px);
+		transform: translate(-1px, -31px);
 	}
 }
 
@@ -8904,7 +8950,8 @@ button.dc-mention:not(.clickable-icon):hover {
 
 .dc-agent-actions {
 	display: grid;
-	grid-template-columns: 1fr 1fr;
+	grid-template-columns: 1fr 1fr auto;
+	align-items: center;
 	gap: 6px;
 	padding: 4px 12px 10px;
 	border-bottom: 1px solid var(--background-modifier-border);
@@ -9114,4 +9161,136 @@ button.dc-mention:not(.clickable-icon):hover {
 button.dc-agent-handle.is-hidden:not(.clickable-icon),
 .is-reviewing button.dc-agent-handle:not(.clickable-icon) {
 	display: none;
+}
+
+/* Panel size (settings): the panels' contents drawn a little smaller or larger. */
+.dc-root.dc-size-small .dc-float > :not(.dc-float-resize) {
+	zoom: 0.92;
+}
+
+.dc-root.dc-size-large .dc-float > :not(.dc-float-resize) {
+	zoom: 1.08;
+}
+
+/* Attachments: in the box, and on a request's card. */
+.dc-ask-attached {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+	padding: 6px 12px 0;
+}
+
+.dc-ask-attached.is-empty {
+	display: none;
+}
+
+.dc-agent-card .dc-ask-attached {
+	padding: 6px 0 0;
+}
+
+.dc-ask-file {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	max-width: 100%;
+	height: 26px;
+	padding: 0 4px 0 3px;
+	border-radius: 6px;
+	background: var(--background-modifier-hover);
+	border: 1px solid var(--background-modifier-border);
+	font-size: var(--font-ui-smaller);
+}
+
+.dc-ask-file.is-missing {
+	opacity: 0.5;
+	text-decoration: line-through;
+}
+
+.dc-ask-file-thumb {
+	width: 20px;
+	height: 20px;
+	border-radius: 4px;
+	object-fit: cover;
+}
+
+.dc-ask-file-icon {
+	display: flex;
+	padding-left: 2px;
+	color: var(--text-muted);
+}
+
+.dc-ask-file-icon svg {
+	width: 13px;
+	height: 13px;
+}
+
+.dc-ask-file-name {
+	max-width: 140px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	padding-right: 2px;
+}
+
+.dc-ask-pop button.dc-ask-file-remove,
+.dc-agent-tab button.dc-ask-file-remove {
+	width: 18px;
+	height: 18px;
+	padding: 0;
+	color: var(--text-faint);
+}
+
+.dc-ask-file-remove svg {
+	width: 12px;
+	height: 12px;
+}
+
+.dc-ask-skill-desc {
+	display: block;
+	color: var(--text-muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.dc-agent-tab button.dc-agent-eye {
+	width: 28px;
+	height: 28px;
+}
+
+.dc-agent-tab button.dc-agent-clear + .dc-agent-clear-more {
+	width: 20px;
+	height: 20px;
+}
+
+.dc-agent-subhead .dc-agent-clear + .dc-agent-clear-more {
+	margin-left: 0;
+}
+
+/* A menu item with a line saying what it does. */
+.dc-pop .dc-pop-item.has-description {
+	height: auto;
+	min-height: 40px;
+	padding-top: 5px;
+	padding-bottom: 5px;
+	align-items: flex-start;
+}
+
+.dc-pop-item.has-description .dc-pop-icon {
+	margin-top: 2px;
+}
+
+.dc-pop-text {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	min-width: 0;
+	max-width: 280px;
+}
+
+.dc-pop-description {
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+	white-space: normal;
+	line-height: 1.35;
 }
