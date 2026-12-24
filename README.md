@@ -205,6 +205,12 @@ The **Code** section of the right panel copies a frame as code or saves it besid
 - It works from a picture of the frame, the notes behind it (brief, copy, decisions and open comments) and the generated code.
 - When it's done, it compares its result with the picture.
 
+Choose what wins where the design and your code differ:
+- **Keep your codebase's look** (the default): your components and tokens stay as they are, and the design gives the layout and content. The agent lists where its build looks different from the design.
+- **Match the design exactly**: the design's colours, sizes and shapes win. The agent adds styles or variants where your components differ, without changing how they look elsewhere.
+
+Anything you write in Instructions wins over either choice.
+
 With Terminus the agent starts there, and it asks before it changes your code. Without Terminus, copy the prompt and give it to an agent of your own that has the design tools connected.
 
 ### Also in your vault
