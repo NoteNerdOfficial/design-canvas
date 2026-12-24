@@ -9267,7 +9267,8 @@ button.dc-agent-handle.is-hidden:not(.clickable-icon),
 	margin-left: 0;
 }
 
-/* A menu item with a line saying what it does. */
+/* A menu item with a line saying what it does; taller than the compact rows of a sectioned menu too. */
+.dc-pop:has(.dc-pop-heading ~ .dc-pop-heading) .dc-pop-item.has-description,
 .dc-pop .dc-pop-item.has-description {
 	height: auto;
 	min-height: 40px;
