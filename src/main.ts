@@ -2,7 +2,7 @@ import { HistoryView, VIEW_TYPE_HISTORY, openHistory } from "./view/HistoryView"
 import { Keymap, Menu, Notice, Platform, Plugin, TAbstractFile, WorkspaceLeaf, TFile, TFolder, normalizePath } from "obsidian";
 import { setIconProvider } from "./engine/icons";
 import { NewDesignModal } from "./view/new-design-modal";
-import { AGENT_LIFETIME_MS, NoteDesignModal, TeamModal, type TeamHost, terminusApi } from "./team";
+import { AGENT_LIFETIME_MS, NoteDesignModal, TeamModal, type TeamHost, launchAgents, terminusApi } from "./team";
 import { BuildCodeModal } from "./build-code";
 import type { AgentIdentity } from "./mcp/protocol";
 import { IconSetsModal, iconSvg, importIcons, inIconFolder, loadImportedIcons } from "./view/icon-library";
@@ -85,6 +85,8 @@ export default class DesignCanvasPlugin extends Plugin {
 					else new Notice("Select one frame to build in code.");
 				}, true),
 		});
+		this.addCommand({ id: "ask-agent", name: "Ask an agent about the selection", checkCallback: (checking) => this.withView(checking, (v) => v.requests?.ask(), true) });
+		this.addCommand({ id: "review-for-agent", name: "Review for an agent: click layers to leave requests", checkCallback: (checking) => this.withView(checking, (v) => v.setReviewing(!v.requests?.review), true) });
 		this.addCommand({ id: "send-to-agents", name: "Send selected frames to agents in Terminus", checkCallback: (checking) => this.withView(checking, (v) => this.openTeam(v), true) });
 		this.addCommand({ id: "open-welcome", name: "Open welcome design", callback: () => void openWelcome(this) });
 		this.addCommand({ id: "import-icons", name: "Import icons", callback: () => void importIcons(this.app) });
@@ -470,6 +472,13 @@ export default class DesignCanvasPlugin extends Plugin {
 	buildInCode(view: DesignView, frameId: string): void {
 		if (!view.file) return;
 		new BuildCodeModal(this.teamHost(), view, frameId).open();
+	}
+
+	/** Starts one agent in Terminus on a design, with requests as its first message. */
+	async startRequestAgent(file: TFile, prompt: string): Promise<void> {
+		const host = this.teamHost();
+		if (!(await host.ensureServer())) throw new Error("The agent server couldn't start. Check its port in settings.");
+		await launchAgents(host, file, `${file.basename} requests`, [{ name: "Requests", frames: [], prompt }], host.model);
 	}
 
 	/** Asks how to design a note, then starts an agent on it in Terminus. */

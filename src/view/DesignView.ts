@@ -24,7 +24,8 @@ import { DesignSystemsModal } from "./design-systems-modal";
 import { importSvg } from "../engine/svg-import";
 import { AgentCompanion, Expression, Mood } from "./agent-companion";
 import type { AgentIdentity } from "../mcp/protocol";
-import { teamFrames } from "../team";
+import { TERMINUS_FIX, fixTerminus, teamFrames, terminusState } from "../team";
+import { AgentRequests } from "./agent-requests";
 import { client } from "../mcp/protocol";
 import { unionRects } from "../engine/geometry";
 
@@ -117,7 +118,10 @@ export class DesignView extends TextFileView {
 	private interaction: Interaction | null = null;
 	minimap: Minimap | null = null;
 	comments: CommentsLayer | null = null;
+	requests: AgentRequests | null = null;
+	private requestsWaiting = 0;
 	private commentButton: HTMLElement | null = null;
+	private reviewButton: HTMLElement | null = null;
 	/** On phones and tablets designs open in a viewer: pan, zoom and follow links, no editing. */
 	readonly viewer = Platform.isMobile;
 	private viewerInput: ViewerInput | null = null;
@@ -191,6 +195,11 @@ export class DesignView extends TextFileView {
 			if (!this.interaction || this.loadError) return undefined;
 			// A floating panel or menu takes Escape and its own keys.
 			if (Floater.open || PopMenu.open) return undefined;
+			// Escape ends review mode, as it ends comment mode.
+			if (evt.key === "Escape" && this.requests?.review && !this.requests.mentioning) {
+				this.requests.setReview(false);
+				return false;
+			}
 			if (!this.containerEl.contains(document.activeElement) && document.activeElement !== document.body) return undefined;
 			if (this.panelFieldUndo(evt)) return false;
 			// A focused panel edge takes the arrow keys to change the panel's width.
@@ -588,6 +597,8 @@ export class DesignView extends TextFileView {
 		this.comments.onChange = () => this.updateCommentButton();
 		this.comments.setPinsHidden(!!this.plugin.settings.commentPinsHidden);
 		this.register(() => this.comments?.dispose());
+		this.requests = this.makeRequests(stage, canvas);
+		this.register(() => this.requests?.dispose());
 		this.renderer = new Renderer(canvas, this.editor);
 		this.interaction = new Interaction(canvas, stage, this.editor, this.renderer, {
 			contextMenu: (e) => this.showContextMenu(e),
@@ -612,6 +623,7 @@ export class DesignView extends TextFileView {
 		);
 		this.register(() => this.pagesSection?.dispose());
 		this.layers = new LayersPanel(listEl, this.editor);
+		this.layers.mention = (id) => !!this.requests?.mentioning && this.requests.mention(id);
 		this.props = new PropertiesPanel(propsEl, this.editor, {
 			app: this.app,
 			exportSelection: (f) => (f === "code" ? this.showCode() : void this.exportSelection(f)),
@@ -650,6 +662,8 @@ export class DesignView extends TextFileView {
 			shaderFiles: () => this.app.vault.getFiles().filter((f) => isShaderFile(f.path)).map((f) => f.path).sort(),
 			newShaderFile: () => this.newShaderFile(),
 			replayShaders: (ids) => this.replayShaders(ids),
+			renderAgentTab: (el) => this.requests?.renderTab(el),
+			agentWaiting: () => this.requests?.drafts().length ?? 0,
 			openFile: (path) => {
 				const file = this.app.vault.getAbstractFileByPath(path);
 				if (file instanceof TFile) void this.app.workspace.getLeaf("split").openFile(file);
@@ -753,6 +767,7 @@ export class DesignView extends TextFileView {
 		this.registerEvent(
 			this.app.metadataCache.on("resolved", () => {
 				this.comments?.refresh();
+				this.requests?.refresh();
 				this.notes?.refresh();
 				this.updateDecisions();
 			}),
@@ -1102,6 +1117,7 @@ export class DesignView extends TextFileView {
 			this.setCommenting(!this.comments?.active);
 			this.canvasEl?.focus();
 		});
+		if (!this.viewer) this.reviewButton = button("message-square-text", "Review for an agent: click layers to leave requests", () => this.setReviewing(!this.requests?.review));
 		sep();
 		button("play", "Play prototype", () => this.play());
 		this.updateToolbar();
@@ -1214,12 +1230,12 @@ export class DesignView extends TextFileView {
 	/** Which tab the right panel shows, remembered across designs. */
 	panelMode(): PanelMode {
 		const f = this.plugin.settings.panels.folded;
-		return f?.["mode-prototype"] ? "prototype" : f?.inspect ? "inspect" : "design";
+		return f?.["mode-prototype"] ? "prototype" : f?.inspect ? "inspect" : f?.["mode-agent"] ? "agent" : "design";
 	}
 
 	setPanelMode(mode: PanelMode): void {
 		const p = this.plugin.settings.panels;
-		p.folded = { ...p.folded, inspect: mode === "inspect", "mode-prototype": mode === "prototype" };
+		p.folded = { ...p.folded, inspect: mode === "inspect", "mode-prototype": mode === "prototype", "mode-agent": mode === "agent" };
 		void this.plugin.saveSettings();
 		this.editor.panelMode = mode;
 		this.editor.inspectMode = mode === "inspect";
@@ -1384,10 +1400,70 @@ export class DesignView extends TextFileView {
 		this.commentList?.refresh(true);
 	}
 
+	/** Review mode on or off: clicks on layers leave requests for an agent. Turning it on shows the Agent tab. */
+	setReviewing(on: boolean): void {
+		const r = this.requests;
+		if (!r || this.viewer) return;
+		if (on) this.comments?.setMode(false);
+		r.setReview(on);
+		if (on && this.panelMode() !== "agent") this.setPanelMode("agent");
+	}
+
+	/** Requests for agents on this design, kept in the plugin's settings by design path. */
+	private makeRequests(stage: HTMLElement, canvas: HTMLElement): AgentRequests {
+		const s = this.plugin.settings;
+		const r = new AgentRequests(stage, canvas, this.app, this.editor, {
+			file: () => this.file,
+			load: () => s.agentRequests?.[this.file?.path ?? ""] ?? [],
+			save: (list) => {
+				const path = this.file?.path;
+				if (!path) return;
+				const all = { ...s.agentRequests };
+				if (list.length) all[path] = list;
+				else delete all[path];
+				s.agentRequests = all;
+				void this.plugin.saveSettings();
+			},
+			target: () => s.agentTarget ?? (Platform.isDesktopApp ? "terminus" : "copy"),
+			setTarget: (t) => {
+				s.agentTarget = t;
+				void this.plugin.saveSettings();
+			},
+			author: () => this.plugin.commentAuthor(),
+			terminusProblem: () => {
+				if (!Platform.isDesktopApp) return { action: "Copy instead", why: "Agents can only be started in Terminus on desktop." };
+				const state = terminusState(this.app);
+				return state === "ready" ? null : TERMINUS_FIX[state];
+			},
+			fixTerminus: () => {
+				if (!Platform.isDesktopApp) {
+					s.agentTarget = "copy";
+					void this.plugin.saveSettings();
+					this.requests?.renderTab();
+				} else void fixTerminus(this.app, terminusState(this.app));
+			},
+			startAgent: (file, prompt) => this.plugin.startRequestAgent(file, prompt),
+			openTab: () => this.setPanelMode("agent"),
+			revealComment: (path) => this.comments?.reveal(path),
+		});
+		r.onChange = () => {
+			// The Agent tab's count is on the panel's tab switch.
+			const n = r.drafts().length;
+			if (n !== this.requestsWaiting) {
+				this.requestsWaiting = n;
+				this.props?.render();
+			}
+			this.reviewButton?.toggleClass("is-active", r.review);
+			this.placeAgentHandle();
+		};
+		return r;
+	}
+
 	/** Comment mode on or off; turning it on shows the pins and the Comments tab. */
 	private setCommenting(on: boolean): void {
 		const c = this.comments;
 		if (!c) return;
+		if (on) this.requests?.setReview(false);
 		c.setMode(on);
 		if (!on) return;
 		this.setCommentPins(true);
@@ -1546,7 +1622,7 @@ export class DesignView extends TextFileView {
 	 * with the edge focused, the arrow keys change it too.
 	 */
 	private buildPanelResizer(panel: HTMLElement, root: HTMLElement, side: "left" | "right" = "left"): void {
-		const DEFAULT = side === "left" ? 240 : 256;
+		const DEFAULT = side === "left" ? 240 : 280;
 		const MIN = side === "left" ? 200 : 240;
 		const key = side === "left" ? "leftWidth" : "rightWidth";
 		// Dragging away from the panel's own side widens it.
@@ -1796,8 +1872,11 @@ export class DesignView extends TextFileView {
 		const ed = this.editor;
 		const team = teamFrames(ed).length > 0;
 		const build = Platform.isDesktopApp && ed.topSelection().length === 1;
-		if (!team && !build) return false;
+		const has = ed.selection.length > 0 && !!this.requests && !this.viewer;
+		if (!team && !build && !has) return false;
 		menu.addHeading("Agents");
+		if (has) menu.addItem((i) => i.setTitle("Ask an agent…").setIcon("sparkles").onClick(() => this.requests?.ask()));
+		menu.addItem((i) => i.setTitle(this.requests?.review ? "Stop reviewing" : "Review for an agent").setIcon("message-square-text").onClick(() => this.setReviewing(!this.requests?.review)));
 		if (build) menu.addItem((i) => i.setTitle("Build in your codebase…").setIcon("bot").onClick(() => this.plugin.buildInCode(this, ed.topSelection()[0])));
 		if (team) menu.addItem((i) => i.setTitle("Send to agents in Terminus…").setIcon("users").onClick(() => this.plugin.openTeam(this)));
 		return true;
@@ -1835,7 +1914,7 @@ export class DesignView extends TextFileView {
 		const ed = this.editor;
 		const r = ed.selectionBounds();
 		const probe = new PopMenu();
-		const show = !!r && !this.viewer && ed.tool === "move" && ed.panelMode !== "prototype" && !ed.editingTextId && this.addAgentItems(probe);
+		const show = !!r && !this.viewer && ed.tool === "move" && ed.panelMode !== "prototype" && !ed.editingTextId && !this.requests?.mentioning && !this.requests?.review && this.addAgentItems(probe);
 		b.toggleClass("is-hidden", !show);
 		if (!show || !r) return;
 		const p = ed.worldToScreen({ x: r.x + r.width, y: r.y });

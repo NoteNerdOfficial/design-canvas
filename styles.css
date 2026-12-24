@@ -150,7 +150,7 @@ body.dc-scrubbing * {
 
 .dc-float-right {
 	right: 12px;
-	width: var(--dc-right-width, 256px);
+	width: var(--dc-right-width, 280px);
 }
 
 /* With the properties panel closed, the zoom control makes room for the button that reopens it. */
@@ -8439,5 +8439,679 @@ button.dc-agent-handle.is-open:not(.clickable-icon) {
 }
 
 .dc-agent-handle.is-hidden {
+	display: none;
+}
+
+/* ------------------------------------------------------------------
+ * Requests for agents: the box beside the selection, review pins,
+ * the review banner and the Agent tab.
+ * ------------------------------------------------------------------ */
+
+.dc-ask-pins,
+.dc-ask-pop,
+.dc-ask-banner,
+.dc-agent-tab {
+	--dc-ask-ease: cubic-bezier(0.22, 1, 0.36, 1);
+	--dc-ask-soft: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
+	--dc-ask-line: color-mix(in srgb, var(--interactive-accent) 45%, transparent);
+}
+
+.dc-ask-capture {
+	position: absolute;
+	inset: 0;
+	cursor: crosshair;
+}
+
+.dc-ask-capture.is-mentioning {
+	cursor: copy;
+}
+
+.dc-ask-capture.is-hidden {
+	display: none;
+}
+
+.dc-ask-pins {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+	overflow: hidden;
+}
+
+/* A tag whose sharp corner, bottom left, is the point it's about. */
+.dc-ask-pins .dc-ask-pin {
+	position: absolute;
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	transform: translate(-1px, -23px);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border: none;
+	border-radius: 12px 12px 12px 3px;
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+	font-size: 11px;
+	font-weight: 700;
+	font-variant-numeric: tabular-nums;
+	box-shadow: 0 0 0 2px var(--background-primary), 0 3px 8px rgba(0, 0, 0, 0.3);
+	pointer-events: auto;
+	cursor: pointer;
+	transition: transform 150ms var(--dc-ask-ease);
+}
+
+.dc-ask-pins .dc-ask-pin:hover {
+	transform: translate(-1px, -25px);
+}
+
+.dc-ask-pins .dc-ask-pin.is-new {
+	pointer-events: none;
+	animation: dc-ask-drop 180ms var(--dc-ask-ease);
+}
+
+@keyframes dc-ask-drop {
+	from {
+		opacity: 0;
+		transform: translate(-1px, -33px);
+	}
+}
+
+/* The box. */
+.dc-ask-pop {
+	position: absolute;
+	z-index: 30;
+	width: 320px;
+	display: flex;
+	flex-direction: column;
+	background: var(--background-primary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 12px;
+	box-shadow: 0 1px 2px rgba(16, 18, 22, 0.06), 0 10px 28px -6px rgba(16, 18, 22, 0.32);
+	animation: dc-ask-rise 140ms var(--dc-ask-ease);
+}
+
+@keyframes dc-ask-rise {
+	from {
+		opacity: 0;
+		transform: translateY(-4px) scale(0.98);
+	}
+}
+
+.dc-ask-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 8px 8px 0 12px;
+}
+
+.dc-ask-head-icon {
+	display: flex;
+	color: var(--interactive-accent);
+}
+
+.dc-ask-head-icon svg {
+	width: 14px;
+	height: 14px;
+}
+
+.dc-ask-title {
+	flex: 1;
+	font-size: var(--font-ui-small);
+	font-weight: 600;
+	color: var(--text-muted);
+}
+
+.dc-ask-pop button.dc-ask-icon-btn,
+.dc-agent-tab button.dc-ask-icon-btn {
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	color: var(--text-faint);
+}
+
+.dc-ask-pop button.dc-ask-icon-btn:hover,
+.dc-agent-tab button.dc-ask-icon-btn:hover {
+	color: var(--text-normal);
+}
+
+.dc-ask-icon-btn svg {
+	width: 14px;
+	height: 14px;
+}
+
+.dc-ask-about {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px;
+	padding: 6px 12px 0;
+}
+
+.dc-ask-about-label {
+	font-size: var(--font-ui-smaller);
+	color: var(--text-faint);
+	margin-right: 2px;
+}
+
+/* A layer's chip, in the box, the about row and the Agent tab. */
+.dc-mention {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	max-width: 100%;
+	height: 20px;
+	padding: 0 6px;
+	border-radius: 5px;
+	background: var(--dc-ask-soft);
+	color: var(--interactive-accent);
+	font-size: var(--font-ui-smaller);
+	font-weight: 500;
+	line-height: 20px;
+	white-space: nowrap;
+	vertical-align: 1px;
+	user-select: none;
+	cursor: pointer;
+}
+
+.dc-mention > span:last-child {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+button.dc-mention:not(.clickable-icon) {
+	height: 20px;
+	padding: 0 6px;
+	border: none;
+	box-shadow: none;
+	background: var(--dc-ask-soft);
+	color: var(--interactive-accent);
+	font-size: var(--font-ui-smaller);
+}
+
+.dc-mention:hover,
+button.dc-mention:not(.clickable-icon):hover {
+	background: color-mix(in srgb, var(--interactive-accent) 24%, transparent);
+}
+
+.dc-mention.is-missing {
+	color: var(--text-faint);
+	background: var(--background-modifier-hover);
+	text-decoration: line-through;
+}
+
+.dc-mention-icon {
+	display: flex;
+	flex: none;
+}
+
+.dc-mention-icon svg {
+	width: 11px;
+	height: 11px;
+}
+
+.dc-ask-body {
+	position: relative;
+	padding: 8px 12px 0;
+}
+
+.dc-ask-input {
+	min-height: 56px;
+	max-height: 180px;
+	overflow-y: auto;
+	padding: 7px 9px;
+	border-radius: 8px;
+	background: var(--background-modifier-form-field);
+	border: 1px solid var(--background-modifier-border);
+	font-size: var(--font-ui-small);
+	line-height: 1.65;
+	white-space: pre-wrap;
+	word-break: break-word;
+	outline: none;
+	cursor: text;
+}
+
+.dc-ask-input:focus {
+	border-color: var(--interactive-accent);
+	box-shadow: 0 0 0 2px var(--dc-ask-soft);
+}
+
+.dc-ask-input.is-empty::before {
+	content: attr(data-placeholder);
+	color: var(--text-faint);
+	pointer-events: none;
+}
+
+.dc-ask-mentions {
+	position: absolute;
+	left: 12px;
+	right: 12px;
+	top: calc(100% + 4px);
+	z-index: 2;
+	padding: 4px;
+	background: var(--background-primary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 8px;
+	box-shadow: 0 8px 20px -4px rgba(16, 18, 22, 0.3);
+}
+
+.dc-ask-mentions.is-hidden {
+	display: none;
+}
+
+.dc-ask-mention-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: 26px;
+	padding: 0 8px;
+	border-radius: 5px;
+	font-size: var(--font-ui-small);
+	cursor: pointer;
+}
+
+.dc-ask-mention-row.is-active,
+.dc-ask-mention-row:hover {
+	background: var(--background-modifier-hover);
+}
+
+.dc-ask-mention-icon {
+	display: flex;
+	color: var(--text-faint);
+}
+
+.dc-ask-mention-icon svg {
+	width: 13px;
+	height: 13px;
+}
+
+.dc-ask-tip {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	padding: 6px 12px 0;
+	font-size: var(--font-ui-smaller);
+	color: var(--text-faint);
+}
+
+.dc-ask-tip-dot {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--interactive-accent);
+	animation: dc-ask-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes dc-ask-pulse {
+	50% {
+		opacity: 0.35;
+	}
+}
+
+.dc-ask-tip kbd,
+.dc-ask-add kbd {
+	font-family: var(--font-monospace);
+	font-size: 10px;
+	padding: 0 4px;
+	border-radius: 3px;
+	background: var(--background-modifier-hover);
+	color: var(--text-muted);
+}
+
+.dc-ask-actions {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 10px 8px 8px 8px;
+}
+
+.dc-ask-grow {
+	flex: 1;
+}
+
+.dc-ask-pop button.dc-ask-now:not(.clickable-icon) {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 28px;
+	padding: 0 8px;
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+
+.dc-ask-pop button.dc-ask-now:not(.clickable-icon):hover {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+}
+
+.dc-ask-btn-icon {
+	display: flex;
+}
+
+.dc-ask-btn-icon svg {
+	width: 14px;
+	height: 14px;
+}
+
+.dc-ask-pop button.dc-ask-add {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 28px;
+	padding: 0 10px;
+	font-size: var(--font-ui-small);
+}
+
+.dc-ask-add kbd {
+	background: rgba(255, 255, 255, 0.18);
+	color: inherit;
+	opacity: 0.85;
+}
+
+/* Review mode's banner, at the top of the canvas. */
+.dc-ask-banner {
+	position: absolute;
+	top: 12px;
+	left: calc(var(--dc-inset-left, 0px) + (100% - var(--dc-inset-left, 0px) - var(--dc-inset-right, 0px)) / 2);
+	transform: translateX(-50%);
+	z-index: 25;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 5px 5px 5px 12px;
+	border-radius: 10px;
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+	font-size: var(--font-ui-small);
+	white-space: nowrap;
+	box-shadow: 0 8px 24px -6px rgba(16, 18, 22, 0.45);
+	animation: dc-ask-rise 160ms var(--dc-ask-ease);
+}
+
+.dc-ask-banner-icon {
+	display: flex;
+}
+
+.dc-ask-banner-icon svg {
+	width: 15px;
+	height: 15px;
+}
+
+.dc-ask-banner-title {
+	font-weight: 600;
+}
+
+.dc-ask-banner-count {
+	opacity: 0.85;
+}
+
+.dc-ask-banner button.dc-ask-banner-send:not(.clickable-icon),
+.dc-ask-banner button.dc-ask-banner-done:not(.clickable-icon) {
+	height: 26px;
+	padding: 0 10px;
+	border: none;
+	box-shadow: none;
+	border-radius: 7px;
+	font-size: var(--font-ui-small);
+	color: var(--text-on-accent);
+	background: rgba(255, 255, 255, 0.16);
+}
+
+.dc-ask-banner button.dc-ask-banner-send:not(.clickable-icon) {
+	background: var(--background-primary);
+	color: var(--interactive-accent);
+	font-weight: 600;
+}
+
+.dc-ask-banner button.dc-ask-banner-done:not(.clickable-icon):hover {
+	background: rgba(255, 255, 255, 0.26);
+}
+
+.dc-ask-banner button:disabled {
+	opacity: 0.55;
+	cursor: default;
+}
+
+/* The count on the Agent tab's switch. */
+.dc-float-tab.clickable-icon {
+	position: relative;
+}
+
+.dc-tab-count {
+	position: absolute;
+	top: -4px;
+	right: -4px;
+	min-width: 14px;
+	height: 14px;
+	padding: 0 3px;
+	border-radius: 7px;
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+	font-size: 9px;
+	font-weight: 700;
+	line-height: 14px;
+	text-align: center;
+	pointer-events: none;
+}
+
+/* The Agent tab. */
+.dc-agent-tab {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+}
+
+.dc-agent-actions {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 6px;
+	padding: 4px 12px 10px;
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.dc-agent-tab button.dc-agent-action:not(.clickable-icon) {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	height: 28px;
+	padding: 0 8px;
+	font-size: var(--font-ui-small);
+	white-space: nowrap;
+	overflow: hidden;
+}
+
+.dc-agent-tab button.dc-agent-action.is-active:not(.clickable-icon) {
+	background: var(--dc-ask-soft);
+	color: var(--interactive-accent);
+	box-shadow: inset 0 0 0 1px var(--dc-ask-line);
+}
+
+.dc-agent-list {
+	padding: 4px 8px 8px;
+}
+
+.dc-agent-empty {
+	margin: 20px 8px;
+	text-align: center;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+	line-height: 1.5;
+}
+
+.dc-agent-empty-title {
+	color: var(--text-normal);
+	font-weight: 600;
+	margin-bottom: 4px;
+}
+
+.dc-agent-subhead {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 10px 4px 6px;
+	font-size: var(--font-ui-smaller);
+	font-weight: 600;
+	color: var(--text-muted);
+}
+
+.dc-agent-subhead-count {
+	color: var(--text-faint);
+	font-weight: 500;
+}
+
+.dc-agent-tab button.dc-agent-clear:not(.clickable-icon) {
+	margin-left: auto;
+	height: 20px;
+	padding: 0 6px;
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+}
+
+.dc-agent-tab button.dc-agent-clear:not(.clickable-icon):hover {
+	color: var(--text-normal);
+	background: var(--background-modifier-hover);
+}
+
+.dc-agent-card {
+	position: relative;
+	margin-bottom: 6px;
+	padding: 8px 10px;
+	border-radius: 8px;
+	background: var(--background-secondary);
+	border: 1px solid var(--background-modifier-border);
+}
+
+.dc-agent-card.is-link {
+	cursor: pointer;
+}
+
+.dc-agent-card.is-link:hover {
+	border-color: var(--dc-ask-line);
+}
+
+.dc-agent-card-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px;
+	margin-bottom: 4px;
+	padding-right: 52px;
+}
+
+.dc-agent-num {
+	flex: none;
+	width: 18px;
+	height: 18px;
+	border-radius: 9px 9px 9px 2px;
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+	font-size: 10px;
+	font-weight: 700;
+	line-height: 18px;
+	text-align: center;
+}
+
+.dc-agent-card-tools {
+	position: absolute;
+	top: 5px;
+	right: 5px;
+	display: flex;
+	opacity: 0;
+	transition: opacity 120ms ease-out;
+}
+
+.dc-agent-card:hover .dc-agent-card-tools,
+.dc-agent-card:focus-within .dc-agent-card-tools {
+	opacity: 1;
+}
+
+.dc-agent-status {
+	position: absolute;
+	top: 8px;
+	right: 8px;
+	padding: 1px 6px;
+	border-radius: 9px;
+	font-size: 10px;
+	font-weight: 600;
+	background: color-mix(in srgb, var(--color-yellow) 16%, transparent);
+	color: var(--color-yellow);
+}
+
+.dc-agent-status.is-done {
+	background: color-mix(in srgb, var(--color-green) 16%, transparent);
+	color: var(--color-green);
+}
+
+.dc-agent-text {
+	font-size: var(--font-ui-small);
+	line-height: 1.65;
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.dc-agent-reply {
+	margin-top: 6px;
+	padding: 2px 0 2px 8px;
+	border-left: 2px solid var(--color-green);
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+	display: -webkit-box;
+	-webkit-line-clamp: 3;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+
+.dc-agent-reply.is-hidden {
+	display: none;
+}
+
+.dc-agent-reply-who {
+	font-weight: 600;
+	margin-right: 4px;
+	color: var(--text-normal);
+}
+
+.dc-agent-foot {
+	position: sticky;
+	bottom: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 10px 12px;
+	border-top: 1px solid var(--background-modifier-border);
+	background: var(--background-primary);
+}
+
+.dc-agent-foot-row {
+	display: flex;
+	gap: 6px;
+}
+
+.dc-agent-foot-row .dc-agent-target {
+	flex: 1;
+	min-width: 0;
+}
+
+.dc-agent-tab button.dc-agent-send {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 28px;
+	padding: 0 12px;
+	font-size: var(--font-ui-small);
+	white-space: nowrap;
+}
+
+.dc-agent-foot-note {
+	font-size: var(--font-ui-smaller);
+	color: var(--text-faint);
+}
+
+button.dc-agent-handle.is-hidden:not(.clickable-icon),
+.is-reviewing button.dc-agent-handle:not(.clickable-icon) {
 	display: none;
 }

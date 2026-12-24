@@ -55,6 +55,9 @@ export class LayersPanel {
 	private dragIds: string[] = [];
 	private anchor: string | null = null;
 	private lastStructure = "";
+	/** Mentions a layer in an open request box; true when it did. */
+	mention: ((id: string) => boolean) | null = null;
+	private swallowClick = false;
 
 	constructor(private readonly el: HTMLElement, private readonly editor: Editor) {
 		el.addClass("dc-layers");
@@ -209,7 +212,19 @@ export class LayersPanel {
 			ed.setVisible([n.id], !n.visible);
 		});
 
-		row.addEventListener("click", (e) => this.onRowClick(n.id, e));
+		// While a request box is open, a press on a row mentions the layer instead of selecting it.
+		row.addEventListener("pointerdown", (e) => {
+			if (e.button !== 0 || !this.mention?.(n.id)) return;
+			e.preventDefault();
+			this.swallowClick = true;
+		});
+		row.addEventListener("click", (e) => {
+			if (this.swallowClick) {
+				this.swallowClick = false;
+				return;
+			}
+			this.onRowClick(n.id, e);
+		});
 		row.addEventListener("dblclick", (e) => {
 			e.stopPropagation();
 			window.clearTimeout(this.toggleTimer);

@@ -1,0 +1,47 @@
+import { describe, expect, it } from "vitest";
+import { cleanParts, isEmptyRequest, mentionedLayers, requestText, requestsPrompt } from "../src/engine/agent-requests";
+
+const names: Record<string, string> = { a: "Header", b: "Promo banner" };
+const nameOf = (id: string) => names[id];
+
+describe("agent requests", () => {
+	it("cleans parts: joins text, trims the ends, turns non-breaking spaces into spaces", () => {
+		expect(cleanParts(["  Make it ", "like\u00a0", { layer: "b" }, "\u00a0", " ", ""])).toEqual(["Make it like ", { layer: "b" }]);
+		expect(cleanParts(["   "])).toEqual([]);
+	});
+
+	it("knows an empty request", () => {
+		expect(isEmptyRequest([])).toBe(true);
+		expect(isEmptyRequest(["  "])).toBe(true);
+		expect(isEmptyRequest([{ layer: "a" }])).toBe(false);
+		expect(isEmptyRequest(["x"])).toBe(false);
+	});
+
+	it("lists mentioned layers once", () => {
+		expect(mentionedLayers(["a ", { layer: "b" }, " and ", { layer: "a" }, { layer: "b" }])).toEqual(["b", "a"]);
+	});
+
+	it("writes the text with names, and ids when asked", () => {
+		const parts = ["Same pink as ", { layer: "b" }, " please"];
+		expect(requestText(parts, nameOf)).toBe('Same pink as "Promo banner" please');
+		expect(requestText(parts, nameOf, true)).toBe('Same pink as "Promo banner" (b) please');
+		expect(requestText([{ layer: "gone" }], nameOf)).toBe('"a deleted layer"');
+	});
+
+	it("builds a prompt for one request", () => {
+		const p = requestsPrompt({ file: "Shop/Cart.design", page: "Checkout", items: [{ about: [{ id: "c", name: "Checkout button" }], text: "Rounder", comment: "Shop/Comments/x.md" }] });
+		expect(p).toContain('design Shop/Cart.design');
+		expect(p).toContain('On "Checkout button" (c): Rounder');
+		expect(p).toContain("Pinned as the comment Shop/Comments/x.md.");
+		expect(p).toContain("reply_comment");
+		expect(p).not.toContain("1. ");
+	});
+
+	it("numbers several requests and falls back to the page", () => {
+		const p = requestsPrompt({ file: "d.design", items: [{ about: [], text: "Darker" }, { about: [{ id: "a", name: "Header" }, { id: "b", name: "Promo banner" }], text: "Align" }] });
+		expect(p).toContain("these 2 changes");
+		expect(p).toContain("1. On the page: Darker");
+		expect(p).toContain('2. On "Header" (a), "Promo banner" (b): Align');
+		expect(p).toContain("say in a few lines");
+	});
+});

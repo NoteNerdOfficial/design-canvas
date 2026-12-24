@@ -154,7 +154,7 @@ export class Editor {
 	/** Inspecting: distances to the hovered layer show without holding Alt. */
 	inspectMode = false;
 	/** Which tab the right panel shows; on Prototype the canvas edits links. */
-	panelMode: "design" | "prototype" | "inspect" = "design";
+	panelMode: "design" | "prototype" | "inspect" | "agent" = "design";
 	/** Prototype links are drawn for the whole page, not only the selection's. */
 	showLinks = false;
 	/** The prototype link picked on the canvas: a layer and which of its interactions. */

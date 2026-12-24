@@ -84,6 +84,10 @@ export interface PropertiesHost {
 	/** Plays these layers' play-once shaders from the start. */
 	replayShaders(ids: string[]): void;
 	openFile(path: string): void;
+	/** Draws the Agent tab: requests for agents, to send together. */
+	renderAgentTab(el: HTMLElement): void;
+	/** Requests waiting to be sent, for the Agent tab's badge. */
+	agentWaiting(): number;
 }
 
 const PAINT_KINDS: { value: string; label: string; icon: string }[] = [
@@ -194,12 +198,13 @@ function kindLabel(n: DNode): string {
 }
 
 /** Segmented buttons that share the full width. */
-export type PanelMode = "design" | "prototype" | "inspect";
+export type PanelMode = "design" | "prototype" | "inspect" | "agent";
 
 const PANEL_MODES: { mode: PanelMode; icon: string; label: string }[] = [
 	{ mode: "design", icon: "pencil-ruler", label: "Design" },
 	{ mode: "prototype", icon: "workflow", label: "Prototype" },
 	{ mode: "inspect", icon: "code-xml", label: "Inspect: measurements and CSS" },
+	{ mode: "agent", icon: "sparkles", label: "Agent: requests to send" },
 ];
 
 const OVERLAY_POSITIONS: { value: OverlayPosition; label: string }[] = [
@@ -412,6 +417,8 @@ export class PropertiesPanel {
 	/** Changes that need the panel rebuilt rather than just refreshed. */
 	private signatureOf(nodes: DNode[]): string {
 		const mode = this.host.panelMode();
+		// The Agent tab draws itself; selection only changes what its buttons offer.
+		if (mode === "agent") return JSON.stringify(["agent", nodes.length > 0]);
 		if (mode === "prototype") {
 			const ed = this.editor;
 			// The prototype tab is rebuilt on every change to what it shows: it is short, and its rows depend on each choice.
@@ -499,6 +506,12 @@ export class PropertiesPanel {
 		const mode = this.host.panelMode();
 		this.editor.inspectMode = mode === "inspect";
 		this.editor.panelMode = mode;
+		if (mode === "agent") {
+			if (nodes.length) this.renderHeader(nodes);
+			else this.renderPageHead();
+			this.host.renderAgentTab(this.el.createDiv());
+			return;
+		}
 		if (!nodes.length) {
 			if (mode === "prototype") return this.renderProtoPage();
 			if (mode === "inspect") {
@@ -1499,6 +1512,11 @@ export class PropertiesPanel {
 			setIcon(b, m.icon);
 			setTooltip(b, m.mode === "prototype" ? "Prototype: links, transitions and flows" : m.label);
 			b.toggleClass("is-active", m.mode === now);
+			const waiting = m.mode === "agent" ? this.host.agentWaiting() : 0;
+			if (waiting) {
+				b.createSpan({ cls: "dc-tab-count", text: waiting > 99 ? "99+" : String(waiting) });
+				b.setAttr("aria-label", `${m.label}, ${waiting} waiting`);
+			}
 			b.addEventListener("click", () => {
 				this.host.setPanelMode(m.mode);
 				this.render();

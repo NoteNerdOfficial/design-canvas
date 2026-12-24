@@ -1,0 +1,110 @@
+/**
+ * Requests for an agent: short notes about layers of a design, collected
+ * on the canvas and sent together. Each one is about one or more layers and
+ * can mention others inline. Once sent, each becomes a comment pinned to its
+ * layer, which the agent answers and resolves.
+ */
+
+/** Text, or a layer mentioned in it. */
+export type RequestPart = string | { layer: string };
+
+export interface AgentRequest {
+	id: string;
+	/** The page it was written on. */
+	page: string;
+	/** The layers it is about: the selection when it was written, or the layer its pin is on. */
+	about: string[];
+	parts: RequestPart[];
+	/** Where its pin sits: a layer and a point as fractions of its size. */
+	pin?: { layer: string; x: number; y: number };
+	created: number;
+	/** Once sent: when, how, and the comment note it became. */
+	sent?: number;
+	via?: RequestTarget;
+	comment?: string;
+}
+
+/** Where requests go: a new agent started in Terminus, or a prompt copied for any agent. */
+export type RequestTarget = "terminus" | "copy";
+
+/** Joins neighbouring text, turns non-breaking spaces into spaces and trims the ends. */
+export function cleanParts(parts: RequestPart[]): RequestPart[] {
+	const out: RequestPart[] = [];
+	for (const p of parts) {
+		if (typeof p === "string") {
+			const text = p.replace(/\u00a0/g, " ");
+			if (!text) continue;
+			const last = out[out.length - 1];
+			if (typeof last === "string") out[out.length - 1] = last + text;
+			else out.push(text);
+		} else out.push({ layer: p.layer });
+	}
+	const first = out[0];
+	if (typeof first === "string") {
+		const t = first.replace(/^\s+/, "");
+		if (t) out[0] = t;
+		else out.shift();
+	}
+	const last = out[out.length - 1];
+	if (typeof last === "string") {
+		const t = last.replace(/\s+$/, "");
+		if (t) out[out.length - 1] = t;
+		else out.pop();
+	}
+	return out;
+}
+
+/** True when there's nothing to send: no words and no mentions. */
+export function isEmptyRequest(parts: RequestPart[]): boolean {
+	return !parts.some((p) => (typeof p === "string" ? p.trim() !== "" : true));
+}
+
+/** The layers mentioned in the text, each once, in order. */
+export function mentionedLayers(parts: RequestPart[]): string[] {
+	const out: string[] = [];
+	for (const p of parts) if (typeof p !== "string" && !out.includes(p.layer)) out.push(p.layer);
+	return out;
+}
+
+/**
+ * The request as plain text. Mentions read as the layer's name in quotes;
+ * with ids, the id follows in brackets so an agent can find the layer.
+ */
+export function requestText(parts: RequestPart[], nameOf: (id: string) => string | undefined, ids = false): string {
+	return parts
+		.map((p) => {
+			if (typeof p === "string") return p;
+			const name = nameOf(p.layer) ?? "a deleted layer";
+			return ids ? `"${name}" (${p.layer})` : `"${name}"`;
+		})
+		.join("")
+		.trim();
+}
+
+export interface PromptItem {
+	about: { id: string; name: string }[];
+	text: string;
+	/** The comment note the request became, for the agent to answer. */
+	comment?: string;
+}
+
+/** The first message for an agent: what to change, where, and how to report back. */
+export function requestsPrompt(o: { file: string; page?: string; items: PromptItem[] }): string {
+	const many = o.items.length > 1;
+	const lines = [
+		`Make ${many ? `these ${o.items.length} changes` : "this change"} to the design ${o.file} in Obsidian, through the design-canvas tools. Pass file: "${o.file}" to every tool.`,
+		`Start with the guide tool. Look at each layer named below with screenshot before and after you change it; get_tree with its id shows what's inside.${o.page ? ` They are on the page "${o.page}".` : ""}`,
+		"",
+		many ? "The requests, in order:" : "The request:",
+	];
+	o.items.forEach((it, i) => {
+		const on = it.about.length ? it.about.map((a) => `"${a.name}" (${a.id})`).join(", ") : "the page";
+		lines.push(`${many ? `${i + 1}. ` : ""}On ${on}: ${it.text}`);
+		if (it.comment) lines.push(`${many ? "   " : ""}Pinned as the comment ${it.comment}.`);
+	});
+	const commented = o.items.some((it) => it.comment);
+	lines.push("");
+	if (commented) lines.push(`When you've done ${many ? "one" : "it"}, answer its comment with reply_comment (resolve: true), saying in a line what you changed. If something is unclear, ask in the reply and leave it open.`);
+	else lines.push("When you're done, say in a few lines what you changed.");
+	return lines.join("\n");
+}

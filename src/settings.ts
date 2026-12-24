@@ -3,6 +3,7 @@ import { App, Notice, Platform, PluginSettingTab, Setting, normalizePath, setIco
 import type DesignCanvasPlugin from "./main";
 import { showConnectionCheck } from "./connection-check";
 import { DEFAULT_VIEW_OPTIONS, ViewOptions } from "./engine/editor";
+import type { AgentRequest, RequestTarget } from "./engine/agent-requests";
 import type { StoredAgent } from "./team";
 import { openWelcome } from "./welcome";
 
@@ -37,6 +38,10 @@ export interface DesignCanvasSettings {
 	commentAuthor: string;
 	/** Comment pins are hidden on the canvas. */
 	commentPinsHidden?: boolean;
+	/** Requests for agents, by design path: those waiting to be sent and those sent. */
+	agentRequests?: Record<string, AgentRequest[]>;
+	/** Where requests go: a new agent in Terminus (default) or a copied prompt. */
+	agentTarget?: RequestTarget;
 	/** Which edge of the canvas the toolbar sits on; bottom when unset. */
 	toolbarDock?: ToolbarDock;
 }
