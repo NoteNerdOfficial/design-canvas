@@ -1,4 +1,4 @@
-import { setIcon } from "obsidian";
+import { setIcon, setTooltip } from "obsidian";
 
 /**
  * Menus and dropdowns drawn by the plugin itself, so they look the same on
@@ -85,6 +85,8 @@ export class PopMenu {
 	private rows: { item: PopItem; el: HTMLElement }[] = [];
 	private focus = -1;
 	private onHide: (() => void) | null = null;
+	/** Icons stay at the start and the tick goes at the end, for menus of choices with pictures. */
+	private checkAtEnd = false;
 	private readonly cleanup: (() => void)[] = [];
 
 	addItem(fn: (item: PopItem) => void): this {
@@ -102,6 +104,12 @@ export class PopMenu {
 	/** A small label over the items that follow. */
 	addHeading(text: string): this {
 		this.entries.push({ heading: text });
+		return this;
+	}
+
+	/** Shows each item's icon at the start and the tick at the end. */
+	setCheckAtEnd(on = true): this {
+		this.checkAtEnd = on;
 		return this;
 	}
 
@@ -170,7 +178,9 @@ export class PopMenu {
 			row.setAttr("role", "menuitem");
 			if (entry.disabled) row.addClass("is-disabled");
 			// With checkmarks, the check column holds the tick, or the item's icon when it has no tick.
-			if (hasChecks) {
+			if (this.checkAtEnd) {
+				if (entry.icon) setIcon(row.createSpan({ cls: "dc-pop-icon" }), entry.icon);
+			} else if (hasChecks) {
 				const check = row.createSpan({ cls: "dc-pop-check" });
 				if (entry.checked) setIcon(check, "check");
 				else if (entry.icon) {
@@ -182,6 +192,10 @@ export class PopMenu {
 			const title = row.createSpan({ cls: "dc-pop-title", text: entry.title });
 			if (entry.titleStyle) title.setCssStyles(entry.titleStyle);
 			if (entry.hint) row.createSpan({ cls: "dc-pop-hint", text: entry.hint });
+			if (this.checkAtEnd) {
+				const tick = row.createSpan({ cls: "dc-pop-check dc-pop-check-end" });
+				if (entry.checked) setIcon(tick, "check");
+			}
 			const index = this.rows.length;
 			this.rows.push({ item: entry, el: row });
 			row.addEventListener("mouseenter", () => this.setFocus(index));
@@ -265,21 +279,30 @@ export interface Dropdown<T extends string> {
 }
 
 /** A button that shows the chosen option and opens a menu of the others. */
-export function dropdown<T extends string>(parent: HTMLElement, options: DropdownOption<T>[], onChange: (value: T) => void, opts: { title?: string; cls?: string } = {}): Dropdown<T> {
-	const el = parent.createEl("button", { cls: `dc-dropdown${opts.cls ? ` ${opts.cls}` : ""}` });
+export function dropdown<T extends string>(parent: HTMLElement, options: DropdownOption<T>[], onChange: (value: T) => void, opts: { title?: string; cls?: string; iconOnly?: boolean } = {}): Dropdown<T> {
+	const el = parent.createEl("button", { cls: `dc-dropdown${opts.iconOnly ? " dc-dropdown-icon" : ""}${opts.cls ? ` ${opts.cls}` : ""}` });
 	if (opts.title) el.setAttr("aria-label", opts.title);
+	const icon = opts.iconOnly ? el.createSpan({ cls: "dc-dropdown-glyph" }) : null;
 	const label = el.createSpan({ cls: "dc-dropdown-label" });
 	setIcon(el.createSpan({ cls: "dc-dropdown-chevron" }), "chevron-down");
 	let current: T | null = null;
 	let list = options;
 	const show = () => {
 		const o = list.find((x) => x.value === current);
-		label.setText(o ? o.label : "Mixed");
+		if (icon) {
+			// The picture says it; the name is for screen readers and the tooltip.
+			icon.empty();
+			if (o?.icon) setIcon(icon, o.icon);
+			label.setText(o ? "" : "Mixed");
+			el.setAttr("aria-label", `${opts.title ?? ""}${opts.title ? ": " : ""}${o ? o.label : "Mixed"}`);
+			setTooltip(el, `${opts.title ?? ""}${opts.title ? ": " : ""}${o ? o.label : "Mixed"}`);
+		} else label.setText(o ? o.label : "Mixed");
 		label.toggleClass("is-mixed", !o);
 	};
 	el.addEventListener("click", (e) => {
 		e.preventDefault();
 		const menu = new PopMenu();
+		if (list.some((o) => o.icon)) menu.setCheckAtEnd();
 		for (const o of list) {
 			menu.addItem((i) => {
 				i.setTitle(o.label).setChecked(o.value === current).onClick(() => {
@@ -293,7 +316,7 @@ export function dropdown<T extends string>(parent: HTMLElement, options: Dropdow
 		}
 		el.addClass("is-open");
 		menu.onClose(() => el.removeClass("is-open"));
-		menu.showAt(el, "below", true);
+		menu.showAt(el, "below", !opts.iconOnly);
 	});
 	show();
 	return {

@@ -361,7 +361,6 @@ export class PropertiesPanel {
 	static exportScale = 2;
 	static exportFormat: ExportFormat = "png";
 	/** Whether stroke style, joins and ends are shown. */
-	static strokeMore = false;
 	/** The gradient stop being edited in the fill editor. */
 	static gradientStop = 0;
 	private fields: Field[] = [];
@@ -520,7 +519,6 @@ export class PropertiesPanel {
 		this.renderLayoutSection(nodes);
 		if (nodes.every((n) => { const p = this.editor.doc.get(n.parent); return p?.type === "frame" && !p.layout; })) this.renderConstraints();
 		this.renderAppearance(nodes);
-		if (nodes.every((n) => n.type === "ellipse")) this.renderArc();
 		if (nodes.every((n) => n.type === "polygon")) this.renderPolygon();
 		if (nodes.every((n) => n.type === "line")) this.renderLineEnds();
 		if (nodes.length === 1 && nodes[0].type === "path") this.renderPath(nodes[0]);
@@ -900,6 +898,13 @@ export class PropertiesPanel {
 				);
 			}
 		}
+		// An ellipse has no corners: the radius shows, greyed, so the grid keeps its shape; its arc follows.
+		if (nodes.every((n) => n.type === "ellipse")) {
+			const radius = numberField(grid, ed, { label: "icon:square-dashed", tooltip: "Ellipses have no corner radius", get: () => 0, set: () => undefined });
+			radius.el.addClass("is-disabled");
+			radius.el.querySelector("input")?.setAttr("disabled", "true");
+			this.renderArc(body);
+		}
 		const blend = dropdown<BlendMode>(
 			body,
 			BLEND_MODES.map((m) => ({ value: m, label: BLEND_LABELS[m] })),
@@ -954,13 +959,14 @@ export class PropertiesPanel {
 	}
 
 	/** Ellipses as arcs, rings and pie slices. */
-	private renderArc(): void {
+	/** An ellipse's arc: where it starts, how far it sweeps, and the hole in the middle. */
+	private renderArc(body: HTMLElement): void {
 		const ed = this.editor;
-		const body = this.section("Ellipse");
+		body.createDiv({ cls: "dc-subhead", text: "Ellipse" });
 		const grid = body.createDiv({ cls: "dc-grid2" });
-		this.add(numberField(grid, ed, { label: "icon:rotate-cw", tooltip: "Start angle", suffix: "°", precision: 1, get: () => common(this.nodes(), (n) => n.arcStart ?? 0), set: (v) => this.edit((n) => (n.arcStart = v), "arc-start") }));
-		this.add(numberField(grid, ed, { label: "icon:pie-chart", tooltip: "Sweep (360° is a whole ellipse)", suffix: "°", min: 0, max: 360, precision: 1, get: () => common(this.nodes(), (n) => n.arcSweep ?? 360), set: (v) => this.edit((n) => (n.arcSweep = v), "arc-sweep") }));
-		this.add(numberField(grid, ed, { label: "icon:circle-dot", tooltip: "Hole size (0 for a solid shape)", suffix: "%", scale: 100, min: 0, max: 0.99, precision: 0, get: () => common(this.nodes(), (n) => n.arcInner ?? 0), set: (v) => this.edit((n) => (n.arcInner = v), "arc-inner") }));
+		this.add(numberField(grid, ed, { label: "icon:dc-arc-start", tooltip: "Start angle", suffix: "°", precision: 1, get: () => common(this.nodes(), (n) => n.arcStart ?? 0), set: (v) => this.edit((n) => (n.arcStart = v), "arc-start") }));
+		this.add(numberField(grid, ed, { label: "icon:dc-arc-sweep", tooltip: "Sweep (360° is a whole ellipse)", suffix: "°", min: 0, max: 360, precision: 1, get: () => common(this.nodes(), (n) => n.arcSweep ?? 360), set: (v) => this.edit((n) => (n.arcSweep = v), "arc-sweep") }));
+		this.add(numberField(grid, ed, { label: "icon:dc-arc-ratio", tooltip: "Ratio: the hole's size (0% for a solid shape)", suffix: "%", scale: 100, min: 0, max: 0.99, precision: 0, get: () => common(this.nodes(), (n) => n.arcInner ?? 0), set: (v) => this.edit((n) => (n.arcInner = v), "arc-inner") }));
 	}
 
 	/** Code for the selection: format, copy, save, and a way in from a website. */
@@ -2187,9 +2193,11 @@ export class PropertiesPanel {
 		for (let i = kinds.length - 1; i >= 0; i--) {
 			const kind = kinds[i];
 			const row = body.createDiv({ cls: "dc-paint-row", attr: { "data-fill": String(i) } });
+			// The paint and its opacity share one field.
+			const paint = row.createDiv({ cls: "dc-paint-field dc-grow" });
 			if (kind === "solid") {
 				this.add(
-					colorField(row, {
+					colorField(paint, {
 						get: () => common(this.nodes(), (n) => solid(n, i)?.color ?? null),
 						set: (hex) =>
 							this.edit((n) => {
@@ -2199,10 +2207,10 @@ export class PropertiesPanel {
 						open: (sw) => this.openPaintEditor(i, sw),
 						label: "Edit fill",
 					}),
-				).el.addClass("dc-grow");
-				this.bindButton(row, `fills.${i}.color`, "color");
+				);
+				this.bindButton(paint, `fills.${i}.color`, "color");
 			} else {
-				const chip = row.createEl("button", { cls: "dc-paint-chip dc-grow", attr: { "aria-haspopup": "dialog" } });
+				const chip = paint.createEl("button", { cls: "dc-paint-chip", attr: { "aria-haspopup": "dialog" } });
 				const swatch = chip.createSpan({ cls: "dc-paint-chip-swatch" });
 				const label = chip.createSpan({ cls: "dc-paint-chip-label" });
 				chip.addEventListener("click", (e) => {
@@ -2228,7 +2236,7 @@ export class PropertiesPanel {
 					},
 				}).update();
 			}
-			this.add(numberField(row, ed, { label: "", tooltip: "Fill opacity", suffix: "%", scale: 100, min: 0, max: 1, precision: 0, get: () => common(this.nodes(), (n) => n.fills[i]?.opacity ?? null), set: (v) => this.edit((n) => n.fills[i] && (n.fills[i].opacity = v), `fill-op-${i}`) })).el.addClass("dc-paint-opacity");
+			this.add(numberField(paint, ed, { label: "", tooltip: "Fill opacity", suffix: "%", scale: 100, min: 0, max: 1, precision: 0, get: () => common(this.nodes(), (n) => n.fills[i]?.opacity ?? null), set: (v) => this.edit((n) => n.fills[i] && (n.fills[i].opacity = v), `fill-op-${i}`) })).el.addClass("dc-paint-opacity");
 			this.visibilityToggle(row, () => common(this.nodes(), (n) => n.fills[i]?.visible ?? true), (v) => this.edit((n) => n.fills[i] && (n.fills[i].visible = v), `fill-vis-${i}`));
 			iconButton(row, "minus", "Remove fill", () => this.edit((n) => n.fills.splice(i, 1), "remove-fill"));
 		}
@@ -2674,58 +2682,82 @@ export class PropertiesPanel {
 		for (let i = count - 1; i >= 0; i--) {
 			const get = <T,>(fn: (s: Stroke, n: DNode) => T) => common(this.nodes(), (n) => (n.strokes[i] ? fn(n.strokes[i], n) : null));
 			const set = (fn: (s: Stroke, n: DNode) => void, key: string) => this.edit((n) => n.strokes[i] && fn(n.strokes[i], n), `${key}-${i}`);
-			const row = body.createDiv({ cls: "dc-paint-row" });
-			this.add(colorField(row, { get: () => get((s) => s.color), set: (hex) => set((s) => (s.color = hex), "stroke-color"), alpha: { get: () => get((s) => s.opacity), set: (v) => set((s) => (s.opacity = v), "stroke-op") }, label: "Stroke colour" })).el.addClass("dc-grow");
-			this.bindButton(row, `strokes.${i}.color`, "color");
-			this.add(numberField(row, ed, { label: "", tooltip: "Stroke opacity", suffix: "%", scale: 100, min: 0, max: 1, precision: 0, get: () => get((s) => s.opacity), set: (v) => set((s) => (s.opacity = v), "stroke-op") })).el.addClass("dc-paint-opacity");
+			const stroke = body.createDiv({ cls: "dc-stroke" });
+			const row = stroke.createDiv({ cls: "dc-paint-row" });
+			const paint = row.createDiv({ cls: "dc-paint-field dc-grow" });
+			this.add(colorField(paint, { get: () => get((s) => s.color), set: (hex) => set((s) => (s.color = hex), "stroke-color"), alpha: { get: () => get((s) => s.opacity), set: (v) => set((s) => (s.opacity = v), "stroke-op") }, label: "Stroke colour" }));
+			this.bindButton(paint, `strokes.${i}.color`, "color");
+			this.add(numberField(paint, ed, { label: "", tooltip: "Stroke opacity", suffix: "%", scale: 100, min: 0, max: 1, precision: 0, get: () => get((s) => s.opacity), set: (v) => set((s) => (s.opacity = v), "stroke-op") })).el.addClass("dc-paint-opacity");
 			this.visibilityToggle(row, () => get((s) => s.visible) ?? true, (v) => set((s) => (s.visible = v), "stroke-vis"));
 			iconButton(row, "minus", "Remove stroke", () => this.edit((n) => n.strokes.splice(i, 1), "remove-stroke"));
-
-			// Weight and where it sits, then the rest behind a toggle.
-			const main = body.createDiv({ cls: "dc-stroke-main" });
-			this.add(numberField(main, ed, { label: "icon:dc-stroke-center", tooltip: "Weight", min: 0, get: () => get((s) => s.width), set: (v) => set((s) => (s.width = v), "stroke-w") }));
-			if (!open) {
-				const pos = segmented<StrokeAlign>(
-					main,
-					[
-						{ value: "inside", icon: "dc-stroke-inside", tooltip: "Inside" },
-						{ value: "center", icon: "dc-stroke-center", tooltip: "Center" },
-						{ value: "outside", icon: "dc-stroke-outside", tooltip: "Outside" },
-					],
-					() => get((s, n) => strokeAlign(n, s)),
-					(v) => set((s, n) => (isOpenOutline(n) ? undefined : v === "center" ? delete s.align : (s.align = v)), "stroke-align"),
-				);
-				pos.el.addClass("dc-stroke-align");
-				if (anyOpen) setTooltip(pos.el, "Lines and open paths keep their stroke centred");
-				this.add(pos);
-			}
-			const more = iconButton(main, "sliders-horizontal", "Stroke style, joins and ends", () => {
-				PropertiesPanel.strokeMore = !PropertiesPanel.strokeMore;
-				this.render();
-			}, "dc-stroke-more");
-			more.toggleClass("is-active", PropertiesPanel.strokeMore);
-			more.setAttr("aria-expanded", String(PropertiesPanel.strokeMore));
-			if (PropertiesPanel.strokeMore) this.renderStrokeOptions(body, i, get, set);
+			this.renderStrokeOptions(stroke, i, get, set, open, anyOpen);
 		}
 	}
 
-	/** A stroke's style (with its dashes), joins and ends. */
+	/** A field with a small caption above it, as the stroke settings lay out. */
+	private captioned(grid: HTMLElement, caption: string, wide = false): HTMLElement {
+		const cell = grid.createDiv({ cls: `dc-captioned${wide ? " dc-captioned-wide" : ""}` });
+		cell.createDiv({ cls: "dc-caption", text: caption });
+		return cell;
+	}
+
+	/** A stroke's position and weight, join and cap, then its style and the style's details. */
 	private renderStrokeOptions(
 		body: HTMLElement,
 		i: number,
 		get: <T>(fn: (s: Stroke, n: DNode) => T) => T | null,
 		set: (fn: (s: Stroke, n: DNode) => void, key: string) => void,
+		open: boolean,
+		anyOpen: boolean,
 	): void {
 		const ed = this.editor;
-		const box = body.createDiv({ cls: "dc-stroke-options" });
-		const line = (label: string) => {
-			const row = box.createDiv({ cls: "dc-prop-row" });
-			row.createSpan({ cls: "dc-prop-label", text: label });
-			return row.createDiv({ cls: "dc-prop-control dc-row" });
-		};
+		const grid = body.createDiv({ cls: "dc-stroke-grid" });
+
+		// Position: lines and open paths can only centre their stroke.
+		const posCell = this.captioned(grid, "Position");
+		const pos = dropdown<StrokeAlign>(
+			posCell,
+			[
+				{ value: "inside", label: "Inside" },
+				{ value: "center", label: "Center" },
+				{ value: "outside", label: "Outside" },
+			],
+			(v) => set((s, n) => (isOpenOutline(n) ? undefined : v === "center" ? delete s.align : (s.align = v)), "stroke-align"),
+			{ title: "Stroke position" },
+		);
+		this.add({ el: pos.el, update: () => pos.set(get((s, n) => strokeAlign(n, s))) }).update();
+		if (open) pos.el.addClass("is-disabled");
+		if (anyOpen) setTooltip(pos.el, "Lines and open paths keep their stroke centred");
+
+		this.add(numberField(this.captioned(grid, "Weight"), ed, { label: "W", tooltip: "Stroke weight", min: 0, get: () => get((s) => s.width), set: (v) => set((s) => (s.width = v), "stroke-w") }));
+
+		const join = dropdown<StrokeJoin>(
+			this.captioned(grid, "Join"),
+			[
+				{ value: "miter", label: "Miter", icon: "dc-join-miter" },
+				{ value: "round", label: "Round", icon: "dc-join-round" },
+				{ value: "bevel", label: "Bevel", icon: "dc-join-bevel" },
+			],
+			(v) => set((s) => (s.join = v), "stroke-join"),
+			{ title: "Join", iconOnly: true },
+		);
+		this.add({ el: join.el, update: () => join.set(get((s, n) => strokeJoin(n, s))) }).update();
+
+		const cap = dropdown<StrokeCap>(
+			this.captioned(grid, "Cap"),
+			[
+				{ value: "butt", label: "None", icon: "dc-cap-butt" },
+				{ value: "round", label: "Round", icon: "dc-cap-round" },
+				{ value: "square", label: "Square", icon: "dc-cap-square" },
+			],
+			(v) => set((s) => (s.cap = v), "stroke-cap"),
+			{ title: "Cap", iconOnly: true },
+		);
+		this.add({ el: cap.el, update: () => cap.set(get((s, n) => strokeCap(n, s))) }).update();
+
 		const style = get((s) => s.style ?? "solid");
 		const styleDd = dropdown<StrokeStyle>(
-			line("Style"),
+			this.captioned(grid, "Style", true),
 			[
 				{ value: "solid", label: "Solid" },
 				{ value: "dashed", label: "Dashed" },
@@ -2742,15 +2774,15 @@ export class PropertiesPanel {
 					s.style = v;
 					s.dash = v === "dashed" ? [dash[0], dash[1] ?? dash[0]] : dash;
 				}, "stroke-style"),
-			{ title: "Stroke style", cls: "dc-grow" },
+			{ title: "Stroke style" },
 		);
 		this.add({ el: styleDd.el, update: () => styleDd.set(get((s) => s.style ?? "solid")) }).update();
+
 		if (style === "dashed") {
-			const dashes = box.createDiv({ cls: "dc-grid2 dc-stroke-dashes" });
-			const len = (k: 0 | 1, label: string, tip: string) =>
+			const len = (k: 0 | 1, caption: string, letter: string, tip: string) =>
 				this.add(
-					numberField(dashes, ed, {
-						label,
+					numberField(this.captioned(grid, caption), ed, {
+						label: letter,
 						tooltip: tip,
 						min: 0,
 						get: () => get((s) => (s.dash ?? defaultDash(s.width))[k] ?? (s.dash ?? defaultDash(s.width))[0]),
@@ -2763,17 +2795,17 @@ export class PropertiesPanel {
 							}, `stroke-dash-${k}`),
 					}),
 				);
-			len(0, "Dash", "Length of each dash");
-			len(1, "Gap", "Space between dashes");
+			len(0, "Dash", "D", "Length of each dash");
+			len(1, "Gap", "G", "Space between dashes");
 		} else if (style === "custom") {
-			const ctl = line("Dashes");
-			const input = ctl.createEl("input", { type: "text", cls: "dc-text-input dc-grow dc-dash-input", attr: { placeholder: "4 2 1 2", spellcheck: "false", "aria-label": "Dash and gap lengths" } });
+			const cell = this.captioned(grid, "Dashes and gaps", true);
+			const input = cell.createEl("input", { type: "text", cls: "dc-text-input dc-dash-input", attr: { placeholder: "4, 2, 1, 2", spellcheck: "false", "aria-label": "Dash and gap lengths" } });
 			setTooltip(input, "Lengths of dash, gap, dash, gap… repeated along the stroke");
 			const show = () => {
 				if (document.activeElement === input) return;
-				const d = get((s) => (s.dash ?? []).join(" "));
+				const d = get((s) => (s.dash ?? []).join(", "));
 				input.value = d ?? "";
-				input.placeholder = d === null ? "Mixed" : "4 2 1 2";
+				input.placeholder = d === null ? "Mixed" : "4, 2, 1, 2";
 			};
 			const commit = () => {
 				const d = parseDash(input.value);
@@ -2793,30 +2825,6 @@ export class PropertiesPanel {
 			});
 			this.add({ el: input, update: show }).update();
 		}
-		this.add(
-			segmented<StrokeJoin>(
-				line("Joins"),
-				[
-					{ value: "miter", icon: "dc-join-miter", tooltip: "Mitre: sharp corners" },
-					{ value: "round", icon: "dc-join-round", tooltip: "Round corners" },
-					{ value: "bevel", icon: "dc-join-bevel", tooltip: "Bevel: cut-off corners" },
-				],
-				() => get((s, n) => strokeJoin(n, s)),
-				(v) => set((s) => (s.join = v), "stroke-join"),
-			),
-		);
-		this.add(
-			segmented<StrokeCap>(
-				line("Ends"),
-				[
-					{ value: "butt", icon: "dc-cap-butt", tooltip: "Flat: stops at the end" },
-					{ value: "round", icon: "dc-cap-round", tooltip: "Round" },
-					{ value: "square", icon: "dc-cap-square", tooltip: "Square: reaches past the end" },
-				],
-				() => get((s, n) => strokeCap(n, s)),
-				(v) => set((s) => (s.cap = v), "stroke-cap"),
-			),
-		);
 	}
 
 	private renderEffects(nodes: DNode[]): void {

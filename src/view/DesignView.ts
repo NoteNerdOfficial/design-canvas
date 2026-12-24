@@ -682,6 +682,7 @@ export class DesignView extends TextFileView {
 
 		this.buildToolbar(stage);
 		this.buildPointBar(stage);
+		this.buildAgentHandle(stage);
 		this.setupDrop(stage);
 		this.stageEl = stage;
 		// The agent companion stays over the same spot of the design as the view moves.
@@ -1688,6 +1689,9 @@ export class DesignView extends TextFileView {
 		const has = ed.selection.length > 0;
 		const nodes = ed.selectedNodes();
 		const menu = new PopMenu();
+		// Agents first, so they are quick to find; then the usual sections, each under a heading.
+		if (has && this.addAgentItems(menu)) menu.addSeparator();
+		if (has) menu.addHeading("Edit");
 		if (has) {
 			menu.addItem((i) => i.setTitle("Copy").setHint("⌘C").setIcon("copy").onClick(() => {
 				const t = ed.copySelection();
@@ -1712,13 +1716,16 @@ export class DesignView extends TextFileView {
 			menu.addItem((i) => i.setTitle("Duplicate").setHint("⌘D").setIcon("copy-plus").onClick(() => ed.duplicateSelection()));
 			menu.addItem((i) => i.setTitle("Delete").setHint("⌫").setIcon("trash-2").onClick(() => ed.deleteSelection()));
 			menu.addSeparator();
+			menu.addHeading("Arrange");
 			menu.addItem((i) => i.setTitle("Bring to front").setHint("⌘⌥]").onClick(() => ed.reorder("front")));
 			menu.addItem((i) => i.setTitle("Bring forward").setHint("⌘]").onClick(() => ed.reorder("forward")));
 			menu.addItem((i) => i.setTitle("Send backward").setHint("⌘[").onClick(() => ed.reorder("backward")));
 			menu.addItem((i) => i.setTitle("Send to back").setHint("⌘⌥[").onClick(() => ed.reorder("back")));
 			menu.addSeparator();
+			menu.addHeading("Group and combine");
 			menu.addItem((i) => i.setTitle("Group selection").setHint("⌘G").setIcon("group").onClick(() => ed.groupSelection()));
 			menu.addItem((i) => i.setTitle("Frame selection").setHint("⌘⌥G").setIcon("frame").onClick(() => ed.frameSelection()));
+			if (nodes.some((n) => n.type === "group" || n.type === "frame")) menu.addItem((i) => i.setTitle("Ungroup").setHint("⌘⇧G").setIcon("ungroup").onClick(() => ed.ungroupSelection()));
 			const maskOne = nodes.length === 1 && ed.doc.get(nodes[0].parent)?.type !== "page";
 			if (nodes.length > 1 || maskOne)
 				menu.addItem((i) =>
@@ -1742,6 +1749,7 @@ export class DesignView extends TextFileView {
 				}
 			}
 			menu.addSeparator();
+			menu.addHeading("Components and layout");
 			const one = nodes.length === 1 ? nodes[0] : null;
 			if (one?.isComponent) menu.addItem((i) => i.setTitle("Create instance").setIcon("diamond").onClick(() => ed.createInstanceOf(one.id)));
 			if (nodes.length > 1 && nodes.every((n) => n.isComponent)) menu.addItem((i) => i.setTitle("Combine as variants").setIcon("boxes").onClick(() => ed.combineAsVariants()));
@@ -1752,10 +1760,8 @@ export class DesignView extends TextFileView {
 			if (!nodes.some((n) => n.isComponent || n.instanceOf || n.isComponentSet)) menu.addItem((i) => i.setTitle("Create component").setHint("⌥⌘K").setIcon("component").onClick(() => ed.createComponent()));
 						if (nodes.every((n) => n.type === "frame" && n.layout)) menu.addItem((i) => i.setTitle("Remove auto layout").setIcon("layout-template").onClick(() => ed.removeAutoLayout()));
 			else menu.addItem((i) => i.setTitle("Add auto layout").setHint("⇧A").setIcon("layout-template").onClick(() => ed.addAutoLayout()));
-			if (nodes.some((n) => n.type === "group" || n.type === "frame")) {
-				menu.addItem((i) => i.setTitle("Ungroup").setHint("⌘⇧G").setIcon("ungroup").onClick(() => ed.ungroupSelection()));
-			}
 			menu.addSeparator();
+			menu.addHeading("Layer");
 			const allVisible = nodes.every((n) => n.visible);
 			menu.addItem((i) => i.setTitle(allVisible ? "Hide" : "Show").setIcon(allVisible ? "eye-off" : "eye").onClick(() => ed.setVisible(ed.selection, !allVisible)));
 			const allLocked = nodes.every((n) => n.locked);
@@ -1767,19 +1773,73 @@ export class DesignView extends TextFileView {
 				menu.addItem((i) => i.setTitle("Select matching…").setIcon("scan-search").onClick(() => this.selectMatchingMenu(nodes[0].id, at)));
 			}
 			menu.addSeparator();
+			menu.addHeading("Link and export");
 			if (one && this.file && (one.type === "frame" || one.type === "group" || one.type === "text")) {
 				const file = this.file;
 				if (one.type === "text") menu.addItem((i) => i.setTitle(one.textFrom ? "Change copy from note…" : "Link text to a note…").setIcon("file-text").onClick(() => chooseCopy(this.app, file.path, one.textFrom, (from) => ed.updateNodes([one.id], (n) => (n.textFrom = from), "text-from"))));
 				else menu.addItem((i) => i.setTitle("Link text to a note…").setIcon("file-text").onClick(() => linkFrameText(this.app, ed, this.noteText, file, one.id)));
 			}
-			if (teamFrames(ed).length) menu.addItem((i) => i.setTitle("Send to agents in Terminus…").setIcon("users").onClick(() => this.plugin.openTeam(this)));
-			if (Platform.isDesktopApp && ed.topSelection().length === 1) menu.addItem((i) => i.setTitle("Build in your codebase…").setIcon("bot").onClick(() => this.plugin.buildInCode(this, ed.topSelection()[0])));
 			menu.addItem((i) => i.setTitle("Export as PNG").setIcon("image").onClick(() => void this.exportSelection("png")));
 			menu.addItem((i) => i.setTitle("Export as SVG").setIcon("file-code").onClick(() => void this.exportSelection("svg")));
 		} else {
 			menu.addItem((i) => i.setTitle("Zoom to fit").setIcon("scan").onClick(() => ed.zoomToFit()));
 		}
 		menu.showAtMouseEvent(e);
+	}
+
+	/**
+	 * The agent actions for the selection, under an Agents heading. Shared by
+	 * the right-click menu and the agent button beside the selection.
+	 * Returns false when none apply.
+	 */
+	private addAgentItems(menu: PopMenu): boolean {
+		const ed = this.editor;
+		const team = teamFrames(ed).length > 0;
+		const build = Platform.isDesktopApp && ed.topSelection().length === 1;
+		if (!team && !build) return false;
+		menu.addHeading("Agents");
+		if (build) menu.addItem((i) => i.setTitle("Build in your codebase…").setIcon("bot").onClick(() => this.plugin.buildInCode(this, ed.topSelection()[0])));
+		if (team) menu.addItem((i) => i.setTitle("Send to agents in Terminus…").setIcon("users").onClick(() => this.plugin.openTeam(this)));
+		return true;
+	}
+
+	/** A small button beside the selection that offers only the agent actions. */
+	private agentHandle: HTMLButtonElement | null = null;
+
+	private buildAgentHandle(stage: HTMLElement): void {
+		const b = stage.createEl("button", { cls: "dc-agent-handle", attr: { "aria-label": "Agent actions for the selection", "aria-haspopup": "menu" } });
+		setIcon(b, "sparkles");
+		setTooltip(b, "Agent actions");
+		this.agentHandle = b;
+		b.addEventListener("pointerdown", (e) => e.stopPropagation());
+		b.addEventListener("click", (e) => {
+			e.stopPropagation();
+			const menu = new PopMenu();
+			if (!this.addAgentItems(menu)) return;
+			b.addClass("is-open");
+			menu.onClose(() => b.removeClass("is-open"));
+			menu.showAt(b, "below");
+		});
+		const place = () => this.placeAgentHandle();
+		this.register(this.editor.on("selection", place));
+		this.register(this.editor.on("camera", place));
+		this.register(this.editor.on("doc", place));
+		this.register(this.editor.on("tool", place));
+		place();
+	}
+
+	/** Keeps the agent button just right of the selection's top-right corner, or hides it. */
+	private placeAgentHandle(): void {
+		const b = this.agentHandle;
+		if (!b) return;
+		const ed = this.editor;
+		const r = ed.selectionBounds();
+		const probe = new PopMenu();
+		const show = !!r && !this.viewer && ed.tool === "move" && ed.panelMode !== "prototype" && !ed.editingTextId && this.addAgentItems(probe);
+		b.toggleClass("is-hidden", !show);
+		if (!show || !r) return;
+		const p = ed.worldToScreen({ x: r.x + r.width, y: r.y });
+		b.setCssStyles({ left: `${Math.round(p.x + 10)}px`, top: `${Math.round(p.y)}px` });
 	}
 
 	private renameFrame(id: string): void {
