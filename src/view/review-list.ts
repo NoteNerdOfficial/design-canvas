@@ -256,7 +256,7 @@ export class ReviewList {
 			a = { text, el: createDiv({ cls: "dc-co-answer" }), owner: new Component() };
 			a.owner.load();
 			this.answers.set(ref.path, a);
-			renderWords(this.app, a.el, text, ref.path, a.owner);
+			renderWords(this.app, a.el, text, ref.path, a.owner, this.editor);
 		}
 		const el = a.el;
 		parent.appendChild(el);

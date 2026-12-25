@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanParts, isEmptyRequest, mentionedLayers, requestText, requestsPrompt } from "../src/engine/agent-requests";
+import { fromWords, modelOf, startsAgent, toWords, cleanParts, isEmptyRequest, mentionedLayers, requestText, requestsPrompt } from "../src/engine/agent-requests";
 
 const names: Record<string, string> = { a: "Header", b: "Promo banner" };
 const nameOf = (id: string) => names[id];
@@ -69,5 +69,29 @@ describe("agent request prompts with attachments", () => {
 		expect(p).toContain('Attached note: read it with read_note ("Notes/Brief.md").');
 		expect(p).toContain("Attached file: data.csv.");
 		expect(p).toContain('Use the skill "impeccable".');
+	});
+});
+
+describe("what a comment's note keeps", () => {
+	const names: Record<string, string> = { a1: "Button", b2: "Card [v2]" };
+	const nameOf = (id: string) => names[id];
+
+	it("reads back the layers and attachments it was written with", () => {
+		const parts = ["Move ", { layer: "a1" }, " under ", { layer: "b2" }, "\nand line them up"];
+		const attachments = [{ kind: "file" as const, path: "Shots/one.png" }, { kind: "skill" as const, name: "polish" }];
+		const words = toWords(parts, attachments, nameOf);
+		expect(words).toBe("Move [Button](#layer-a1) under [Card  v2](#layer-b2)\nand line them up\n\n![[Shots/one.png]]\nSkill: polish");
+		expect(fromWords(words)).toEqual({ parts, attachments });
+	});
+
+	it("keeps plain comments as they are", () => {
+		expect(fromWords("Just words, and a [link](https://example.com)")).toEqual({ parts: ["Just words, and a [link](https://example.com)"], attachments: [] });
+		const only = toWords([], [{ kind: "file", path: "a.md" }], nameOf);
+		expect(fromWords(only)).toEqual({ parts: [], attachments: [{ kind: "file", path: "a.md" }] });
+	});
+
+	it("knows a new agent's model", () => {
+		expect([modelOf("terminus"), modelOf("terminus:opus"), modelOf("agent:x")]).toEqual(["", "opus", ""]);
+		expect(["terminus", "terminus:opus", "copy", "agent:x"].map((t) => startsAgent(t as "copy"))).toEqual([true, true, false, false]);
 	});
 });

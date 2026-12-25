@@ -65,4 +65,67 @@ describe("version history", () => {
 		expect(d.some((x) => x.startsWith("Text"))).toBe(true);
 		expect(d[d.length - 1]).toBe("Changed clips content");
 	});
+
+	describe("restoring one frame", () => {
+		function two() {
+			const ed = new Editor(emptyFile(), measurer);
+			const f1 = ed.createNode("frame", { x: 0, y: 0, width: 200, height: 200 }, { name: "Home" });
+			const a = ed.createNode("rect", { x: 10, y: 10, width: 20, height: 20 }, { constraints: { h: "right", v: "bottom" } }, f1.id);
+			const b = ed.createNode("rect", { x: 50, y: 10, width: 20, height: 20 }, {}, f1.id);
+			const f2 = ed.createNode("frame", { x: 300, y: 0, width: 200, height: 200 }, { name: "Cart" });
+			const older = new Doc(structuredClone(ed.doc.toFile()));
+			return { ed, f1, f2, a, b, older };
+		}
+		const at = (d: Doc, id: string) => JSON.stringify([d.must(id), ...d.descendants(id)]);
+
+		it("puts it back with everything in it and leaves the rest alone", () => {
+			const { ed, f1, f2, a, b, older } = two();
+			ed.select([b.id]);
+			ed.deleteSelection();
+			const extra = ed.createNode("ellipse", { x: 0, y: 0, width: 9, height: 9 }, {}, f1.id);
+			ed.updateNodes([a.id], (n) => (n.width = 99), "a", "Edit");
+			ed.updateNodes([f1.id, f2.id], (n) => (n.width = 400), "f", "Resize");
+			const before = JSON.stringify(ed.doc.toFile());
+			expect(ed.restoreFrom(older, f1.id)).toBe(true);
+			// Its size changed back too, which must not push its children by their constraints.
+			expect(at(ed.doc, f1.id)).toBe(at(older, f1.id));
+			expect(ed.doc.get(extra.id)).toBeUndefined();
+			expect(ed.doc.must(f2.id).width).toBe(400);
+			expect(ed.doc.must(ed.pageId).children).toEqual([f1.id, f2.id]);
+			ed.undo();
+			expect(JSON.parse(JSON.stringify(ed.doc.toFile()))).toEqual(JSON.parse(before));
+		});
+
+		it("brings back a deleted frame where it was in the order, and says when nothing changes", () => {
+			const { ed, f1, f2, older } = two();
+			expect(ed.restoreFrom(older, f1.id)).toBe(false);
+			ed.select([f1.id]);
+			ed.deleteSelection();
+			expect(ed.restoreFrom(older, f1.id)).toBe(true);
+			expect(ed.doc.must(ed.pageId).children).toEqual([f1.id, f2.id]);
+			expect(at(ed.doc, f1.id)).toBe(at(older, f1.id));
+		});
+
+		it("brings back a layer that was moved to another frame, once", () => {
+			const { ed, f1, f2, a, b, older } = two();
+			ed.transact("Move", (tx) => tx.reparent(b.id, f2.id));
+			ed.restoreFrom(older, b.id);
+			expect(ed.doc.must(f1.id).children).toEqual([a.id, b.id]);
+			expect(ed.doc.must(f2.id).children).toEqual([]);
+		});
+
+		it("keeps bindings to tokens", () => {
+			const { ed, a } = two();
+			ed.transact("Bind", (tx) => {
+				tx.update(ed.doc.pages[0], { variables: [{ id: "c", name: "c", modes: [{ id: "m", name: "m" }], variables: [{ id: "v", name: "v", type: "color", values: { m: "#111111" } }] }] });
+				tx.update(a.id, { bindings: { "fills.0.color": "v" } });
+			});
+			const older = new Doc(structuredClone(ed.doc.toFile()));
+			ed.transact("Token", (tx) => tx.mutate(ed.doc.pages[0], (n) => (n.variables![0].variables[0].values.m = "#222222")));
+			ed.select([a.id]);
+			ed.restoreFrom(older, a.id);
+			expect(ed.doc.must(a.id).bindings).toEqual({ "fills.0.color": "v" });
+			expect(ed.doc.must(a.id).fills[0]).toMatchObject({ color: "#222222" });
+		});
+	});
 });

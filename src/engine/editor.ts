@@ -15,6 +15,7 @@ import {
 	unionRects,
 } from "./geometry";
 import { Guide, Measure } from "./snap";
+import { restoreLayer } from "./history";
 import { createInstance, detachInstance, findVariant, instanceRootOf, keepOrder, parseVariant, resetInstance, settleComponents, swapInstance, syncInstance, variantName } from "./components";
 import { applyConstraints } from "./constraints";
 import { applyVariables, unbindEdited, collections, defaultCollection, findVariable, variableHolder } from "./variables";
@@ -244,6 +245,8 @@ export class Editor {
 	floating = new Set<string>();
 	/** Layers changed by name in the running edit (as by an agent), which keep their changes as instance overrides. */
 	private named = new Set<string>();
+	/** Layers put back from another version in the running edit: they are where they belong, so constraints leave them alone. */
+	private placed = new Set<string>();
 	/** Space held open in an auto-layout frame for the layers being dragged. */
 	slot: LayoutSlot | null = null;
 	/** Where a drag will land inside an auto-layout frame, drawn as a line. */
@@ -319,6 +322,7 @@ export class Editor {
 			throw err;
 		} finally {
 			this.named.clear();
+			this.placed.clear();
 		}
 		this.selection = this.selection.filter((id) => this.doc.nodes.has(id));
 		const change = tx.finish(before, [...this.selection]);
@@ -390,17 +394,36 @@ export class Editor {
 	private settle(tx: Transaction): void {
 		const pinned = new Set(this.selection);
 		if (this.editingTextId) pinned.add(this.editingTextId);
+		const still = this.placed.size ? new Set([...pinned, ...this.placed]) : pinned;
 		unbindEdited(tx, pinned);
 		settleComponents(tx, new Set([...pinned, ...this.named]), this.measurer);
 		applyVariables(tx);
-		applyConstraints(tx, pinned);
+		applyConstraints(tx, still);
 		settleLayout(tx, this.measurer, this.floating, this.slot);
 		// Frames that auto layout resized pass the change on to their children.
-		applyConstraints(tx, pinned);
+		applyConstraints(tx, still);
 		// Layout can resize a main component; its instances follow, then lay out.
 		settleComponents(tx, new Set(), this.measurer);
 		applyVariables(tx);
 		settleLayout(tx, this.measurer, this.floating, this.slot);
+	}
+
+	/** Puts one frame or layer back as it was in another version, as one step to undo. Returns false when it is like that already. */
+	restoreFrom(from: Doc, id: string): boolean {
+		if (this.gesture) this.commit();
+		// Selected layers count as edited by hand, which would loosen them from their tokens.
+		this.select([]);
+		let changed = false;
+		const off = this.on("doc", () => (changed = true));
+		try {
+			this.transact(`Restore ${from.must(id).name}`, (tx) => {
+				for (const x of restoreLayer(tx, from, id)) this.placed.add(x);
+			});
+		} finally {
+			off();
+		}
+		this.select([id]);
+		return changed;
 	}
 
 	undo(): void {

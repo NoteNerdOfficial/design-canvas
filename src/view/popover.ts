@@ -285,6 +285,8 @@ export class PopMenu {
 export interface DropdownOption<T extends string> {
 	value: T;
 	label: string;
+	/** What the button says while this is chosen, when the label needs its heading to be clear. */
+	short?: string;
 	icon?: string;
 	hint?: string;
 	/** A line above this option, starting a new group. */
@@ -300,18 +302,21 @@ export interface Dropdown<T extends string> {
 	setOptions(options: DropdownOption<T>[]): void;
 }
 
-/** A button that shows the chosen option and opens a menu of the others. */
 /** Icons that picture a choice rather than stand for it. */
 const PICTURE_ICON = /^dc-(stroke|join|cap)-/;
 
-export function dropdown<T extends string>(parent: HTMLElement, options: DropdownOption<T>[], onChange: (value: T) => void, opts: { title?: string; cls?: string; iconOnly?: boolean } = {}): Dropdown<T> {
+/**
+ * A button that shows the chosen option and opens a menu of the others.
+ * Options given as a function are asked for again each time it opens.
+ */
+export function dropdown<T extends string>(parent: HTMLElement, options: DropdownOption<T>[] | (() => DropdownOption<T>[]), onChange: (value: T) => void, opts: { title?: string; cls?: string; iconOnly?: boolean } = {}): Dropdown<T> {
 	const el = parent.createEl("button", { cls: `dc-dropdown${opts.iconOnly ? " dc-dropdown-icon" : ""}${opts.cls ? ` ${opts.cls}` : ""}` });
 	if (opts.title) el.setAttr("aria-label", opts.title);
 	const icon = opts.iconOnly ? el.createSpan({ cls: "dc-dropdown-glyph" }) : null;
 	const label = el.createSpan({ cls: "dc-dropdown-label" });
 	setIcon(el.createSpan({ cls: "dc-dropdown-chevron" }), "chevron-down");
 	let current: T | null = null;
-	let list = options;
+	let list = typeof options === "function" ? options() : options;
 	const show = () => {
 		const o = list.find((x) => x.value === current);
 		if (icon) {
@@ -321,11 +326,12 @@ export function dropdown<T extends string>(parent: HTMLElement, options: Dropdow
 			label.setText(o ? "" : "Mixed");
 			el.setAttr("aria-label", `${opts.title ?? ""}${opts.title ? ": " : ""}${o ? o.label : "Mixed"}`);
 			setTooltip(el, `${opts.title ?? ""}${opts.title ? ": " : ""}${o ? o.label : "Mixed"}`);
-		} else label.setText(o ? o.label : "Mixed");
+		} else label.setText(o ? (o.short ?? o.label) : "Mixed");
 		label.toggleClass("is-mixed", !o);
 	};
 	el.addEventListener("click", (e) => {
 		e.preventDefault();
+		if (typeof options === "function") list = options();
 		const menu = new PopMenu();
 		const icons = list.filter((o) => o.icon);
 		if (icons.length) menu.setCheckAtEnd();

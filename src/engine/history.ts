@@ -1,4 +1,4 @@
-import { Doc } from "./document";
+import { Doc, type Transaction, clone } from "./document";
 import type { DNode, NodeType, Paint, Stroke } from "./types";
 
 /** What changed between two versions of a design, by layer id. */
@@ -270,4 +270,40 @@ function isInside(doc: Doc, id: string, ancestor: string): boolean {
 		p = doc.get(p)?.parent ?? null;
 	}
 	return false;
+}
+
+/**
+ * Puts one frame or layer, with everything in it, back as it was in another
+ * version; the rest of the design stays as it is. It goes where it was: in
+ * the parent it had, or where it is now when that parent is gone. Returns
+ * the ids of what was put back.
+ */
+export function restoreLayer(tx: Transaction, from: Doc, id: string): string[] {
+	const doc = tx.doc;
+	const was = from.must(id);
+	const now = doc.get(id);
+	const usable = (p: string | null | undefined): p is string => !!p && !!doc.get(p) && p !== id && !doc.isAncestor(id, p);
+	const parent = [was.parent, now?.parent].find(usable);
+	if (!parent) throw new Error("the page or frame it was in is gone");
+	const ids = [id, ...from.descendants(id).map((n) => n.id)];
+	if (ids.some((x) => x === parent || doc.isAncestor(x, parent))) throw new Error("the frame it was in has moved inside it");
+
+	let index = now?.parent === parent ? doc.must(parent).children.indexOf(id) : undefined;
+	for (const x of ids) tx.remove(x);
+	if (index === undefined) {
+		// After whichever of the layers that were under it is still there.
+		const children = doc.must(parent).children;
+		const before = from.get(was.parent)?.children ?? [];
+		const under = before.slice(0, before.indexOf(id)).reverse().find((x) => children.includes(x));
+		index = under ? children.indexOf(under) + 1 : was.parent === parent ? 0 : children.length;
+	}
+	const put = (x: string, into: string, at?: number) => {
+		const n = clone(from.must(x));
+		const children = n.children;
+		n.children = [];
+		tx.insert(n, into, at);
+		for (const c of children) put(c, x);
+	};
+	put(id, parent, index);
+	return ids;
 }

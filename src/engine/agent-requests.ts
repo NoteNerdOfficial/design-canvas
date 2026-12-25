@@ -22,14 +22,26 @@ export interface AgentRequest {
 	created: number;
 	/** A comment it is about: one handed to an agent, or an agent's thread with more to say. It is sent on that comment, not as a new one. */
 	onComment?: string;
+	/** Everything in it is in that comment's thread already, as replies. */
+	said?: boolean;
 	/** Once sent: when, how, and the comment note it became. */
 	sent?: number;
 	via?: RequestTarget;
 	comment?: string;
 }
 
-/** Where requests go: a new agent started in Terminus, a session already running there (by its terminal id), or a prompt copied for any agent. */
-export type RequestTarget = "terminus" | "copy" | `agent:${string}`;
+/** Where requests go: a new agent started in Terminus (on a model, or Claude Code's default), a session already running there (by its terminal id), or a prompt copied for any agent. */
+export type RequestTarget = "terminus" | `terminus:${string}` | "copy" | `agent:${string}`;
+
+/** Whether a target starts a new agent. */
+export function startsAgent(t: RequestTarget): boolean {
+	return t === "terminus" || t.startsWith("terminus:");
+}
+
+/** The model a new agent starts on; empty for Claude Code's default. */
+export function modelOf(t: RequestTarget): string {
+	return t.startsWith("terminus:") ? t.slice("terminus:".length) : "";
+}
 
 /** A vault file (an image, a note, anything) or a skill the agent should use. */
 export type Attachment = { kind: "file"; path: string } | { kind: "skill"; name: string };
@@ -92,6 +104,49 @@ export function requestText(parts: RequestPart[], nameOf: (id: string) => string
 		})
 		.join("")
 		.trim();
+}
+
+/** What a link to a layer points at in a comment's note, before the layer's id. */
+export const LAYER_LINK = "#layer-";
+
+/**
+ * What was written, as a comment's note keeps it: layers as links with their
+ * id, so the thread can show them as chips and an agent can find them, then
+ * images and notes embedded and skills named.
+ */
+export function toWords(parts: RequestPart[], attachments: Attachment[], nameOf: (id: string) => string | undefined): string {
+	const text = parts
+		.map((p) => (typeof p === "string" ? p : `[${(nameOf(p.layer) ?? "a deleted layer").replace(/[[\]\\\n]/g, " ").trim() || "Layer"}](${LAYER_LINK}${p.layer})`))
+		.join("")
+		.trim();
+	const extra = attachments.map((a) => (a.kind === "file" ? `![[${a.path}]]` : `Skill: ${a.name}`)).join("\n");
+	return `${text || "See attached"}${extra ? `\n\n${extra}` : ""}`;
+}
+
+/** Reads a comment's words back: the text and its layers, and what was attached at the end. */
+export function fromWords(words: string): { parts: RequestPart[]; attachments: Attachment[] } {
+	const lines = words.trim().split("\n");
+	const attachments: Attachment[] = [];
+	while (lines.length) {
+		const last = lines[lines.length - 1].trim();
+		const file = /^!\[\[([^\]|#]+)\]\]$/.exec(last);
+		const skill = /^Skill: (\S.*)$/.exec(last);
+		if (file) attachments.unshift({ kind: "file", path: file[1] });
+		else if (skill) attachments.unshift({ kind: "skill", name: skill[1] });
+		else if (last) break;
+		lines.pop();
+	}
+	const text = lines.join("\n");
+	const parts: RequestPart[] = [];
+	const link = /\[[^\]\n]*\]\(#layer-([^)\s]+)\)/g;
+	let at = 0;
+	for (let m = link.exec(text); m; m = link.exec(text)) {
+		parts.push(text.slice(at, m.index), { layer: m[1] });
+		at = m.index + m[0].length;
+	}
+	parts.push(text.slice(at));
+	const clean = cleanParts(parts);
+	return { parts: attachments.length && clean.length === 1 && clean[0] === "See attached" ? [] : clean, attachments };
 }
 
 export interface PromptItem {

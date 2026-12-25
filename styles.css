@@ -17,7 +17,7 @@ body.theme-light {
 }
 
 /* Plain text fields in the panels and popups match. */
-.theme-light :is(.dc-float, .dc-floater, .dc-pop, .dc-paint-pop, .dc-ask-pop) {
+.theme-light :is(.dc-float, .dc-floater, .dc-pop, .dc-paint-pop, .dc-ask-pop, .dc-build-modal) {
 	--background-modifier-form-field: var(--dc-well);
 }
 
@@ -7235,23 +7235,25 @@ button.dc-inspect-row:hover {
 	color: #fff;
 }
 
+/* The agent's star tucks into the space the rounded corner leaves, clear of the outline, so it needs nothing behind it. */
 .dc-pin-spark {
 	position: absolute;
-	top: -5px;
-	right: -5px;
+	top: -6px;
+	right: -6px;
 	display: flex;
-	padding: 2px;
-	border-radius: 50%;
-	corner-shape: round;
-	background: var(--background-primary);
 	color: var(--dc-co-pin);
 	pointer-events: none;
 }
 
 .dc-pin-spark svg {
-	width: 10px;
-	height: 10px;
-	stroke-width: 2.5px;
+	width: 13px;
+	height: 13px;
+	fill: currentColor;
+	stroke-width: 1.5px;
+}
+
+.dc-comment-pin[data-standing="done"] .dc-pin-spark {
+	color: var(--dc-co-done);
 }
 
 .dc-comment-pin[data-selected] {
@@ -7405,12 +7407,6 @@ button.dc-co-pri {
 	line-height: 1.5;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
-}
-
-.dc-co-pri-pick {
-	display: flex;
-	gap: 4px;
-	flex: 1;
 }
 
 .dc-co-btn-icon {
@@ -8226,6 +8222,16 @@ button.dc-co-pri {
 	font-size: var(--font-ui-smaller);
 }
 
+button.dc-history-restore-part {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+
+button.dc-history-restore-part.is-hidden {
+	display: none;
+}
+
 .dc-history-toggle {
 	display: inline-flex;
 	align-items: center;
@@ -8472,21 +8478,66 @@ body.dc-dragging-toolbar * {
 }
 
 /* Build in your codebase. */
+/* The same box as a request's: a title bar, what it is about, then wells. */
 .dc-build-modal {
-	width: min(500px, 92vw);
+	width: min(480px, 92vw);
+	padding: 0;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 18px;
+	background: var(--background-primary);
+	box-shadow: 0 1px 2px rgba(16, 18, 22, 0.06), 0 16px 40px -10px rgba(16, 18, 22, 0.45);
+}
+
+.dc-build-modal .modal-header {
+	margin: 0;
+	padding: 0 48px 0 16px;
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.dc-build-modal .modal-title {
+	display: flex;
+	align-items: center;
+	height: 44px;
+	padding: 0;
+	margin: 0;
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-semibold);
+	line-height: 1.3;
+	text-align: left;
+}
+
+/* The app's own close button, by its newer name and its older one. */
+.dc-build-modal > :is(.modal-header-button, .modal-close-button) {
+	position: absolute;
+	top: calc((44px - 24px) / 2);
+	right: 10px;
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	border-radius: 50%;
+	corner-shape: round;
+	margin: 0;
+	border: none;
+	background: transparent;
+	box-shadow: none;
+}
+
+.dc-build-modal > :is(.modal-header-button, .modal-close-button):hover {
+	background: var(--background-modifier-hover);
 }
 
 .dc-build {
 	display: flex;
 	flex-direction: column;
-	gap: 18px;
+	gap: 16px;
+	margin: 0;
+	padding: 14px;
 }
 
-/* The frame: its picture on a quiet tile, its name and where it comes from. */
 .dc-build-frame {
 	display: flex;
 	align-items: center;
-	gap: 14px;
+	gap: 12px;
 }
 
 .dc-build-thumb {
@@ -8494,11 +8545,11 @@ body.dc-dragging-toolbar * {
 	flex: none;
 	align-items: center;
 	justify-content: center;
-	width: 72px;
-	height: 72px;
-	padding: 8px;
-	border-radius: var(--radius-m);
-	background: var(--background-secondary);
+	width: 56px;
+	height: 56px;
+	padding: 6px;
+	border-radius: 13px;
+	background: var(--dc-soft);
 	box-shadow: inset 0 0 0 1px var(--background-modifier-border);
 	overflow: hidden;
 }
@@ -8530,7 +8581,7 @@ body.dc-dragging-toolbar * {
 .dc-build-meta {
 	margin-top: 2px;
 	overflow: hidden;
-	color: var(--text-faint);
+	color: var(--text-muted);
 	font-size: var(--font-ui-smaller);
 	font-variant-numeric: tabular-nums;
 	text-overflow: ellipsis;
@@ -8540,8 +8591,7 @@ body.dc-dragging-toolbar * {
 /* What the agent does: a short numbered list under a hairline. */
 .dc-build-steps {
 	margin: 0;
-	padding: 14px 0 0;
-	border-top: 1px solid var(--background-modifier-border);
+	padding: 0;
 	counter-reset: dc-step;
 	list-style: none;
 }
@@ -8581,7 +8631,7 @@ body.dc-dragging-toolbar * {
 }
 
 .dc-build-optional {
-	color: var(--text-faint);
+	color: var(--text-muted);
 	font-size: var(--font-ui-smaller);
 	font-weight: var(--font-normal);
 }
@@ -8593,13 +8643,14 @@ body.dc-dragging-toolbar * {
 	gap: 8px;
 	padding: 0 10px;
 	border: 1px solid var(--background-modifier-border);
-	border-radius: var(--input-radius, var(--radius-s));
-	background: var(--dc-well);
+	border-radius: 13px;
+	background: var(--dc-soft);
 	transition: border-color 120ms ease-out, box-shadow 120ms ease-out;
 }
 
 .dc-build-input:focus-within {
-	border-color: var(--background-modifier-border-focus);
+	border-color: color-mix(in srgb, var(--interactive-accent) 60%, var(--background-modifier-border));
+	box-shadow: 0 0 0 3px var(--dc-ask-soft);
 }
 
 .dc-build-input.is-error {
@@ -8609,7 +8660,7 @@ body.dc-dragging-toolbar * {
 .dc-build-input input[type="text"] {
 	flex: 1;
 	min-width: 0;
-	height: var(--input-height);
+	height: 36px;
 	padding: 0;
 	border: none;
 	background: none;
@@ -8644,7 +8695,7 @@ body.dc-dragging-toolbar * {
 }
 
 .dc-build-hint {
-	color: var(--text-faint);
+	color: var(--text-muted);
 	font-size: var(--font-ui-smaller);
 }
 
@@ -8656,10 +8707,22 @@ body.dc-dragging-toolbar * {
 	color: var(--text-error);
 }
 
-.dc-build-extra {
+.dc-build-modal textarea.dc-build-extra {
 	width: 100%;
 	min-height: 64px;
-	resize: vertical;
+	max-height: 200px;
+	padding: 10px 12px 4px;
+	border: none;
+	background: none;
+	box-shadow: none;
+	font-size: var(--font-ui-medium);
+	line-height: 1.5;
+	resize: none;
+	field-sizing: content;
+}
+
+.dc-build-modal .dc-ask-target {
+	max-width: 190px;
 }
 
 /* Which look wins: two choices side by side, a radio each. */
@@ -8687,7 +8750,7 @@ body.dc-dragging-toolbar * {
 	gap: 8px;
 	padding: 10px 12px;
 	border: 1px solid var(--background-modifier-border);
-	border-radius: var(--radius-m);
+	border-radius: 13px;
 	cursor: var(--cursor);
 	transition: border-color 120ms ease-out, background-color 120ms ease-out;
 }
@@ -8697,8 +8760,8 @@ body.dc-dragging-toolbar * {
 }
 
 .dc-build-choice.is-on {
-	border-color: var(--interactive-accent);
-	background: hsla(var(--interactive-accent-hsl), 0.06);
+	border-color: color-mix(in srgb, var(--interactive-accent) 60%, var(--background-modifier-border));
+	background: var(--dc-ask-soft);
 }
 
 .dc-build-choice:has(input:focus-visible) {
@@ -8736,31 +8799,6 @@ body.dc-dragging-toolbar * {
 }
 
 /* How it runs, and the actions. */
-.dc-build-foot {
-	display: flex;
-	align-items: center;
-	gap: 16px;
-	margin-top: 20px;
-	padding-top: 14px;
-	border-top: 1px solid var(--background-modifier-border);
-}
-
-.dc-build-where {
-	display: flex;
-	flex: 1;
-	align-items: center;
-	gap: 8px;
-	min-width: 0;
-	color: var(--text-muted);
-	font-size: var(--font-ui-small);
-}
-
-.dc-build-where.is-off {
-	color: var(--text-faint);
-	font-size: var(--font-ui-smaller);
-	line-height: 1.4;
-}
-
 .dc-build-link {
 	color: var(--text-accent);
 	text-decoration: none;
@@ -8770,21 +8808,6 @@ body.dc-dragging-toolbar * {
 .dc-build-link:hover {
 	color: var(--text-accent-hover);
 	text-decoration: underline;
-}
-
-.dc-build-dot {
-	flex: none;
-	width: 7px;
-	height: 7px;
-	border-radius: 50%;
-	corner-shape: round;
-	background: var(--color-green);
-}
-
-.dc-build-buttons {
-	display: flex;
-	flex: none;
-	gap: 8px;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -8846,6 +8869,7 @@ button.dc-agent-handle.is-open:not(.clickable-icon) {
 
 .dc-ask-pins,
 .dc-ask-pop,
+.dc-build-modal,
 .dc-agents-clear,
 .dc-agent-tab {
 	--dc-ask-ease: cubic-bezier(0.22, 1, 0.36, 1);
@@ -8908,22 +8932,69 @@ button.dc-agent-handle.is-open:not(.clickable-icon) {
 	}
 }
 
+/* The bar across the top: what the box is, then its buttons. */
+.dc-ask-title {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	min-height: 46px;
+	margin: -6px -6px 0;
+	/* Room at the top for the grip. */
+	padding: 10px 8px 6px 14px;
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.dc-ask-title-icon {
+	flex: none;
+	display: flex;
+	margin-right: 6px;
+	color: var(--interactive-accent);
+}
+
+.dc-ask-title-icon svg {
+	width: 15px;
+	height: 15px;
+}
+
+.dc-ask-title-text {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	color: var(--text-normal);
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-semibold);
+	font-variant-numeric: tabular-nums;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.dc-ask-title-of {
+	color: var(--text-muted);
+	font-weight: var(--font-normal);
+	white-space: pre;
+}
+
+/* With a switch for a title, the switch starts where the well below does. */
+.dc-ask-title:has(.dc-co-audience) {
+	padding-left: 6px;
+}
+
+.dc-ask-title .dc-co-audience {
+	flex: 0 1 auto;
+	margin-right: auto;
+}
+
+.dc-ask-pop .dc-ask-title .dc-ask-icon-btn {
+	color: var(--text-muted);
+}
+
 .dc-ask-head {
 	display: flex;
 	align-items: center;
 	gap: 6px;
-	min-height: 26px;
-	padding: 0 2px 0 8px;
-}
-
-.dc-ask-head-icon {
-	display: flex;
-	color: var(--interactive-accent);
-}
-
-.dc-ask-head-icon svg {
-	width: 13px;
-	height: 13px;
+	min-height: 28px;
+	padding: 0 8px;
 }
 
 .dc-ask-pop button.dc-ask-icon-btn {
@@ -9140,7 +9211,7 @@ button.dc-mention:not(.clickable-icon):hover {
 	color: var(--text-muted);
 }
 
-.dc-ask-pop button.dc-ask-target:not(.clickable-icon) {
+:is(.dc-ask-pop, .dc-build-modal) button.dc-ask-target:not(.clickable-icon) {
 	height: 28px;
 	max-width: 150px;
 	padding: 0 8px 0 10px;
@@ -9152,8 +9223,8 @@ button.dc-mention:not(.clickable-icon):hover {
 	font-size: var(--font-ui-smaller);
 }
 
-.dc-ask-pop button.dc-ask-target:not(.clickable-icon):hover,
-.dc-ask-pop button.dc-ask-target.is-open:not(.clickable-icon) {
+:is(.dc-ask-pop, .dc-build-modal) button.dc-ask-target:not(.clickable-icon):hover,
+:is(.dc-ask-pop, .dc-build-modal) button.dc-ask-target.is-open:not(.clickable-icon) {
 	background: var(--background-modifier-hover);
 	color: var(--text-normal);
 }
@@ -9589,16 +9660,16 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 }
 
 .dc-mode-count {
-	min-width: 16px;
-	height: 16px;
-	padding: 0 4px;
-	border-radius: 5px 5px 5px 1px;
+	min-width: 18px;
+	height: 18px;
+	border-radius: 9px;
 	corner-shape: round;
 	background: var(--interactive-accent);
 	color: var(--text-on-accent);
 	font-size: 10px;
 	font-weight: 600;
-	line-height: 16px;
+	font-variant-numeric: tabular-nums;
+	line-height: 18px;
 	text-align: center;
 }
 
@@ -9789,16 +9860,43 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 	color: var(--dc-co-pin);
 }
 
-/* A comment is plain text in the same well a request is written in. */
-.dc-ask-field textarea.dc-ask-input {
-	display: block;
-	width: 100%;
-	height: 64px;
-	border: none;
-	border-radius: 0;
-	background: transparent;
-	box-shadow: none;
-	resize: none;
+/* A comment's priority, in its own hue once one is picked. */
+.dc-ask-pop button.dc-ask-priority[data-level]:not(.clickable-icon) {
+	background: var(--dc-co-pri-bg);
+	color: var(--dc-co-pri-fg);
+}
+
+/* The box moves by its head and its edges, so what is under it can be picked. */
+.dc-ask-pop {
+	cursor: grab;
+}
+
+.dc-ask-pop:active {
+	cursor: grabbing;
+}
+
+.dc-ask-pop :is(.dc-ask-field, .dc-co-thread, .dc-co-unsent) {
+	cursor: auto;
+}
+
+.dc-ask-pop[data-moved],
+.dc-ask-pop.dc-co-pop.is-thread[data-moved] {
+	transition: none;
+}
+
+.dc-ask-grip {
+	position: absolute;
+	top: 4px;
+	left: calc(50% - 14px);
+	width: 28px;
+	height: 3px;
+	border-radius: 2px;
+	background: var(--background-modifier-border-hover);
+	transition: background 120ms;
+}
+
+.dc-ask-pop:hover > .dc-ask-grip {
+	background: var(--text-faint);
 }
 
 /* Switched from the other box: it stays put, rather than arriving again. */
@@ -9810,9 +9908,9 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 
 /* Who a new comment is for. */
 .dc-ask-pop button.dc-co-filter-opt {
-	flex: 1;
+	flex: none;
 	height: 24px;
-	padding: 0 8px;
+	padding: 0 10px;
 	border-radius: 6px;
 	background: transparent;
 	box-shadow: none;
@@ -9825,11 +9923,6 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 	color: var(--text-normal);
 	box-shadow: none;
 	font-weight: var(--font-medium);
-}
-
-.dc-ask-for {
-	display: flex;
-	padding: 2px 2px 0;
 }
 
 .dc-review > .dc-agent-tab {
@@ -10375,19 +10468,13 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 
 .is-thread .dc-ask-head {
 	flex: none;
-	gap: 2px;
 }
 
-.is-thread .dc-ask-about > .dc-co-pri {
-	flex: none;
-}
-
-.dc-co-count {
-	flex: none;
-	margin-right: 2px;
-	color: var(--text-faint);
-	font-size: var(--font-ui-smaller);
-	font-variant-numeric: tabular-nums;
+.dc-co-in {
+	min-width: 0;
+	overflow: hidden;
+	color: var(--text-muted);
+	text-overflow: ellipsis;
 }
 
 .dc-co-thread {
@@ -10395,28 +10482,60 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 	min-height: 0;
 	display: flex;
 	flex-direction: column;
-	gap: 6px;
+	padding: 2px 8px 6px;
 	overflow-y: auto;
 	overscroll-behavior: contain;
 }
 
+/* Faces down the left, words in a column beside them, and a line from each face to the next. */
 .dc-co-entry {
+	--dc-co-face: 24px;
+	position: relative;
 	flex: none;
-	padding: 6px 12px 8px;
-	border-radius: 13px;
+	padding: 0 0 18px calc(var(--dc-co-face) + 10px);
 }
 
-.dc-co-entry.is-mine {
-	background: var(--dc-soft);
+.dc-co-entry:last-child {
+	padding-bottom: 4px;
+}
+
+.dc-co-entry:has(~ .dc-co-entry:not(.is-next))::before {
+	content: "";
+	position: absolute;
+	top: calc(var(--dc-co-face) + 4px);
+	bottom: 4px;
+	left: calc(var(--dc-co-face) / 2);
+	width: 1px;
+	background: var(--background-modifier-border-hover);
+}
+
+.dc-co-entry.is-next:has(~ .dc-co-entry:not(.is-next))::before {
+	top: -4px;
+}
+
+.dc-co-entry .dc-co-meta {
+	min-height: var(--dc-co-face);
+}
+
+.dc-co-entry .dc-co-avatar {
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: var(--dc-co-face);
+	height: var(--dc-co-face);
 }
 
 .dc-co-meta > .dc-co-avatar {
+	font-size: 11px;
+}
+
+.dc-co-well > .dc-co-meta > .dc-co-avatar {
 	width: 18px;
 	height: 18px;
 	font-size: 10px;
 }
 
-.dc-co-meta > .dc-co-avatar svg {
+.dc-co-well > .dc-co-meta > .dc-co-avatar svg {
 	width: 11px;
 	height: 11px;
 }
@@ -10429,13 +10548,12 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 	flex: none;
 }
 
-.is-thread .dc-ask-field textarea.dc-ask-input {
-	height: 44px;
+.is-thread .dc-ask-field .dc-ask-input {
 	min-height: 44px;
 }
 
 /* Text buttons in a bar, beside the round one that sends. */
-.dc-ask-pop button.dc-co-pill:not(.clickable-icon),
+:is(.dc-ask-pop, .dc-build-modal) button.dc-co-pill:not(.clickable-icon),
 .dc-co-panel button.dc-co-pill:not(.clickable-icon) {
 	flex: none;
 	display: inline-flex;
@@ -10453,26 +10571,31 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 	transition: transform 120ms var(--dc-ask-ease), background 120ms, color 120ms;
 }
 
-.dc-ask-pop button.dc-co-pill:not(.clickable-icon):hover,
+:is(.dc-ask-pop, .dc-build-modal) button.dc-co-pill:not(.clickable-icon):hover,
 .dc-co-panel button.dc-co-pill:not(.clickable-icon):hover {
 	background: var(--background-modifier-hover);
 	color: var(--text-normal);
 }
 
-.dc-ask-pop button.dc-co-pill.is-main:not(.clickable-icon),
+:is(.dc-ask-pop, .dc-build-modal) button.dc-co-pill.is-main:not(.clickable-icon),
 .dc-co-panel button.dc-co-pill.is-main:not(.clickable-icon) {
 	background: var(--interactive-accent);
 	box-shadow: 0 2px 6px -1px color-mix(in srgb, var(--interactive-accent) 60%, transparent);
 	color: var(--text-on-accent);
 }
 
-.dc-ask-pop button.dc-co-pill.is-main:not(.clickable-icon):hover,
+:is(.dc-ask-pop, .dc-build-modal) button.dc-co-pill.is-main:not(.clickable-icon):hover,
 .dc-co-panel button.dc-co-pill.is-main:not(.clickable-icon):hover {
 	background: var(--interactive-accent-hover);
 	transform: translateY(-1px);
 }
 
-.dc-ask-pop button.dc-co-pill:focus-visible,
+:is(.dc-ask-pop, .dc-build-modal) button.dc-co-pill:disabled {
+	opacity: 0.5;
+	pointer-events: none;
+}
+
+:is(.dc-ask-pop, .dc-build-modal) button.dc-co-pill:focus-visible,
 .dc-co-panel button.dc-co-pill:focus-visible {
 	outline: 2px solid var(--background-modifier-border-focus);
 	outline-offset: 1px;
@@ -10585,7 +10708,10 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 	border-radius: 8px;
 }
 
-.dc-co-entry .dc-co-text,
+.dc-co-entry .dc-co-text {
+	margin-top: 1px;
+}
+
 .dc-co-well > .dc-co-answer {
 	margin-top: 5px;
 }
@@ -10650,17 +10776,12 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 	padding: 0 10px 0 8px;
 }
 
-.is-thread .dc-ask-head {
-	padding-left: 12px;
-}
-
 .is-thread .dc-ask-about {
 	flex-wrap: nowrap;
-	margin-right: 6px;
 }
 
 .dc-co-entry.is-next {
-	margin-top: -4px;
+	margin-top: -10px;
 }
 
 .dc-co-entry.is-next .dc-co-meta {
@@ -10668,12 +10789,12 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 }
 
 .dc-co-entry.is-next .dc-co-text {
-	margin-top: 2px;
+	margin-top: 0;
 }
 
 .dc-ask-pop button.dc-ask-icon-btn:focus-visible,
 .dc-ask-pop button.dc-ask-send:focus-visible,
-.dc-ask-pop button.dc-ask-target:focus-visible {
+:is(.dc-ask-pop, .dc-build-modal) button.dc-ask-target:focus-visible {
 	outline: 2px solid var(--background-modifier-border-focus);
 	outline-offset: 1px;
 }

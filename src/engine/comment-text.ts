@@ -85,7 +85,7 @@ export function addReply(content: string, date: string, text: string, author?: s
 /** A short title from the comment's first words, safe as a file name. */
 export function commentTitle(frame: string, text: string): string {
 	// The first line names it: embeds and notes below it don't.
-	const first = text.trim().split(/\r?\n/)[0] ?? "";
+	const first = (text.trim().split(/\r?\n/)[0] ?? "").replace(/\[([^\]]*)\]\(#[^)]*\)/g, "$1");
 	const words = first.replace(/[\\/:*?"<>|#^[\]]/g, " ").trim().split(/\s+/).slice(0, 6).join(" ");
 	return `${frame} - ${words || "comment"}`.slice(0, 80).trim();
 }

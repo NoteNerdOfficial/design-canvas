@@ -1,9 +1,10 @@
+import { handleSpot } from "../engine/handle-spot";
 import { cssOf } from "../engine/inspect";
 import { addInteraction } from "../engine/proto-edit";
 import { componentAssets } from "../engine/assets";
 import { DEFAULT_PANEL_WIDTH, PANEL_WIDTH_LIMITS, type ToolbarDock } from "../settings";
 import { FileSystemAdapter, Menu, Notice, Platform, Scope, TFile, TextFileView, WorkspaceLeaf, normalizePath, setIcon, setTooltip } from "obsidian";
-import { emptyFile } from "../engine/document";
+import { type Doc, emptyFile } from "../engine/document";
 import { Camera, Editor, Tool } from "../engine/editor";
 import { exportPdf, exportPng, exportSvg, svgImageData } from "../engine/export";
 import { Point } from "../engine/geometry";
@@ -30,7 +31,8 @@ import { glide } from "./glide";
 import { NotePeek } from "./note-peek";
 import { AgentCompanion, Expression, Mood } from "./agent-companion";
 import type { AgentIdentity } from "../mcp/protocol";
-import { TERMINUS_FIX, fixTerminus, teamFrames, terminusApi, terminusState } from "../team";
+import { TERMINUS_FIX, fixTerminus, teamFrames, terminusState } from "../team";
+import { listSessions, sendToSession } from "../terminus-sessions";
 import { listSkills } from "../skills";
 import { AgentRequests } from "./agent-requests";
 import { client } from "../mcp/protocol";
@@ -62,6 +64,7 @@ import { PlayModal, openPrototypeLink } from "./player";
 import { RenameLayersModal } from "./rename-modal";
 import { Minimap } from "./minimap";
 import { CommentsLayer } from "./comments-layer";
+import { LayerPicker, type Skill } from "./composer";
 import { ReviewList } from "./review-list";
 import { type ReviewTab, inTab } from "../engine/review";
 import { MATCH_LABELS, matchOptions, matchingLayers } from "../engine/matching";
@@ -76,8 +79,8 @@ import { PropertiesPanel } from "./properties";
 /** The modes, in the order of the switch; each maps to what the right panel shows. */
 const MODES: { id: string; mode: PanelMode; label: string; icon: string; what: string }[] = [
 	{ id: "design", mode: "design", label: "Design", icon: "pencil-ruler", what: "draw and edit" },
-	{ id: "prototype", mode: "prototype", label: "Prototype", icon: "workflow", what: "link screens and play them" },
 	{ id: "review", mode: "agent", label: "Review", icon: "message-circle", what: "comments and requests for agents" },
+	{ id: "prototype", mode: "prototype", label: "Prototype", icon: "workflow", what: "link screens and play them" },
 	{ id: "dev", mode: "inspect", label: "Dev", icon: "code-xml", what: "measurements, tokens, code and export" },
 ];
 
@@ -140,6 +143,8 @@ export class DesignView extends TextFileView {
 	minimap: Minimap | null = null;
 	comments: CommentsLayer | null = null;
 	requests: AgentRequests | null = null;
+	/** Turns clicks on layers into mentions while a request, comment or reply is being written. */
+	private picker: LayerPicker | null = null;
 	private commentButton: HTMLElement | null = null;
 	private pinsButton: HTMLElement | null = null;
 	private insertButton: HTMLElement | null = null;
@@ -635,15 +640,16 @@ export class DesignView extends TextFileView {
 			can: () => !this.viewer && !!this.requests,
 			asking: () => this.asksAgent(),
 			askAt: (e) => this.requests?.askAt(e),
-			switchTo: (layer, at, text) => {
+			switchTo: (layer, at, parts, attachments) => {
 				this.askAgent = true;
-				this.requests?.askOn(layer, at, text);
+				this.requests?.askOn(layer, at, parts, attachments);
 			},
 			unsent: (path) => !!this.requests?.unsent(path),
 			send: (path, to) => this.requests?.sendOn(path, to),
 			pickTarget: (parent, path, by, list, changed) => this.requests?.pickTarget(parent, path, by, list, changed) ?? (() => null),
 			handOver: (ref, text) => this.requests?.handOver(ref, text),
-			followUp: (ref, text) => this.requests?.followUp(ref, text),
+			followUp: (ref, parts, attachments) => this.requests?.followUp(ref, parts, attachments),
+			skills: () => this.skills(),
 			posted: () => this.showInList(false),
 		};
 		this.comments.onAnswer = (ref, said) => this.sayAnswered(ref.path, said);
@@ -657,7 +663,12 @@ export class DesignView extends TextFileView {
 			this.commentsSeen = n;
 		};
 		this.register(() => this.comments?.dispose());
-		this.requests = this.makeRequests(stage, canvas);
+		const picker = new LayerPicker(stage, canvas, this.editor);
+		picker.onChange = () => this.placeAgentHandle();
+		this.picker = picker;
+		this.comments.picker = picker;
+		this.register(() => picker.dispose());
+		this.requests = this.makeRequests(stage, canvas, picker);
 		this.register(this.editor.on("blocked", () => this.sayBlocked()));
 		this.register(() => this.requests?.dispose());
 		this.renderer = new Renderer(canvas, this.editor);
@@ -686,7 +697,7 @@ export class DesignView extends TextFileView {
 		this.register(() => this.pagesSection?.dispose());
 		this.layers = new LayersPanel(listEl, this.editor);
 		this.layers.drawFrame = () => this.drawFrame();
-		this.layers.mention = (id) => !!this.requests?.mentioning && this.requests.mention(id);
+		this.layers.mention = (id) => !!this.picker?.mention(id);
 		this.props = new PropertiesPanel(propsEl, this.editor, {
 			app: this.app,
 			exportSelection: (f) => (f === "code" ? this.showCode() : void this.exportSelection(f)),
@@ -1829,16 +1840,39 @@ export class DesignView extends TextFileView {
 		this.setCommenting(on);
 	}
 
+	/** Asks agents for changes: the box opens on the selection, if there is one, and clicks on other layers write more. Again, it stops. */
+	askAgents(): void {
+		if (this.asking) return this.setAsking(false);
+		const some = this.editor.selection.length > 0;
+		this.setAsking(true);
+		if (some) this.requests?.ask();
+	}
+
+	/** Puts one frame or layer back as it was in another version, and saves. False when it is like that already. */
+	async restoreFrom(from: Doc, id: string): Promise<boolean> {
+		const changed = this.editor.restoreFrom(from, id);
+		if (!changed) return false;
+		// Its text would count as typed here and go into the notes it comes from: the notes win, as after a restore of the whole file.
+		this.noteText.reset();
+		await this.save();
+		return true;
+	}
+
 	/** The vault's folder on disk, on desktop. */
 	private vaultBase(): string {
 		const a = this.app.vault.adapter;
 		return a instanceof FileSystemAdapter ? a.getBasePath() : "";
 	}
 
+	/** Skills the user's agents can use; none where they can't be read (mobile). */
+	private async skills(): Promise<Skill[]> {
+		return Platform.isDesktopApp ? listSkills([this.vaultBase(), this.plugin.settings.codeFolder ?? ""]) : [];
+	}
+
 	/** Requests for agents on this design, kept in the plugin's settings by design path. */
-	private makeRequests(stage: HTMLElement, canvas: HTMLElement): AgentRequests {
+	private makeRequests(stage: HTMLElement, canvas: HTMLElement, picker: LayerPicker): AgentRequests {
 		const s = this.plugin.settings;
-		const r = new AgentRequests(stage, canvas, this.app, this.editor, {
+		const r = new AgentRequests(stage, canvas, this.app, this.editor, picker, {
 			file: () => this.file,
 			load: () => s.agentRequests?.[this.file?.path ?? ""] ?? [],
 			save: (list) => {
@@ -1850,7 +1884,8 @@ export class DesignView extends TextFileView {
 				s.agentRequests = all;
 				void this.plugin.saveSettings();
 			},
-			target: () => s.agentTarget ?? (Platform.isDesktopApp ? "terminus" : "copy"),
+			// Until one is chosen here, the model picked for agents elsewhere.
+			target: () => s.agentTarget ?? (!Platform.isDesktopApp ? "copy" : s.teamModel ? `terminus:${s.teamModel}` : "terminus"),
 			setTarget: (t) => {
 				s.agentTarget = t;
 				void this.plugin.saveSettings();
@@ -1873,28 +1908,21 @@ export class DesignView extends TextFileView {
 					this.review?.refresh();
 				} else void fixTerminus(this.app, terminusState(this.app));
 			},
-			startAgent: (file, prompt) => this.plugin.startRequestAgent(file, prompt),
+			startAgent: (file, prompt, model) => this.plugin.startRequestAgent(file, prompt, model),
 			openTab: () => {
 				this.setPanelMode("agent");
 				this.setPanel("right", true);
 				this.showInList(true);
 			},
-			commentInstead: (layer, at, text) => {
+			commentInstead: (layer, at, parts, attachments) => {
 				this.askAgent = false;
-				this.comments?.compose(layer, at, text, true);
+				this.comments?.compose(layer, at, parts, attachments, true);
 			},
 			closeComment: () => this.comments?.closePop(),
 			added: () => this.showInList(true),
-			runningAgents: () => {
-				if (!Platform.isDesktopApp) return [];
-				try {
-					return terminusApi(this.app)?.listAgents?.() ?? [];
-				} catch {
-					return [];
-				}
-			},
-			sendToAgent: async (id, text) => (await terminusApi(this.app)?.sendToAgent?.(id, text)) ?? false,
-			skills: async () => (Platform.isDesktopApp ? listSkills([this.vaultBase(), s.codeFolder ?? ""]) : []),
+			runningAgents: () => (Platform.isDesktopApp ? listSessions(this.app) : []),
+			sendToAgent: (id, text) => sendToSession(this.app, id, text),
+			skills: () => this.skills(),
 			commentCount: () => this.comments?.count ?? 0,
 			fullPath: (path) => {
 				const a = this.app.vault.adapter;
@@ -2199,6 +2227,7 @@ export class DesignView extends TextFileView {
 		const free = stage.clientWidth - (narrow ? 0 : (parseFloat(stage.style.getPropertyValue("--dc-inset-left")) || 0) + right);
 		stage.toggleClass("is-tight", free < 600);
 		this.applyToolbarDock();
+		this.placeAgentHandle();
 	}
 
 	/** The ways to begin, shown on an empty page. */
@@ -2445,21 +2474,14 @@ export class DesignView extends TextFileView {
 		const has = ed.selection.length > 0 && !!this.requests && !this.viewer;
 		if (!team && !build && !has) return false;
 		menu.addHeading("Agents");
-		if (has)
+		if (!this.viewer)
 			menu.addItem((i) =>
 				i
-					.setTitle("Ask an agent about this…")
-					.setDescription("Write a change for an agent, then send it or add it to the list")
+					.setTitle(this.asking ? "Stop asking for changes" : "Ask an agent…")
+					.setDescription(this.asking ? "What you wrote stays in Review, under Agents" : "Say what should change here, then click other layers to ask for more")
 					.setIcon("sparkles")
-					.onClick(() => this.requests?.ask()),
+					.onClick(() => this.askAgents()),
 			);
-		menu.addItem((i) =>
-			i
-				.setTitle(this.asking ? "Stop asking with pins" : "Ask with pins")
-				.setDescription(this.asking ? "What you wrote stays in Review, under Agents" : "Click layers to leave requests, then send them all at once")
-				.setIcon("dc-agent-review")
-				.onClick(() => this.setAsking(!this.asking)),
-		);
 		if (build)
 			menu.addItem((i) =>
 				i
@@ -2504,18 +2526,20 @@ export class DesignView extends TextFileView {
 		place();
 	}
 
-	/** Keeps the agent button just right of the selection's top-right corner, or hides it. */
+	/** Keeps the agent button by the selection's top-right corner, clear of the panels, or hides it. */
 	private placeAgentHandle(): void {
 		const b = this.agentHandle;
 		if (!b) return;
 		const ed = this.editor;
 		const r = ed.selectionBounds();
 		const probe = new PopMenu();
-		const show = !!r && !this.viewer && ed.tool === "move" && ed.panelMode !== "prototype" && !ed.editingTextId && !this.comments?.active && !this.requests?.mentioning && this.addAgentItems(probe);
-		b.toggleClass("is-hidden", !show);
-		if (!show || !r) return;
-		const p = ed.worldToScreen({ x: r.x + r.width, y: r.y });
-		b.setCssStyles({ left: `${Math.round(p.x + 10)}px`, top: `${Math.round(p.y)}px` });
+		const show = !!r && !this.viewer && ed.tool === "move" && ed.panelMode !== "prototype" && !ed.editingTextId && !this.comments?.active && !this.picker?.active && this.addAgentItems(probe);
+		const stage = b.parentElement;
+		const from = r && ed.worldToScreen({ x: r.x, y: r.y });
+		const to = r && ed.worldToScreen({ x: r.x + r.width, y: r.y });
+		const spot = show && from && to && stage ? handleSpot({ left: from.x, right: to.x, top: from.y }, { left: ed.insets.left, right: stage.clientWidth - ed.insets.right }) : null;
+		b.toggleClass("is-hidden", !spot);
+		if (spot) b.setCssStyles({ left: `${Math.round(spot.x)}px`, top: `${Math.round(spot.y)}px` });
 	}
 
 	private renameFrame(id: string): void {

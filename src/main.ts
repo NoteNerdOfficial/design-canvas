@@ -96,8 +96,7 @@ export default class DesignCanvasPlugin extends Plugin {
 					else new Notice("Select one frame to build in code.");
 				}, true),
 		});
-		this.addCommand({ id: "ask-agent", name: "Ask an agent about the selection", checkCallback: (checking) => this.withView(checking, (v) => v.requests?.ask(), true) });
-		this.addCommand({ id: "review-for-agent", name: "Ask an agent with pins: click layers to leave requests", checkCallback: (checking) => this.withView(checking, (v) => v.setAsking(!v.asking), true) });
+		this.addCommand({ id: "ask-agent", name: "Ask an agent for changes: click layers to write requests", checkCallback: (checking) => this.withView(checking, (v) => v.askAgents(), true) });
 		this.addCommand({ id: "toggle-agent-pins", name: "Show or hide agent pins", checkCallback: (checking) => this.withView(checking, (v) => v.toggleAgentPins()) });
 		this.addCommand({ id: "send-to-agents", name: "Send selected frames to agents in Terminus", checkCallback: (checking) => this.withView(checking, (v) => this.openTeam(v), true) });
 		this.addCommand({ id: "open-welcome", name: "Open welcome design", callback: () => void openWelcome(this) });
@@ -504,11 +503,11 @@ export default class DesignCanvasPlugin extends Plugin {
 		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DESIGN)) if (leaf.view instanceof DesignView) leaf.view.applyPanelPrefs();
 	}
 
-	/** Starts one agent in Terminus on a design, with requests as its first message. */
-	async startRequestAgent(file: TFile, prompt: string): Promise<void> {
+	/** Starts one agent in Terminus on a design, with requests as its first message, on a model or (empty) Claude Code's default. */
+	async startRequestAgent(file: TFile, prompt: string, model: string): Promise<void> {
 		const host = this.teamHost();
 		if (!(await host.ensureServer())) throw new Error("The agent server couldn't start. Check its port in settings.");
-		await launchAgents(host, file, `${file.basename} requests`, [{ name: "Requests", frames: [], prompt }], host.model);
+		await launchAgents(host, file, `${file.basename} requests`, [{ name: "Requests", frames: [], prompt }], model);
 	}
 
 	/** Asks how to design a note, then starts an agent on it in Terminus. */

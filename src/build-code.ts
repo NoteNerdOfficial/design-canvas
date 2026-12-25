@@ -73,6 +73,7 @@ export class BuildCodeModal extends Modal {
 	onOpen(): void {
 		this.modalEl.addClass("dc-build-modal");
 		this.setTitle("Build in your codebase");
+		setIcon(createSpan({ cls: "dc-ask-title-icon" }, (el) => this.titleEl.prepend(el)), "code-xml");
 		this.render();
 		void this.loadPreview();
 	}
@@ -172,40 +173,35 @@ export class BuildCodeModal extends Modal {
 			});
 		}
 
-		// Anything else.
+		// Anything else, in the well requests are written in, with how it is sent in its bar.
 		const notes = contentEl.createDiv({ cls: "dc-build-field" });
 		const lab = notes.createEl("label", { cls: "dc-build-label", attr: { for: "dc-code-extra" } });
 		lab.appendText("Instructions");
-		lab.createSpan({ cls: "dc-build-optional", text: "Optional" });
-		const extra = notes.createEl("textarea", { cls: "dc-build-extra", attr: { id: "dc-code-extra", rows: "2", placeholder: "For example: put it at /settings and use the design's colours for the buttons." } });
+		lab.createSpan({ cls: "dc-build-optional", text: "Optional. They win over the choice above." });
+		const well = notes.createDiv({ cls: "dc-ask-field" });
+		const extra = well.createEl("textarea", { cls: "dc-build-extra", attr: { id: "dc-code-extra", rows: "2", placeholder: "For example: put it at /settings and use the design's colours for the buttons." } });
 		extra.value = this.extra;
-		notes.createDiv({ cls: "dc-build-hint", text: "Where these differ from the choice above, they win." });
 		extra.addEventListener("input", () => (this.extra = extra.value));
 
 		// How: Terminus and its model, or the prompt to copy.
-		const foot = this.modalEl.querySelector(".dc-build-foot") ?? this.modalEl.createDiv({ cls: "dc-build-foot" });
-		foot.empty();
-		const where = foot.createDiv({ cls: "dc-build-where" });
+		const bar = well.createDiv({ cls: "dc-ask-bar" });
 		if (api) {
-			where.createSpan({ cls: "dc-build-dot" });
-			where.createSpan({ text: "Terminus" });
-			// No label beside it here, so the default says what it is.
-			dropdown<string>(
-				where,
-				TEAM_MODELS.map((m) => (m.value ? m : { ...m, label: "Default model" })),
+			const model = dropdown<string>(
+				bar,
+				TEAM_MODELS.map((m) => ({ value: m.value, label: m.value ? m.label : "Default model", short: m.value ? `New agent · ${m.label}` : "New agent" })),
 				(v) => {
 					this.model = v;
 					void this.host.setModel(v);
 				},
-				{ title: "Model for the agent. Default uses the model Claude Code is set to.", cls: "dc-build-model" },
-			).set(this.model);
-			setTooltip(where, "The agent runs as a Claude Code session in Terminus. Design tools run without asking; changes to your code ask first.");
+				{ title: "Model for the agent", cls: "dc-ask-target" },
+			);
+			model.set(this.model);
+			setTooltip(model.el, "Runs as a Claude Code session in Terminus. Design tools run without asking; changes to your code ask first.");
 		} else {
 			// Without Terminus: say so, offer the one step that fixes it, and carry on once it's ready.
 			const state = terminusState(this.app);
 			const fix = TERMINUS_FIX[state === "ready" ? "old" : state];
-			where.addClass("is-off");
-			const line = where.createSpan();
+			const line = notes.createDiv({ cls: "dc-build-hint" });
 			line.appendText(`${fix.why} `);
 			const link = line.createEl("a", { cls: "dc-build-link", text: fix.action, href: "#" });
 			link.addEventListener("click", (e) => {
@@ -216,14 +212,14 @@ export class BuildCodeModal extends Modal {
 			this.stopWatching();
 			this.stopWatching = whenTerminusReady(this.app, () => this.render());
 		}
-		const buttons = foot.createDiv({ cls: "dc-build-buttons" });
-		const copy = buttons.createEl("button", { text: "Copy prompt", cls: api ? "" : "mod-cta" });
+		bar.createDiv({ cls: "dc-ask-grow" });
+		const copy = bar.createEl("button", { text: "Copy prompt", cls: api ? "dc-co-pill" : "dc-co-pill is-main" });
 		setTooltip(copy, "For an agent that has the design-canvas tools connected");
 		copy.addEventListener("click", () => {
 			if (cleanFolder(this.folder)) void this.host.setCodeFolder(cleanFolder(this.folder));
 			void navigator.clipboard.writeText(this.prompt()).then(() => new Notice("Prompt copied. Give it to an agent that has the design-canvas tools connected."));
 		});
-		const go = api ? buttons.createEl("button", { cls: "mod-cta", text: this.starting ? "Starting…" : "Start building" }) : null;
+		const go = api ? bar.createEl("button", { cls: "dc-co-pill is-main", text: this.starting ? "Starting…" : "Start building" }) : null;
 		const sync = () => {
 			if (go) go.disabled = this.starting || !isFolder(cleanFolder(this.folder));
 		};

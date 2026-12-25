@@ -1,5 +1,6 @@
 import { ItemView, Modal, Notice, TFile, ViewStateResult, WorkspaceLeaf, setIcon, setTooltip } from "obsidian";
 import { Doc, emptyFile } from "../engine/document";
+import { Editor } from "../engine/editor";
 import { exportBounds } from "../engine/export";
 import { multiply, unionRects, type Rect } from "../engine/geometry";
 import { changesByFrame, diffDocs, type ChangeKind, type DocDiff, type FrameChange } from "../engine/history";
@@ -114,14 +115,19 @@ export class HistoryView extends ItemView {
 		return this.path ? this.app.vault.getFileByPath(this.path) : null;
 	}
 
-	/** The design as it is now: the open editor's state, unsaved changes included, or the file. */
-	private async current(): Promise<string> {
+	/** The tab the design is open in, once it is loaded there. */
+	private openView(): DesignView | null {
 		let view: DesignView | null = null;
 		this.app.workspace.iterateAllLeaves((l) => {
-			if (!view && l.view instanceof DesignView && l.view.file?.path === this.path) view = l.view;
+			if (!view && l.view instanceof DesignView && l.view.isLoaded && l.view.file?.path === this.path) view = l.view;
 		});
-		const open: DesignView | null = view;
-		if (open) return JSON.stringify((open as DesignView).editor.doc.toFile(), null, "\t") + "\n";
+		return view;
+	}
+
+	/** The design as it is now: the open editor's state, unsaved changes included, or the file. */
+	private async current(): Promise<string> {
+		const open = this.openView();
+		if (open) return JSON.stringify(open.editor.doc.toFile(), null, "\t") + "\n";
 		const f = this.file();
 		return f ? this.app.vault.read(f) : "";
 	}
@@ -263,6 +269,8 @@ export class HistoryView extends ItemView {
 			this.highlight = box.checked;
 			this.draw();
 		});
+		const part = foot.createEl("button", { cls: "dc-history-restore-part is-hidden" });
+		part.addEventListener("click", () => void this.restorePart());
 		const restore = foot.createEl("button", { cls: "dc-history-restore", text: "Restore this version" });
 		restore.addEventListener("click", () => void this.restore());
 
@@ -326,7 +334,7 @@ export class HistoryView extends ItemView {
 		const restore = this.contentEl.querySelector<HTMLButtonElement>(".dc-history-restore");
 		if (restore) {
 			restore.disabled = !commit;
-			restore.setText(commit ? `Restore ${commit.sha.slice(0, 7)}` : "Restore this version");
+			restore.setText(commit ? `Restore all of ${commit.sha.slice(0, 7)}` : "Restore this version");
 		}
 		const paths = new Set<string>();
 		for (const doc of [a, b]) if (doc) for (const p of imagePathsIn([...doc.nodes.values()])) paths.add(p);
@@ -461,6 +469,7 @@ export class HistoryView extends ItemView {
 	private renderNav(): void {
 		const nav = this.contentEl.querySelector<HTMLElement>(".dc-history-nav");
 		if (!nav) return;
+		this.renderRestorePart();
 		nav.empty();
 		const n = this.frames.length;
 		const btn = (icon: string, label: string, run: () => void, disabled = false) => {
@@ -505,6 +514,57 @@ export class HistoryView extends ItemView {
 		setTooltip(pctBtn, "Fit (⇧1)");
 		pctBtn.addEventListener("click", () => this.refit());
 		zb("plus", "Zoom in (+)", () => this.zoomBy(1.25));
+	}
+
+	/**
+	 * The frame or layer in view, and the version it can be put back from: the
+	 * one picked, or, when it was removed there, the one before. Null on the
+	 * whole page, and for what neither has.
+	 */
+	private partToRestore(): { id: string; name: string; from: Doc; before: boolean } | null {
+		const f = this.focus;
+		const g = f ? this.frames[f.frame] : undefined;
+		if (!f || !g) return null;
+		const { id, name } = f.layer === null ? g : g.layers[f.layer];
+		const picked = this.selected && this.compare === "previous" ? this.newer : this.older;
+		if (picked?.get(id)) return { id, name, from: picked, before: false };
+		return this.selected && this.compare === "previous" && this.older?.get(id) ? { id, name, from: this.older, before: true } : null;
+	}
+
+	/** The button that puts back only what is in view. */
+	private renderRestorePart(): void {
+		const b = this.contentEl.querySelector<HTMLButtonElement>(".dc-history-restore-part");
+		if (!b) return;
+		const p = this.partToRestore();
+		b.toggleClass("is-hidden", !p);
+		if (!p) return;
+		const name = p.name.length > 24 ? `${p.name.slice(0, 23).trimEnd()}…` : p.name;
+		b.empty();
+		setIcon(b.createSpan({ cls: "dc-history-btn-icon" }), "rotate-ccw");
+		b.createSpan({ text: p.before ? `Bring back ${name}` : `Restore only ${name}` });
+		const when = p.before ? "before this commit removed it" : this.selected ? `in ${this.selected.sha.slice(0, 7)}` : "in the last commit";
+		setTooltip(b, `Put ${p.name} back as it was ${when}. The rest of the design stays as it is now.`);
+	}
+
+	/** Puts one frame or layer back into the design as it is now. */
+	private async restorePart(): Promise<void> {
+		const p = this.partToRestore();
+		const file = this.file();
+		if (!p || !file) return;
+		try {
+			const open = this.openView();
+			let changed: boolean;
+			if (open) changed = await open.restoreFrom(p.from, p.id);
+			else {
+				const ed = new Editor(parseFile(await this.app.vault.read(file)), measurer);
+				changed = ed.restoreFrom(p.from, p.id);
+				if (changed) await this.app.vault.modify(file, JSON.stringify(ed.doc.toFile(), null, "\t") + "\n");
+			}
+			new Notice(changed ? `Restored ${p.name}. The rest of ${file.basename} is as it was.${open ? " Undo in the design takes it back." : ""}` : `${p.name} is like that already.`);
+			if (changed) await this.reload();
+		} catch (err) {
+			new Notice(`Couldn't restore ${p.name}: ${err instanceof Error ? err.message : String(err)}`);
+		}
 	}
 
 	private updateZoomLabel(): void {
@@ -918,12 +978,7 @@ export class HistoryView extends ItemView {
 		const message = await promptName(this.app, "Commit message", `Update ${file.basename}`, "Commit");
 		if (!message) return;
 		// Unsaved edits go in too.
-		let view: DesignView | null = null;
-		this.app.workspace.iterateAllLeaves((l) => {
-			if (!view && l.view instanceof DesignView && l.view.file?.path === file.path) view = l.view;
-		});
-		const open: DesignView | null = view;
-		if (open) await (open as DesignView).save();
+		await this.openView()?.save();
 		try {
 			await this.git.commit(file.path, message);
 			new Notice(`Committed ${file.basename}`);
