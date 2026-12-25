@@ -15,7 +15,7 @@ import {
 	unionRects,
 } from "./geometry";
 import { Guide, Measure } from "./snap";
-import { createInstance, detachInstance, findVariant, instanceRootOf, parseVariant, resetInstance, settleComponents, swapInstance, syncInstance, variantName } from "./components";
+import { createInstance, detachInstance, findVariant, instanceRootOf, keepOrder, parseVariant, resetInstance, settleComponents, swapInstance, syncInstance, variantName } from "./components";
 import { applyConstraints } from "./constraints";
 import { applyVariables, unbindEdited, collections, defaultCollection, findVariable, variableHolder } from "./variables";
 import { ImageSource } from "./images";
@@ -1684,17 +1684,23 @@ export class Editor {
 		});
 	}
 
-	/** Spaces three or more layers evenly between the outermost two. */
 	/** The two selected layers, when they can trade places. */
 	swapPair(): [DNode, DNode] | null {
 		const ids = this.topSelection();
+		if (ids.length !== 2 || this.swapBlocked()) return null;
+		return [this.doc.must(ids[0]), this.doc.must(ids[1])];
+	}
+
+	/** Why two selected layers can't trade places, or null when they can. */
+	swapBlocked(): string | null {
+		const ids = this.topSelection();
 		if (ids.length !== 2) return null;
 		const [a, b] = ids.map((id) => this.doc.must(id));
-		if (a.locked || b.locked) return null;
-		// Inside an instance the order comes from its component; only free layers there can move.
-		const fixed = (n: DNode) => !!n.sourceId && instanceRootOf(this.doc, n.id) !== null && !n.instanceOf;
-		if ((fixed(a) || fixed(b)) && (a.parent !== b.parent || this.inFlow(a) || this.inFlow(b))) return null;
-		return [a, b];
+		if (a.locked || b.locked) return "Unlock both layers to swap them.";
+		// An instance can order what it holds, but which layers it holds comes from its component.
+		const held = (n: DNode) => !!n.parent && instanceRootOf(this.doc, n.parent) !== null;
+		if (a.parent !== b.parent && (held(a) || held(b))) return "Layers inside an instance can only swap with others in the same frame.";
+		return null;
 	}
 
 	private inFlow(n: DNode): boolean {
@@ -1734,13 +1740,16 @@ export class Editor {
 					tx.mutate(parents[0], (p) => {
 						[p.children[i], p.children[j]] = [p.children[j], p.children[i]];
 					});
+					keepOrder(tx, parents[0]);
 				} else {
 					tx.reparent(a.id, parents[1], j);
 					tx.reparent(b.id, parents[0], i);
 				}
 				const [absA, absB] = [a.absolute, b.absolute];
-				tx.update(a.id, { absolute: absB });
-				tx.update(b.id, { absolute: absA });
+				if (absA !== absB) {
+					tx.update(a.id, { absolute: absB });
+					tx.update(b.id, { absolute: absA });
+				}
 				// Auto layout places what it holds; anything else goes to the corner the other one had.
 				const to = (id: string, box: Rect) => {
 					const now = this.doc.worldBounds(id);
@@ -1753,6 +1762,7 @@ export class Editor {
 		});
 	}
 
+	/** Spaces three or more layers evenly between the outermost two. */
 	distribute(axis: "x" | "y"): void {
 		const ids = this.topSelection();
 		if (ids.length < 3) return;

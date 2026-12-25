@@ -56,6 +56,22 @@ function expectedGeometry(source: DNode, sourceParent: DNode | null, parent: DNo
 	return { x: h.pos, y: v.pos, width: source.type === "line" ? source.width : h.size, height: source.type === "line" ? source.height : v.size };
 }
 
+/** Whether an instance node has its children in an order of its own. Its overrides then list "children". */
+function reordered(doc: Doc, n: DNode, source: DNode): boolean {
+	const mine = n.children.map((id) => doc.get(id)?.sourceId).filter((id): id is string => !!id && source.children.includes(id));
+	return !same(mine, source.children.filter((id) => mine.includes(id)));
+}
+
+/** Notes whether an instance node's children are in an order of its own, so the component doesn't put them back. */
+export function keepOrder(tx: Transaction, id: string | null): void {
+	const n = tx.doc.get(id);
+	const source = n && tx.doc.get(n.sourceId);
+	if (!n || !source || !instanceRootOf(tx.doc, n.id)) return;
+	const rest = (n.overrides ?? []).filter((k) => k !== "children");
+	const keys = reordered(tx.doc, n, source) ? [...rest, "children"] : rest;
+	if (!same(n.overrides ?? [], keys)) tx.update(n.id, { overrides: keys.length ? keys : undefined });
+}
+
 /** Properties of an instance node that differ from its source: its overrides. */
 export function differingKeys(doc: Doc, n: DNode): string[] {
 	const source = doc.get(n.sourceId);
@@ -69,6 +85,7 @@ export function differingKeys(doc: Doc, n: DNode): string[] {
 		if (own.has(key) || (GEOMETRY as readonly string[]).includes(key)) continue;
 		if (!same(a[key], b[key])) out.push(key);
 	}
+	if (reordered(doc, n, source)) out.push("children");
 	if (isRoot) {
 		if (n.width !== source.width) out.push("width");
 		if (n.height !== source.height) out.push("height");
@@ -115,7 +132,7 @@ function syncNode(tx: Transaction, inst: DNode, source: DNode, isRoot: boolean, 
 	}
 	if (Object.keys(patch).length) tx.update(inst.id, patch);
 
-	// Children: same set and order as the source; copies are made for new ones.
+	// Children: the same set as the source, with copies made for new ones, in its order unless the instance has its own.
 	const bySource = new Map<string, string>();
 	for (const id of inst.children) {
 		const c = doc.must(id);
@@ -129,6 +146,15 @@ function syncNode(tx: Transaction, inst: DNode, source: DNode, isRoot: boolean, 
 	for (const sid of source.children) {
 		const existing = bySource.get(sid);
 		order.push(existing && doc.get(existing) ? existing : cloneLinked(tx, sid, inst.id, inst.children.length).id);
+	}
+	if (kept.has("children")) {
+		const now = doc.must(inst.id).children;
+		const had = order.filter((id) => [...bySource.values()].includes(id)).sort((x, y) => now.indexOf(x) - now.indexOf(y));
+		// A layer new to the component goes after the one it follows there.
+		order.forEach((id, i) => {
+			if (!had.includes(id)) had.splice(i ? had.indexOf(order[i - 1]) + 1 : 0, 0, id);
+		});
+		order.splice(0, order.length, ...had);
 	}
 	if (!same(doc.must(inst.id).children, order)) tx.update(inst.id, { children: order });
 
@@ -289,23 +315,35 @@ export function findVariant(doc: Doc, setId: string, wanted: Record<string, stri
 export function swapInstance(tx: Transaction, instanceId: string, mainId: string): void {
 	const doc = tx.doc;
 	const kept = new Map<string, Props>();
+	const orders = new Map<string, string[]>();
 	const collect = (id: string, path: string) => {
 		const n = doc.must(id);
+		if (n.overrides?.includes("children")) orders.set(path, n.children.map((c) => doc.must(c).name));
 		if (path && n.overrides?.length) {
 			const vals: Props = {};
-			for (const k of n.overrides) vals[k] = clone((n as unknown as Props)[k]);
+			for (const k of n.overrides) if (k !== "children") vals[k] = clone((n as unknown as Props)[k]);
 			kept.set(path, vals);
 		}
 		for (const c of n.children) collect(c, `${path}/${doc.must(c).name}`);
 	};
 	collect(instanceId, "");
 	for (const c of [...doc.must(instanceId).children]) tx.remove(c);
-	tx.update(instanceId, { instanceOf: mainId, sourceId: mainId });
+	const own = doc.must(instanceId).overrides?.filter((k) => k !== "children");
+	tx.update(instanceId, { instanceOf: mainId, sourceId: mainId, overrides: own?.length ? own : undefined });
 	syncInstance(tx, instanceId);
 	const restore = (id: string, path: string) => {
 		const vals = kept.get(path);
-		if (vals) tx.update(id, { ...(vals as Partial<DNode>), overrides: Object.keys(vals) });
+		if (vals && Object.keys(vals).length) tx.update(id, { ...(vals as Partial<DNode>), overrides: Object.keys(vals) });
+		const names = orders.get(path);
+		if (names) {
+			const kids = doc.must(id).children;
+			// Only layers both have trade places; the rest stay where the new component has them.
+			const both = kids.filter((c) => names.includes(doc.must(c).name));
+			const sorted = [...both].sort((x, y) => names.indexOf(doc.must(x).name) - names.indexOf(doc.must(y).name));
+			tx.update(id, { children: kids.map((c) => (both.includes(c) ? (sorted.shift() as string) : c)) });
+			keepOrder(tx, id);
+		}
 		for (const c of doc.must(id).children) restore(c, `${path}/${doc.must(c).name}`);
 	};
-	for (const c of doc.must(instanceId).children) restore(c, `/${doc.must(c).name}`);
+	restore(instanceId, "");
 }

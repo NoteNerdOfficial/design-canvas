@@ -617,6 +617,9 @@ export class PropertiesPanel {
 			b.createSpan({ text: "Swap positions" });
 			setTooltip(b, "The two layers trade places (⌥X)");
 			b.addEventListener("click", () => ed.swapPositions());
+		} else {
+			const why = ed.swapBlocked();
+			if (why) body.createDiv({ cls: "dc-hint", text: why });
 		}
 		if (ed.topSelection().length >= 3) {
 			const g = body.createDiv({ cls: "dc-align-row" }).createDiv({ cls: "dc-button-group" });
