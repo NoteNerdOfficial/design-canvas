@@ -3965,10 +3965,19 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
 /* On its own in a panel: awake, watching the pointer. */
 .dc-agent.is-inline {
   --dc-px: 3px;
-  position: static;
-  margin: 0 0 14px;
+  position: relative;
+  /* Room above for what it says. */
+  margin: 24px 0 14px;
+  border-radius: 8px;
+  opacity: 1;
+  pointer-events: auto;
+  cursor: pointer;
   transform: none;
   transition: none;
+}
+
+.dc-agent.is-inline:focus-visible {
+  outline: 2px solid var(--interactive-accent);
 }
 
 .dc-agent.is-inline svg {
@@ -3977,7 +3986,7 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
 }
 
 /* Its outline in a deep tint of its own colour, which shows on dark panels and light ones. */
-.dc-agent.is-inline .px-o {
+.dc-agent.is-inline :is(.px-o, .buddy-fx-zzz .px-e) {
   fill: color-mix(in srgb, currentColor 72%, #3a1a08);
 }
 
@@ -3985,10 +3994,64 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
   transform: translate(calc(var(--dc-look-x, 0) * 1px), calc(var(--dc-look-y, 0) * 1px));
 }
 
-.dc-agent.is-inline .buddy-sprite,
-.dc-agent.is-inline .buddy-frame-0,
-.dc-agent.is-inline .buddy-frame-1 {
+.dc-agent.is-inline :is(.buddy-sprite, .buddy-frame-0, .buddy-frame-1) {
   animation-duration: 1800ms;
+}
+
+.dc-agent.is-inline.is-blinking:not([class*="is-expr-"]) .buddy-face-plain {
+  display: none;
+}
+
+.dc-agent.is-inline.is-blinking:not([class*="is-expr-"]) .buddy-face-sleepy {
+  display: inline;
+}
+
+.dc-agent.is-inline.is-hop .buddy-sprite {
+  animation: dc-pixel-hop 350ms steps(4, end) 2;
+}
+
+.dc-agent.is-inline.is-wiggle .buddy-sprite {
+  animation: dc-buddy-wiggle 350ms steps(1, end) 2;
+}
+
+.dc-agent.is-inline.is-spin .buddy-sprite {
+  animation: dc-buddy-spin 350ms steps(1, end) 2;
+}
+
+@keyframes dc-buddy-wiggle {
+  0% { translate: calc(-1 * var(--dc-px)) 0; }
+  50% { translate: var(--dc-px) 0; }
+}
+
+/* Turned round in four frames, narrow side on, as a sprite would be. */
+@keyframes dc-buddy-spin {
+  0% { scale: 0.5 1; }
+  25% { scale: -1 1; }
+  50% { scale: -0.5 1; }
+  75% { scale: 1 1; }
+}
+
+/* What it says, over its head. */
+.dc-buddy-words {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 2px);
+  padding: 4px 10px;
+  border-radius: 10px;
+  background: var(--dc-well);
+  color: var(--text-normal);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-medium);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 4px);
+  transition: opacity 160ms ease-out, transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dc-buddy-words.is-shown {
+  opacity: 1;
+  transform: translate(-50%, 0);
 }
 
 /* What an agent is changing: a light runs round its outline, then what changed is lit for a moment. */
@@ -4044,9 +4107,16 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
   }
 
   .dc-agent.is-inline .buddy-sprite,
+  .dc-agent.is-inline.is-hop .buddy-sprite,
+  .dc-agent.is-inline.is-wiggle .buddy-sprite,
+  .dc-agent.is-inline.is-spin .buddy-sprite,
   .dc-agent.is-inline .buddy-frame-0,
   .dc-agent.is-inline .buddy-frame-1 {
     animation: none;
+  }
+
+  .dc-buddy-words {
+    transition: none;
   }
 }
 
@@ -4056,28 +4126,54 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
   z-index: 6;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  width: 260px;
-  padding: 12px;
+  gap: 2px;
+  width: 272px;
+  padding: 6px;
   border: 1px solid var(--background-modifier-border);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--background-primary);
   box-shadow: var(--shadow-l);
   font-size: var(--font-ui-smaller);
   line-height: 1.45;
-  pointer-events: none;
 }
 
-.dc-note-peek-row {
+.dc-note-peek button {
   display: flex;
+  width: 100%;
+  height: auto;
+  padding: 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: inherit;
+  line-height: inherit;
+  text-align: left;
+  white-space: normal;
+  cursor: var(--cursor);
+}
+
+.dc-note-peek button:hover {
+  background: var(--dc-well);
+  color: var(--text-normal);
+}
+
+.dc-note-peek button:focus-visible {
+  box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
+}
+
+.dc-note-peek .dc-note-peek-row {
+  align-items: flex-start;
+  justify-content: flex-start;
   gap: 8px;
 }
 
 .dc-note-peek-icon {
   display: flex;
   flex: none;
-  height: 1.45em;
   align-items: center;
+  height: 1.45em;
   color: var(--text-muted);
 }
 
@@ -4097,8 +4193,12 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
 }
 
 .dc-note-peek-words,
-.dc-note-peek-foot {
+.dc-note-peek-none {
   color: var(--text-muted);
+}
+
+.dc-note-peek-none {
+  padding: 8px;
 }
 
 /* The speech bubble: themed, rounded, the corner nearest the companion tucked in */

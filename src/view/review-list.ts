@@ -1,4 +1,4 @@
-import { idleBuddy } from "./agent-companion";
+import { IdleBuddy } from "./idle-buddy";
 import { emptyState } from "./empty-state";
 import { glide } from "./glide";
 import { App, Component, Notice, TFile, setIcon, setTooltip } from "obsidian";
@@ -65,6 +65,8 @@ export class ReviewList {
 	private frame = 0;
 	/** Answers already drawn, so drawing the list again doesn't flicker. */
 	private readonly answers = new Map<string, { text: string; el: HTMLElement; owner: Component }>();
+	/** Waits where there is nothing with agents. */
+	private readonly buddy = new IdleBuddy();
 	/** Long answers opened out. */
 	private readonly whole = new Set<string>();
 
@@ -76,6 +78,7 @@ export class ReviewList {
 
 	dispose(): void {
 		window.cancelAnimationFrame(this.frame);
+		this.buddy.stop();
 		for (const a of this.answers.values()) a.owner.unload();
 		this.answers.clear();
 	}
@@ -237,7 +240,7 @@ export class ReviewList {
 		const ready = this.host.commenting();
 		emptyState(parent, {
 			// The character waits for something to do, where agents are.
-			art: tab !== "people" && this.host.companion() ? idleBuddy : "comment",
+			art: tab !== "people" && this.host.companion() ? (el) => this.buddy.show(el) : "comment",
 			title: ask ? "Nothing with agents" : tab === "people" ? "No open comments" : "Nothing open",
 			text: ask ? "Click a layer to ask for a change." : "Click a layer to comment on it.",
 			// Already on, the next click on a layer does it.

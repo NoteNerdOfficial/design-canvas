@@ -764,11 +764,11 @@ export class DesignView extends TextFileView {
 			const marks = (this.agentMarks = new AgentMarks(this.canvasEl, this.editor));
 			this.register(() => marks.dispose());
 			for (const ev of ["camera", "doc", "page"] as const) this.register(this.editor.on(ev, () => marks.place()));
-			const peek = new NotePeek(this.app, stage, this.editor, () => this.file);
+			const peek = new NotePeek(this.app, stage, this.editor, () => this.file, (ref, beside) => void this.notes?.open(ref, beside ? "split" : null));
 			this.register(() => peek.hide());
 			this.register(this.editor.on("overlay", () => peek.update()));
 			for (const ev of ["camera", "page", "selection"] as const) this.register(this.editor.on(ev, () => peek.hide()));
-			this.registerDomEvent(this.canvasEl, "pointerleave", () => peek.hide());
+			this.registerDomEvent(this.canvasEl, "pointerleave", () => peek.leave());
 		}
 		// The agent companion stays over the same spot of the design as the view moves.
 		this.register(this.editor.on("camera", () => {

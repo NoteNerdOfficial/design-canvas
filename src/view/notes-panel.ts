@@ -148,7 +148,7 @@ export class NotesPanel {
 	 * Opens a note where it can be edited. A plain click goes to the tab already
 	 * showing it, or a new tab, and never replaces the design; the menu offers the rest.
 	 */
-	private async open(r: NoteRef, where: PaneType | "below" | null): Promise<void> {
+	async open(r: NoteRef, where: PaneType | "below" | null): Promise<void> {
 		const file = this.app.vault.getFileByPath(r.path);
 		if (!file) return void new Notice(`${r.path} isn't in the vault any more.`);
 		let leaf: WorkspaceLeaf | null = null;
