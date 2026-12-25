@@ -6,6 +6,7 @@ import { Point, Rect, apply, rectCorners } from "./geometry";
 import { TextMeasurer, fontString, layoutNodeText } from "./text";
 import { ImageSource, imageRect } from "./images";
 import { Measure } from "./snap";
+import { swapHandles } from "./swap";
 import { DNode, GradientPaint, ImagePaint, InnerShadow, Paint, PathPoint, ShaderEffect, ShaderPaint } from "./types";
 import { shapePath, tracePath } from "./shapes";
 import { cachedBooleanArea, traceArea } from "./boolean";
@@ -1098,6 +1099,44 @@ export class Renderer {
 		ctx.restore();
 	}
 
+	/** The dots that swap two selected layers and, while one is dragged, where its layer has got to. */
+	private drawSwap(): void {
+		const { ctx, editor, theme } = this;
+		const d = editor.swapDrag;
+		const z = editor.camera.zoom;
+		ctx.save();
+		ctx.strokeStyle = theme.accent;
+		if (d) {
+			ctx.fillStyle = theme.accent;
+			if (d.over) {
+				this.polygon(this.nodeOutline(d.other));
+				ctx.globalAlpha = 0.18;
+				ctx.fill();
+				ctx.globalAlpha = 1;
+				ctx.lineWidth = 2;
+				ctx.stroke();
+			}
+			this.polygon(this.nodeOutline(d.id).map((p) => ({ x: p.x + d.by.x * z, y: p.y + d.by.y * z })));
+			ctx.globalAlpha = 0.18;
+			ctx.fill();
+			ctx.globalAlpha = 1;
+			ctx.lineWidth = 1;
+			ctx.stroke();
+		}
+		for (const h of swapHandles(editor)) {
+			const held = d?.id === h.id;
+			const on = held || editor.swapHover === h.id;
+			ctx.beginPath();
+			ctx.arc(h.p.x + (held ? d.by.x * z : 0), h.p.y + (held ? d.by.y * z : 0), on ? 6 : 5, 0, Math.PI * 2);
+			ctx.fillStyle = on ? theme.accent : theme.handleFill;
+			ctx.strokeStyle = on ? theme.handleFill : theme.accent;
+			ctx.lineWidth = 1.5;
+			ctx.fill();
+			ctx.stroke();
+		}
+		ctx.restore();
+	}
+
 	private nodeOutline(id: string): Point[] {
 		const { editor } = this;
 		const n = editor.doc.must(id);
@@ -1406,7 +1445,7 @@ export class Renderer {
 
 		// Hover outline.
 		const hover = editor.hover;
-		const inspected = editor.inspectMode && editor.selection.length === 1 && editor.doc.nodes.has(editor.selection[0]) ? editor.selection[0] : null;
+		const inspected = (editor.inspectMode || (editor.measuring && !editor.activeDrag)) && editor.selection.length === 1 && editor.doc.nodes.has(editor.selection[0]) ? editor.selection[0] : null;
 		if (inspected) this.drawLayoutPreview(inspected, true);
 		if (hover && hover !== inspected && editor.doc.nodes.has(hover) && !editor.marquee) this.drawLayoutPreview(hover);
 		if (hover && !editor.selection.includes(hover) && editor.doc.nodes.has(hover) && !editor.marquee) {
@@ -1443,7 +1482,7 @@ export class Renderer {
 				ctx.stroke();
 			}
 			const locked = editor.selectedNodes().some((n) => n.locked);
-			if (!locked && editor.canEdit && editor.activeDrag !== "move") {
+			if (!locked && editor.canEdit && editor.activeDrag !== "move" && !editor.swapDrag) {
 				for (const h of selectionHandles(box)) {
 					ctx.save();
 					ctx.translate(h.p.x, h.p.y);
@@ -1464,6 +1503,7 @@ export class Renderer {
 				}
 			}
 			this.drawSizeBadge(box);
+			if (!editor.activeDrag || editor.swapDrag) this.drawSwap();
 		}
 
 		// Smart guides.

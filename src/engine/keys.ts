@@ -59,7 +59,7 @@ function changesLayers(e: KeyboardEvent, editor: Editor, key: string): boolean {
 		if (code === "KeyM") return e.ctrlKey && e.metaKey;
 		return code === "BracketRight" || code === "BracketLeft";
 	}
-	if (e.altKey) return some && ["KeyA", "KeyD", "KeyW", "KeyS", "KeyH", "KeyV"].includes(code);
+	if (e.altKey) return some && ["KeyA", "KeyD", "KeyW", "KeyS", "KeyH", "KeyV", "KeyX"].includes(code);
 	if (key === "Delete" || key === "Backspace") return some && !(editor.protoLink && editor.canLink);
 	if (key.startsWith("Arrow")) return some;
 	if (key === "Enter") return editor.selection.length === 1 && editor.doc.get(editor.selection[0])?.type === "text";
@@ -171,6 +171,7 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 			KeyV: "vcenter",
 		};
 		if (align[code]) return run(() => editor.align(align[code]));
+		if (code === "KeyX" && !e.shiftKey && editor.swapPair()) return run(() => editor.swapPositions());
 		return false;
 	}
 

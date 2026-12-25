@@ -1,11 +1,13 @@
 import { App, Notice, Scope, TFile, setIcon, setTooltip } from "obsidian";
 import type { Editor } from "../engine/editor";
+import type { DNode } from "../engine/types";
 import { apply, invert } from "../engine/geometry";
 import { type CommentPriority, type CommentThread, unsigned } from "../engine/comment-text";
 import { type LastWord, type Standing, lastWord, reviewOrder, standingOf } from "../engine/review";
 import { designContext, type NoteRef } from "../notes-context";
 import { deleteComment, makeComment, readComment, replyToComment, setPriority, setResolved } from "../comments";
 import { passThrough } from "./capture-surface";
+import { layerIcon } from "./layers";
 import { PopMenu } from "./popover";
 
 /** A rounded tag on a stem; its sharp corner, at (5, 27), is the point the comment is about. */
@@ -33,7 +35,7 @@ function markSvg(parent: HTMLElement): void {
 
 /**
  * A pin, the same shape for comments and requests. How it is filled says
- * where the thread stands: solid needs you, outlined is waiting, dashed is
+ * where the thread stands: solid needs you, the colours swapped is waiting or
  * not sent, grey is resolved. A sparkle in the corner marks agents.
  */
 export function drawPin(parent: HTMLElement, o: { n: number; standing: Standing; agent: boolean; label: string; at: { x: number; y: number }; selected?: boolean; open?: () => void }): HTMLElement {
@@ -54,10 +56,32 @@ export function drawPin(parent: HTMLElement, o: { n: number; standing: Standing;
 	return pin;
 }
 
+/** A layer's chip: its kind's icon and its name. */
+export function chip(parent: HTMLElement, n: DNode | undefined, id: string, tag: "span" | "button" = "span"): HTMLElement {
+	const c = parent.createEl(tag, { cls: "dc-mention", attr: { "data-layer": id } });
+	setIcon(c.createSpan({ cls: "dc-mention-icon" }), n ? layerIcon(n) : "circle-off");
+	c.createSpan({ text: n?.name ?? "Deleted layer" });
+	if (!n) c.addClass("is-missing");
+	return c;
+}
+
+/** How far right a box can go: the right panel covers the canvas's edge. */
+export function rightLimit(stage: HTMLElement): number {
+	return stage.clientWidth - 8 - (parseFloat(getComputedStyle(stage).getPropertyValue("--dc-inset-right")) || 0);
+}
+
+/** Puts a box beside a pin, on its right when there is room. Comments and requests share it, so switching between them doesn't move the box. */
+export function placeBeside(stage: HTMLElement, pop: HTMLElement, at: { x: number; y: number }): void {
+	const w = pop.offsetWidth;
+	const x = at.x + 28 + w <= rightLimit(stage) ? at.x + 28 : Math.max(8, at.x - 12 - w);
+	const y = Math.max(8, Math.min(at.y - 24, stage.clientHeight - pop.offsetHeight - 8));
+	pop.setCssStyles({ left: `${Math.round(x)}px`, top: `${Math.round(y)}px` });
+}
+
 /** The switch at the top of a new comment's box: who it is for. What was written goes along. */
 export function audienceSwitch(parent: HTMLElement, agent: boolean, change: () => void): void {
 	const seg = parent.createDiv({ cls: "dc-co-filter dc-co-audience", attr: { role: "group", "aria-label": "Who it is for" } });
-	for (const [label, on] of [["Comment", !agent], ["Ask an agent", agent]] as const) {
+	for (const [label, on] of [["Ask an agent", agent], ["Comment", !agent]] as const) {
 		const b = seg.createEl("button", { cls: "dc-co-filter-opt", text: label, attr: { "aria-pressed": String(on) } });
 		b.toggleClass("is-active", on);
 		if (!on) b.addEventListener("click", change);
@@ -340,7 +364,7 @@ export class CommentsLayer {
 		if (this.pop && this.openPath) {
 			const ref = this.refs.find((r) => r.path === this.openPath);
 			const p = ref && this.screenOf(ref);
-			if (p) this.placePop(this.pop, p);
+			if (p) placeBeside(this.stage, this.pop, p);
 		}
 	}
 
@@ -355,19 +379,9 @@ export class CommentsLayer {
 		this.compose(layer.id, { x: layer.width ? local.x / layer.width : 0.5, y: layer.height ? local.y / layer.height : 0.5 });
 	}
 
-	private placePop(pop: HTMLElement, at: { x: number; y: number }): void {
-		const room = this.stage.getBoundingClientRect();
-		const w = pop.offsetWidth || 340;
-		const h = pop.offsetHeight || 300;
-		const right = at.x + 30 + w <= room.width - 8;
-		const left = right ? at.x + 30 : Math.max(8, at.x - w - 12);
-		const top = Math.max(8, Math.min(at.y - 30, room.height - h - 8));
-		pop.setCssStyles({ left: `${left}px`, top: `${top}px` });
-	}
-
 	private makePop(cls: string): HTMLElement {
 		this.closePop();
-		const pop = this.stage.createDiv({ cls: `dc-co-pop ${cls}` });
+		const pop = this.stage.createDiv({ cls });
 		pop.addEventListener("pointerdown", (e) => e.stopPropagation());
 		pop.addEventListener("keydown", (e) => e.stopPropagation());
 		const away = (e: PointerEvent) => {
@@ -440,19 +454,22 @@ export class CommentsLayer {
 	}
 
 	/** An auto-growing box with a send arrow inside; ⌘↩ sends too. */
-	private writer(parent: HTMLElement, placeholder: string, send: (text: string) => Promise<void>, sendLabel?: string): HTMLTextAreaElement {
+	private writer(parent: HTMLElement, placeholder: string, send: (text: string) => Promise<void>): void {
 		const row = parent.createDiv({ cls: "dc-co-write" });
 		avatar(row, this.author() || "You");
 		const field = row.createDiv({ cls: "dc-co-field" });
 		const input = field.createEl("textarea", { attr: { placeholder, rows: "1" } });
-		const grow = () => {
+		this.takes(input, send);
+		this.iconButton(field, "arrow-up", "Send (⌘↩)", () => this.send?.()).addClass("dc-co-send");
+	}
+
+	/** Makes a text box grow with what is written, and sends it when asked. */
+	private takes(input: HTMLTextAreaElement, send: (text: string) => Promise<void>): void {
+		input.addEventListener("input", () => {
 			input.setCssStyles({ height: "auto" });
-			input.setCssStyles({ height: `${Math.min(140, input.scrollHeight)}px` });
-		};
-		input.addEventListener("input", grow);
-		const btn = sendLabel ? null : this.iconButton(field, "arrow-up", "Send (⌘↩)", () => go());
-		btn?.addClass("dc-co-send");
-		const go = () => {
+			input.setCssStyles({ height: `${Math.min(200, input.scrollHeight)}px` });
+		});
+		this.send = () => {
 			const text = input.value.trim();
 			if (!text) return input.focus();
 			input.disabled = true;
@@ -461,38 +478,45 @@ export class CommentsLayer {
 				new Notice(`Couldn't save the comment: ${err instanceof Error ? err.message : String(err)}`);
 			});
 		};
-		this.send = go;
-		return input;
 	}
 
-	/** Opens the box for a new comment on a layer, at a point given as fractions of its size. */
-	compose(layerId: string, at: { x: number; y: number }, words = ""): void {
+	/**
+	 * Opens the box for a new comment on a layer, at a point given as fractions of its size.
+	 * It is laid out as the box for asking an agent is; `swapped` when it takes over from that one.
+	 */
+	compose(layerId: string, at: { x: number; y: number }, words = "", swapped = false): void {
 		const n = this.editor.doc.get(layerId);
 		if (!n) return;
 		const screen = this.editor.worldToScreen(apply(this.editor.doc.worldMatrix(layerId), { x: at.x * n.width, y: at.y * n.height }));
-		const pop = this.makePop("is-composer");
+		const pop = this.makePop("dc-ask-pop is-composer");
+		pop.setAttrs({ role: "dialog", "aria-label": "New comment" });
 		const ghost = drawPin(this.pinsEl, { n: 0, standing: "yours", agent: false, label: "", at: screen });
 		ghost.addClass("is-ghost");
+		pop.toggleClass("is-swapped", swapped);
+		ghost.toggleClass("is-swapped", swapped);
 		this.popCleanup.push(() => ghost.remove());
-		const head = pop.createDiv({ cls: "dc-co-head" });
 		if (this.agents?.can())
-			audienceSwitch(head, false, () => {
+			audienceSwitch(pop.createDiv({ cls: "dc-ask-for" }), false, () => {
 				const text = input.value;
 				this.closePop();
 				this.agents?.switchTo(layerId, at, text);
 			});
-		else head.createSpan({ cls: "dc-co-pos", text: "New comment" });
-		const acts = head.createDiv({ cls: "dc-co-acts" });
-		this.iconButton(acts, "x", "Cancel (Esc)", () => this.closePop());
-		this.band(pop, layerId);
-		let priority: CommentPriority | null = null;
-		const body = pop.createDiv({ cls: "dc-co-compose" });
+		const head = pop.createDiv({ cls: "dc-ask-head" });
+		setIcon(head.createSpan({ cls: "dc-ask-head-icon" }), "message-circle");
+		head.createSpan({ cls: "dc-ask-about-label", text: "About" });
+		chip(head.createDiv({ cls: "dc-ask-about" }), n, layerId);
+		const close = head.createEl("button", { cls: "dc-ask-icon-btn clickable-icon", attr: { "aria-label": "Cancel (Esc)" } });
+		setIcon(close, "x");
+		close.addEventListener("click", () => this.closePop());
 		// No name yet: ask for one here, once, so the comment is signed.
 		let nameInput: HTMLInputElement | null = null;
 		if (!this.author()) {
-			nameInput = body.createEl("input", { cls: "dc-co-name-input", attr: { type: "text", placeholder: "Your name (so others know who wrote this)", "aria-label": "Your name", spellcheck: "false" } });
+			nameInput = pop.createEl("input", { cls: "dc-co-name-input", attr: { type: "text", placeholder: "Your name (so others know who wrote this)", "aria-label": "Your name", spellcheck: "false" } });
 		}
-		const input = this.writer(body, "Add a comment", async (text) => {
+		const field = pop.createDiv({ cls: "dc-ask-field" });
+		const input = field.createEl("textarea", { cls: "dc-ask-input", attr: { placeholder: "Add a comment", rows: "1" } });
+		let priority: CommentPriority | null = null;
+		this.takes(input, async (text) => {
 			const file = this.file();
 			if (!file) return;
 			const typed = nameInput?.value.trim();
@@ -502,21 +526,31 @@ export class CommentsLayer {
 			// Commenting stays on, ready for the next one; Escape or another tool ends it.
 			this.closePop();
 			this.agents?.posted();
-		}, "Comment");
-		input.value = words;
-		const foot = pop.createDiv({ cls: "dc-co-foot" });
-		const pris = foot.createDiv({ cls: "dc-co-pri-pick" });
+		});
+		const bar = field.createDiv({ cls: "dc-ask-bar" });
+		const pris = bar.createDiv({ cls: "dc-co-pri-pick", attr: { role: "group", "aria-label": "Priority" } });
 		for (const p of PRIORITIES) {
 			const b = priorityPill(pris, p.level, "button");
 			b.addClass("is-option");
+			b.setAttr("aria-pressed", "false");
 			b.addEventListener("click", () => {
 				priority = priority === p.level ? null : p.level;
-				for (const el of Array.from(pris.children)) el.toggleClass("is-on", (el as HTMLElement).dataset.level === priority);
+				for (const el of Array.from(pris.children)) {
+					const on = (el as HTMLElement).dataset.level === priority;
+					el.toggleClass("is-on", on);
+					el.setAttr("aria-pressed", String(on));
+				}
 			});
 		}
-		const submit = foot.createEl("button", { cls: "mod-cta dc-co-primary", text: "Comment" });
+		const submit = bar.createEl("button", { cls: "dc-ask-send", attr: { "aria-label": "Comment" } });
+		setIcon(submit, "arrow-up");
+		setTooltip(submit, "Comment (⌘↩)");
 		submit.addEventListener("click", () => this.send?.());
-		this.placePop(pop, screen);
+		if (words) {
+			input.value = words;
+			input.trigger("input");
+		}
+		placeBeside(this.stage, pop, screen);
 		input.focus();
 	}
 
@@ -526,7 +560,7 @@ export class CommentsLayer {
 		if (bringIntoView) this.bringIntoView(ref);
 		const thread = await readComment(this.app, file);
 		const index = this.refs.findIndex((r) => r.path === ref.path);
-		const pop = this.makePop("is-thread");
+		const pop = this.makePop("dc-co-pop is-thread");
 		this.openPath = ref.path;
 		this.lastPath = ref.path;
 
@@ -637,7 +671,7 @@ export class CommentsLayer {
 
 		this.schedule();
 		const p = this.screenOf(ref);
-		if (p) this.placePop(pop, p);
+		if (p) placeBeside(this.stage, pop, p);
 	}
 
 	/** Pans the view to a pin that is off screen, switching page when it is on another. */

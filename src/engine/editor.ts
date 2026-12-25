@@ -20,6 +20,7 @@ import { applyConstraints } from "./constraints";
 import { applyVariables, unbindEdited, collections, defaultCollection, findVariable, variableHolder } from "./variables";
 import { ImageSource } from "./images";
 import { ShaderSource } from "./shader";
+import type { SwapDrag } from "./swap";
 import { LayoutSlot, defaultLayout, hasLayout, settleLayout, sizingOf } from "./layout";
 import { TextMeasurer, fittedTextSize } from "./text";
 import type { PenOverlay } from "./pen";
@@ -157,6 +158,8 @@ export class Editor {
 	cropId: string | null = null;
 	/** Inspecting: distances to the hovered layer show without holding Alt. */
 	inspectMode = false;
+	/** Alt is held to measure, in any mode. */
+	measuring = false;
 	/** The mode in use: it decides what the user can change on the canvas. Agents and other commands are not held to it. */
 	panelMode: EditorMode = "design";
 	/** Prototype links are drawn for the whole page, not only the selection's. */
@@ -230,6 +233,9 @@ export class Editor {
 	}
 	/** The kind of pointer drag running, for overlays that change during it. */
 	activeDrag: string | null = null;
+	/** The swap dot under the pointer, and the swap being dragged. */
+	swapHover: string | null = null;
+	swapDrag: SwapDrag | null = null;
 	/** The pen's path and points while drawing or editing one, for the overlay. */
 	pen: PenOverlay | null = null;
 	/** Layers being dragged out of an auto-layout flow; layout skips them. */
@@ -1677,6 +1683,74 @@ export class Editor {
 	}
 
 	/** Spaces three or more layers evenly between the outermost two. */
+	/** The two selected layers, when they can trade places. */
+	swapPair(): [DNode, DNode] | null {
+		const ids = this.topSelection();
+		if (ids.length !== 2) return null;
+		const [a, b] = ids.map((id) => this.doc.must(id));
+		if (a.locked || b.locked) return null;
+		// Inside an instance the order comes from its component; only free layers there can move.
+		const fixed = (n: DNode) => !!n.sourceId && instanceRootOf(this.doc, n.id) !== null && !n.instanceOf;
+		if ((fixed(a) || fixed(b)) && (a.parent !== b.parent || this.inFlow(a) || this.inFlow(b))) return null;
+		return [a, b];
+	}
+
+	private inFlow(n: DNode): boolean {
+		return hasLayout(this.doc.get(n.parent)) && !n.absolute;
+	}
+
+	/**
+	 * Two layers trade places. Side by side, they keep the space they take up
+	 * together and the gap between them; in auto layout they trade their order;
+	 * in different frames each goes to the other's frame.
+	 */
+	swapPositions(): void {
+		const pair = this.swapPair();
+		if (!pair) return;
+		const [a, b] = pair;
+		const boxA = this.doc.worldBounds(a.id);
+		const boxB = this.doc.worldBounds(b.id);
+		const flowA = this.inFlow(a);
+		const flowB = this.inFlow(b);
+		const parents = [a.parent as string, b.parent as string];
+		this.transact("Swap positions", (tx) => {
+			if (a.parent === b.parent && !flowA && !flowB) {
+				// Mirrored within the space both take up; lined-up edges stay lined up.
+				const shift = (p: number, w: number, q: number, v: number): [number, number] => {
+					if (Math.abs(p - q) < 0.5 || Math.abs(p + w - q - v) < 0.5) return [0, 0];
+					const ends = Math.min(p, q) + Math.max(p + w, q + v);
+					return [ends - w - 2 * p, ends - v - 2 * q];
+				};
+				const [ax, bx] = shift(boxA.x, boxA.width, boxB.x, boxB.width);
+				const [ay, by] = shift(boxA.y, boxA.height, boxB.y, boxB.height);
+				this.moveBy(tx, [a.id], { x: ax, y: ay });
+				this.moveBy(tx, [b.id], { x: bx, y: by });
+			} else {
+				const at = (id: string, parent: string) => this.doc.must(parent).children.indexOf(id);
+				const [i, j] = [at(a.id, parents[0]), at(b.id, parents[1])];
+				if (parents[0] === parents[1]) {
+					tx.mutate(parents[0], (p) => {
+						[p.children[i], p.children[j]] = [p.children[j], p.children[i]];
+					});
+				} else {
+					tx.reparent(a.id, parents[1], j);
+					tx.reparent(b.id, parents[0], i);
+				}
+				const [absA, absB] = [a.absolute, b.absolute];
+				tx.update(a.id, { absolute: absB });
+				tx.update(b.id, { absolute: absA });
+				// Auto layout places what it holds; anything else goes to the corner the other one had.
+				const to = (id: string, box: Rect) => {
+					const now = this.doc.worldBounds(id);
+					this.moveBy(tx, [id], { x: box.x - now.x, y: box.y - now.y });
+				};
+				if (!flowB) to(a.id, boxB);
+				if (!flowA) to(b.id, boxA);
+			}
+			this.refitGroups(tx, [...parents, a.id, b.id]);
+		});
+	}
+
 	distribute(axis: "x" | "y"): void {
 		const ids = this.topSelection();
 		if (ids.length < 3) return;

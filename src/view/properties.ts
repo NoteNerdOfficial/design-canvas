@@ -321,6 +321,7 @@ const SHORTCUTS: Record<string, [string, string[], string?][]> = {
 		["Create component", ["⌥ ⌘ K"]],
 		["Detach instance", ["⌥ ⌘ B"]],
 		["Flip", ["⇧ H", "⇧ V"]],
+		["Swap positions", ["⌥ X"], "Two selected layers trade places. Or drag the dot in the middle of one onto the other."],
 		["Paste to replace", ["⇧ ⌘ R"]],
 		["Crop image", ["double-click"], "Drag the image inside its shape, scale it by the corners, Enter to finish."],
 	],
@@ -328,7 +329,7 @@ const SHORTCUTS: Record<string, [string, string[], string?][]> = {
 		["Inside groups", ["⌘ click"]],
 		["Children", ["Enter"]],
 		["Parent", ["Esc"]],
-		["Measure distances", ["⌥ hover"]],
+		["Measure distances", ["⌥ hover"], "Also shows a frame's padding and gaps, and the space between two layers."],
 		["Find layers and text", ["⌘ F"]],
 	],
 	View: [
@@ -516,6 +517,7 @@ export class PropertiesPanel {
 		if (mode === "inspect") {
 			this.renderInspect();
 			this.renderCode(nodes);
+			this.renderCss();
 			this.renderExport(nodes);
 			return;
 		}
@@ -605,6 +607,13 @@ export class PropertiesPanel {
 			["vcenter", "align-center-horizontal", "Align vertical centres (⌥V)"],
 			["bottom", "align-end-horizontal", "Align bottom (⌥S)"],
 		]);
+		if (ed.swapPair()) {
+			const b = body.createEl("button", { cls: "dc-btn dc-wide dc-swap" });
+			setIcon(b.createSpan({ cls: "dc-btn-icon" }), "arrow-left-right");
+			b.createSpan({ text: "Swap positions" });
+			setTooltip(b, "The two layers trade places (⌥X)");
+			b.addEventListener("click", () => ed.swapPositions());
+		}
 		if (ed.topSelection().length >= 3) {
 			const g = body.createDiv({ cls: "dc-align-row" }).createDiv({ cls: "dc-button-group" });
 			iconButton(g, "align-horizontal-distribute-center", "Distribute horizontally", () => ed.distribute("x"));
@@ -1017,9 +1026,7 @@ export class PropertiesPanel {
 	/** Exports each selected layer as its own file. */
 	private renderExport(nodes: DNode[]): void {
 		const body = this.section("Export");
-		// One line in Design; Dev, where exporting is the job, names what it will save.
-		const compact = this.editor.canEdit;
-		const row = body.createDiv({ cls: compact ? "dc-export-line" : "dc-grid2" });
+		const row = body.createDiv({ cls: "dc-grid2" });
 		const scale = dropdown<string>(
 			row,
 			["0.5", "1", "2", "3", "4"].map((v) => ({ value: v, label: `${v}x` })),
@@ -1049,9 +1056,8 @@ export class PropertiesPanel {
 		const count = this.editor.topSelection().length || nodes.length;
 		// Several layers make one PDF, a page each; other formats save a file each.
 		const label = () => (count > 1 ? (PropertiesPanel.exportFormat === "pdf" ? `Export ${count} pages as one PDF` : `Export ${count} layers`) : `Export ${nodes[0]?.name ?? "layer"}`);
-		const b = compact ? row.createEl("button", { cls: "dc-btn", text: "Export" }) : body.createEl("button", { cls: "dc-btn dc-wide", text: label() });
-		relabel = () => (compact ? setTooltip(b, label()) : b.setText(label()));
-		relabel();
+		const b = body.createEl("button", { cls: "dc-btn dc-wide", text: label() });
+		relabel = () => b.setText(label());
 		b.addEventListener("click", () => this.host.exportLayers(PropertiesPanel.exportScale, PropertiesPanel.exportFormat));
 	}
 
@@ -1557,14 +1563,6 @@ export class PropertiesPanel {
 						row.addEventListener("click", () => copy(r.value, r.label.toLowerCase()));
 					}
 				}
-				const css = single ? ownCss(ed.doc, single) : "";
-				if (css) {
-					const sec = wrap.createDiv({ cls: "dc-section" });
-					const head = sec.createDiv({ cls: "dc-section-header" });
-					head.createSpan({ cls: "dc-section-title", text: "CSS" });
-					iconButton(head.createDiv({ cls: "dc-section-actions" }), "copy", "Copy CSS", () => copy(css, "CSS"));
-					sec.createEl("pre", { cls: "dc-inspect-css" }).createEl("code", { text: css });
-				}
 			},
 		};
 		f.update();
@@ -1644,6 +1642,30 @@ export class PropertiesPanel {
 				label.toggleClass("is-mixed", !style);
 				changed.toggle(differs);
 				row.toggle(!!style || id === null || sharedStyles(ed.doc, kind).length > 0 || (kind === "text" ? nodes.length === 1 : nodes.length === 1 && nodes[0].effects.length > 0));
+			},
+		};
+		f.update();
+		this.add(f);
+	}
+
+	/** The selected layer's own CSS, for one layer. */
+	private renderCss(): void {
+		const wrap = this.el.createDiv();
+		const f: Field = {
+			el: wrap,
+			update: () => {
+				wrap.empty();
+				const now = this.nodes();
+				const css = now.length === 1 ? ownCss(this.editor.doc, now[0].id) : "";
+				if (!css) return;
+				const sec = wrap.createDiv({ cls: "dc-section" });
+				const head = sec.createDiv({ cls: "dc-section-header" });
+				head.createSpan({ cls: "dc-section-title", text: "CSS" });
+				iconButton(head.createDiv({ cls: "dc-section-actions" }), "copy", "Copy CSS", () => {
+					void navigator.clipboard.writeText(css);
+					new Notice("Copied CSS");
+				});
+				sec.createEl("pre", { cls: "dc-inspect-css" }).createEl("code", { text: css });
 			},
 		};
 		f.update();

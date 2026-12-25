@@ -5,6 +5,7 @@ import { Matrix, Point, Rect, apply, applyVector, invert, matrixRotation, rectFr
 import { Handle, Renderer, selectionBox, selectionHandles } from "./render";
 import { dropTarget, hasLayout, sizingOf } from "./layout";
 import { Edge, measureBetween, snapRect } from "./snap";
+import { inside, swapHandleAt } from "./swap";
 import { PenController } from "./pen";
 import { CropController, imageFillOf } from "./crop";
 import { ProtoEditor } from "./proto-edit";
@@ -50,6 +51,8 @@ type Drag =
 			targets: Rect[];
 	  }
 	| { kind: "rotate"; center: Point; startAngle: number; items: { id: string; world: Matrix; rot: number }[] }
+	/** A selected layer's dot, dragged onto the other one to swap them. */
+	| { kind: "swap"; id: string; other: string; start: Point; startScreen: Point }
 	| { kind: "line-end"; id: string; fixed: Point; end: 0 | 1 }
 	| { kind: "create"; type: NodeType; tool: Tool; start: Point; startScreen: Point; id: string | null };
 
@@ -205,6 +208,8 @@ export class Interaction {
 		const { handle, rotate } = this.handleAt(screen);
 		if (handle) return this.setCursor(handle.kind.startsWith("end") ? "crosshair" : this.resizeCursor(handle));
 		if (rotate) return this.setCursor(ROTATE_CURSOR);
+		if (ed.swapDrag) return this.setCursor("grabbing");
+		if (swapHandleAt(ed, screen)) return this.setCursor("grab");
 		const proto = this.proto.cursor(screen);
 		if (proto) return this.setCursor(proto);
 		if (ed.flowMarkAt(screen)) return this.setCursor("pointer");
@@ -240,11 +245,16 @@ export class Interaction {
 
 	// ------------------------------------------------------------ measuring
 
-	private altHeld = false;
-
-	/** Holding Alt with a selection shows distances to the hovered layer or the parent frame. */
+	/**
+	 * Holding Alt with a selection shows what Dev does: distances to the hovered
+	 * layer or the parent frame, the space between two layers, and a frame's
+	 * padding and gaps.
+	 */
 	setAlt(down: boolean): void {
-		this.altHeld = down;
+		if (this.editor.measuring !== down) {
+			this.editor.measuring = down;
+			this.editor.emit("overlay");
+		}
 		this.updateMeasure();
 	}
 
@@ -253,8 +263,9 @@ export class Interaction {
 		let measures: typeof ed.measures = [];
 		let target: string | null = null;
 		const box = ed.selection.length && ed.selection.every((id) => ed.doc.nodes.has(id)) ? ed.selectionBounds() : null;
-		if ((this.altHeld || ed.inspectMode) && !this.drag && box && selects(ed.tool) && !ed.editingTextId) {
-			const pair = ed.inspectMode && ed.selection.length === 2 ? ed.selection : null;
+		const on = ed.measuring || ed.inspectMode;
+		if (on && !this.drag && box && selects(ed.tool) && !ed.editingTextId) {
+			const pair = ed.selection.length === 2 ? ed.selection : null;
 			if (ed.hover && !ed.selection.includes(ed.hover) && ed.doc.nodes.has(ed.hover)) target = ed.hover;
 			else if (pair) measures = measureBetween(ed.doc.worldBounds(pair[0]), ed.doc.worldBounds(pair[1]));
 			else {
@@ -337,6 +348,12 @@ export class Interaction {
 		const { handle, rotate } = this.handleAt(screen);
 		if (handle) return this.startResize(handle, world);
 		if (rotate) return this.startRotate(world);
+		// With a key held, a press there is for the layer: adding to the selection, copying it, reaching inside it.
+		const swap = e.shiftKey || e.altKey || e.metaKey || e.ctrlKey ? null : swapHandleAt(ed, screen);
+		if (swap) {
+			this.drag = { kind: "swap", id: swap.id, other: swap.other, start: world, startScreen: screen };
+			return;
+		}
 
 		const label = ed.labelAt(screen);
 		const deep = e.metaKey || (e.ctrlKey && !e.altKey);
@@ -499,6 +516,14 @@ export class Interaction {
 			case "line-end":
 				this.dragLineEnd(d, world, e);
 				break;
+			case "swap":
+				if (!ed.swapDrag && Math.hypot(screen.x - d.startScreen.x, screen.y - d.startScreen.y) < 3) break;
+				ed.activeDrag = "swap";
+				ed.hover = null;
+				ed.swapDrag = { id: d.id, other: d.other, by: { x: world.x - d.start.x, y: world.y - d.start.y }, over: inside(world, ed.doc.worldBounds(d.other)) };
+				this.setCursor("grabbing");
+				ed.emit("overlay");
+				break;
 			case "create":
 				this.dragCreate(d, world, screen, e);
 				break;
@@ -507,6 +532,11 @@ export class Interaction {
 
 	private updateHover(screen: Point, world: Point, e: PointerEvent): void {
 		const ed = this.editor;
+		const dot = ed.spacePan ? null : (swapHandleAt(ed, screen)?.id ?? null);
+		if (dot !== ed.swapHover) {
+			ed.swapHover = dot;
+			ed.emit("overlay");
+		}
 		let hover: string | null = null;
 		let label: string | null = null;
 		if (selects(ed.tool) && !ed.spacePan) {
@@ -522,8 +552,7 @@ export class Interaction {
 			ed.hoverFrameMark = mark;
 			ed.emit("overlay");
 		}
-		this.altHeld = e.altKey;
-		this.updateMeasure();
+		this.setAlt(e.altKey);
 		this.updateCursor(screen);
 	}
 
@@ -888,6 +917,12 @@ export class Interaction {
 					ed.select([d.clickTarget]);
 				}
 				break;
+			case "swap": {
+				const swap = ed.swapDrag?.over;
+				ed.swapDrag = null;
+				if (swap) ed.swapPositions();
+				break;
+			}
 			case "resize":
 			case "rotate":
 			case "line-end":
@@ -925,6 +960,7 @@ export class Interaction {
 		const d = this.drag;
 		this.drag = null;
 		this.editor.activeDrag = null;
+		this.editor.swapDrag = null;
 		this.editor.marquee = null;
 		if (d && d.kind !== "pan" && d.kind !== "marquee") this.editor.cancel();
 		this.editor.emit("overlay");
@@ -935,11 +971,12 @@ export class Interaction {
 		if (!this.drag) return;
 		this.drag = null;
 		this.editor.activeDrag = null;
+		this.editor.swapDrag = null;
 		this.editor.marquee = null;
 		this.editor.emit("overlay");
 	}
 
-		/** Escape during a drag puts everything back. */
+	/** Escape during a drag puts everything back. */
 	abortDrag(): boolean {
 		if (!this.drag) return false;
 		this.cancelDrag();

@@ -1181,18 +1181,13 @@ export class DesignView extends TextFileView {
 		});
 		insert.setAttr("aria-label", "Insert");
 		this.insertButton = insert;
-		modes = "";
-		sep();
-		button("search", "Find (⌘F)", () => this.openFind());
-		modes = "design dev";
-		button("history", "Version history", () => this.showHistory());
+		// What each mode is for sits in the middle, between moving around and looking things up.
 		modes = "review";
 		sep();
 		this.commentButton = button("message-circle", "Comment, or ask an agent (C)", () => {
 			this.setCommenting(!this.comments?.active);
 			this.canvasEl?.focus();
 		});
-		sep();
 		button("chevron-left", "Previous open comment", () => this.comments?.step(-1));
 		button("chevron-right", "Next open comment", () => this.comments?.step(1));
 		this.pinsButton = button("eye", "Show or hide pins (⇧C)", () => this.togglePins());
@@ -1222,6 +1217,11 @@ export class DesignView extends TextFileView {
 		button("copy", "Copy the selection's CSS", () => this.copySelectionCss());
 		button("code-xml", "Show the code", () => this.showCode());
 		button("download", "Export the selection", () => this.exportFromToolbar());
+		modes = "";
+		sep();
+		button("search", "Find (⌘F)", () => this.openFind());
+		modes = "design dev";
+		button("history", "Version history", () => this.showHistory());
 		this.updateToolbar();
 		this.applyToolbarDock();
 	}
@@ -1573,14 +1573,21 @@ export class DesignView extends TextFileView {
 
 	/** The mode switch, on the canvas at the top: Design, Prototype, Review and Dev. */
 	private modeSwitch: HTMLElement | null = null;
+	/** The pill behind the mode in use, which glides from one to the next. */
+	private modePill: HTMLElement | null = null;
 
 	private buildModeSwitch(stage: HTMLElement): void {
 		if (this.viewer) return;
 		const el = stage.createDiv({ cls: "dc-modes", attr: { role: "tablist", "aria-label": "Mode" } });
 		this.modeSwitch = el;
+		this.modePill = el.createDiv({ cls: "dc-mode-pill is-still", attr: { "aria-hidden": "true" } });
+		// A name hidden in a narrow tab, or a count, changes the buttons' widths: the pill follows at once.
+		const sizes = new ResizeObserver(() => this.placeModePill(true));
+		this.register(() => sizes.disconnect());
 		MODES.forEach((m, i) => {
 			const b = el.createEl("button", { cls: "dc-mode", attr: { role: "tab" } });
 			b.dataset.mode = m.mode;
+			sizes.observe(b);
 			setIcon(b.createSpan({ cls: "dc-mode-icon" }), m.icon);
 			b.createSpan({ cls: "dc-mode-label", text: m.label });
 			b.createSpan({ cls: "dc-mode-count is-hidden" });
@@ -1599,7 +1606,7 @@ export class DesignView extends TextFileView {
 		const root = this.modeSwitch?.closest<HTMLElement>(".dc-root");
 		const name = MODES.find((m) => m.mode === mode)?.id ?? "design";
 		if (root) root.dataset.mode = name;
-		for (const b of Array.from(this.modeSwitch?.children ?? []) as HTMLElement[]) {
+		for (const b of Array.from(this.modeSwitch?.querySelectorAll<HTMLElement>(".dc-mode") ?? [])) {
 			const on = b.dataset.mode === mode;
 			b.toggleClass("is-active", on);
 			b.setAttr("aria-selected", String(on));
@@ -1612,6 +1619,19 @@ export class DesignView extends TextFileView {
 				count?.setText(n > 99 ? "99+" : String(n));
 			}
 		}
+		this.placeModePill(false);
+	}
+
+	/** Puts the pill behind the mode in use; `still` when it shouldn't glide there. */
+	private placeModePill(still: boolean): void {
+		const on = this.modeSwitch?.querySelector<HTMLElement>(".dc-mode.is-active");
+		const left = `${on?.offsetLeft ?? 0}px`;
+		const width = `${on?.offsetWidth ?? 0}px`;
+		const pill = this.modePill;
+		// Hidden, as in a tab at the back: there is nothing to measure.
+		if (!pill || !on?.offsetWidth || (pill.style.left === left && pill.style.width === width)) return;
+		pill.toggleClass("is-still", still || !pill.style.width);
+		pill.setCssStyles({ left, width });
 	}
 
 	play(from?: string): void {
@@ -1829,7 +1849,7 @@ export class DesignView extends TextFileView {
 			},
 			commentInstead: (layer, at, text) => {
 				this.askAgent = false;
-				this.comments?.compose(layer, at, text);
+				this.comments?.compose(layer, at, text, true);
 			},
 			closeComment: () => this.comments?.closePop(),
 			added: () => this.showInList(true),
@@ -2238,10 +2258,11 @@ export class DesignView extends TextFileView {
 			menu.addItem((i) => i.setTitle("Delete").setHint("⌫").setIcon("trash-2").onClick(() => ed.deleteSelection()));
 			menu.addSeparator();
 			menu.addHeading("Arrange");
-			menu.addItem((i) => i.setTitle("Bring to front").setHint("⌘⌥]").onClick(() => ed.reorder("front")));
-			menu.addItem((i) => i.setTitle("Bring forward").setHint("⌘]").onClick(() => ed.reorder("forward")));
-			menu.addItem((i) => i.setTitle("Send backward").setHint("⌘[").onClick(() => ed.reorder("backward")));
-			menu.addItem((i) => i.setTitle("Send to back").setHint("⌘⌥[").onClick(() => ed.reorder("back")));
+			if (ed.swapPair()) menu.addItem((i) => i.setTitle("Swap positions").setHint("⌥X").setIcon("arrow-left-right").onClick(() => ed.swapPositions()));
+			menu.addItem((i) => i.setTitle("Bring to front").setHint("⌘⌥]").setIcon("bring-to-front").onClick(() => ed.reorder("front")));
+			menu.addItem((i) => i.setTitle("Bring forward").setHint("⌘]").setIcon("arrow-up").onClick(() => ed.reorder("forward")));
+			menu.addItem((i) => i.setTitle("Send backward").setHint("⌘[").setIcon("arrow-down").onClick(() => ed.reorder("backward")));
+			menu.addItem((i) => i.setTitle("Send to back").setHint("⌘⌥[").setIcon("send-to-back").onClick(() => ed.reorder("back")));
 			menu.addSeparator();
 			menu.addHeading("Group and combine");
 			menu.addItem((i) => i.setTitle("Group selection").setHint("⌘G").setIcon("group").onClick(() => ed.groupSelection()));

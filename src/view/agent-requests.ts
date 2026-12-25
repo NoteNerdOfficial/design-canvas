@@ -6,7 +6,7 @@ import { type AgentRequest, type Attachment, type PromptItem, type RequestPart, 
 import { makeComment, markForAgent, readComment, replyToComment } from "../comments";
 import type { NoteRef } from "../notes-context";
 import { passThrough } from "./capture-surface";
-import { audienceSwitch, drawPin } from "./comments-layer";
+import { audienceSwitch, chip, drawPin, placeBeside, rightLimit } from "./comments-layer";
 import { layerIcon } from "./layers";
 import { type DropdownOption, PopMenu, dropdown } from "./popover";
 
@@ -119,15 +119,6 @@ function newId(): string {
 	const b = new Uint8Array(6);
 	window.crypto.getRandomValues(b);
 	return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
-}
-
-/** A layer's chip: its kind's icon and its name. */
-function chip(parent: HTMLElement, n: DNode | undefined, id: string, tag: "span" | "button" = "span"): HTMLElement {
-	const c = parent.createEl(tag, { cls: "dc-mention", attr: { "data-layer": id } });
-	setIcon(c.createSpan({ cls: "dc-mention-icon" }), n ? layerIcon(n) : "circle-off");
-	c.createSpan({ text: n?.name ?? "Deleted layer" });
-	if (!n) c.addClass("is-missing");
-	return c;
 }
 
 /**
@@ -508,6 +499,8 @@ export class AgentRequests {
 	/** Opens the box pinned to a layer, with words already written. */
 	askOn(layer: string, at: { x: number; y: number }, text: string): void {
 		this.compose([layer], { layer, ...at }, undefined, text ? [text] : []);
+		// It takes over from the comment box, so it doesn't arrive again.
+		this.pop?.addClass("is-swapped");
 	}
 
 	/** The request waiting on a comment, if there is one. */
@@ -760,29 +753,19 @@ export class AgentRequests {
 		const pop = this.pop;
 		const d = this.draft;
 		if (!pop || !d) return;
+		const at = d.pin ? this.pinPoint(d) : null;
+		if (at) return placeBeside(this.stage, pop, at);
 		const ed = this.editor;
 		const room = this.stage.getBoundingClientRect();
 		const w = pop.offsetWidth || 320;
 		const h = pop.offsetHeight || 200;
-		let x: number;
-		let y: number;
-		let leftEdge: number;
-		const p = d.pin ? this.pinPoint(d) : null;
-		if (p) {
-			x = p.x + 28;
-			y = p.y - 24;
-			leftEdge = p.x - 12;
-		} else {
-			const b = unionRects(d.about.filter((id) => ed.doc.get(id)).map((id) => ed.doc.worldBounds(id)));
-			const tl = b ? ed.worldToScreen({ x: b.x, y: b.y }) : { x: room.width / 2, y: 80 };
-			const tr = b ? ed.worldToScreen({ x: b.x + b.width, y: b.y }) : tl;
-			x = tr.x + 44;
-			y = tr.y;
-			leftEdge = tl.x - 12;
-		}
+		const b = unionRects(d.about.filter((id) => ed.doc.get(id)).map((id) => ed.doc.worldBounds(id)));
+		const tl = b ? ed.worldToScreen({ x: b.x, y: b.y }) : { x: room.width / 2, y: 80 };
+		const tr = b ? ed.worldToScreen({ x: b.x + b.width, y: b.y }) : tl;
+		let x = tr.x + 44;
+		let y = tr.y;
 		// The right panel covers the canvas's right edge: keep clear of it.
-		const rightLimit = room.width - 8 - (parseFloat(getComputedStyle(this.stage).getPropertyValue("--dc-inset-right")) || 0);
-		if (x + w > rightLimit) x = Math.max(8, leftEdge - w);
+		if (x + w > rightLimit(this.stage)) x = Math.max(8, tl.x - 12 - w);
 		y = Math.max(8, Math.min(y, room.height - h - 8));
 		pop.setCssStyles({ left: `${Math.round(x)}px`, top: `${Math.round(y)}px` });
 	}
