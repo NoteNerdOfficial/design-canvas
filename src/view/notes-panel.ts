@@ -1,4 +1,3 @@
-import { parseThread, unsigned } from "../engine/comment-text";
 import { App, FuzzySuggestModal, Keymap, Menu, Notice, PaneType, TFile, TFolder, WorkspaceLeaf, normalizePath, setIcon, setTooltip } from "obsidian";
 import { DEFAULT_DECISION_TEMPLATE, type DecisionBody, fillDecisionBody, fillDecisionTemplate } from "../engine/decision-template";
 import type { Editor } from "../engine/editor";
@@ -13,15 +12,6 @@ import { PopMenu } from "./popover";
  */
 export class NotesPanel {
 	private visible = false;
-	/** Shows a comment's thread at its pin. */
-	onComment: (path: string) => void = () => {};
-	/** Whether comment pins are hidden on the canvas, and the way to change it, for the Comments tab's eye. */
-	pinsHidden: () => boolean = () => false;
-	setPinsShown: (show: boolean) => void = () => {};
-	/** Who new comments are signed as, and whether that name came from Git rather than being set here. */
-	author: () => { name: string; fromGit: boolean } = () => ({ name: "", fromGit: false });
-	setAuthor: (name: string) => Promise<void> = async () => {};
-	private editingName = false;
 	private frame = 0;
 	private signature = "";
 
@@ -35,11 +25,8 @@ export class NotesPanel {
 		private readonly onNewDecision: (frame: string | null) => void,
 		/** The folder decision templates are kept in. */
 		private readonly templateFolder: () => string,
-		/** Notes shows decisions and the notes around the design; Comments shows its comment threads. */
-		private readonly kind: "notes" | "comments" = "notes",
 	) {
 		el.addClass("dc-notes");
-		if (kind === "comments") el.addClass("dc-comments-tab");
 	}
 
 	setVisible(v: boolean): void {
@@ -67,7 +54,6 @@ export class NotesPanel {
 	private render(): void {
 		const file = this.file();
 		if (!file) return;
-		if (this.kind === "comments") return this.renderComments(file);
 		const ed = this.editor;
 		const scope = this.scope();
 		const ctx = designContext(this.app, file, ed.doc, scope);
@@ -98,164 +84,6 @@ export class NotesPanel {
 		this.group("Decisions", "scale", ctx.decisions);
 		this.group("Used in", "file-text", ctx.usedIn);
 		this.group("Linked from layers", "link", ctx.fromLayers);
-	}
-
-	/** The Comments tab: every thread on the design, whatever is selected. */
-	private renderComments(file: TFile): void {
-		const refs = designContext(this.app, file, this.editor.doc, null).comments;
-		const sig = JSON.stringify([this.commentFilter, this.pinsHidden(), refs, this.author(), this.editingName]);
-		if (sig === this.signature) return;
-		this.signature = sig;
-		this.el.empty();
-		this.identity();
-		if (!refs.length) {
-			const empty = this.el.createDiv({ cls: "dc-notes-empty dc-co-start" });
-			setIcon(empty.createDiv({ cls: "dc-co-start-icon" }), "message-circle");
-			empty.createDiv({ cls: "dc-co-start-title", text: "No comments yet" });
-			empty.createDiv({ cls: "dc-co-start-text", text: "Press C, then click a layer to pin a comment to it. Each one is a note beside the design, so agents and teammates can reply." });
-			return;
-		}
-		this.comments(refs);
-	}
-
-	/**
-	 * Who new comments are signed as, at the top of the tab. Designs are often
-	 * shared through a synced vault or a Git repository, so a name tells others
-	 * who wrote what. Without one, it asks inline.
-	 */
-	private identity(): void {
-		const { name, fromGit } = this.author();
-		const box = this.el.createDiv({ cls: "dc-co-me" });
-		if (!name || this.editingName) {
-			box.addClass("is-editing");
-			const input = box.createEl("input", { cls: "dc-co-me-input", attr: { type: "text", placeholder: "Your name", "aria-label": "Your name for comments", spellcheck: "false" } });
-			input.value = name;
-			const done = box.createEl("button", { cls: "dc-co-me-save mod-cta", text: "Save" });
-			if (!name) box.createDiv({ cls: "dc-co-me-hint", text: "Signs your comments and replies, so others syncing this vault know who wrote what." });
-			const save = async () => {
-				const v = input.value.trim();
-				this.editingName = false;
-				if (v !== name || !fromGit) await this.setAuthor(v);
-				this.signature = "";
-				this.render();
-			};
-			done.addEventListener("click", () => void save());
-			input.addEventListener("keydown", (e) => {
-				if (e.key === "Enter") {
-					e.preventDefault();
-					void save();
-				} else if (e.key === "Escape" && name) {
-					e.preventDefault();
-					e.stopPropagation();
-					this.editingName = false;
-					this.signature = "";
-					this.render();
-				}
-			});
-			if (this.editingName) window.setTimeout(() => input.select());
-			return;
-		}
-		box.createSpan({ cls: "dc-co-avatar", text: (name.trim()[0] ?? "?").toUpperCase() });
-		const label = box.createDiv({ cls: "dc-co-me-label" });
-		label.createSpan({ cls: "dc-co-me-pre", text: "Commenting as " });
-		label.createSpan({ cls: "dc-co-me-name", text: name });
-		if (fromGit) label.createSpan({ cls: "dc-co-me-src", text: " · from Git" });
-		const edit = box.createEl("button", { cls: "dc-co-me-edit clickable-icon", attr: { "aria-label": "Change your name" } });
-		setIcon(edit, "pencil");
-		setTooltip(edit, "Change your name");
-		edit.addEventListener("click", () => {
-			this.editingName = true;
-			this.signature = "";
-			this.render();
-		});
-	}
-
-	/** Which comments the Comments tab shows: all of them, or only open or resolved ones. */
-	private commentFilter: "all" | "open" | "resolved" = "all";
-
-	/**
-	 * Comments, numbered as their pins are: a count of what is left, a filter,
-	 * and a row per comment with who wrote it, its priority and what it is on.
-	 * A click shows the thread at its pin.
-	 */
-	private comments(refs: NoteRef[]): void {
-		if (!refs.length) return;
-		const open = refs.filter((r) => !r.resolved).length;
-		const resolved = refs.length - open;
-		const g = this.el.createDiv({ cls: "dc-notes-group dc-co-panel" });
-		// One row of controls: which comments to list, and whether their pins show on the canvas.
-		const bar = g.createDiv({ cls: "dc-co-bar" });
-		const seg = bar.createDiv({ cls: "dc-co-filter", attr: { role: "tablist", "aria-label": "Show comments" } });
-		for (const [key, label, n] of [["all", "All", refs.length], ["open", "Open", open], ["resolved", "Resolved", resolved]] as const) {
-			const b = seg.createEl("button", { cls: "dc-co-filter-opt", attr: { role: "tab", "aria-selected": String(this.commentFilter === key) } });
-			b.createSpan({ text: label });
-			b.createSpan({ cls: "dc-co-filter-n", text: String(n) });
-			b.toggleClass("is-active", this.commentFilter === key);
-			b.addEventListener("click", () => {
-				this.commentFilter = key;
-				this.signature = "";
-				this.render();
-			});
-		}
-		const hidden = this.pinsHidden();
-		const eye = bar.createEl("button", { cls: "dc-co-eye clickable-icon", attr: { "aria-pressed": String(hidden), "aria-label": hidden ? "Show comments on the canvas (⇧C)" : "Hide comments on the canvas (⇧C)" } });
-		setIcon(eye, hidden ? "eye-off" : "eye");
-		setTooltip(eye, hidden ? "Show comments on the canvas (⇧C)" : "Hide comments on the canvas (⇧C)");
-		eye.toggleClass("is-active", hidden);
-		eye.addEventListener("click", () => this.setPinsShown(hidden));
-		if (hidden) {
-			const note = g.createDiv({ cls: "dc-co-hidden-note" });
-			setIcon(note.createSpan({ cls: "dc-co-hidden-icon" }), "eye-off");
-			note.createSpan({ text: "Hidden on the canvas" });
-			const show = note.createEl("button", { cls: "dc-co-hidden-show", text: "Show" });
-			show.addEventListener("click", () => this.setPinsShown(true));
-		}
-		const shown = refs.filter((r) => this.commentFilter === "all" || (this.commentFilter === "open") === !r.resolved);
-		if (!shown.length) g.createDiv({ cls: "dc-co-empty", text: this.commentFilter === "open" ? "Nothing left open." : "Nothing resolved yet." });
-		const list = g.createDiv({ cls: "dc-co-list" });
-		for (const r of shown) {
-			const num = refs.indexOf(r) + 1;
-			const row = list.createDiv({ cls: "dc-co-row", attr: { tabindex: "0", role: "button" } });
-			if (r.resolved) row.dataset.resolved = "";
-			const badge = row.createSpan({ cls: "dc-co-num", text: String(num) });
-			badge.setAttr("aria-label", `Comment ${num}`);
-			const main = row.createDiv({ cls: "dc-co-row-main" });
-			const meta = main.createDiv({ cls: "dc-co-meta" });
-			meta.createSpan({ cls: "dc-co-author", text: r.author ?? (r.agent ? "Agent" : unsigned(this.author().name)) });
-			if (r.agent) meta.createSpan({ cls: "dc-co-agent", text: "Agent" });
-			if (r.created) meta.createSpan({ cls: "dc-co-time", text: window.moment(r.created).format("D MMM") });
-			const text = main.createDiv({ cls: "dc-co-row-text", text: r.title.replace(/^.*? - /, "") });
-			const file = this.app.vault.getFileByPath(r.path);
-			if (file) void this.app.vault.cachedRead(file).then((c) => text.setText(parseThread(c).text || text.getText()));
-			// What it is on, how much it matters, and whether it is done, in one quiet line.
-			const foot = main.createDiv({ cls: "dc-co-row-foot" });
-			const on = foot.createSpan({ cls: "dc-co-on" });
-			setIcon(on.createSpan({ cls: "dc-co-foot-icon" }), r.layerName ? "square-dashed-mouse-pointer" : "circle-off");
-			on.createSpan({ cls: "dc-co-on-name", text: r.layerName ?? "Removed layer" });
-			if (r.priority) {
-				const p = foot.createSpan({ cls: "dc-co-row-pri" });
-				p.dataset.level = r.priority;
-				p.setText(r.priority[0].toUpperCase() + r.priority.slice(1));
-			}
-			if (r.resolved) {
-				const done = foot.createSpan({ cls: "dc-co-done-tag" });
-				setIcon(done.createSpan({ cls: "dc-co-foot-icon" }), "check");
-				done.createSpan({ text: "Resolved" });
-			}
-			setTooltip(row, "Show it on the canvas · right-click for more", { delay: 600 });
-			const showIt = () => this.onComment(r.path);
-			row.addEventListener("click", showIt);
-			row.addEventListener("keydown", (e) => {
-				if (e.key === "Enter" || e.key === " ") {
-					e.preventDefault();
-					showIt();
-				}
-			});
-			row.addEventListener("contextmenu", (e) => {
-				e.preventDefault();
-				this.menu(r, e);
-			});
-		}
 	}
 
 	/** Start from a chosen template, or edit the templates, from beside the New decision button. */
@@ -338,7 +166,7 @@ export class NotesPanel {
 	}
 
 	/** The plugin's own menu for a note row; Obsidian's full file menu, with other plugins' items, is one step away. */
-	private menu(r: NoteRef, e: MouseEvent): void {
+	menu(r: NoteRef, e: MouseEvent): void {
 		const menu = new PopMenu();
 		const item = (title: string, icon: string, run: () => void) => menu.addItem((i) => i.setTitle(title).setIcon(icon).onClick(run));
 		item("Open", "file-text", () => void this.open(r, null));

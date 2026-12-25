@@ -1,4 +1,6 @@
-import { ownCss } from "../engine/inspect";
+import { cssOf } from "../engine/inspect";
+import { addInteraction } from "../engine/proto-edit";
+import { componentAssets } from "../engine/assets";
 import { DEFAULT_PANEL_WIDTH, PANEL_WIDTH_LIMITS, type ToolbarDock } from "../settings";
 import { FileSystemAdapter, Menu, Notice, Platform, Scope, TFile, TextFileView, WorkspaceLeaf, normalizePath, setIcon, setTooltip } from "obsidian";
 import { emptyFile } from "../engine/document";
@@ -55,6 +57,8 @@ import { PlayModal, openPrototypeLink } from "./player";
 import { RenameLayersModal } from "./rename-modal";
 import { Minimap } from "./minimap";
 import { CommentsLayer } from "./comments-layer";
+import { ReviewList } from "./review-list";
+import { type ReviewTab, inTab } from "../engine/review";
 import { MATCH_LABELS, matchOptions, matchingLayers } from "../engine/matching";
 import { flowFrames, flowsOf, topFrameOf } from "../engine/prototype";
 import { NoteTextSync } from "./note-sync";
@@ -63,12 +67,13 @@ import { linkCounts } from "../engine/frame-links";
 import { VariablesModal } from "./variables-modal";
 import { PropertiesPanel } from "./properties";
 
+
 /** The modes, in the order of the switch; each maps to what the right panel shows. */
 const MODES: { id: string; mode: PanelMode; label: string; icon: string; what: string }[] = [
 	{ id: "design", mode: "design", label: "Design", icon: "pencil-ruler", what: "draw and edit" },
-	{ id: "prototype", mode: "prototype", label: "Prototype", icon: "workflow", what: "links, transitions and flows" },
+	{ id: "prototype", mode: "prototype", label: "Prototype", icon: "workflow", what: "link screens and play them" },
 	{ id: "review", mode: "agent", label: "Review", icon: "message-circle", what: "comments and requests for agents" },
-	{ id: "dev", mode: "inspect", label: "Dev", icon: "code-xml", what: "measurements and CSS" },
+	{ id: "dev", mode: "inspect", label: "Dev", icon: "code-xml", what: "measurements, tokens, code and export" },
 ];
 
 export const VIEW_TYPE_DESIGN = "design-canvas-view";
@@ -83,9 +88,9 @@ interface ToolDef {
 
 const NAV_TOOLS: ToolDef[] = [
 	{ tool: "move", icon: "mouse-pointer-2", label: "Move", key: "V" },
-	{ tool: "scale", icon: "scaling", label: "Scale: drag a handle to scale the layer and everything in it", key: "K" },
 	{ tool: "hand", icon: "hand", label: "Hand", key: "H" },
 ];
+const SCALE_TOOL: ToolDef = { tool: "scale", icon: "scaling", label: "Scale: drag a handle to scale the layer and everything in it", key: "K" };
 
 /** Shapes share one toolbar button; it shows the one used last. */
 const SHAPE_TOOLS: ToolDef[] = [
@@ -95,7 +100,6 @@ const SHAPE_TOOLS: ToolDef[] = [
 	{ tool: "star", icon: "star", label: "Star" },
 	{ tool: "line", icon: "minus", label: "Line", key: "L" },
 	{ tool: "arrow", icon: "move-up-right", label: "Arrow", key: "⇧L" },
-	{ tool: "icon", icon: "smile", label: "Icon", key: "I" },
 ];
 
 const tip = (t: ToolDef) => (t.key ? `${t.label} (${t.key})` : t.label);
@@ -129,9 +133,14 @@ export class DesignView extends TextFileView {
 	minimap: Minimap | null = null;
 	comments: CommentsLayer | null = null;
 	requests: AgentRequests | null = null;
-	private requestsWaiting = 0;
 	private commentButton: HTMLElement | null = null;
-	private reviewButton: HTMLElement | null = null;
+	private pinsButton: HTMLElement | null = null;
+	private insertButton: HTMLElement | null = null;
+	private startCard: (() => void) | null = null;
+	/** The flow Play starts, by its frame; the first one until another is chosen. */
+	private playFlow: string | null = null;
+	/** When an edit was last refused, so the hint isn't repeated at every key press. */
+	private blockedAt = 0;
 	/** On phones and tablets designs open in a viewer: pan, zoom and follow links, no editing. */
 	readonly viewer = Platform.isMobile;
 	private viewerInput: ViewerInput | null = null;
@@ -146,7 +155,9 @@ export class DesignView extends TextFileView {
 	private findBox: FindBox | null = null;
 	private assets: AssetsPanel | null = null;
 	private notes: NotesPanel | null = null;
-	private commentList: NotesPanel | null = null;
+	private review: ReviewList | null = null;
+	/** New pins ask an agent, rather than leaving a comment for people. Follows Review's tab, and the switch in the box. */
+	private askAgent: boolean | null = null;
 	/** Keeps text layers that take their words from notes in step with them. */
 	readonly noteText: NoteTextSync;
 	private zoomLabel: HTMLElement | null = null;
@@ -207,11 +218,6 @@ export class DesignView extends TextFileView {
 			if (!this.interaction || this.loadError) return undefined;
 			// A floating panel or menu takes Escape and its own keys.
 			if (Floater.open || PopMenu.open) return undefined;
-			// Escape ends review mode, as it ends comment mode.
-			if (evt.key === "Escape" && this.requests?.review && !this.requests.mentioning) {
-				this.requests.setReview(false);
-				return false;
-			}
 			if (!this.containerEl.contains(document.activeElement) && document.activeElement !== document.body) return undefined;
 			if (this.panelFieldUndo(evt)) return false;
 			// A focused panel edge takes the arrow keys to change the panel's width.
@@ -229,7 +235,7 @@ export class DesignView extends TextFileView {
 		const el = evt.target as HTMLElement | null;
 		if (!(evt.metaKey || evt.ctrlKey) || evt.altKey) return false;
 		const key = evt.key.toLowerCase();
-		if (key !== "z" && key !== "y") return false;
+		if ((key !== "z" && key !== "y") || !this.editor.canLink) return false;
 		if (!(el instanceof HTMLInputElement) || !el.closest(".dc-float")) return false;
 		if (el.value !== (this.fieldValues.get(el) ?? el.value)) return false;
 		// Leave the field so the panel shows the restored values.
@@ -263,15 +269,16 @@ export class DesignView extends TextFileView {
 			this.editor.emit("overlay");
 			new Notice(this.editor.showLinks ? "Showing every prototype link (⇧P to hide)" : "Showing the selection's links");
 		},
-		toggleCommentPins: () => this.setCommentPins(!!this.plugin.settings.commentPinsHidden),
+		toggleCommentPins: () => this.togglePins(),
+		endPlacing: () => this.endPlacing(),
 		togglePrototype: () => this.setPanelMode(this.panelMode() === "prototype" ? "design" : "prototype"),
-		setModeAt: (i: number) => MODES[i] && this.setPanelMode(MODES[i].mode),
+		setModeAt: (i: number) => MODES[i] && this.chooseMode(MODES[i].mode),
 		commentMode: (on?: boolean) => {
 			const c = this.comments;
 			if (!c) return false;
 			if (on === false) {
 				if (!c.active) return false;
-				c.setMode(false);
+				this.setCommenting(false);
 				return true;
 			}
 			this.setCommenting(!c.active);
@@ -295,20 +302,15 @@ export class DesignView extends TextFileView {
 		super.onPaneMenu(menu, source);
 	}
 
-	/** The comment button: lit in comment mode, with the open count on it. */
+	/** The comment button: lit while clicks leave comments or requests. */
 	private updateCommentButton(): void {
 		const b = this.commentButton;
 		const c = this.comments;
 		if (!b || !c) return;
 		b.toggleClass("is-active", c.active);
-		const n = c.openCount();
-		let badge = b.querySelector<HTMLElement>(".dc-tool-count");
-		if (!n) badge?.remove();
-		else {
-			badge ??= b.createSpan({ cls: "dc-tool-count" });
-			badge.setText(n > 99 ? "99+" : String(n));
-		}
-		b.setAttr("aria-label", n ? `Comment (C), ${n} open` : "Comment (C)");
+		b.setAttr("aria-pressed", String(c.active));
+		this.updateToolbar();
+		this.placeAgentHandle();
 	}
 
 	/** This design's Git history, drawn. */
@@ -345,6 +347,7 @@ export class DesignView extends TextFileView {
 
 	openDesignSystems(): void {
 		if (this.viewer) return;
+		this.toDesign();
 		this.systemsModal?.close();
 		this.systemsModal = new DesignSystemsModal(this.app, this.editor, () => {
 			// Show what was added.
@@ -354,6 +357,7 @@ export class DesignView extends TextFileView {
 	}
 
 	openVariables(): void {
+		this.toDesign();
 		this.variablesModal?.close();
 		this.variablesModal = new VariablesModal(this.app, this.editor);
 		this.variablesModal.open();
@@ -370,6 +374,7 @@ export class DesignView extends TextFileView {
 		}
 		if (!text || !Editor.isClipboardData(text)) return void new Notice("Copy a layer first, then select the layers to replace.");
 		if (!this.editor.selection.length) return void new Notice("Select the layers to replace.");
+		this.toDesign();
 		this.editor.pasteReplace(text);
 	}
 
@@ -411,7 +416,9 @@ export class DesignView extends TextFileView {
 	/** Lets you choose an SVG file in the vault and adds it as editable layers. */
 	async pickSvg(): Promise<void> {
 		const file = await pickImage(this.app, "svg");
-		if (file) await this.importSvg(await this.app.vault.read(file), file.basename);
+		if (!file) return;
+		this.toDesign();
+		await this.importSvg(await this.app.vault.read(file), file.basename);
 	}
 
 	/**
@@ -449,7 +456,9 @@ export class DesignView extends TextFileView {
 	/** Lets you choose a vault image and places it in the middle of the view. */
 	async placeImage(at?: Point): Promise<void> {
 		const file = await pickImage(this.app);
-		if (file) await this.addImageFile(file, at);
+		if (!file) return;
+		this.toDesign();
+		await this.addImageFile(file, at);
 	}
 
 	private async addImageFile(file: TFile, at?: Point): Promise<void> {
@@ -528,6 +537,7 @@ export class DesignView extends TextFileView {
 			if (onto && copy) {
 				e.preventDefault();
 				e.stopPropagation();
+				this.toDesign();
 				this.editor.updateNodes([onto], (n) => (n.textFrom = copy), "text-from");
 				this.editor.select([onto]);
 				new Notice(`“${this.editor.doc.get(onto)?.name}” now takes its words from ${copy.link.replace("#", " › ")}.`);
@@ -537,6 +547,7 @@ export class DesignView extends TextFileView {
 			const component = e.dataTransfer?.getData(COMPONENT_DRAG_TYPE);
 			if (component) {
 				e.preventDefault();
+				this.toDesign();
 				const main = this.editor.doc.get(component);
 				// Centre it on the pointer.
 				const p = at && main ? { x: at.x - main.width / 2, y: at.y - main.height / 2 } : at;
@@ -549,6 +560,7 @@ export class DesignView extends TextFileView {
 			if (!vault.length && !files.length) return;
 			e.preventDefault();
 			e.stopPropagation();
+			this.toDesign();
 			void (async () => {
 				// Several images land side by side, starting at the drop point.
 				let offset = 0;
@@ -607,18 +619,42 @@ export class DesignView extends TextFileView {
 		this.comments = new CommentsLayer(stage, canvas, this.app, this.editor, () => this.file, (path) => void this.openNotePath(path), () => this.plugin.commentAuthor());
 		this.comments.setAuthor = async (name) => {
 			await this.plugin.setCommentAuthor(name);
-			this.commentList?.refresh(true);
+			this.review?.refresh();
 		};
-		this.comments.onChange = () => this.updateCommentButton();
-		this.comments.setPinsHidden(!!this.plugin.settings.commentPinsHidden);
+		this.comments.agents = {
+			can: () => !this.viewer && !!this.requests,
+			asking: () => this.asksAgent(),
+			askAt: (e) => this.requests?.askAt(e),
+			switchTo: (layer, at, text) => {
+				this.askAgent = true;
+				this.requests?.askOn(layer, at, text);
+			},
+			unsent: (path) => !!this.requests?.unsent(path),
+			send: (path) => this.requests?.sendOn(path),
+			sendLabel: () => this.requests?.sendLabel() ?? "",
+			handOver: (ref, text) => this.requests?.handOver(ref, text),
+			followUp: (ref, text) => this.requests?.followUp(ref, text),
+			posted: () => this.showInList(false),
+		};
+		this.comments.onChange = () => {
+			this.updateCommentButton();
+			this.updateModeSwitch();
+			this.review?.refresh();
+			// Requests are numbered on from the comments.
+			const n = this.comments?.count ?? 0;
+			if (n !== this.commentsSeen) this.requests?.renumber();
+			this.commentsSeen = n;
+		};
 		this.register(() => this.comments?.dispose());
 		this.requests = this.makeRequests(stage, canvas);
+		this.register(this.editor.on("blocked", () => this.sayBlocked()));
 		this.register(() => this.requests?.dispose());
 		this.renderer = new Renderer(canvas, this.editor);
 		this.interaction = new Interaction(canvas, stage, this.editor, this.renderer, {
 			contextMenu: (e) => this.showContextMenu(e),
 			renameLabel: (id) => this.renameFrame(id),
 			openLink: (link, split) => this.openLink(link, split),
+			playFrom: (frame) => this.play(frame),
 			openNotes: () => {
 				this.openLeft("notes");
 			},
@@ -665,8 +701,6 @@ export class DesignView extends TextFileView {
 					.then((path) => new Notice(`Saved ${path}`))
 					.catch((err) => new Notice(`Could not save the code: ${err instanceof Error ? err.message : String(err)}`));
 			},
-			canCapture: Platform.isDesktopApp,
-			openCapture: () => void this.plugin.openCapture(this.file?.path),
 			exportLayers: (scale, format) => void this.exportLayers(scale, format),
 			openVariables: () => this.openVariables(),
 			editPath: (id) => {
@@ -677,7 +711,7 @@ export class DesignView extends TextFileView {
 			shaderFiles: () => this.app.vault.getFiles().filter((f) => isShaderFile(f.path)).map((f) => f.path).sort(),
 			newShaderFile: () => this.newShaderFile(),
 			replayShaders: (ids) => this.replayShaders(ids),
-			renderAgentTab: (el) => this.requests?.renderTab(el),
+			renderReview: (el) => this.renderReview(el),
 			openFile: (path) => {
 				const file = this.app.vault.getAbstractFileByPath(path);
 				if (file instanceof TFile) void this.app.workspace.getLeaf("split").openFile(file);
@@ -693,7 +727,6 @@ export class DesignView extends TextFileView {
 				void this.plugin.saveSettings();
 			},
 			panelMode: () => this.panelMode(),
-			setPanelMode: (mode) => this.setPanelMode(mode),
 			version: this.plugin.manifest.version,
 			openPluginPage: () => this.plugin.openPluginPage(),
 			play: (from) => this.play(from),
@@ -732,6 +765,7 @@ export class DesignView extends TextFileView {
 		);
 		this.buildZoomControl(stage);
 		this.buildStartCard(stage);
+		this.applyPins();
 		this.watch(stage);
 
 		// Obsidian's key scopes skip a bare modifier press, so watch Alt here.
@@ -782,7 +816,6 @@ export class DesignView extends TextFileView {
 		this.registerEvent(
 			this.app.metadataCache.on("resolved", () => {
 				this.comments?.refresh();
-				this.requests?.refresh();
 				this.notes?.refresh();
 				this.updateDecisions();
 			}),
@@ -1082,12 +1115,14 @@ export class DesignView extends TextFileView {
 			return b;
 		};
 		const pick = (tool: Tool) => {
+			this.endPlacing();
 			this.editor.setTool(tool);
 			this.canvasEl?.focus();
 		};
 		const sep = () => inModes(bar.createDiv({ cls: "dc-toolbar-sep" }));
 		for (const t of NAV_TOOLS) this.toolButtons.set(t.tool, button(t.icon, tip(t), () => pick(t.tool)));
 		modes = "design";
+		this.toolButtons.set("scale", button(SCALE_TOOL.icon, tip(SCALE_TOOL), () => pick("scale")));
 		sep();
 		this.toolButtons.set("frame", button("frame", "Frame (F)", () => pick("frame")));
 
@@ -1129,10 +1164,23 @@ export class DesignView extends TextFileView {
 		this.toolButtons.set("pen", button("pen-tool", "Pen (P)", () => pick("pen")));
 
 		this.toolButtons.set("text", button("type", "Text (T)", () => pick("text")));
-		button("image", "Image (⇧⌘K)", () => void this.placeImage());
 		sep();
-		this.toolButtons.set("note", button("sticky-note", "Sticky note (N)", () => pick("note")));
-		if (Platform.isDesktopApp) button("globe", "Capture a website", () => void this.plugin.openCapture(this.file?.path));
+		const openFrom = (el: HTMLElement, menu: PopMenu) => {
+			el.addClass("is-open");
+			menu.onClose(() => el.removeClass("is-open"));
+			menu.showAt(el, this.toolbarDockNow() === "bottom" ? "above" : "below");
+		};
+		const comps = button("component", "Components", () => openFrom(comps, this.componentMenu()));
+		const insert = button("plus", "Insert: image, icon, sticky note or website", () => {
+			const menu = new PopMenu();
+			menu.addItem((i) => i.setTitle("Image…").setIcon("image").setHint("⇧⌘K").onClick(() => void this.placeImage()));
+			menu.addItem((i) => i.setTitle("Icon").setIcon("smile").setHint("I").setChecked(this.editor.tool === "icon").onClick(() => pick("icon")));
+			menu.addItem((i) => i.setTitle("Sticky note").setIcon("sticky-note").setHint("N").setChecked(this.editor.tool === "note").onClick(() => pick("note")));
+			if (Platform.isDesktopApp) menu.addItem((i) => i.setTitle("Capture a website…").setIcon("globe").onClick(() => void this.plugin.openCapture(this.file?.path)));
+			openFrom(insert, menu);
+		});
+		insert.setAttr("aria-label", "Insert");
+		this.insertButton = insert;
 		modes = "";
 		sep();
 		button("search", "Find (⌘F)", () => this.openFind());
@@ -1140,18 +1188,39 @@ export class DesignView extends TextFileView {
 		button("history", "Version history", () => this.showHistory());
 		modes = "review";
 		sep();
-		this.commentButton = button("message-circle", "Comment (C)", () => {
+		this.commentButton = button("message-circle", "Comment, or ask an agent (C)", () => {
 			this.setCommenting(!this.comments?.active);
 			this.canvasEl?.focus();
 		});
-		if (!this.viewer) this.reviewButton = button("dc-agent-review", "Request for an agent: click layers to leave requests", () => this.setReviewing(!this.requests?.review));
-		button("eye", "Show or hide pins (⇧C)", () => this.toggleReviewPins());
+		sep();
+		button("chevron-left", "Previous open comment", () => this.comments?.step(-1));
+		button("chevron-right", "Next open comment", () => this.comments?.step(1));
+		this.pinsButton = button("eye", "Show or hide pins (⇧C)", () => this.togglePins());
 		modes = "prototype";
 		sep();
-		button("play", "Play prototype", () => this.play());
+		const playGroup = inModes(bar.createDiv({ cls: "dc-tool-group" }));
+		const playButton = button("play", "Play", () => this.play(this.flowToPlay()));
+		const flowsButton = button("chevron-down", "Choose a flow to play", () => openFrom(playGroup, this.flowMenu()));
+		flowsButton.removeClass("dc-tool");
+		flowsButton.addClass("dc-tool-more");
+		playGroup.append(playButton, flowsButton);
+		button("monitor-play", "Play from the selected screen", () => {
+			const id = this.editor.selection[0];
+			const screen = id ? topFrameOf(this.editor.doc, id) : null;
+			if (screen && this.editor.doc.get(screen)?.type === "frame") this.play(screen);
+			else new Notice("Select a screen, or a layer in it, to play from there.");
+		});
+		button("mouse-pointer-click", "Add an interaction to the selected layer", () => {
+			const sel = this.editor.selection;
+			if (sel.length !== 1) return void new Notice("Select one layer to add an interaction to it.");
+			addInteraction(this.editor, sel[0]);
+			if (!this.plugin.settings.panels.right) this.setPanel("right", true);
+			this.canvasEl?.focus();
+		});
 		modes = "dev";
 		sep();
 		button("copy", "Copy the selection's CSS", () => this.copySelectionCss());
+		button("code-xml", "Show the code", () => this.showCode());
 		button("download", "Export the selection", () => this.exportFromToolbar());
 		this.updateToolbar();
 		this.applyToolbarDock();
@@ -1266,39 +1335,228 @@ export class DesignView extends TextFileView {
 		return f?.["mode-prototype"] ? "prototype" : f?.inspect ? "inspect" : f?.["mode-agent"] ? "agent" : "design";
 	}
 
-	setPanelMode(mode: PanelMode): void {
-		// Leaving Review ends commenting and leaving requests; entering it shows the pins.
-		if (mode !== "agent") {
-			this.comments?.setMode(false);
-			this.requests?.setReview(false);
-		} else if (this.panelMode() !== "agent") this.setCommentPins(true);
-		const p = this.plugin.settings.panels;
-		p.folded = { ...p.folded, inspect: mode === "inspect", "mode-prototype": mode === "prototype", "mode-agent": mode === "agent" };
-		void this.plugin.saveSettings();
-		this.editor.panelMode = mode;
-		this.editor.inspectMode = mode === "inspect";
-		if (mode !== "prototype") this.editor.protoLink = null;
-		if (this.plugin.settings.panels.hidden || !this.plugin.settings.panels.right) this.setPanel("right", true);
-		this.props?.render();
-		this.editor.emit("overlay");
-		this.updateModeSwitch();
+	/** Goes to a mode the user picked. Review starts ready to comment. */
+	private chooseMode(mode: PanelMode): void {
+		const changed = this.panelMode() !== mode;
+		this.setPanelMode(mode);
+		if (!changed) return;
+		if (mode === "agent" && this.editor.page.children.length) this.setCommenting(true);
+		// With everything hidden there is no switch to show the change.
+		if (this.plugin.settings.panels.hidden) new Notice(`${this.modeLabel()} mode`, 1500);
 	}
 
-	/** Comment pins and agent pins together, from Review's toolbar. */
-	private toggleReviewPins(): void {
-		const show = !!this.plugin.settings.commentPinsHidden;
-		this.setCommentPins(show);
-		this.requests?.setPinsHidden(!show);
+	/** Puts every open design in a mode, with the panels as they were when it was last used. */
+	setPanelMode(mode: PanelMode): void {
+		const p = this.plugin.settings.panels;
+		const from = this.panelMode();
+		if (mode !== from) {
+			const next = p.modes?.[mode] ?? { left: p.left, right: true, tab: p.tab };
+			p.modes = { ...p.modes, [from]: { left: p.left, right: p.right, tab: p.tab } };
+			Object.assign(p, next);
+			p.folded = { ...p.folded, inspect: mode === "inspect", "mode-prototype": mode === "prototype", "mode-agent": mode === "agent" };
+			void this.plugin.saveSettings();
+		}
+		this.eachView((v) => v.enterMode(mode));
+	}
+
+	/** Brings this view in line with the mode: what is under way ends, and the panels, tools and pins follow. */
+	private enterMode(mode: PanelMode): void {
+		if (this.viewer || !this.interaction) return;
+		const ed = this.editor;
+		if (ed.panelMode !== mode) {
+			const i = this.interaction;
+			i.abortDrag();
+			i.text.finish();
+			i.pen.finish();
+			i.crop.finish();
+			ed.setTool("move");
+			if (mode !== "agent") {
+				this.endPlacing();
+				this.review?.setResolved(false);
+			}
+			if (mode !== "prototype") ed.protoLink = null;
+		}
+		ed.panelMode = mode;
+		ed.inspectMode = mode === "inspect";
+		this.applyPanels();
+		this.showTab(this.plugin.settings.panels.tab, false);
+		this.props?.render();
+		this.updateModeSwitch();
+		this.updateToolbar();
+		this.applyPins();
+		this.placeAgentHandle();
+		this.startCard?.();
+		ed.measures = [];
+		ed.measureTarget = null;
+		ed.emit("overlay");
+		this.interaction.updateCursor();
+	}
+
+	private eachView(fn: (v: DesignView) => void): void {
+		for (const l of this.app.workspace.getLeavesOfType(VIEW_TYPE_DESIGN)) if (l.view instanceof DesignView) fn(l.view);
+	}
+
+	private modeLabel(): string {
+		return MODES.find((m) => m.mode === this.panelMode())?.label ?? "Design";
+	}
+
+	/** For edits the user asks for outright (a drop, a command): goes to Design, where layers can change. */
+	private toDesign(): void {
+		if (!this.editor.canEdit) this.setPanelMode("design");
+	}
+
+	/** Says why a key or a drag did nothing, now and then rather than every time. */
+	private sayBlocked(): void {
+		if (Date.now() - this.blockedAt < 5000) return;
+		this.blockedAt = Date.now();
+		new Notice(`Layers can't be changed in ${this.modeLabel()}. Press ⌥1 for Design.`);
+	}
+
+	/** Stops clicks leaving comments and requests, as when another tool is picked. */
+	private endPlacing(): void {
+		this.comments?.setMode(false);
+	}
+
+	// ---------------------------------------------------------- pins
+
+	/** Shows the pins this mode calls for: in Review those not hidden there, elsewhere none unless asked for. */
+	private applyPins(): void {
+		const s = this.plugin.settings;
+		const review = this.panelMode() === "agent";
+		const comments = review ? !!s.commentPinsHidden : !s.pinsEverywhere;
+		const agents = review ? !!s.agentPinsHidden : !s.pinsEverywhere;
+		this.comments?.setPinsHidden(comments, agents);
+		this.requests?.setPinsHidden(agents);
+		if (this.pinsButton) setIcon(this.pinsButton, comments && agents ? "eye-off" : "eye");
+		this.review?.refresh();
+	}
+
+	private savePins(patch: { pinsEverywhere?: boolean; commentPinsHidden?: boolean; agentPinsHidden?: boolean }): void {
+		Object.assign(this.plugin.settings, patch);
+		void this.plugin.saveSettings();
+		this.eachView((v) => v.applyPins());
+	}
+
+	/** Shows or hides every pin: in Review, or (separately) in the other modes. */
+	togglePins(): void {
+		const s = this.plugin.settings;
+		if (this.panelMode() !== "agent") return this.savePins({ pinsEverywhere: !s.pinsEverywhere });
+		const hide = !(s.commentPinsHidden && s.agentPinsHidden);
+		this.savePins({ commentPinsHidden: hide, agentPinsHidden: hide });
+	}
+
+	/** Shows or hides only the pins of requests for agents, in Review. */
+	toggleAgentPins(): void {
+		if (this.panelMode() !== "agent") this.setPanelMode("agent");
+		this.savePins({ agentPinsHidden: !this.plugin.settings.agentPinsHidden });
+	}
+
+	private showPins(): void {
+		const s = this.plugin.settings;
+		if (s.commentPinsHidden || s.agentPinsHidden) this.savePins({ commentPinsHidden: false, agentPinsHidden: false });
+	}
+
+	// ---------------------------------------------------------- Review's panel
+
+	/** How many comments there were when requests were last numbered. */
+	private commentsSeen = 0;
+
+	private renderReview(el: HTMLElement): void {
+		this.review?.render(el);
+	}
+
+	private reviewTab(): ReviewTab {
+		return this.plugin.settings.reviewTab ?? "agents";
+	}
+
+	private setReviewTab(tab: ReviewTab): void {
+		this.plugin.settings.reviewTab = tab;
+		void this.plugin.saveSettings();
+		// New pins are for whoever is listed; All leaves that as it was.
+		this.eachView((v) => {
+			if (tab !== "all") v.askAgent = null;
+			v.review?.refresh();
+		});
+	}
+
+	/** Whether new pins ask an agent. */
+	private asksAgent(): boolean {
+		return !this.viewer && (this.askAgent ?? this.reviewTab() !== "people");
+	}
+
+	/** Clicks on layers are leaving requests for agents. */
+	get asking(): boolean {
+		return !!this.comments?.active && this.asksAgent();
+	}
+
+	/** Makes sure Review lists what was just written, whoever it is for. */
+	private showInList(agents: boolean): void {
+		if (this.panelMode() !== "agent") return;
+		if (this.review?.resolved) this.review.setResolved(false);
+		if (!inTab(this.reviewTab(), agents)) this.setReviewTab(agents ? "agents" : "people");
+	}
+
+	// ---------------------------------------------------------- toolbar menus
+
+	/** The design's components, to place one in the middle of the view. */
+	private componentMenu(): PopMenu {
+		const ed = this.editor;
+		const menu = new PopMenu();
+		const all = componentAssets(ed.doc);
+		if (all.length) menu.addHeading("Place an instance");
+		else menu.addItem((i) => i.setTitle("No components yet").setDescription("Select a frame and press ⌥⌘K to make one").setIcon("component").setDisabled(true));
+		for (const c of all.slice(0, 12))
+			menu.addItem((i) =>
+				i.setTitle(c.name).setIcon("component").onClick(() => {
+					const main = ed.doc.get(c.mainId);
+					const mid = ed.screenToWorld(ed.visibleCenter());
+					this.endPlacing();
+					ed.createInstanceOf(c.mainId, main ? { x: mid.x - main.width / 2, y: mid.y - main.height / 2 } : mid, true);
+					this.canvasEl?.focus();
+				}),
+			);
+		menu.addSeparator();
+		menu.addItem((i) => i.setTitle(all.length > 12 ? `All ${all.length} in Assets` : "Open Assets").setIcon("shapes").onClick(() => this.openLeft("assets")));
+		return menu;
+	}
+
+	/** The frame Play starts from: the chosen flow's, else the first flow's, else the first screen. */
+	private flowToPlay(): string | undefined {
+		const ed = this.editor;
+		const flows = flowsOf(ed.doc, ed.pageId);
+		return (flows.find((f) => f.frame === this.playFlow) ?? flows[0])?.frame ?? flowFrames(ed.doc, ed.pageId)[0];
+	}
+
+	private flowMenu(): PopMenu {
+		const ed = this.editor;
+		const menu = new PopMenu();
+		const flows = flowsOf(ed.doc, ed.pageId);
+		const now = this.flowToPlay();
+		if (flows.length) menu.addHeading("Play a flow");
+		else menu.addItem((i) => i.setTitle("No flows yet").setDescription("Play starts at the first screen. Add flows in the panel, with nothing selected.").setDisabled(true));
+		for (const f of flows)
+			menu.addItem((i) =>
+				i
+					.setTitle(f.name)
+					.setIcon("play")
+					.setHint(ed.doc.get(f.frame)?.name ?? "")
+					.setChecked(f.frame === now)
+					.onClick(() => {
+						this.playFlow = f.frame;
+						this.play(f.frame);
+					}),
+			);
+		return menu.setCheckAtEnd();
 	}
 
 	/** Copies the selected layer's own CSS rule, from Dev's toolbar. */
 	private copySelectionCss(): void {
-		const id = this.editor.selection[0];
-		if (!id) return void new Notice("Select a layer to copy its CSS.");
-		const css = ownCss(this.editor.doc, id);
-		if (!css) return void new Notice("This layer has no CSS of its own.");
+		const ids = this.editor.inPaintOrder(this.editor.selection);
+		if (!ids.length) return void new Notice("Select a layer to copy its CSS.");
+		const css = cssOf(this.editor.doc, ids);
+		if (!css) return void new Notice(ids.length === 1 ? "This layer has no CSS of its own." : "These layers have no CSS of their own.");
 		void navigator.clipboard.writeText(css);
-		new Notice("Copied its CSS.");
+		new Notice(ids.length === 1 ? "Copied its CSS." : `Copied the CSS of ${ids.length} layers.`);
 	}
 
 	/** Export choices for the selection, from Dev's toolbar. */
@@ -1306,9 +1564,10 @@ export class DesignView extends TextFileView {
 		if (!this.editor.selection.length) return void new Notice("Select layers to export.");
 		const anchor = this.toolbarEl?.querySelector<HTMLElement>('[aria-label="Export the selection"]');
 		const menu = new PopMenu();
-		menu.addItem((i) => i.setTitle("Export as PNG").setIcon("image").onClick(() => void this.exportSelection("png")));
-		menu.addItem((i) => i.setTitle("Export as SVG").setIcon("file-code").onClick(() => void this.exportSelection("svg")));
-		menu.addItem((i) => i.setTitle("Code").setIcon("code-xml").onClick(() => this.showCode()));
+		// The same formats and scale as the panel's Export section.
+		const scale = PropertiesPanel.exportScale;
+		for (const [format, title, icon] of [["png", "PNG", "image"], ["jpg", "JPG", "image"], ["webp", "WebP", "image"], ["svg", "SVG", "file-code"], ["pdf", "PDF", "file-text"]] as const)
+			menu.addItem((i) => i.setTitle(title).setHint(format === "svg" ? "" : `${scale}x`).setIcon(icon).onClick(() => void this.exportLayers(scale, format)));
 		if (anchor) menu.showAt(anchor, this.toolbarDockNow() === "bottom" ? "above" : "below");
 	}
 
@@ -1327,7 +1586,7 @@ export class DesignView extends TextFileView {
 			b.createSpan({ cls: "dc-mode-count is-hidden" });
 			setTooltip(b, `${m.label}: ${m.what} (⌥${i + 1})`, { placement: "bottom" });
 			b.addEventListener("click", () => {
-				this.setPanelMode(m.mode);
+				this.chooseMode(m.mode);
 				this.canvasEl?.focus();
 			});
 		});
@@ -1345,7 +1604,9 @@ export class DesignView extends TextFileView {
 			b.toggleClass("is-active", on);
 			b.setAttr("aria-selected", String(on));
 			if (b.dataset.mode === "agent") {
-				const n = this.requests?.drafts().length ?? 0;
+				// Only what needs you: an agent or someone else wrote last.
+				const n = this.comments?.yoursCount() ?? 0;
+				b.setAttr("aria-label", n ? `Review, ${n} need${n === 1 ? "s" : ""} you` : "Review");
 				const count = b.querySelector<HTMLElement>(".dc-mode-count");
 				count?.toggleClass("is-hidden", !n);
 				count?.setText(n > 99 ? "99+" : String(n));
@@ -1387,6 +1648,7 @@ export class DesignView extends TextFileView {
 	/** Renames the selection together: a pattern with numbers, or find and replace. */
 	renameLayers(): void {
 		const ids = this.editor.selection.filter((id) => this.editor.doc.get(id));
+		this.toDesign();
 		if (ids.length === 1) return this.renameFrame(ids[0]);
 		if (ids.length) new RenameLayersModal(this.app, this.editor, ids).open();
 	}
@@ -1401,7 +1663,10 @@ export class DesignView extends TextFileView {
 
 	private updateToolbar(): void {
 		const tool = this.editor.tool;
-		for (const [t, b] of this.toolButtons) b.toggleClass("is-active", t === tool);
+		// While clicks leave comments or requests, that is the tool in use.
+		const placing = !!this.comments?.active;
+		for (const [t, b] of this.toolButtons) b.toggleClass("is-active", t === tool && !placing);
+		this.insertButton?.toggleClass("is-active", tool === "icon" || tool === "note");
 		const isShape = SHAPE_TOOLS.some((t) => t.tool === tool);
 		// Choosing a shape by key shows it on the shapes button too.
 		if (isShape && tool !== this.shapeTool) this.shapeButton?.show(tool);
@@ -1430,22 +1695,25 @@ export class DesignView extends TextFileView {
 		const notesEl = left.createDiv({ cls: "dc-float-body is-hidden" });
 		this.notes = new NotesPanel(notesEl, this.app, this.editor, () => this.file, this, (frame) => this.file && startDecision(this.app, this.file, frame, this.plugin.decisionTemplateFolder()), () => this.plugin.decisionTemplateFolder());
 		this.addPanelTab("notes", "Notes", "notebook-text", notesEl);
-		const commentsEl = left.createDiv({ cls: "dc-float-body is-hidden" });
-		this.commentList = new NotesPanel(commentsEl, this.app, this.editor, () => this.file, this, () => {}, () => this.plugin.decisionTemplateFolder(), "comments");
-		this.commentList.onComment = (path) => {
-			this.setCommentPins(true);
-			this.comments?.reveal(path);
-		};
-		this.commentList.pinsHidden = () => !!this.plugin.settings.commentPinsHidden;
-		this.commentList.setPinsShown = (show) => this.setCommentPins(show);
-		this.commentList.author = () => ({ name: this.plugin.commentAuthor(), fromGit: !this.plugin.settings.commentAuthor && !!this.plugin.gitName });
-		this.commentList.setAuthor = async (name) => {
-			await this.plugin.setCommentAuthor(name);
-			this.commentList?.refresh(true);
-		};
-		this.addPanelTab("comments", "Comments", "message-circle", commentsEl);
+		this.review = new ReviewList(this.app, this.editor, {
+			comments: () => this.comments,
+			requests: () => (this.viewer ? null : this.requests),
+			author: () => ({ name: this.plugin.commentAuthor(), fromGit: !this.plugin.settings.commentAuthor && !!this.plugin.gitName }),
+			setAuthor: (name) => this.plugin.setCommentAuthor(name),
+			tab: () => this.reviewTab(),
+			setTab: (tab) => this.setReviewTab(tab),
+			pinsHidden: () => {
+				const s = this.plugin.settings;
+				const tab = this.reviewTab();
+				return (tab !== "people" && !!s.agentPinsHidden) || (tab !== "agents" && !!s.commentPinsHidden);
+			},
+			showPins: () => this.showPins(),
+			hidePanel: () => this.setPanel("right", false),
+			noteMenu: (ref, e) => this.notes?.menu(ref, e),
+		});
+		this.register(() => this.review?.dispose());
 		this.register(this.editor.on("selection", () => this.notes?.refresh()));
-		this.register(this.editor.on("doc", (info) => !info?.live && this.commentList?.refresh()));
+		this.register(this.editor.on("doc", (info) => !info?.live && this.review?.refresh()));
 		this.register(this.editor.on("doc", (info) => !info?.live && this.notes?.refresh()));
 		this.register(this.editor.on("page", () => this.updatePanelTitle()));
 		this.register(this.editor.on("doc", () => this.updatePanelTitle()));
@@ -1498,23 +1766,15 @@ export class DesignView extends TextFileView {
 		p.title.createSpan({ text: id === "layers" ? "Layers" : (p.labels.get(id) ?? "") });
 	}
 
-	/** Shows or hides the comment pins on the canvas, remembered for every design. */
-	setCommentPins(show: boolean): void {
-		const s = this.plugin.settings;
-		this.comments?.setPinsHidden(!show);
-		if (!!s.commentPinsHidden === !show) return;
-		s.commentPinsHidden = !show;
-		void this.plugin.saveSettings();
-		this.commentList?.refresh(true);
-	}
-
-	/** Review mode on or off: clicks on layers leave requests for an agent. Turning it on shows the Agent tab. */
-	setReviewing(on: boolean): void {
-		const r = this.requests;
-		if (!r || this.viewer) return;
-		if (on) this.comments?.setMode(false);
-		r.setReview(on);
-		if (on && this.panelMode() !== "agent") this.setPanelMode("agent");
+	/** Asking an agent with pins, on or off: clicks on layers write requests. Turning it on goes to Review. */
+	setAsking(on: boolean): void {
+		if (this.viewer) return;
+		if (on) {
+			this.setPanelMode("agent");
+			this.showInList(true);
+			this.askAgent = true;
+		}
+		this.setCommenting(on);
 	}
 
 	/** The vault's folder on disk, on desktop. */
@@ -1558,12 +1818,21 @@ export class DesignView extends TextFileView {
 				if (!Platform.isDesktopApp) {
 					s.agentTarget = "copy";
 					void this.plugin.saveSettings();
-					this.requests?.renderTab();
+					this.review?.refresh();
 				} else void fixTerminus(this.app, terminusState(this.app));
 			},
 			startAgent: (file, prompt) => this.plugin.startRequestAgent(file, prompt),
-			openTab: () => this.setPanelMode("agent"),
-			revealComment: (path) => this.comments?.reveal(path),
+			openTab: () => {
+				this.setPanelMode("agent");
+				this.setPanel("right", true);
+				this.showInList(true);
+			},
+			commentInstead: (layer, at, text) => {
+				this.askAgent = false;
+				this.comments?.compose(layer, at, text);
+			},
+			closeComment: () => this.comments?.closePop(),
+			added: () => this.showInList(true),
 			runningAgents: () => {
 				if (!Platform.isDesktopApp) return [];
 				try {
@@ -1574,42 +1843,32 @@ export class DesignView extends TextFileView {
 			},
 			sendToAgent: async (id, text) => (await terminusApi(this.app)?.sendToAgent?.(id, text)) ?? false,
 			skills: async () => (Platform.isDesktopApp ? listSkills([this.vaultBase(), s.codeFolder ?? ""]) : []),
-			setPinsHidden: (hidden) => {
-				this.comments?.setHideForAgent(hidden);
-				if (!!s.agentPinsHidden === hidden) return;
-				s.agentPinsHidden = hidden || undefined;
-				void this.plugin.saveSettings();
-			},
+			commentCount: () => this.comments?.count ?? 0,
 			fullPath: (path) => {
 				const a = this.app.vault.adapter;
 				return a instanceof FileSystemAdapter ? a.getFullPath(path) : undefined;
 			},
 		});
-		if (s.agentPinsHidden) r.setPinsHidden(true);
 		r.onChange = () => {
 			this.updateModeSwitch();
-			// The Agent tab's count is on the panel's tab switch.
-			const n = r.drafts().length;
-			if (n !== this.requestsWaiting) {
-				this.requestsWaiting = n;
-				this.props?.render();
-			}
-			this.reviewButton?.toggleClass("is-active", r.review);
+			this.comments?.redraw();
+			this.review?.refresh();
 			this.placeAgentHandle();
 		};
 		return r;
 	}
 
-	/** Comment mode on or off; turning it on shows the pins and the Comments tab. */
+	/** Commenting on or off: clicks on layers leave a comment, or a request for an agent. Turning it on goes to Review. */
 	private setCommenting(on: boolean): void {
 		const c = this.comments;
 		if (!c) return;
-		if (on) this.requests?.setReview(false);
-		if (on && this.panelMode() !== "agent") this.setPanelMode("agent");
+		if (on) {
+			if (this.panelMode() !== "agent") this.setPanelMode("agent");
+			this.editor.setTool("move");
+			// With the pins hidden, each new one would be too.
+			this.showPins();
+		}
 		c.setMode(on);
-		if (!on) return;
-		this.setCommentPins(true);
-		if (!this.plugin.settings.panels.hidden) this.openLeft("comments");
 	}
 
 	showTab(id: string, save = true): void {
@@ -1619,7 +1878,6 @@ export class DesignView extends TextFileView {
 		for (const [k, el] of p.bodies) el.toggleClass("is-hidden", k !== id);
 		this.assets?.setVisible(id === "assets");
 		this.notes?.setVisible(id === "notes");
-		this.commentList?.setVisible(id === "comments");
 		this.currentTab = id;
 		this.updatePanelTitle();
 		for (const b of Array.from(p.tabs.children) as HTMLElement[]) b.toggleClass("is-active", b.dataset.tab === id);
@@ -1701,6 +1959,7 @@ export class DesignView extends TextFileView {
 
 	/** Adds a page after the current one, in the Layers tab's Pages section, ready to name. */
 	addPage(): void {
+		this.toDesign();
 		this.openLeft("layers");
 		if (this.pagesSection) this.pagesSection.add();
 		else this.editor.addPage();
@@ -1851,6 +2110,9 @@ export class DesignView extends TextFileView {
 		this.editor.insets = { left, right, top: 0, bottom: narrow ? 64 : 0 };
 		stage.style.setProperty("--dc-inset-left", narrow ? "0px" : `${left}px`);
 		stage.style.setProperty("--dc-inset-right", narrow ? "0px" : `${right}px`);
+		// Without room beside the mode switch, the zoom button goes to the bottom corner.
+		const free = stage.clientWidth - (narrow ? 0 : (parseFloat(stage.style.getPropertyValue("--dc-inset-left")) || 0) + right);
+		stage.toggleClass("is-tight", free < 600);
 		this.applyToolbarDock();
 	}
 
@@ -1865,7 +2127,8 @@ export class DesignView extends TextFileView {
 		];
 		if (Platform.isDesktopApp) actions.push({ icon: "globe", title: "Capture a website…", run: () => void this.plugin.openCapture(this.file?.path) });
 		const card = new StartCard(stage, actions, () => void this.plugin.openGallery());
-		const update = () => card.show(!ed.page.children.length && ed.tool === "move");
+		const update = () => card.show(ed.canEdit && !ed.page.children.length && ed.tool === "move");
+		this.startCard = update;
 		this.register(ed.on("doc", update));
 		this.register(ed.on("page", update));
 		this.register(ed.on("tool", update));
@@ -1943,6 +2206,7 @@ export class DesignView extends TextFileView {
 
 	private showContextMenu(e: MouseEvent): void {
 		const ed = this.editor;
+		if (!ed.canEdit) return this.showModeMenu(e);
 		const has = ed.selection.length > 0;
 		const nodes = ed.selectedNodes();
 		const menu = new PopMenu();
@@ -2044,6 +2308,45 @@ export class DesignView extends TextFileView {
 		menu.showAtMouseEvent(e);
 	}
 
+	/** The right-click menu outside Design: what this mode is for, and the way back to editing. */
+	private showModeMenu(e: MouseEvent): void {
+		const ed = this.editor;
+		const mode = ed.panelMode;
+		const one = ed.selection.length === 1 ? ed.selection[0] : null;
+		const has = ed.selection.length > 0;
+		const menu = new PopMenu();
+		if (mode === "agent" && has) {
+			menu.addItem((i) => i.setTitle("Comment here").setIcon("message-circle").onClick(() => this.comments?.place(e, true)));
+			this.addAgentItems(menu);
+			menu.addSeparator();
+		}
+		if (mode === "prototype") {
+			const screen = one ? topFrameOf(ed.doc, one) : null;
+			if (one) menu.addItem((i) => i.setTitle("Add an interaction").setIcon("mouse-pointer-click").onClick(() => void addInteraction(ed, one)));
+			if (screen && ed.doc.get(screen)?.type === "frame") menu.addItem((i) => i.setTitle(`Play from ${ed.doc.must(screen).name}`).setIcon("monitor-play").onClick(() => this.play(screen)));
+			menu.addItem((i) => i.setTitle("Play").setIcon("play").onClick(() => this.play(this.flowToPlay())));
+			menu.addSeparator();
+		}
+		if (mode === "inspect" && has) {
+			menu.addItem((i) => i.setTitle("Copy CSS").setIcon("copy").onClick(() => this.copySelectionCss()));
+			menu.addItem((i) => i.setTitle("Show the code").setIcon("code-xml").onClick(() => this.showCode()));
+			menu.addItem((i) => i.setTitle("Export as PNG").setIcon("image").onClick(() => void this.exportSelection("png")));
+			menu.addItem((i) => i.setTitle("Export as SVG").setIcon("file-code").onClick(() => void this.exportSelection("svg")));
+			menu.addSeparator();
+			if (this.addAgentItems(menu)) menu.addSeparator();
+		}
+		if (has)
+			menu.addItem((i) => i.setTitle("Copy").setHint("⌘C").setIcon("copy").onClick(() => {
+				const t = ed.copySelection();
+				if (t) this.keyHost.copy(t);
+			}));
+		if (one) menu.addItem((i) => i.setTitle("Select matching…").setIcon("scan-search").onClick(() => this.selectMatchingMenu(one, { x: e.clientX, y: e.clientY })));
+		menu.addItem((i) => i.setTitle(has ? "Zoom to selection" : "Zoom to fit").setHint(has ? "⇧2" : "⇧1").setIcon("scan").onClick(() => (has ? ed.zoomToSelection() : ed.zoomToFit())));
+		menu.addSeparator();
+		menu.addItem((i) => i.setTitle("Edit in Design").setHint("⌥1").setIcon("pencil-ruler").onClick(() => this.toDesign()));
+		menu.showAtMouseEvent(e);
+	}
+
 	/**
 	 * The agent actions for the selection, under an Agents heading. Shared by
 	 * the right-click menu and the agent button beside the selection.
@@ -2066,10 +2369,10 @@ export class DesignView extends TextFileView {
 			);
 		menu.addItem((i) =>
 			i
-				.setTitle(this.requests?.review ? "Stop reviewing" : "Review with pins")
-				.setDescription(this.requests?.review ? "Your requests stay in the Agent tab" : "Click layers to leave requests, then send them all at once")
+				.setTitle(this.asking ? "Stop asking with pins" : "Ask with pins")
+				.setDescription(this.asking ? "What you wrote stays in Review, under Agents" : "Click layers to leave requests, then send them all at once")
 				.setIcon("dc-agent-review")
-				.onClick(() => this.setReviewing(!this.requests?.review)),
+				.onClick(() => this.setAsking(!this.asking)),
 		);
 		if (build)
 			menu.addItem((i) =>
@@ -2122,7 +2425,7 @@ export class DesignView extends TextFileView {
 		const ed = this.editor;
 		const r = ed.selectionBounds();
 		const probe = new PopMenu();
-		const show = !!r && !this.viewer && ed.tool === "move" && ed.panelMode !== "prototype" && !ed.editingTextId && !this.requests?.mentioning && !this.requests?.review && this.addAgentItems(probe);
+		const show = !!r && !this.viewer && ed.tool === "move" && ed.panelMode !== "prototype" && !ed.editingTextId && !this.comments?.active && !this.requests?.mentioning && this.addAgentItems(probe);
 		b.toggleClass("is-hidden", !show);
 		if (!show || !r) return;
 		const p = ed.worldToScreen({ x: r.x + r.width, y: r.y });

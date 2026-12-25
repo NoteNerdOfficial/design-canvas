@@ -2,8 +2,8 @@ import { IconPicker } from "./icon-picker";
 import { layerIcon } from "./layers";
 import { IconSetsModal, importIcons, iconNames, iconSets, reloadIcons, renderIcon } from "./icon-library";
 import { App, Notice, setIcon, setTooltip } from "obsidian";
-import type { CodeFormat } from "../engine/code";
-import { Editor, ViewOptions } from "../engine/editor";
+import { type CodeFormat, slug } from "../engine/code";
+import { Editor, type EditorMode, ViewOptions } from "../engine/editor";
 import { instanceRootOf, parseVariant, variantProperties } from "../engine/components";
 import { collections, findVariable, getPath, modeFor, variableLeaf } from "../engine/variables";
 import { openVariablePicker } from "./variable-picker";
@@ -11,10 +11,11 @@ import { hasLayout, sizingOf } from "../engine/layout";
 import { apply } from "../engine/geometry";
 import { describeFrom } from "./copy-link";
 import { AutoLayout, BLEND_MODES, BlendMode, BooleanOp, VariableType, DNode, BackgroundBlur, DropShadow, Effect, InnerShadow, GradientPaint, HConstraint, VConstraint, ImagePaint, ImageScaleMode, LayerBlur, LayoutAlign, LayoutDirection, Paint, ShaderEffect, ShaderPaint, ShaderPlay, SizingMode, Stroke, StrokeAlign, StrokeCap, StrokeJoin, StrokeStyle, TextFrom, TextResize, TextStyle, Interaction, OverlayPosition, Easing, TransitionType, Direction, Trigger } from "../engine/types";
-import { ACTIONS, EASINGS, TRANSITION_TYPES, TRIGGERS, easingFn, flowFrames, flowsOf, interactionsOf, setInteractions, topFrameOf, transitionOf, overlayOf } from "../engine/prototype";
+import { ACTIONS, EASINGS, TRANSITION_TYPES, TRIGGERS, easingFn, flowFrames, prototypeIssues, flowsOf, interactionsOf, setInteractions, topFrameOf, transitionOf, overlayOf } from "../engine/prototype";
 import { applyStyle, createStyle, deleteStyle, detachStyle, findStyle, matchesStyle, nextStyleName, renameStyle, resetToStyle, sharedStyles, styleIdOf, updateStyleFrom, type StyleKind } from "../engine/styles";
 import { promptName } from "./prompt";
-import { inspect, ownCss } from "../engine/inspect";
+import { addInteraction } from "../engine/proto-edit";
+import { inspect, ownCss, spacing } from "../engine/inspect";
 import { gradientCss, shaderFallbackCss, sortedStops } from "../engine/paint";
 import { BUILTIN_EFFECTS, BUILTIN_SHADERS, builtinEffect, builtinShader, defaultEffect, defaultShader, isShaderFile, shaderBody, shaderParams, shaderRunner } from "../engine/shader";
 import { Field, colorField, colorFieldDefaults, formatNumber, iconButton, numberField, segmented } from "./fields";
@@ -50,9 +51,8 @@ export interface PropertiesHost {
 	showNotes(): void;
 	/** Whether a foldable section was folded, if the user ever chose. */
 	folded(key: string): boolean | undefined;
-	/** Which tab the panel shows: designing, prototyping or inspecting. */
+	/** The mode in use, which decides what the panel shows. */
 	panelMode(): PanelMode;
-	setPanelMode(mode: PanelMode): void;
 	setFolded(key: string, folded: boolean): void;
 	/** The installed version of the plugin. */
 	readonly version: string;
@@ -73,8 +73,6 @@ export interface PropertiesHost {
 	/** Opens Build in code for the selected frame; null where agents can't run (mobile). */
 	buildInCode: (() => void) | null;
 	/** Website capture is available (desktop only). */
-	canCapture: boolean;
-	openCapture(): void;
 	/** Saves each selected layer as its own image. */
 	exportLayers(scale: number, format: ExportFormat): void;
 	/** Vault paths of shader files (.glsl). */
@@ -84,9 +82,8 @@ export interface PropertiesHost {
 	/** Plays these layers' play-once shaders from the start. */
 	replayShaders(ids: string[]): void;
 	openFile(path: string): void;
-	/** Draws the Agent tab: requests for agents, to send together. */
-	renderAgentTab(el: HTMLElement): void;
-	/** Requests waiting to be sent, for the Agent tab's badge. */
+	/** Draws Review: comments and requests for agents, in one list. */
+	renderReview(el: HTMLElement): void;
 }
 
 const PAINT_KINDS: { value: string; label: string; icon: string }[] = [
@@ -197,7 +194,7 @@ function kindLabel(n: DNode): string {
 }
 
 /** Segmented buttons that share the full width. */
-export type PanelMode = "design" | "prototype" | "inspect" | "agent";
+export type PanelMode = EditorMode;
 
 
 const OVERLAY_POSITIONS: { value: OverlayPosition; label: string }[] = [
@@ -340,9 +337,12 @@ const SHORTCUTS: Record<string, [string, string[], string?][]> = {
 		["Zoom to fit", ["⇧ 1"]],
 		["Zoom to selection", ["⇧ 2"]],
 		["Page map", ["⇧ M"]],
-		["Prototype tab", ["⇧ E"]],
+		["Design mode", ["⌥ 1"], "Draw and edit. Layers can only be changed here."],
+		["Prototype mode", ["⌥ 2", "⇧ E"], "Link screens and play them."],
+		["Review mode", ["⌥ 3"], "Comments, and requests for agents."],
+		["Dev mode", ["⌥ 4"], "Measurements, tokens, code and export."],
 		["Show all prototype links", ["⇧ P"]],
-		["Show or hide comments", ["⇧ C"]],
+		["Show or hide pins", ["⇧ C"], "Comments and requests. Outside Review they are hidden until you show them."],
 		["Hide or show all panels", ["⌘ \\"]],
 		["Hide agent character", ["⇧ ⌘ \\"]],
 		["Show grid", ["⌘ '"]],
@@ -410,14 +410,17 @@ export class PropertiesPanel {
 	/** Changes that need the panel rebuilt rather than just refreshed. */
 	private signatureOf(nodes: DNode[]): string {
 		const mode = this.host.panelMode();
-		// The Agent tab draws itself; selection only changes what its buttons offer.
-		if (mode === "agent") return JSON.stringify(["agent", nodes.length > 0]);
+		// Review draws itself, whatever is selected.
+		if (mode === "agent") return "agent";
 		if (mode === "prototype") {
 			const ed = this.editor;
 			// The prototype tab is rebuilt on every change to what it shows: it is short, and its rows depend on each choice.
-			return JSON.stringify(["proto", ed.pageId, ed.protoLink, ed.page.flows, ed.page.protoBackground, flowFrames(ed.doc, ed.pageId).map((id) => ed.doc.must(id).name), nodes.map((n) => [n.id, n.name, n.parent, interactionsOf(n), n.protoScroll, n.scrollFixed, ed.doc.get(n.parent)?.protoScroll])]);
+			return JSON.stringify(["proto", ed.pageId, ed.protoLink, ed.page.flows, ed.page.protoBackground, flowFrames(ed.doc, ed.pageId).map((id) => ed.doc.must(id).name), nodes.length ? [] : prototypeIssues(ed.doc, ed.pageId), nodes.map((n) => [n.id, n.name, n.parent, interactionsOf(n), n.protoScroll, n.scrollFixed, ed.doc.get(n.parent)?.protoScroll])]);
 		}
-		if (mode === "inspect" && !nodes.length) return "inspect-empty";
+		if (mode === "inspect" && !nodes.length) {
+			const ed = this.editor;
+			return JSON.stringify(["inspect-page", ed.pageId, ed.page.name, collections(ed.doc), flowFrames(ed.doc, ed.pageId).map((id) => [id, ed.doc.must(id).name, ed.doc.must(id).width, ed.doc.must(id).height])]);
+		}
 		// With nothing selected the panel shows the page and its tokens.
 		if (!nodes.length) {
 			const ed = this.editor;
@@ -500,23 +503,22 @@ export class PropertiesPanel {
 		this.editor.inspectMode = mode === "inspect";
 		this.editor.panelMode = mode;
 		if (mode === "agent") {
-			if (nodes.length) this.renderHeader(nodes);
-			else this.renderPageHead();
-			this.host.renderAgentTab(this.el.createDiv());
+			this.host.renderReview(this.el.createDiv());
 			return;
 		}
 		if (!nodes.length) {
 			if (mode === "prototype") return this.renderProtoPage();
-			if (mode === "inspect") {
-				this.renderPageHead();
-				this.el.createDiv({ cls: "dc-props-lede", text: "Select a layer to see its measurements, colours and CSS." });
-				return;
-			}
+			if (mode === "inspect") return this.renderInspectPage();
 			return this.renderEmpty();
 		}
 
 		this.renderHeader(nodes);
-		if (mode === "inspect") return this.renderInspect(nodes);
+		if (mode === "inspect") {
+			this.renderInspect();
+			this.renderCode(nodes);
+			this.renderExport(nodes);
+			return;
+		}
 		if (mode === "prototype") return this.renderProto(nodes);
 		this.renderContext(nodes);
 		this.renderComponent(nodes);
@@ -534,7 +536,6 @@ export class PropertiesPanel {
 		if (nodes.every((n) => (n.type !== "group" || n.booleanOp) && n.type !== "line")) this.renderFills(nodes);
 		if (nodes.every((n) => (n.type !== "group" || n.booleanOp) && n.type !== "icon")) this.renderStrokes(nodes);
 		this.renderEffects(nodes);
-		this.renderCode(nodes);
 		this.renderExport(nodes);
 	}
 
@@ -545,7 +546,11 @@ export class PropertiesPanel {
 		const one = nodes.length === 1 ? nodes[0] : null;
 		const icon = head.createSpan({ cls: "dc-props-head-icon" });
 		setIcon(icon, one ? layerIcon(one) : "copy");
-		if (one) {
+		if (one && !ed.canEdit) {
+			// Names change in Design only.
+			const name = head.createSpan({ cls: "dc-props-name", text: one.name });
+			this.add({ el: name, update: () => name.setText(ed.doc.get(one.id)?.name ?? "") });
+		} else if (one) {
 			const name = head.createEl("input", { type: "text", cls: "dc-props-name", value: one.name });
 			name.spellcheck = false;
 			setTooltip(name, `${kindLabel(one)}: click to rename`);
@@ -1007,18 +1012,14 @@ export class PropertiesPanel {
 			build?.addClass("is-disabled");
 			setTooltip(row, "Select one layer or frame for code");
 		}
-		if (this.host.canCapture) {
-			const cap = body.createEl("button", { cls: "dc-btn dc-wide" });
-			setIcon(cap.createSpan({ cls: "dc-btn-icon" }), "globe");
-			cap.createSpan({ text: "Capture a website" });
-			cap.addEventListener("click", () => this.host.openCapture());
-		}
 	}
 
 	/** Exports each selected layer as its own file. */
 	private renderExport(nodes: DNode[]): void {
 		const body = this.section("Export");
-		const row = body.createDiv({ cls: "dc-grid2" });
+		// One line in Design; Dev, where exporting is the job, names what it will save.
+		const compact = this.editor.canEdit;
+		const row = body.createDiv({ cls: compact ? "dc-export-line" : "dc-grid2" });
 		const scale = dropdown<string>(
 			row,
 			["0.5", "1", "2", "3", "4"].map((v) => ({ value: v, label: `${v}x` })),
@@ -1048,8 +1049,9 @@ export class PropertiesPanel {
 		const count = this.editor.topSelection().length || nodes.length;
 		// Several layers make one PDF, a page each; other formats save a file each.
 		const label = () => (count > 1 ? (PropertiesPanel.exportFormat === "pdf" ? `Export ${count} pages as one PDF` : `Export ${count} layers`) : `Export ${nodes[0]?.name ?? "layer"}`);
-		const b = body.createEl("button", { cls: "dc-btn dc-wide", text: label() });
-		relabel = () => b.setText(label());
+		const b = compact ? row.createEl("button", { cls: "dc-btn", text: "Export" }) : body.createEl("button", { cls: "dc-btn dc-wide", text: label() });
+		relabel = () => (compact ? setTooltip(b, label()) : b.setText(label()));
+		relabel();
 		b.addEventListener("click", () => this.host.exportLayers(PropertiesPanel.exportScale, PropertiesPanel.exportFormat));
 	}
 
@@ -1500,6 +1502,11 @@ export class PropertiesPanel {
 		const ed = this.editor;
 		const head = this.el.createDiv({ cls: "dc-props-head" });
 		setIcon(head.createSpan({ cls: "dc-props-head-icon" }), "file");
+		if (!ed.canEdit) {
+			head.createSpan({ cls: "dc-props-name", text: ed.page.name });
+			iconButton(head, "panel-right-close", "Hide this panel", () => this.host.hideRight(), "dc-props-head-toggle");
+			return;
+		}
 		const name = head.createEl("input", { type: "text", cls: "dc-props-name", value: ed.page.name });
 		name.spellcheck = false;
 		setTooltip(name, "Page: click to rename");
@@ -1520,7 +1527,7 @@ export class PropertiesPanel {
 	}
 
 	/** Read-only facts for developers: sizes, type, colours with their tokens, and the layer's CSS. Click a value to copy it. */
-	private renderInspect(nodes: DNode[]): void {
+	private renderInspect(): void {
 		const ed = this.editor;
 		const wrap = this.el.createDiv({ cls: "dc-inspect" });
 		const copy = (text: string, what: string) => {
@@ -1532,13 +1539,11 @@ export class PropertiesPanel {
 			update: () => {
 				wrap.empty();
 				const now = this.nodes();
-				if (now.length !== 1) {
-					wrap.createDiv({ cls: "dc-hint", text: "Select one layer to inspect it." });
-					return;
-				}
-				const id = now[0].id;
-				wrap.createDiv({ cls: "dc-hint dc-inspect-tip", text: "Hover another layer to see the distance to it. Click a value to copy it." });
-				for (const g of inspect(ed.doc, id)) {
+				if (!now.length) return;
+				const single = now.length === 1 ? now[0].id : null;
+				const groups = single ? inspect(ed.doc, single) : now.length === 2 ? [{ title: "Space between", rows: spacing(ed.doc, now[0].id, now[1].id) }].filter((g) => g.rows.length) : [];
+				wrap.createDiv({ cls: "dc-hint dc-inspect-tip", text: single ? "Hover another layer to see the distance to it. Click a value to copy it." : now.length > 2 ? "Select one layer to inspect it, or two to see the space between them." : groups.length ? "Click a value to copy it." : "These layers overlap, so there is no space between them." });
+				for (const g of groups) {
 					const sec = wrap.createDiv({ cls: "dc-section" });
 					sec.createDiv({ cls: "dc-section-header" }).createSpan({ cls: "dc-section-title", text: g.title });
 					const body = sec.createDiv({ cls: "dc-section-body dc-inspect-rows" });
@@ -1552,7 +1557,7 @@ export class PropertiesPanel {
 						row.addEventListener("click", () => copy(r.value, r.label.toLowerCase()));
 					}
 				}
-				const css = ownCss(ed.doc, id);
+				const css = single ? ownCss(ed.doc, single) : "";
 				if (css) {
 					const sec = wrap.createDiv({ cls: "dc-section" });
 					const head = sec.createDiv({ cls: "dc-section-header" });
@@ -1645,6 +1650,48 @@ export class PropertiesPanel {
 		this.add(f);
 	}
 
+	/** Dev with nothing selected: the page's frames, and the design's tokens as custom properties. */
+	private renderInspectPage(): void {
+		const ed = this.editor;
+		this.renderPageHead();
+		this.el.createDiv({ cls: "dc-props-lede", text: "Click a layer to see its measurements, colours and CSS." });
+		const row = (parent: HTMLElement, label: string, value: string, tip: string, run: () => void, swatch?: string) => {
+			const r = parent.createEl("button", { cls: "dc-inspect-row" });
+			r.createSpan({ cls: "dc-inspect-label", text: label });
+			const val = r.createSpan({ cls: "dc-inspect-value" });
+			if (swatch) val.createSpan({ cls: "dc-swatch" }).style.setProperty("--dc-swatch", swatch);
+			val.createSpan({ cls: "dc-inspect-text", text: value });
+			setTooltip(r, tip, { placement: "left" });
+			r.addEventListener("click", run);
+		};
+		const frames = flowFrames(ed.doc, ed.pageId);
+		if (frames.length) {
+			const body = this.section("Frames", undefined, { key: "dev-frames", open: true });
+			body.addClass("dc-inspect-rows");
+			for (const id of frames) {
+				const f = ed.doc.must(id);
+				row(body, f.name, `${formatNumber(f.width)} × ${formatNumber(f.height)}`, "Select it and zoom to it", () => {
+					ed.select([id]);
+					ed.zoomToSelection();
+				});
+			}
+		}
+		const cols = collections(ed.doc).filter((c) => c.variables.length);
+		for (const c of cols) {
+			const body = this.section(cols.length > 1 ? c.name : "Tokens", undefined, { key: `dev-tokens-${c.id}`, open: true });
+			body.addClass("dc-inspect-rows");
+			for (const v of c.variables) {
+				const value = v.values[c.modes[0]?.id ?? ""];
+				const use = `var(--${slug(v.name, "var")})`;
+				row(body, v.name, String(value ?? ""), `Copy ${use}`, () => {
+					void navigator.clipboard.writeText(use);
+					new Notice(`Copied ${use}`);
+				}, v.type === "color" ? String(value) : undefined);
+			}
+		}
+		if (!cols.length) this.section("Tokens").createDiv({ cls: "dc-hint", text: "This design has no tokens." });
+	}
+
 	/** The prototype tab with nothing selected: the page's flows, and what shows around the prototype. */
 	private renderProtoPage(): void {
 		const ed = this.editor;
@@ -1678,13 +1725,29 @@ export class PropertiesPanel {
 			iconButton(row, "play", `Play ${f.name}`, () => this.host.play(f.frame));
 			iconButton(row, "x", "Remove flow", () => setFlows(flows.filter((_, k) => k !== i)));
 		});
+		const issues = prototypeIssues(doc, ed.pageId);
+		const linked = frames.some((id) => [doc.must(id), ...doc.descendants(id)].some((n) => interactionsOf(n).length));
+		const check = this.section("Check");
+		if (!issues.length) check.createDiv({ cls: "dc-hint", text: linked ? "Every screen can be reached and left, and every link goes somewhere." : "Once screens are linked, anything that would trip someone up is listed here." });
+		const WHAT = { missing: ["unlink", "A link here goes nowhere"], unreachable: ["circle-off", "No flow reaches this screen"], "dead-end": ["octagon-x", "No way onward or back"] } as const;
+		for (const i of issues) {
+			const row = check.createEl("button", { cls: `dc-proto-issue is-${i.kind}` });
+			setIcon(row.createSpan({ cls: "dc-proto-issue-icon" }), WHAT[i.kind][0]);
+			const text = row.createSpan({ cls: "dc-proto-issue-text" });
+			text.createSpan({ cls: "dc-proto-issue-name", text: i.name });
+			text.createSpan({ cls: "dc-proto-issue-what", text: WHAT[i.kind][1] });
+			row.addEventListener("click", () => {
+				ed.select([i.id]);
+				ed.zoomToSelection();
+			});
+		}
 		const look = this.section("Presentation");
 		const bg = look.createDiv({ cls: "dc-prop-row" });
 		bg.createSpan({ cls: "dc-prop-label", text: "Background" });
 		this.add(colorField(bg, { get: () => ed.page.protoBackground ?? "#1e1e1e", set: (hex, live) => ed.updateNodes([ed.pageId], (p) => (p.protoBackground = hex), "proto-bg", live ? undefined : "Prototype background") }));
 		look.createDiv({ cls: "dc-hint", text: "Shown around the screens while the prototype plays." });
 		const tips = this.section("Tips");
-		for (const t of ["⇧P shows every link on the page while designing.", "Click an arrow to pick it; drag its end to another screen, or off any screen to remove it.", "Layers with the same name glide between screens with Smart animate."]) tips.createDiv({ cls: "dc-hint", text: t });
+		for (const t of ["Click a flow's label on the canvas to play it.", "⇧P shows every link on the page while designing.", "Click an arrow to pick it; drag its end to another screen, or off any screen to remove it.", "Layers with the same name glide between screens with Smart animate."]) tips.createDiv({ cls: "dc-hint", text: t });
 	}
 
 	/** The prototype tab for a selection: a frame's own settings, then what each layer does. */
@@ -1739,14 +1802,7 @@ export class PropertiesPanel {
 		const list = interactionsOf(n);
 		const body = this.section("Interactions", (h) => {
 			iconButton(h, "plus", "Add an interaction", () => {
-				const frames = flowFrames(doc, ed.pageId);
-				const own = topFrameOf(doc, n.id);
-				const next = frames[(frames.indexOf(own ?? "") + 1) % Math.max(1, frames.length)];
-				const used = new Set(list.map((i) => i.trigger ?? "click"));
-				const trigger: Trigger = used.has("click") ? (isScreen ? "delay" : "hover") : "click";
-				const fresh: Interaction = { action: next && next !== own ? "navigate" : "back", ...(next && next !== own ? { target: next } : {}), ...(trigger !== "click" ? { trigger } : {}), ...(trigger === "delay" ? { delay: 800 } : {}) };
-				ed.updateNodes([n.id], (x) => setInteractions(x, [...interactionsOf(x), fresh]), "interactions", "Add interaction");
-				ed.protoLink = { from: n.id, index: list.length };
+				addInteraction(ed, n.id);
 				this.render();
 			});
 		});

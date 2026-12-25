@@ -89,8 +89,8 @@ export default class DesignCanvasPlugin extends Plugin {
 				}, true),
 		});
 		this.addCommand({ id: "ask-agent", name: "Ask an agent about the selection", checkCallback: (checking) => this.withView(checking, (v) => v.requests?.ask(), true) });
-		this.addCommand({ id: "review-for-agent", name: "Review for an agent: click layers to leave requests", checkCallback: (checking) => this.withView(checking, (v) => v.setReviewing(!v.requests?.review), true) });
-		this.addCommand({ id: "toggle-agent-pins", name: "Show or hide agent pins", checkCallback: (checking) => this.withView(checking, (v) => v.requests?.setPinsHidden(!v.requests.pinsHidden)) });
+		this.addCommand({ id: "review-for-agent", name: "Ask an agent with pins: click layers to leave requests", checkCallback: (checking) => this.withView(checking, (v) => v.setAsking(!v.asking), true) });
+		this.addCommand({ id: "toggle-agent-pins", name: "Show or hide agent pins", checkCallback: (checking) => this.withView(checking, (v) => v.toggleAgentPins()) });
 		this.addCommand({ id: "send-to-agents", name: "Send selected frames to agents in Terminus", checkCallback: (checking) => this.withView(checking, (v) => this.openTeam(v), true) });
 		this.addCommand({ id: "open-welcome", name: "Open welcome design", callback: () => void openWelcome(this) });
 		this.addCommand({ id: "import-icons", name: "Import icons", callback: () => void importIcons(this.app) });
@@ -146,7 +146,7 @@ export default class DesignCanvasPlugin extends Plugin {
 			callback: () => void this.createDesign(),
 		});
 		this.addCommand({ id: "paste-replace", name: "Paste to replace selected layers", checkCallback: (checking) => this.withView(checking, (v) => void v.pasteReplace()) });
-		this.addCommand({ id: "toggle-comment-pins", name: "Show or hide comments on the canvas", checkCallback: (checking) => this.withView(checking, (v) => v.setCommentPins(!!this.settings.commentPinsHidden)) });
+		this.addCommand({ id: "toggle-comment-pins", name: "Show or hide pins on the canvas", checkCallback: (checking) => this.withView(checking, (v) => v.togglePins()) });
 		this.addCommand({ id: "version-history", name: "Show version history", checkCallback: (checking) => this.withView(checking, (v) => v.showHistory()) });
 		this.addCommand({ id: "rename-layers", name: "Rename selected layers", checkCallback: (checking) => this.withView(checking, (v) => v.renameLayers()) });
 		this.addCommand({

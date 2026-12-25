@@ -25,6 +25,8 @@ export interface KeyHost {
 	setModeAt?(index: number): void;
 	/** Shows or hides the comment pins on the canvas. */
 	toggleCommentPins?(): void;
+	/** Ends commenting or leaving requests, when a tool is picked instead. */
+	endPlacing?(): void;
 	/** Turns comment mode on or off; with on false, says whether it was on. */
 	commentMode?(on?: boolean): boolean;
 }
@@ -43,6 +45,27 @@ const TOOL_KEYS: Record<string, Tool> = {
 	p: "pen",
 	i: "icon",
 };
+
+/** Whether a key press would change layers, for the modes that don't allow it. */
+function changesLayers(e: KeyboardEvent, editor: Editor, key: string): boolean {
+	const code = e.code;
+	const some = editor.selection.length > 0;
+	if (e.metaKey || e.ctrlKey) {
+		if (key === "z" || key === "y") return !editor.canLink;
+		if (key === "x" || key === "v" || key === "d" || code === "KeyG") return true;
+		if (code === "KeyR" || code === "KeyH" || code === "KeyL") return e.shiftKey;
+		if (code === "KeyK") return e.shiftKey || e.altKey;
+		if (code === "KeyB") return e.altKey;
+		if (code === "KeyM") return e.ctrlKey && e.metaKey;
+		return code === "BracketRight" || code === "BracketLeft";
+	}
+	if (e.altKey) return some && ["KeyA", "KeyD", "KeyW", "KeyS", "KeyH", "KeyV"].includes(code);
+	if (key === "Delete" || key === "Backspace") return some && !(editor.protoLink && editor.canLink);
+	if (key.startsWith("Arrow")) return some;
+	if (key === "Enter") return editor.selection.length === 1 && editor.doc.get(editor.selection[0])?.type === "text";
+	if (e.shiftKey) return ["KeyA", "KeyH", "KeyV", "KeyL"].includes(code);
+	return key in TOOL_KEYS && key !== "v" && key !== "h";
+}
 
 function isTyping(target: EventTarget | null): boolean {
 	const el = target as HTMLElement | null;
@@ -70,6 +93,11 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 			editor.spacePan = true;
 			interaction.updateCursor();
 		}
+		return true;
+	}
+
+	if (!editor.canEdit && changesLayers(e, editor, key)) {
+		editor.allowEdit();
 		return true;
 	}
 
@@ -133,6 +161,7 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 	}
 
 	if (e.altKey) {
+		if (!e.shiftKey && /^Digit[1-4]$/.test(code) && host.setModeAt) return run(() => host.setModeAt?.(Number(code.slice(5)) - 1));
 		const align: Record<string, Parameters<Editor["align"]>[0]> = {
 			KeyA: "left",
 			KeyD: "right",
@@ -145,7 +174,6 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 		return false;
 	}
 
-	if (e.altKey && !e.shiftKey && !mod && /^Digit[1-4]$/.test(code) && host.setModeAt) return run(() => host.setModeAt?.(Number(code.slice(5)) - 1));
 	if (e.shiftKey) {
 		if (code === "Digit1") return run(() => editor.zoomToFit());
 		if (code === "Digit2") return run(() => editor.zoomToSelection());
@@ -155,7 +183,7 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 	if (!mod && interaction.pen.key(key)) return true;
 	if (interaction.crop.active && (key === "Escape" || key === "Enter")) return run(() => interaction.crop.finish());
 	if (key === "Escape" && host.commentMode?.(false)) return true;
-	if (editor.protoLink && !mod && (key === "Delete" || key === "Backspace")) {
+	if (editor.protoLink && editor.canLink && !mod && (key === "Delete" || key === "Backspace")) {
 		const { from, index } = editor.protoLink;
 		return run(() => interaction.proto.remove(from, index));
 	}
@@ -201,7 +229,10 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 	if (code === "KeyV" && e.shiftKey && !mod && !e.altKey) return run(() => editor.flipSelection("y"));
 	if (code === "KeyM" && e.shiftKey && !mod && !e.altKey && host.toggleMinimap) return run(() => host.toggleMinimap?.());
 	if (code === "KeyL" && e.shiftKey && !mod && !e.altKey) return run(() => editor.setTool("arrow"));
-	if (!e.shiftKey && TOOL_KEYS[key]) return run(() => editor.setTool(TOOL_KEYS[key]));
+	if (!e.shiftKey && TOOL_KEYS[key]) {
+		host.endPlacing?.();
+		return run(() => editor.setTool(TOOL_KEYS[key]));
+	}
 	return false;
 }
 

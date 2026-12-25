@@ -1,7 +1,7 @@
 import type { Editor } from "./editor";
 import { rectCorners, type Point, type Rect } from "./geometry";
-import { connections, distanceToCurve, interactionsOf, linkCurve, setInteractions, topFrameOf, type Connection, type LinkCurve } from "./prototype";
-import type { Interaction } from "./types";
+import { connections, distanceToCurve, flowFrames, interactionsOf, linkCurve, setInteractions, topFrameOf, type Connection, type LinkCurve } from "./prototype";
+import type { Interaction, Trigger } from "./types";
 
 /** A link on screen: which interaction it is, and its curve. */
 export interface LinkOnScreen extends Connection {
@@ -21,7 +21,8 @@ export function visibleLinks(ed: Editor): LinkOnScreen[] {
 	const doc = ed.doc;
 	const all = connections(doc, ed.pageId);
 	const picked = new Set(ed.selection);
-	const shown = ed.protoMode || ed.showLinks ? all : all.filter((c) => picked.has(c.from) || picked.has(topFrameOf(doc, c.from) ?? "") || ed.selection.some((s) => doc.isAncestor(s, c.from)));
+	// Reviewing and measuring, a selection's links would only be in the way.
+	const shown = ed.protoMode || ed.showLinks ? all : !ed.canEdit ? [] : all.filter((c) => picked.has(c.from) || picked.has(topFrameOf(doc, c.from) ?? "") || ed.selection.some((s) => doc.isAncestor(s, c.from)));
 	return shown.map((c) => ({ ...c, curve: linkCurve(screenBox(ed, c.from), screenBox(ed, c.to)) }));
 }
 
@@ -32,6 +33,28 @@ export function linkHandle(ed: Editor): Point | null {
 	if (!n || n.type === "page") return null;
 	const b = screenBox(ed, n.id);
 	return { x: b.x + b.width + 18, y: b.y + b.height / 2 };
+}
+
+/**
+ * Gives a layer another interaction and picks it: a click to the next
+ * screen first, then a hover (or, for a screen itself, a delay). Returns
+ * the new interaction's place in the layer's list.
+ */
+export function addInteraction(ed: Editor, id: string): number {
+	const n = ed.doc.must(id);
+	const list = interactionsOf(n);
+	const isScreen = n.type === "frame" && n.parent === ed.pageId;
+	const frames = flowFrames(ed.doc, ed.pageId);
+	const own = topFrameOf(ed.doc, id);
+	const next = frames[(frames.indexOf(own ?? "") + 1) % Math.max(1, frames.length)];
+	const used = new Set(list.map((i) => i.trigger ?? "click"));
+	const trigger: Trigger = used.has("click") ? (isScreen ? "delay" : "hover") : "click";
+	const target = next && next !== own ? next : null;
+	const fresh: Interaction = { action: target ? "navigate" : "back", ...(target ? { target } : {}), ...(trigger !== "click" ? { trigger } : {}), ...(trigger === "delay" ? { delay: 800 } : {}) };
+	ed.updateNodes([id], (x) => setInteractions(x, [...interactionsOf(x), fresh]), "interactions", "Add interaction");
+	ed.protoLink = { from: id, index: list.length };
+	ed.emit("overlay");
+	return list.length;
 }
 
 const near = (a: Point, b: Point, r: number) => Math.hypot(a.x - b.x, a.y - b.y) <= r;
@@ -45,7 +68,7 @@ export class ProtoEditor {
 	constructor(private readonly ed: Editor) {}
 
 	get active(): boolean {
-		return this.ed.protoMode || this.ed.showLinks;
+		return this.ed.canLink && (this.ed.protoMode || this.ed.showLinks);
 	}
 
 	/** What the pointer is over: the new-link handle, a link's end, or a link. */

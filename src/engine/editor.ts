@@ -83,7 +83,11 @@ export interface Camera {
 	zoom: number;
 }
 
-export type EditorEvent = "doc" | "selection" | "camera" | "tool" | "overlay" | "page";
+/** "blocked" says an edit was tried in a mode that doesn't allow it. */
+export type EditorEvent = "doc" | "selection" | "camera" | "tool" | "overlay" | "page" | "blocked";
+
+/** What the view is for: drawing, linking screens, inspecting (Dev) or commenting and requests (Review). */
+export type EditorMode = "design" | "prototype" | "inspect" | "agent";
 
 export type AlignKind = "left" | "hcenter" | "right" | "top" | "vcenter" | "bottom";
 
@@ -153,8 +157,8 @@ export class Editor {
 	cropId: string | null = null;
 	/** Inspecting: distances to the hovered layer show without holding Alt. */
 	inspectMode = false;
-	/** Which tab the right panel shows; on Prototype the canvas edits links. */
-	panelMode: "design" | "prototype" | "inspect" | "agent" = "design";
+	/** The mode in use: it decides what the user can change on the canvas. Agents and other commands are not held to it. */
+	panelMode: EditorMode = "design";
 	/** Prototype links are drawn for the whole page, not only the selection's. */
 	showLinks = false;
 	/** The prototype link picked on the canvas: a layer and which of its interactions. */
@@ -165,6 +169,34 @@ export class Editor {
 	get protoMode(): boolean {
 		return this.panelMode === "prototype";
 	}
+
+	/** Whether the user can change layers in this mode. */
+	get canEdit(): boolean {
+		return this.panelMode === "design";
+	}
+
+	/** Whether the user can change prototype links in this mode. */
+	get canLink(): boolean {
+		return this.panelMode === "design" || this.panelMode === "prototype";
+	}
+
+	/** True when layers can be changed; otherwise tells listeners an edit was tried, so they can say why nothing happened. */
+	allowEdit(): boolean {
+		if (this.canEdit) return true;
+		this.emit("blocked");
+		return false;
+	}
+
+	/** Where each flow's label is drawn, by its frame, to click on. */
+	readonly flowMarks = new Map<string, Rect>();
+
+	/** The frame whose flow label is under a screen point. */
+	flowMarkAt(screen: Point): string | null {
+		if (!this.protoMode) return null;
+		for (const [frame, r] of this.flowMarks) if (screen.x >= r.x && screen.x <= r.x + r.width && screen.y >= r.y && screen.y <= r.y + r.height) return frame;
+		return null;
+	}
+
 	marquee: Rect | null = null;
 	editingTextId: string | null = null;
 	snapToPixels = true;
@@ -732,7 +764,8 @@ export class Editor {
 	 */
 	resolveTarget(path: DNode[], deep: boolean): DNode | null {
 		if (path.length === 0) return null;
-		if (deep) {
+		// Inspecting goes straight to the deepest layer; ⌘ then picks the one that holds it.
+		if (deep !== this.inspectMode) {
 			// Groups are never the deepest pick; their children are.
 			return path[path.length - 1];
 		}

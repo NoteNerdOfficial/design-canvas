@@ -32,6 +32,8 @@ type Drag =
 			targets: Rect[];
 			active: boolean;
 			clickTarget: string | null;
+			/** The drag was tried in a mode where layers stay put. */
+			held?: boolean;
 			/** The press landed on a layer inside a selected frame. */
 			insideSelection?: boolean;
 			wasSelected: boolean;
@@ -75,6 +77,8 @@ export interface InteractionHost {
 	renameLabel?(id: string): void;
 	/** Click on a linked layer's open-link chip; split when a modifier was held. */
 	openLink?(link: string, split: boolean): void;
+	/** Click on a flow's label, to play from its frame. */
+	playFrom?(frame: string): void;
 	/** Click on a frame's decision or link count. */
 	openNotes?(id: string): void;
 }
@@ -107,6 +111,8 @@ export class Interaction {
 		}));
 		this.disposers.push(editor.on("tool", () => this.crop.finish()));
 		this.disposers.push(editor.on("selection", () => this.crop.id && !editor.selection.includes(this.crop.id) && this.crop.finish()));
+		// With two layers picked while inspecting, the space between them shows without hovering.
+		this.disposers.push(editor.on("selection", () => editor.inspectMode && this.updateMeasure()));
 		// Switching tools ends a path being drawn; choosing the pen ends point editing.
 		this.disposers.push(editor.on("tool", () => this.pen.finish()));
 		const on = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void, opts?: AddEventListenerOptions) => {
@@ -165,7 +171,7 @@ export class Interaction {
 	// ------------------------------------------------------------ handles
 
 	private handleAt(screen: Point): { handle: Handle | null; rotate: boolean } {
-		const box = selectionBox(this.editor);
+		const box = this.editor.canEdit ? selectionBox(this.editor) : null;
 		if (!box || this.editor.selectedNodes().some((n) => n.locked)) return { handle: null, rotate: false };
 		for (const h of selectionHandles(box)) {
 			if (Math.hypot(screen.x - h.p.x, screen.y - h.p.y) <= 6) return { handle: h, rotate: false };
@@ -201,6 +207,7 @@ export class Interaction {
 		if (rotate) return this.setCursor(ROTATE_CURSOR);
 		const proto = this.proto.cursor(screen);
 		if (proto) return this.setCursor(proto);
+		if (ed.flowMarkAt(screen)) return this.setCursor("pointer");
 		if (ed.linkBadgeAt(screen)) return this.setCursor("pointer");
 		if (ed.frameMarkAt(screen)) return this.setCursor("pointer");
 		this.setCursor("default");
@@ -245,9 +252,11 @@ export class Interaction {
 		const ed = this.editor;
 		let measures: typeof ed.measures = [];
 		let target: string | null = null;
-		const box = ed.selection.length ? ed.selectionBounds() : null;
+		const box = ed.selection.length && ed.selection.every((id) => ed.doc.nodes.has(id)) ? ed.selectionBounds() : null;
 		if ((this.altHeld || ed.inspectMode) && !this.drag && box && selects(ed.tool) && !ed.editingTextId) {
+			const pair = ed.inspectMode && ed.selection.length === 2 ? ed.selection : null;
 			if (ed.hover && !ed.selection.includes(ed.hover) && ed.doc.nodes.has(ed.hover)) target = ed.hover;
+			else if (pair) measures = measureBetween(ed.doc.worldBounds(pair[0]), ed.doc.worldBounds(pair[1]));
 			else {
 				const parent = ed.doc.get(ed.doc.must(ed.selection[0]).parent ?? "");
 				if (parent && parent.type !== "page" && ed.selection.every((id) => ed.doc.must(id).parent === parent.id)) target = parent.id;
@@ -277,6 +286,11 @@ export class Interaction {
 		if (!pan && this.crop.active) {
 			this.canvas.setPointerCapture(e.pointerId);
 			if (this.crop.down(world)) return;
+		}
+		const flow = !pan && selects(ed.tool) ? ed.flowMarkAt(screen) : null;
+		if (flow) {
+			this.host.playFrom?.(flow);
+			return;
 		}
 		if (!pan && !this.pen.busy && selects(ed.tool) && this.proto.down(screen)) {
 			this.canvas.setPointerCapture(e.pointerId);
@@ -517,6 +531,11 @@ export class Interaction {
 		const ed = this.editor;
 		if (!d.active) {
 			if (Math.hypot(screen.x - d.startScreen.x, screen.y - d.startScreen.y) < 3) return;
+			if (d.held) return;
+			if (!ed.allowEdit()) {
+				d.held = true;
+				return;
+			}
 			d.active = true;
 			const tx = ed.begin("Move");
 			ed.activeDrag = "move";
@@ -960,10 +979,16 @@ export class Interaction {
 		if (!selects(ed.tool)) return;
 		const label = ed.labelAt(screen);
 		if (label) {
-			this.host.renameLabel?.(label);
+			if (ed.allowEdit()) this.host.renameLabel?.(label);
 			return;
 		}
 		const path = ed.hitPath(ed.screenToWorld(screen));
+		if (!ed.canEdit) {
+			// Going deeper still works where layers can't be changed; editing their contents doesn't.
+			const next = ed.inspectMode ? null : ed.drillTarget(path);
+			if (next) ed.select([next.id]);
+			return;
+		}
 		const single = ed.selectedNodes().length === 1 ? ed.selectedNodes()[0] : null;
 		// Double-clicking an image crops it.
 		if (single && imageFillOf(single) && path.some((n) => n.id === single.id)) {

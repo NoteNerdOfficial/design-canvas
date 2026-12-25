@@ -1,5 +1,7 @@
+import { measureBetween } from "./snap";
 import { toCode } from "./code";
 import type { Doc } from "./document";
+import type { Rect } from "./geometry";
 import { gradientCss } from "./paint";
 import { topFrameOf } from "./prototype";
 import { sharedStyles } from "./styles";
@@ -110,6 +112,27 @@ export function inspect(doc: Doc, id: string): InspectGroup[] {
 
 	if (n.instanceOf) groups.push({ title: "Component", rows: [{ label: "Instance of", value: doc.get(n.instanceOf)?.name ?? "missing component" }] });
 	return groups;
+}
+
+/** The space between two layers: across, down, or from each edge when one holds the other. */
+export function spacing(doc: Doc, a: string, b: string): InspectRow[] {
+	const ra = doc.worldBounds(a);
+	const rb = doc.worldBounds(b);
+	const holds = (o: Rect, i: Rect) => o.x <= i.x && o.y <= i.y && o.x + o.width >= i.x + i.width && o.y + o.height >= i.y + i.height;
+	const outer = holds(ra, rb) ? ra : holds(rb, ra) ? rb : null;
+	return measureBetween(ra, rb).map((g) => {
+		const across = g.axis === "x";
+		const atStart = outer && g.from === (across ? outer.x : outer.y);
+		const label = !outer ? (across ? "Across" : "Down") : across ? (atStart ? "Left" : "Right") : atStart ? "Top" : "Bottom";
+		return { label, value: px(Math.abs(g.to - g.from)) };
+	});
+}
+
+/** Several layers' own CSS, each under its name when there is more than one. */
+export function cssOf(doc: Doc, ids: string[]): string {
+	const rules = ids.map((id) => ({ name: doc.must(id).name, css: ownCss(doc, id) })).filter((r) => r.css);
+	if (rules.length < 2) return rules[0]?.css ?? "";
+	return rules.map((r) => `/* ${r.name.replace(/\*\//g, "* /")} */\n${r.css}`).join("\n\n");
 }
 
 /** The layer's own CSS rule, as code export writes it, without its children's. */

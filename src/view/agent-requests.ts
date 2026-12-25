@@ -3,8 +3,10 @@ import type { Editor } from "../engine/editor";
 import type { DNode } from "../engine/types";
 import { apply, invert, unionRects } from "../engine/geometry";
 import { type AgentRequest, type Attachment, type PromptItem, type RequestPart, type RequestTarget, cleanParts, isEmptyRequest, isImagePath, requestText, requestsPrompt } from "../engine/agent-requests";
-import { parseThread } from "../engine/comment-text";
-import { deleteComment, makeComment } from "../comments";
+import { makeComment, markForAgent, readComment, replyToComment } from "../comments";
+import type { NoteRef } from "../notes-context";
+import { passThrough } from "./capture-surface";
+import { audienceSwitch, drawPin } from "./comments-layer";
 import { layerIcon } from "./layers";
 import { type DropdownOption, PopMenu, dropdown } from "./popover";
 
@@ -23,9 +25,14 @@ export interface AgentRequestsHost {
 	terminusProblem(): { action: string; why: string } | null;
 	fixTerminus(): void;
 	startAgent(file: TFile, prompt: string): Promise<void>;
-	/** Shows the Agent tab in the right panel. */
+	/** Shows the requests in Review's panel. */
 	openTab(): void;
-	revealComment(path: string): void;
+	/** Opens the box for a comment instead, with the words already written. */
+	commentInstead(layerId: string, at: { x: number; y: number }, text: string): void;
+	/** Closes an open comment, to make room for the box. */
+	closeComment(): void;
+	/** A new request was just written. */
+	added(): void;
 	/** Claude sessions running in Terminus now; empty when Terminus can't list them. */
 	runningAgents(): RunningAgent[];
 	/** Sends a message to a running session; false when it has ended. */
@@ -34,8 +41,8 @@ export interface AgentRequestsHost {
 	skills(): Promise<Skill[]>;
 	/** A vault path's full path on disk, on desktop. */
 	fullPath(path: string): string | undefined;
-	/** Remembers whether agent pins are hidden, and hides sent ones among the comments. */
-	setPinsHidden(hidden: boolean): void;
+	/** How many comments the design has: requests are numbered on from them, as each becomes one when sent. */
+	commentCount(): number;
 }
 
 export interface RunningAgent {
@@ -388,31 +395,27 @@ interface Suggestion {
 /**
  * Requests for an agent on one design view: the box beside the selection
  * that writes them, review mode that pins them where you click, the pins of
- * those not sent yet, and the Agent tab that lists and sends them.
+ * those not sent yet, and sending them. Review lists them with the comments.
  */
 export class AgentRequests {
-	review = false;
-	/** Pins for agent requests are hidden on the canvas (the Agent tab's eye). */
+	/** Pins for agent requests are hidden on the canvas. */
 	pinsHidden = false;
-	/** Called when the list, review mode or the box changes. */
+	/** Called when the list, where it is sent or the box changes. */
 	onChange: () => void = () => {};
 	private readonly pinsEl: HTMLElement;
 	private readonly captureEl: HTMLElement;
-	private banner: HTMLElement | null = null;
 	private pop: HTMLElement | null = null;
 	private popCleanup: (() => void)[] = [];
 	private box: RequestEditor | null = null;
 	/** What the open box writes: a new request, or one already in the list. */
-	private draft: { about: string[]; pin?: AgentRequest["pin"]; id?: string } | null = null;
+	private draft: { about: string[]; pin?: AgentRequest["pin"]; id?: string; onComment?: string } | null = null;
 	/** What the open box sends along: files and skills. */
 	/** What the box's send button and ⌘↵ do: send, copy or add to the list. */
 	private sendNow: (() => void) | null = null;
 	private attached: Attachment[] = [];
 	private attachedEl: HTMLElement | null = null;
 	private frame = 0;
-	private sending = false;
-	private tabEl: HTMLElement | null = null;
-	private replies = new Map<string, { mtime: number; text: string; author?: string }>();
+	sending = false;
 	private readonly off: (() => void)[] = [];
 
 	constructor(
@@ -424,8 +427,10 @@ export class AgentRequests {
 	) {
 		this.pinsEl = createDiv({ cls: "dc-ask-pins" });
 		this.captureEl = createDiv({ cls: "dc-ask-capture is-hidden" });
-		canvas.insertAdjacentElement("afterend", this.captureEl);
-		canvas.insertAdjacentElement("afterend", this.pinsEl);
+		// Above the layer that takes comments, so a click mentions a layer while the box is open; the pins go above both.
+		(stage.querySelector(".dc-comment-capture") ?? canvas).insertAdjacentElement("afterend", this.captureEl);
+		(stage.querySelector(".dc-comment-pins") ?? this.captureEl).insertAdjacentElement("afterend", this.pinsEl);
+		passThrough(this.captureEl, canvas, editor);
 		for (const ev of ["camera", "doc", "page"] as const) this.off.push(editor.on(ev, () => this.schedule()));
 		this.captureEl.addEventListener("pointerdown", (e) => {
 			if (e.button !== 0) return;
@@ -433,16 +438,7 @@ export class AgentRequests {
 			e.preventDefault();
 			e.stopPropagation();
 			const hit = this.layerAt(e);
-			if (this.pop && this.box) {
-				if (hit) this.mention(hit.node.id);
-				return;
-			}
-			if (!this.review) return;
-			if (!hit) return void new Notice("Click on a layer to leave a request about it.");
-			const n = hit.node;
-			const local = apply(invert(editor.doc.worldMatrix(n.id)), hit.world);
-			const pin = { layer: n.id, x: n.width ? local.x / n.width : 0.5, y: n.height ? local.y / n.height : 0.5 };
-			this.compose([n.id], pin);
+			if (hit) this.mention(hit.node.id);
 		});
 		this.captureEl.addEventListener("pointermove", (e) => {
 			const id = this.layerAt(e)?.node.id ?? null;
@@ -456,15 +452,6 @@ export class AgentRequests {
 			editor.hover = null;
 			editor.emit("overlay");
 		});
-		this.captureEl.addEventListener(
-			"wheel",
-			(e) => {
-				// The canvas still scrolls and zooms underneath.
-				canvas.dispatchEvent(new WheelEvent("wheel", e));
-				e.preventDefault();
-			},
-			{ passive: false },
-		);
 		this.schedule();
 	}
 
@@ -472,7 +459,6 @@ export class AgentRequests {
 		for (const f of this.off) f();
 		if (this.frame) window.cancelAnimationFrame(this.frame);
 		this.closePop(false);
-		this.banner?.remove();
 		this.pinsEl.remove();
 		this.captureEl.remove();
 	}
@@ -488,14 +474,13 @@ export class AgentRequests {
 	}
 
 	private save(list: AgentRequest[]): void {
-		this.host.save(list);
+		// Once sent, a request is its comment; nothing more is kept here.
+		this.host.save(list.filter((r) => !r.sent));
 		this.changed();
 	}
 
 	private changed(): void {
 		this.schedule();
-		this.updateBanner();
-		this.renderTab();
 		this.onChange();
 	}
 
@@ -511,9 +496,53 @@ export class AgentRequests {
 		return true;
 	}
 
-	private layerAt(e: PointerEvent): { node: DNode; world: { x: number; y: number } } | null {
+	/** Opens the box for a request about the layer under a mouse event, pinned there. */
+	askAt(e: MouseEvent): void {
+		const hit = this.layerAt(e);
+		if (!hit) return void new Notice("Click on a layer to ask an agent about it.");
+		const n = hit.node;
+		const local = apply(invert(this.editor.doc.worldMatrix(n.id)), hit.world);
+		this.compose([n.id], { layer: n.id, x: n.width ? local.x / n.width : 0.5, y: n.height ? local.y / n.height : 0.5 });
+	}
+
+	/** Opens the box pinned to a layer, with words already written. */
+	askOn(layer: string, at: { x: number; y: number }, text: string): void {
+		this.compose([layer], { layer, ...at }, undefined, text ? [text] : []);
+	}
+
+	/** The request waiting on a comment, if there is one. */
+	private on(path: string): AgentRequest | undefined {
+		return this.drafts().find((r) => r.onComment === path);
+	}
+
+	unsent(path: string): boolean {
+		return !!this.on(path);
+	}
+
+	/** Opens the box to hand a comment to an agent, starting from what it says. */
+	handOver(ref: NoteRef, text: string): void {
+		const old = this.on(ref.path);
+		if (old) return this.edit(old.id);
+		if (ref.layerId) this.compose([ref.layerId], { layer: ref.layerId, ...(ref.at ?? { x: 1, y: 0 }) }, undefined, [text], ref.path);
+	}
+
+	/** Adds what was just said on an agent's thread to the list, to send. */
+	followUp(ref: NoteRef, text: string): void {
+		const old = this.on(ref.path);
+		if (old) return this.save(this.list().map((r) => (r === old ? { ...r, parts: cleanParts([...r.parts, `\n${text}`]) } : r)));
+		const layer = ref.layerId;
+		if (!layer) return;
+		this.save([...this.list(), { id: newId(), page: this.pageOf(layer) ?? this.editor.pageId, about: [layer], parts: [text], pin: { layer, ...(ref.at ?? { x: 1, y: 0 }) }, created: Date.now(), onComment: ref.path }]);
+	}
+
+	sendOn(path: string): void {
+		const r = this.on(path);
+		if (r) void this.send([r]);
+	}
+
+	private layerAt(e: MouseEvent): { node: DNode; world: { x: number; y: number } } | null {
 		const ed = this.editor;
-		const box = this.captureEl.getBoundingClientRect();
+		const box = this.stage.getBoundingClientRect();
 		const world = ed.screenToWorld({ x: e.clientX - box.left, y: e.clientY - box.top });
 		const node = ed.resolveTarget(ed.hitPath(world), e.metaKey || e.ctrlKey);
 		return node ? { node, world } : null;
@@ -523,55 +552,21 @@ export class AgentRequests {
 	setPinsHidden(hidden: boolean): void {
 		this.pinsHidden = hidden;
 		this.pinsEl.toggleClass("is-hidden", hidden);
-		this.host.setPinsHidden(hidden);
-		this.renderTab();
-		this.onChange();
 	}
 
-	// ---------------------------------------------------------- review mode
+	/** A waiting request's number: the one its comment will have if they are sent now, in order. */
+	numberOf(r: AgentRequest): number {
+		return this.host.commentCount() + this.drafts().filter((x) => !x.onComment).findIndex((x) => x.id === r.id) + 1;
+	}
 
-	setReview(on: boolean): void {
-		if (this.review === on) return;
-		this.review = on;
-		if (!on && this.pop) this.closePop(true);
-		// Reviewing with the pins hidden would leave each new one invisible.
-		if (on && this.pinsHidden) this.setPinsHidden(false);
-		this.updateCapture();
-		this.updateBanner();
-		this.stage.toggleClass("is-reviewing", on);
-		this.renderTab();
-		this.onChange();
+	/** Draws the pins again, after the comments they are numbered on from change. */
+	renumber(): void {
+		this.schedule();
 	}
 
 	private updateCapture(): void {
-		this.captureEl.toggleClass("is-hidden", !this.review && !this.pop);
-		this.captureEl.toggleClass("is-mentioning", !!this.pop);
-		this.captureEl.setAttr("aria-label", this.pop ? "Click a layer to mention it" : "Click a layer to leave a request about it");
-	}
-
-	private updateBanner(): void {
-		if (!this.review) {
-			this.banner?.remove();
-			this.banner = null;
-			return;
-		}
-		if (!this.banner) {
-			this.banner = this.stage.createDiv({ cls: "dc-ask-banner", attr: { role: "status" } });
-			this.banner.addEventListener("pointerdown", (e) => e.stopPropagation());
-		}
-		const b = this.banner;
-		b.empty();
-		setIcon(b.createSpan({ cls: "dc-ask-banner-icon" }), "dc-agent-review");
-		b.createSpan({ cls: "dc-ask-banner-title", text: "Reviewing" });
-		const n = this.drafts().length;
-		b.createSpan({ cls: "dc-ask-banner-count", text: n ? `${n} request${n === 1 ? "" : "s"}` : "Click layers to leave requests" });
-		const send = b.createEl("button", { cls: "dc-ask-banner-send", text: n ? `Send ${n}` : "Send" });
-		send.disabled = !n || this.sending;
-		setTooltip(send, `Send them: ${this.targetLabel()}`);
-		send.addEventListener("click", () => void this.sendDrafts());
-		const done = b.createEl("button", { cls: "dc-ask-banner-done", text: "Done" });
-		setTooltip(done, "Stop reviewing (Esc). Requests stay in the Agent tab.");
-		done.addEventListener("click", () => this.setReview(false));
+		this.captureEl.toggleClass("is-hidden", !this.pop);
+		this.captureEl.setAttr("aria-label", "Click a layer to mention it");
 	}
 
 	// ---------------------------------------------------------- pins
@@ -605,29 +600,16 @@ export class AgentRequests {
 
 	private draw(): void {
 		this.pinsEl.empty();
-		this.drafts().forEach((r, i) => {
-			if (r.id === this.draft?.id) return;
-			const p = this.pinPoint(r);
-			if (!p) return;
-			const pin = this.pinsEl.createEl("button", { cls: "dc-ask-pin", attr: { "aria-label": `Request for an agent ${i + 1}, not sent yet: ${requestText(r.parts, (id) => this.editor.doc.get(id)?.name)}` } });
-			setIcon(pin.createSpan({ cls: "dc-ask-pin-icon" }), "sparkles");
-			pin.createSpan({ text: String(i + 1) });
-			pin.setCssStyles({ left: `${p.x}px`, top: `${p.y}px` });
-			pin.addEventListener("pointerdown", (e) => e.stopPropagation());
-			pin.addEventListener("click", (e) => {
-				e.stopPropagation();
-				this.edit(r.id);
-			});
-		});
-		// The open box's own pin, for a new request in review mode.
-		if (this.draft && !this.draft.id && this.draft.pin) {
-			const p = this.pinPoint(this.draft);
-			if (p) {
-				const pin = this.pinsEl.createDiv({ cls: "dc-ask-pin is-new" });
-				setIcon(pin.createSpan({ cls: "dc-ask-pin-icon" }), "sparkles");
-				pin.createSpan({ text: String(this.drafts().length + 1) });
-				pin.setCssStyles({ left: `${p.x}px`, top: `${p.y}px` });
-			}
+		for (const r of this.drafts()) {
+			// On a comment, that comment's pin says it isn't sent.
+			if (r.id === this.draft?.id || r.onComment) continue;
+			const at = this.pinPoint(r);
+			if (at) drawPin(this.pinsEl, { n: this.numberOf(r), standing: "ready", agent: true, label: `Request for an agent ${this.numberOf(r)}, not sent: ${this.textOf(r)}`, at, open: () => this.edit(r.id) });
+		}
+		// The open box's own pin.
+		if (this.draft && !this.draft.onComment && this.draft.pin) {
+			const at = this.pinPoint(this.draft);
+			if (at) drawPin(this.pinsEl, { n: 0, standing: "ready", agent: true, label: "", at }).addClass("is-ghost");
 		}
 		if (this.pop && this.draft) this.placePop();
 	}
@@ -641,6 +623,11 @@ export class AgentRequests {
 		this.compose(ids);
 	}
 
+	/** What a request says, as plain text. */
+	textOf(r: AgentRequest): string {
+		return requestText(r.parts, this.nameOf) || "See attached";
+	}
+
 	/** Opens the box for a request already in the list. */
 	edit(id: string): void {
 		const r = this.list().find((x) => x.id === id && !x.sent);
@@ -649,23 +636,29 @@ export class AgentRequests {
 		this.compose(r.about, r.pin, r);
 	}
 
-	private compose(about: string[], pin?: AgentRequest["pin"], existing?: AgentRequest): void {
+	private compose(about: string[], pin?: AgentRequest["pin"], existing?: AgentRequest, words: RequestPart[] = [], onComment = existing?.onComment): void {
 		this.closePop(true);
+		this.host.closeComment();
 		const ed = this.editor;
-		this.draft = { about, pin, id: existing?.id };
+		this.draft = { about, pin, id: existing?.id, onComment };
 		const pop = this.stage.createDiv({ cls: "dc-ask-pop", attr: { role: "dialog", "aria-label": "Ask an agent" } });
 		pop.addEventListener("pointerdown", (e) => e.stopPropagation());
 		pop.addEventListener("keydown", (e) => e.stopPropagation());
 		this.pop = pop;
 
+		if (pin && !existing && !onComment)
+			audienceSwitch(pop.createDiv({ cls: "dc-ask-for" }), true, () => {
+				const text = requestText(this.box?.parts() ?? [], this.nameOf);
+				this.closePop(false);
+				this.host.commentInstead(pin.layer, { x: pin.x, y: pin.y }, text);
+			});
 		const head = pop.createDiv({ cls: "dc-ask-head" });
 		setIcon(head.createSpan({ cls: "dc-ask-head-icon" }), "sparkles");
-		const index = existing ? this.drafts().findIndex((x) => x.id === existing.id) + 1 : 0;
-		head.createSpan({ cls: "dc-ask-about-label", text: existing ? `Request ${index} about` : "About" });
+		head.createSpan({ cls: "dc-ask-about-label", text: onComment ? "For an agent, about" : existing ? `Request ${this.numberOf(existing)} about` : "About" });
 		const chips = head.createDiv({ cls: "dc-ask-about" });
 		for (const id of about) chip(chips, ed.doc.get(id), id);
 		if (existing) {
-			const del = head.createEl("button", { cls: "dc-ask-icon-btn clickable-icon", attr: { "aria-label": "Delete this request" } });
+			const del = head.createEl("button", { cls: "dc-ask-icon-btn clickable-icon", attr: { "aria-label": onComment ? "Don't send this" : "Delete this request" } });
 			setIcon(del, "trash-2");
 			del.addEventListener("click", () => {
 				this.closePop(false);
@@ -686,7 +679,7 @@ export class AgentRequests {
 			this.box.skills = () => cache;
 			this.box.onSkill = (name) => this.addAttachment({ kind: "skill", name });
 		}
-		if (existing) this.box.setParts(existing.parts);
+		if (existing || words.length) this.box.setParts(existing?.parts ?? words);
 		this.attached = [...(existing?.attachments ?? [])];
 		this.attachedEl = field.createDiv({ cls: "dc-ask-attached" });
 		this.drawAttached();
@@ -704,14 +697,13 @@ export class AgentRequests {
 				this.host.setListOnly(v === LIST);
 				if (v !== LIST) this.host.setTarget(v);
 				drawNow();
-				this.renderTab();
-				this.updateBanner();
+				this.onChange();
 			},
 			{ title: "Send now to", cls: "dc-ask-target" },
 		);
 		bar.createDiv({ cls: "dc-ask-grow" });
 		const add = bar.createEl("button", { cls: "dc-ask-add", text: existing ? "Save" : "Add to list" });
-		setTooltip(add, existing ? "Save (↵)" : "Add to the Agent tab to send later (↵)");
+		setTooltip(add, existing ? "Save (↵)" : "Add to the list in Review to send later (↵)");
 		add.addEventListener("click", () => this.commit());
 		bar.appendChild(now);
 		const drawNow = () => {
@@ -747,7 +739,7 @@ export class AgentRequests {
 		// A press outside the box, the canvas and the Layers list closes it, keeping what was written.
 		const away = (e: PointerEvent) => {
 			const t = e.target as HTMLElement;
-			if (pop.contains(t) || t === this.captureEl || t.closest?.(".dc-layer, .dc-ask-pin, .dc-pop, .dc-agent-handle, .modal-container")) return;
+			if (pop.contains(t) || t === this.captureEl || this.pinsEl.contains(t) || t.closest?.(".dc-layer, .dc-pop, .dc-agent-handle, .modal-container")) return;
 			this.closePop(true);
 		};
 		window.setTimeout(() => activeDocument.addEventListener("pointerdown", away, true), 0);
@@ -807,9 +799,10 @@ export class AgentRequests {
 		const list = this.list();
 		const old = d.id ? list.find((r) => r.id === d.id) : undefined;
 		const attachments = this.attached.length ? [...this.attached] : undefined;
-		const r: AgentRequest = old ? { ...old, parts, attachments } : { id: newId(), page: this.editor.pageId, about: d.about, parts, attachments, pin: d.pin, created: Date.now() };
+		const r: AgentRequest = old ? { ...old, parts, attachments } : { id: newId(), page: this.editor.pageId, about: d.about, parts, attachments, pin: d.pin, created: Date.now(), onComment: d.onComment };
 		this.save(old ? list.map((x) => (x.id === r.id ? r : x)) : [...list, r]);
 		this.closePop(false);
+		if (!old) this.host.added();
 		return r;
 	}
 
@@ -818,7 +811,7 @@ export class AgentRequests {
 		const isNew = !this.draft?.id;
 		if (!this.take() || !isNew) return;
 		const n = this.drafts().length;
-		if (!this.review) new Notice(`Added to the Agent tab: ${n} waiting.`);
+		if (this.editor.panelMode !== "agent") new Notice(`Added to Review: ${n} waiting to be sent.`);
 	}
 
 	/** Closes the box; with keep, what was written stays in the list. */
@@ -965,6 +958,10 @@ export class AgentRequests {
 		return `sends it to ${a?.name ?? "the session"} in Terminus`;
 	}
 
+	clearDrafts(): void {
+		this.save([]);
+	}
+
 	remove(id: string): void {
 		this.save(this.list().filter((r) => r.id !== id));
 	}
@@ -993,13 +990,15 @@ export class AgentRequests {
 		}
 		const problem = via === "terminus" ? this.host.terminusProblem() : null;
 		if (problem) {
-			new Notice(`${problem.why} The requests are kept in the Agent tab.`);
+			new Notice(`${problem.why} They are kept in Review.`);
 			this.host.openTab();
 			return;
 		}
 		this.sending = true;
-		this.updateBanner();
+		this.onChange();
 		const ed = this.editor;
+		// Which comment each became, so trying again after a failure doesn't pin a second one.
+		const pinned = new Map<string, string>();
 		try {
 			const items: PromptItem[] = [];
 			const done: AgentRequest[] = [];
@@ -1012,13 +1011,26 @@ export class AgentRequests {
 				const skills = (r.attachments ?? []).flatMap((a) => (a.kind === "skill" ? [a.name] : []));
 				// The comment shows what was attached: images and notes embedded, skills named.
 				const extra = [...files.map((f) => `![[${f}]]`), ...skills.map((n) => `Skill: ${n}`)].join("\n");
+				const words = `${text || "See attached"}${also}${extra ? `\n\n${extra}` : ""}`;
+				const on = r.onComment ? this.app.vault.getFileByPath(r.onComment) : null;
 				let comment: string | undefined;
-				if (layer) {
+				if (on) {
+					// On a comment that is there already: what is new is said as a reply.
+					const said = await readComment(this.app, on);
+					const flat = (t: string) => t.trim().replace(/\s+/g, " ");
+					const before = [said.text, ...said.replies.map((x) => x.text)].map(flat);
+					// Follow-ups gathered line by line are each in the thread already.
+					const isSaid = before.includes(flat(words)) || words.split("\n").every((l) => !l.trim() || before.includes(flat(l)));
+					if (!isSaid) await replyToComment(this.app, on, words, this.host.author() || undefined);
+					await markForAgent(this.app, on);
+					comment = on.path;
+				} else if (layer) {
 					const at = r.pin && r.pin.layer === layer ? { x: r.pin.x, y: r.pin.y } : { x: 1, y: 0 };
-					const note = await makeComment(this.app, file, ed.doc, layer, at, `${text || "See attached"}${also}${extra ? `\n\n${extra}` : ""}`, { author: this.host.author() || undefined, forAgent: true });
+					const note = await makeComment(this.app, file, ed.doc, layer, at, words, { author: this.host.author() || undefined, forAgent: true });
 					comment = note.path;
 				}
-				items.push({ about: about.map((id) => ({ id, name: ed.doc.must(id).name })), text: requestText(r.parts, this.nameOf, true) || "See the attachments.", files: files.map((path) => ({ path, full: this.host.fullPath(path) })), skills, comment });
+				if (comment) pinned.set(r.id, comment);
+				items.push({ earlier: !!on, about: about.map((id) => ({ id, name: ed.doc.must(id).name })), text: requestText(r.parts, this.nameOf, true) || "See the attachments.", files: files.map((path) => ({ path, full: this.host.fullPath(path) })), skills, comment });
 				done.push({ ...r, sent: Date.now(), via, comment });
 			}
 			const prompt = requestsPrompt({ file: file.path, page: reqs.every((r) => r.page === ed.pageId) ? ed.page.name : undefined, items, existing: !!agent });
@@ -1037,200 +1049,48 @@ export class AgentRequests {
 			this.save(this.list().map((r) => byId.get(r.id) ?? r).concat(done.filter((r) => !this.list().some((x) => x.id === r.id))));
 		} catch (err) {
 			new Notice(`Couldn't send: ${err instanceof Error ? err.message : String(err)}`);
+			this.save(this.list().map((r) => ({ ...r, onComment: pinned.get(r.id) ?? r.onComment })));
 		} finally {
 			this.sending = false;
 			this.changed();
 		}
 	}
 
-	// ---------------------------------------------------------- the Agent tab
+	// ---------------------------------------------------------- the bar that sends them
 
-	/** Draws the Agent tab into the panel; it redraws itself as requests change. */
-	renderTab(el?: HTMLElement): void {
-		if (el) this.tabEl = el;
-		const root = this.tabEl;
-		if (!root?.isConnected) return;
-		root.empty();
-		root.addClass("dc-agent-tab");
-		const ed = this.editor;
+	/** Where to send what is waiting, and the button that does. Drawn at the foot of Review's list. */
+	renderSend(parent: HTMLElement): void {
 		const drafts = this.drafts();
-		const sent = this.list().filter((r) => r.sent);
-
-		const top = root.createDiv({ cls: "dc-agent-actions" });
-		const ask = top.createEl("button", { cls: "dc-agent-action" });
-		setIcon(ask.createSpan({ cls: "dc-ask-btn-icon" }), "sparkles");
-		ask.createSpan({ text: "Ask an agent" });
-		ask.disabled = !ed.selection.length;
-		setTooltip(ask, ed.selection.length ? "Write a request about the selected layers" : "Select layers first");
-		ask.addEventListener("click", () => this.ask());
-		const rev = top.createEl("button", { cls: "dc-agent-action" });
-		rev.toggleClass("is-active", this.review);
-		setIcon(rev.createSpan({ cls: "dc-ask-btn-icon" }), "dc-agent-review");
-		rev.createSpan({ text: this.review ? "Reviewing" : "Review" });
-		setTooltip(rev, this.review ? "Stop reviewing (Esc)" : "Click layers on the canvas to leave requests");
-		rev.addEventListener("click", () => this.setReview(!this.review));
-		const eye = top.createEl("button", { cls: "dc-ask-icon-btn clickable-icon dc-agent-eye", attr: { "aria-label": this.pinsHidden ? "Show agent pins on the canvas" : "Hide agent pins on the canvas", "aria-pressed": String(this.pinsHidden) } });
-		setIcon(eye, this.pinsHidden ? "eye-off" : "eye");
-		setTooltip(eye, this.pinsHidden ? "Show agent pins on the canvas" : "Hide agent pins on the canvas");
-		eye.addEventListener("click", () => this.setPinsHidden(!this.pinsHidden));
-
-		const list = root.createDiv({ cls: "dc-agent-list" });
-		if (!drafts.length && !sent.length) {
-			const empty = list.createDiv({ cls: "dc-agent-empty" });
-			empty.createDiv({ cls: "dc-agent-empty-title", text: "Nothing for agents yet" });
-			empty.createDiv({ text: "Select layers and ask about them, or start a review and click layers to leave requests. They gather here so you can send them together." });
-		}
-		if (drafts.length) {
-			const h = list.createDiv({ cls: "dc-agent-subhead" });
-			h.createSpan({ text: "To send" });
-			h.createSpan({ cls: "dc-agent-subhead-count", text: String(drafts.length) });
-			const clear = h.createEl("button", { cls: "dc-agent-clear", text: "Clear" });
-			setTooltip(clear, "Remove every request waiting to be sent");
-			clear.addEventListener("click", () => this.save(this.list().filter((r) => r.sent)));
-			drafts.forEach((r, i) => this.card(list, r, i + 1));
-		}
-		if (sent.length) {
-			const h = list.createDiv({ cls: "dc-agent-subhead" });
-			h.createSpan({ text: "Sent" });
-			h.createSpan({ cls: "dc-agent-subhead-count", text: String(sent.length) });
-			const clear = h.createEl("button", { cls: "dc-agent-clear", text: "Clear" });
-			setTooltip(clear, "Take sent requests off this list. Their comments stay on the canvas.");
-			clear.addEventListener("click", () => this.save(this.list().filter((r) => !r.sent)));
-			const more = h.createEl("button", { cls: "dc-ask-icon-btn clickable-icon dc-agent-clear-more", attr: { "aria-label": "More ways to clear" } });
-			setIcon(more, "more-horizontal");
-			more.addEventListener("click", () => {
-				const m = new PopMenu();
-				const done = sent.filter((r) => this.isDone(r));
-				m.addItem((i) => i.setTitle(`Clear done only (${done.length})`).setIcon("check-check").setDisabled(!done.length).onClick(() => this.save(this.list().filter((r) => !done.includes(r)))));
-				m.addItem((i) => i.setTitle("Clear and move their comments to the trash").setIcon("trash-2").onClick(() => void this.clearWithComments(sent)));
-				m.showAt(more, "below");
-			});
-			[...sent].reverse().forEach((r) => this.card(list, r, 0));
-		}
-
-		const foot = root.createDiv({ cls: "dc-agent-foot" });
+		if (!drafts.length) return;
+		const foot = parent.createDiv({ cls: "dc-agent-foot" });
+		foot.createDiv({ cls: "dc-agent-foot-note", text: `${drafts.length} not sent` });
 		const row = foot.createDiv({ cls: "dc-agent-foot-row" });
-		const target = dropdown<RequestTarget>(
+		const chosen = this.target();
+		dropdown<RequestTarget>(
 			row,
 			this.targetOptions(),
 			(v) => {
 				this.host.setTarget(v);
-				this.renderTab();
-				this.updateBanner();
+				this.onChange();
 			},
 			{ title: "Send to", cls: "dc-agent-target" },
-		);
-		const chosen = this.target();
-		target.set(chosen);
+		).set(chosen);
 		const problem = chosen === "terminus" ? this.host.terminusProblem() : null;
 		const go = row.createEl("button", { cls: "mod-cta dc-agent-send" });
 		if (problem) {
 			go.setText(problem.action);
 			setTooltip(go, problem.why);
 			go.addEventListener("click", () => this.host.fixTerminus());
-		} else {
-			const verb = chosen === "copy" ? "Copy" : "Send";
-			setIcon(go.createSpan({ cls: "dc-ask-btn-icon" }), chosen === "copy" ? "copy" : "send");
-			go.createSpan({ text: drafts.length ? `${verb} ${drafts.length}` : verb });
-			setTooltip(go, this.targetLabel(chosen).replace(/^./, (c) => c.toUpperCase()));
-			go.disabled = !drafts.length || this.sending;
-			go.addEventListener("click", () => void this.sendDrafts());
+			return;
 		}
-		foot.createDiv({ cls: "dc-agent-foot-note", text: "Each request is pinned as a comment; the agent answers there." });
+		setIcon(go.createSpan({ cls: "dc-ask-btn-icon" }), chosen === "copy" ? "copy" : "send");
+		go.createSpan({ text: `${chosen === "copy" ? "Copy" : "Send"} ${drafts.length}` });
+		setTooltip(go, this.sendLabel());
+		go.disabled = this.sending;
+		go.addEventListener("click", () => void this.sendDrafts());
 	}
 
-	/** Takes sent requests off the list and moves the comments they became to the trash. */
-	private async clearWithComments(reqs: AgentRequest[]): Promise<void> {
-		const ids = new Set(reqs.map((r) => r.id));
-		this.save(this.list().filter((r) => !ids.has(r.id)));
-		let n = 0;
-		for (const r of reqs) {
-			const f = r.comment ? this.app.vault.getAbstractFileByPath(r.comment) : null;
-			if (f instanceof TFile) {
-				await deleteComment(this.app, f);
-				n++;
-			}
-		}
-		new Notice(n ? `Cleared, and moved ${n} comment${n === 1 ? "" : "s"} to the trash.` : "Cleared.");
-	}
-
-	private isDone(r: AgentRequest): boolean {
-		if (!r.comment) return true;
-		const f = this.app.vault.getAbstractFileByPath(r.comment);
-		if (!(f instanceof TFile)) return true;
-		return this.app.metadataCache.getFileCache(f)?.frontmatter?.resolved === true;
-	}
-
-	private card(parent: HTMLElement, r: AgentRequest, n: number): void {
-		const ed = this.editor;
-		const card = parent.createDiv({ cls: "dc-agent-card" });
-		const head = card.createDiv({ cls: "dc-agent-card-head" });
-		if (n) head.createSpan({ cls: "dc-agent-num", text: String(n) });
-		for (const id of r.about) {
-			const c = chip(head, ed.doc.get(id), id, "button");
-			c.addEventListener("click", () => ed.doc.get(id) && ed.select([id]));
-		}
-		if (r.sent) {
-			const done = this.isDone(r);
-			const missing = !!r.comment && !(this.app.vault.getAbstractFileByPath(r.comment) instanceof TFile);
-			head.createSpan({ cls: `dc-agent-status${done ? " is-done" : ""}`, text: missing ? "Comment gone" : done ? "Done" : r.via === "copy" ? "Copied" : "With agent" });
-		} else {
-			const tools = head.createDiv({ cls: "dc-agent-card-tools" });
-			const edit = tools.createEl("button", { cls: "dc-ask-icon-btn clickable-icon", attr: { "aria-label": "Edit" } });
-			setIcon(edit, "pencil");
-			edit.addEventListener("click", () => this.edit(r.id));
-			const del = tools.createEl("button", { cls: "dc-ask-icon-btn clickable-icon", attr: { "aria-label": "Delete" } });
-			setIcon(del, "trash-2");
-			del.addEventListener("click", () => this.remove(r.id));
-		}
-		const text = card.createDiv({ cls: "dc-agent-text" });
-		for (const p of r.parts) {
-			if (typeof p === "string") text.appendText(p);
-			else {
-				const c = chip(text, ed.doc.get(p.layer), p.layer, "button");
-				c.addEventListener("click", (e) => {
-					e.stopPropagation();
-					if (ed.doc.get(p.layer)) ed.select([p.layer]);
-				});
-			}
-		}
-		if (r.attachments?.length) {
-			const files = card.createDiv({ cls: "dc-ask-attached" });
-			for (const a of r.attachments) this.attachmentChip(files, a);
-		}
-		if (r.sent && r.comment) {
-			const path = r.comment;
-			const reply = card.createDiv({ cls: "dc-agent-reply is-hidden" });
-			void this.lastReply(path).then((last) => {
-				if (!last) return;
-				reply.removeClass("is-hidden");
-				reply.createSpan({ cls: "dc-agent-reply-who", text: (last.author ?? "Reply").replace(/\s\(agent\)$/, "") });
-				reply.createSpan({ text: last.text });
-			});
-			card.addClass("is-link");
-			setTooltip(card, "Open its comment");
-			card.addEventListener("click", (e) => {
-				if ((e.target as HTMLElement).closest(".dc-mention")) return;
-				this.host.revealComment(path);
-			});
-		} else if (!r.sent) {
-			card.addEventListener("dblclick", () => this.edit(r.id));
-		}
-	}
-
-	private async lastReply(path: string): Promise<{ text: string; author?: string } | null> {
-		const f = this.app.vault.getAbstractFileByPath(path);
-		if (!(f instanceof TFile)) return null;
-		const cached = this.replies.get(path);
-		if (cached && cached.mtime === f.stat.mtime) return cached.text ? cached : null;
-		const thread = parseThread(await this.app.vault.cachedRead(f));
-		const last = thread.replies[thread.replies.length - 1];
-		this.replies.set(path, { mtime: f.stat.mtime, text: last?.text ?? "", author: last?.author });
-		return last ? { text: last.text, author: last.author } : null;
-	}
-
-	/** Comments changed in the vault: sent requests' status and replies follow. */
-	refresh(): void {
-		if (this.list().some((r) => r.sent)) this.renderTab();
+	sendLabel(): string {
+		return this.targetLabel().replace(/^./, (c) => c.toUpperCase());
 	}
 }

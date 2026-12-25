@@ -67,13 +67,14 @@ export class PagesPanel {
 				ed.showPage(page.id);
 				this.onPick?.();
 			});
-			row.addEventListener("dblclick", () => this.rename(page.id));
+			row.addEventListener("dblclick", () => ed.allowEdit() && this.rename(page.id));
 			row.addEventListener("contextmenu", (e) => {
 				e.preventDefault();
 				this.menu(page.id, e);
 			});
 			row.draggable = true;
 			row.addEventListener("dragstart", (e) => {
+				if (!ed.allowEdit()) return e.preventDefault();
 				this.dragId = page.id;
 				e.dataTransfer?.setData("text/plain", page.name);
 				row.addClass("is-dragging");
@@ -106,6 +107,7 @@ export class PagesPanel {
 
 	private menu(id: string, e: MouseEvent): void {
 		const ed = this.editor;
+		if (!ed.allowEdit()) return;
 		const menu = new PopMenu();
 		menu.addItem((i) => i.setTitle("Rename").setIcon("text-cursor-input").onClick(() => this.rename(id)));
 		menu.addItem((i) => i.setTitle("Duplicate").setIcon("copy-plus").onClick(() => ed.duplicatePage(id)));
@@ -184,7 +186,7 @@ export class PagesSection {
 		setIcon(add, "plus");
 		add.addEventListener("click", (e) => {
 			e.stopPropagation();
-			this.add();
+			if (this.editor.allowEdit()) this.add();
 		});
 		this.head.addEventListener("click", () => this.setOpen(!this.isOpen()));
 		this.head.addEventListener("keydown", (e) => {

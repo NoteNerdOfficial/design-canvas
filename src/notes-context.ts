@@ -32,7 +32,7 @@ export interface NoteRef {
 	author?: string;
 	agent?: boolean;
 	priority?: "high" | "medium" | "low";
-	/** Comments: a request for an agent, sent from the Agent tab. */
+	/** Comments: a request for an agent, left in Review. */
 	forAgent?: boolean;
 }
 
@@ -186,7 +186,7 @@ export async function contextForAgent(app: App, design: TFile, doc: Doc, scope?:
 		...ctx.decisions.map((r) => ({ head: `Decision about ${name(r.frameId)}: ${r.path}`, path: r.path, subpath: "" })),
 		...ctx.fromLayers.map((r) => ({ head: `${r.via === "text" ? "Text of" : "Linked from"} layer "${r.layerName}" (${r.layerId}): ${r.path}${r.subpath ? `#${r.subpath}` : ""}`, path: r.path, subpath: r.subpath })),
 		...ctx.usedIn.map((r) => ({ head: `${r.via === "embed" ? "Embeds" : "Links to"} ${name(r.frameId)}: ${r.path}`, path: r.path, subpath: "" })),
-		...ctx.comments.filter((r) => !r.resolved).map((r) => ({ head: `Open comment on layer "${r.layerName ?? "?"}" (${r.layerId ?? "?"}) in ${name(r.frameId)}: ${r.path}. Address it, then reply with reply_comment`, path: r.path, subpath: "" })),
+		...ctx.comments.filter((r) => !r.resolved).map((r) => ({ head: `${r.forAgent ? "Request for an agent" : "Open comment"} on layer "${r.layerName ?? "?"}" (${r.layerId ?? "?"}) in ${name(r.frameId)}: ${r.path}. ${r.forAgent ? "If an agent has answered it since, leave it: the user is checking it. Otherwise address" : "Address"} it, then reply with reply_comment`, path: r.path, subpath: "" })),
 	];
 	if (!sections.length) return `No notes are linked to ${scope ? name(scope) : "this design"} yet: no layer links, no notes that embed or link it, and no decisions. Ask the user where the brief is, or use read_note if they name a note.`;
 	const each = Math.max(1500, Math.floor(budget / sections.length));

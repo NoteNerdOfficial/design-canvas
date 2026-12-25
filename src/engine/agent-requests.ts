@@ -20,6 +20,8 @@ export interface AgentRequest {
 	/** Where its pin sits: a layer and a point as fractions of its size. */
 	pin?: { layer: string; x: number; y: number };
 	created: number;
+	/** A comment it is about: one handed to an agent, or an agent's thread with more to say. It is sent on that comment, not as a new one. */
+	onComment?: string;
 	/** Once sent: when, how, and the comment note it became. */
 	sent?: number;
 	via?: RequestTarget;
@@ -100,6 +102,8 @@ export interface PromptItem {
 	skills?: string[];
 	/** The comment note the request became, for the agent to answer. */
 	comment?: string;
+	/** That comment was there before, so it holds what led to this. */
+	earlier?: boolean;
 }
 
 /**
@@ -127,11 +131,11 @@ export function requestsPrompt(o: { file: string; page?: string; items: PromptIt
 			else lines.push(`${pad}Attached file: ${where}.`);
 		}
 		if (it.skills?.length) lines.push(`${pad}Use the skill${it.skills.length > 1 ? "s" : ""} ${it.skills.map((n) => `"${n}"`).join(", ")}.`);
-		if (it.comment) lines.push(`${pad}Pinned as the comment ${it.comment}.`);
+		if (it.comment) lines.push(`${pad}Pinned as the comment ${it.comment}.${it.earlier ? " Read it first: it has what was said before." : ""}`);
 	});
 	const commented = o.items.some((it) => it.comment);
 	lines.push("");
-	if (commented) lines.push(`When you've done ${many ? "one" : "it"}, answer its comment with reply_comment (resolve: true), saying in a line what you changed. If something is unclear, ask in the reply and leave it open.`);
+	if (commented) lines.push(`When you've done ${many ? "one" : "it"}, answer its comment with reply_comment, saying in a line what you changed. Leave it open: I resolve it once I've checked. If something is unclear, ask in the reply instead.`);
 	else lines.push("When you're done, say in a few lines what you changed.");
 	return lines.join("\n");
 }

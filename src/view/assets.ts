@@ -135,6 +135,7 @@ export class AssetsPanel {
 				this.peekTimer = window.setTimeout(() => this.hidePeek(), 80);
 			});
 			item.addEventListener("dblclick", () => {
+				if (!ed.allowEdit()) return;
 				// Centred in view, on the canvas rather than inside whatever frame is there.
 				const main = ed.doc.get(c.mainId);
 				const mid = ed.screenToWorld(ed.visibleCenter());
@@ -142,6 +143,7 @@ export class AssetsPanel {
 			});
 			item.addEventListener("dragstart", (e) => {
 				this.hidePeek();
+				if (!ed.allowEdit()) return e.preventDefault();
 				e.dataTransfer?.setData(COMPONENT_DRAG_TYPE, c.mainId);
 				if (e.dataTransfer) e.dataTransfer.effectAllowed = "copy";
 			});
@@ -166,6 +168,7 @@ export class AssetsPanel {
 			row.createSpan({ cls: "dc-token-name", text: st.name });
 			row.createSpan({ cls: "dc-token-value", text: st.text ? `${st.text.fontFamily} ${st.text.fontSize}` : `${st.effects?.length ?? 0} effect${st.effects?.length === 1 ? "" : "s"}` });
 			row.addEventListener("click", () => {
+				if (!ed.allowEdit()) return;
 				const ids = ed.selectedNodes().filter((n) => st.kind === "effect" || n.type === "text").map((n) => n.id);
 				if (!ids.length) return void new Notice(st.kind === "text" ? `Select text layers to give them ${st.name}.` : `Select layers to give them ${st.name}.`);
 				applyStyle(ed, ids, st.id);
@@ -174,6 +177,7 @@ export class AssetsPanel {
 				e.preventDefault();
 				const menu = new PopMenu();
 				menu.addItem((i) => i.setTitle("Select layers using it").setIcon("mouse-pointer-2").onClick(() => ed.select(styleUsers(ed.doc, st.id).filter((n) => ed.doc.pageOf(n.id)?.id === ed.pageId).map((n) => n.id))));
+				if (!ed.canEdit) return menu.showAtMouseEvent(e);
 				menu.addItem((i) =>
 					i.setTitle("Rename…").setIcon("pencil").onClick(() => {
 						void promptName(this.host.app, "Rename style", st.name, "Rename").then((name) => name && renameStyle(ed, st.id, name));
@@ -336,6 +340,7 @@ export class AssetsPanel {
 	/** Binds the selection's fill (text colour for text) to a colour token. */
 	private applyColor(variableId: string, name: string): void {
 		const ed = this.editor;
+		if (!ed.allowEdit()) return;
 		const ids = ed.selectedNodes().filter((n) => n.fills[0]?.type === "solid").map((n) => n.id);
 		if (!ed.selection.length) {
 			new Notice(`Select layers to colour them with ${name}.`);

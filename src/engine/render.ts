@@ -12,7 +12,8 @@ import { cachedBooleanArea, traceArea } from "./boolean";
 import { linearEnds, sortedStops } from "./paint";
 import { ShaderSource, effectReach, isBackdropProgram, shaderBody, shaderClock, shaderRunner } from "./shader";
 import { invert, multiply } from "./geometry";
-import { flowsOf, linkCurve, looseCurve, type LinkCurve } from "./prototype";
+import { curvePoint, flowsOf, interactionsOf, linkCurve, liveInteractions, looseCurve, triggerLabel, triggerOf, type LinkCurve } from "./prototype";
+import { findVariable } from "./variables";
 import { linkHandle, screenBox, visibleLinks } from "./proto-edit";
 import { imageFillOf } from "./crop";
 import { strokeAlign, strokeCap, strokeDash, strokeJoin } from "./stroke";
@@ -1023,7 +1024,7 @@ export class Renderer {
 	 * between children tinted, each child outlined. Drawn in the frame's own
 	 * space, so it follows rotation.
 	 */
-	private drawLayoutPreview(id: string): void {
+	private drawLayoutPreview(id: string, labels = false): void {
 		const { ctx, editor, theme } = this;
 		const n = editor.doc.must(id);
 		const lay = n.layout;
@@ -1033,11 +1034,12 @@ export class Renderer {
 		const shape = (r: Rect) => this.polygon(rectCorners(r).map((p) => editor.worldToScreen(apply(m, p))));
 		const { top, right, bottom, left } = lay.padding;
 		const inner = { x: left, y: top, width: Math.max(0, n.width - left - right), height: Math.max(0, n.height - top - bottom) };
-		const bands: Rect[] = [];
-		if (top > 0) bands.push({ x: 0, y: 0, width: n.width, height: top });
-		if (bottom > 0) bands.push({ x: 0, y: n.height - bottom, width: n.width, height: bottom });
-		if (left > 0) bands.push({ x: 0, y: inner.y, width: left, height: inner.height });
-		if (right > 0) bands.push({ x: n.width - right, y: inner.y, width: right, height: inner.height });
+		const bands: { r: Rect; size: number; path: string }[] = [];
+		const add = (r: Rect, size: number, path: string) => bands.push({ r, size, path });
+		if (top > 0) add({ x: 0, y: 0, width: n.width, height: top }, top, "layout.padding.top");
+		if (bottom > 0) add({ x: 0, y: n.height - bottom, width: n.width, height: bottom }, bottom, "layout.padding.bottom");
+		if (left > 0) add({ x: 0, y: inner.y, width: left, height: inner.height }, left, "layout.padding.left");
+		if (right > 0) add({ x: n.width - right, y: inner.y, width: right, height: inner.height }, right, "layout.padding.right");
 		// Gaps: the space between one child's end and the next one's start, across the content box.
 		if (lay.direction !== "grid") {
 			const v = lay.direction === "vertical";
@@ -1048,13 +1050,13 @@ export class Renderer {
 				const from = v ? a.y + a.height : a.x + a.width;
 				const to = v ? b.y : b.x;
 				if (to - from < 0.5) continue;
-				bands.push(v ? { x: inner.x, y: from, width: inner.width, height: to - from } : { x: from, y: inner.y, width: to - from, height: inner.height });
+				add(v ? { x: inner.x, y: from, width: inner.width, height: to - from } : { x: from, y: inner.y, width: to - from, height: inner.height }, to - from, "layout.gap");
 			}
 		}
 		ctx.save();
 		ctx.globalAlpha = 0.14;
 		ctx.fillStyle = theme.accent;
-		for (const r of bands) {
+		for (const { r } of bands) {
 			shape(r);
 			ctx.fill();
 		}
@@ -1066,6 +1068,33 @@ export class Renderer {
 			this.polygon(this.nodeOutline(c.id));
 			ctx.stroke();
 		}
+		ctx.restore();
+		// Zoomed out, the labels would cover the frame they measure.
+		if (!labels || Math.min(n.width, n.height) * editor.camera.zoom < 60) return;
+		for (const b of bands) {
+			const token = n.bindings?.[b.path];
+			// The gap's token only names gaps that are the size it sets: spread-out children leave their own.
+			const name = token && (b.path !== "layout.gap" || Math.abs(b.size - lay.gap) < 0.5) ? findVariable(editor.doc, token)?.variable.name : undefined;
+			const size = String(Math.round(b.size * 100) / 100);
+			const mid = editor.worldToScreen(apply(m, { x: b.r.x + b.r.width / 2, y: b.r.y + b.r.height / 2 }));
+			this.drawTag(mid.x, mid.y, name ? `${size} ${name}` : size);
+		}
+	}
+
+	/** A small label centred on a point, in the accent colour. */
+	private drawTag(x: number, y: number, text: string): void {
+		const { ctx, theme } = this;
+		ctx.save();
+		ctx.font = `500 10px system-ui, -apple-system, sans-serif`;
+		ctx.textAlign = "center";
+		ctx.textBaseline = "middle";
+		const w = ctx.measureText(text).width + 8;
+		ctx.fillStyle = theme.accent;
+		ctx.beginPath();
+		ctx.roundRect(Math.round(x - w / 2), Math.round(y - 7), Math.round(w), 14, 4);
+		ctx.fill();
+		ctx.fillStyle = theme.onAccent;
+		ctx.fillText(text, Math.round(x), Math.round(y) + 0.5);
 		ctx.restore();
 	}
 
@@ -1164,6 +1193,27 @@ export class Renderer {
 	private drawFlows(): void {
 		const { ctx, editor, theme } = this;
 		if (editor.activeDrag === "move") return;
+		// Layers that already do something, so it's clear what is left to link.
+		if (editor.protoMode) {
+			ctx.save();
+			ctx.strokeStyle = theme.accent;
+			ctx.fillStyle = theme.accent;
+			ctx.lineWidth = 1;
+			for (const top of editor.page.children) {
+				for (const n of [editor.doc.must(top), ...editor.doc.descendants(top)]) {
+					if (!n.visible || !liveInteractions(editor.doc, n).length) continue;
+					this.polygon(this.nodeOutline(n.id));
+					// A whole screen is outlined only: a tint would colour the design.
+					if (n.id !== top) {
+						ctx.globalAlpha = 0.1;
+						ctx.fill();
+					}
+					ctx.globalAlpha = 0.6;
+					ctx.stroke();
+				}
+			}
+			ctx.restore();
+		}
 		const links = visibleLinks(editor);
 		const drag = editor.protoDrag;
 		const picked = editor.protoLink;
@@ -1227,6 +1277,13 @@ export class Renderer {
 				ctx.fill();
 				ctx.stroke();
 			}
+			// What sets it off, where it isn't the usual click; the picked link always says.
+			const i = interactionsOf(editor.doc.get(l.from))[l.index];
+			const far = Math.hypot(l.curve.end.x - l.curve.start.x, l.curve.end.y - l.curve.start.y) > 90;
+			if (i && far && (isPicked || triggerOf(i) !== "click")) {
+				const mid = curvePoint(l.curve, 0.5);
+				this.drawTag(mid.x, mid.y, triggerLabel(i));
+			}
 		}
 		ctx.globalAlpha = 1;
 		// The frame a link would land on.
@@ -1277,6 +1334,7 @@ export class Renderer {
 			ctx.stroke();
 		}
 		// Where each flow starts, while editing prototypes.
+		editor.flowMarks.clear();
 		if (editor.protoMode) {
 			ctx.font = `600 10.5px system-ui, -apple-system, sans-serif`;
 			ctx.textBaseline = "middle";
@@ -1286,6 +1344,7 @@ export class Renderer {
 				const w = ctx.measureText(label).width + 26;
 				const x = b.x;
 				const y = b.y - 40;
+				editor.flowMarks.set(f.frame, { x, y, width: w, height: 18 });
 				ctx.fillStyle = theme.accent;
 				ctx.beginPath();
 				ctx.roundRect(x, y, w, 18, 9);
@@ -1347,7 +1406,9 @@ export class Renderer {
 
 		// Hover outline.
 		const hover = editor.hover;
-		if (hover && editor.doc.nodes.has(hover) && !editor.marquee) this.drawLayoutPreview(hover);
+		const inspected = editor.inspectMode && editor.selection.length === 1 && editor.doc.nodes.has(editor.selection[0]) ? editor.selection[0] : null;
+		if (inspected) this.drawLayoutPreview(inspected, true);
+		if (hover && hover !== inspected && editor.doc.nodes.has(hover) && !editor.marquee) this.drawLayoutPreview(hover);
 		if (hover && !editor.selection.includes(hover) && editor.doc.nodes.has(hover) && !editor.marquee) {
 			ctx.strokeStyle = theme.accent;
 			ctx.lineWidth = 1.5;
@@ -1382,7 +1443,7 @@ export class Renderer {
 				ctx.stroke();
 			}
 			const locked = editor.selectedNodes().some((n) => n.locked);
-			if (!locked && editor.activeDrag !== "move") {
+			if (!locked && editor.canEdit && editor.activeDrag !== "move") {
 				for (const h of selectionHandles(box)) {
 					ctx.save();
 					ctx.translate(h.p.x, h.p.y);

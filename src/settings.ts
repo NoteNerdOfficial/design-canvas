@@ -2,8 +2,9 @@ import { addDecisionTemplate, decisionTemplates } from "./view/notes-panel";
 import { App, Notice, Platform, PluginSettingTab, Setting, normalizePath, setIcon } from "obsidian";
 import type DesignCanvasPlugin from "./main";
 import { showConnectionCheck } from "./connection-check";
-import { DEFAULT_VIEW_OPTIONS, ViewOptions } from "./engine/editor";
+import { DEFAULT_VIEW_OPTIONS, type EditorMode, ViewOptions } from "./engine/editor";
 import type { AgentRequest, RequestTarget } from "./engine/agent-requests";
+import type { ReviewTab } from "./engine/review";
 import type { StoredAgent } from "./team";
 import { openWelcome } from "./welcome";
 
@@ -15,7 +16,7 @@ export interface DesignCanvasSettings {
 	/** Folder of decision templates; empty uses a Decisions folder in the template folder. */
 	decisionTemplateFolder: string;
 	/** Floating panels the user collapsed, and the left panel's open tab. */
-	panels: { left: boolean; right: boolean; tab: string; leftWidth?: number; rightWidth?: number; /** Everything hidden for a clear canvas (⌘\\), whatever each panel is set to. */ hidden?: boolean; folded?: Record<string, boolean>; /** The Pages section at the top of the Layers tab. */ pages?: { open?: boolean; height?: number } };
+	panels: { left: boolean; right: boolean; tab: string; leftWidth?: number; rightWidth?: number; /** Everything hidden for a clear canvas (⌘\\), whatever each panel is set to. */ hidden?: boolean; /** Which panels were open, and the left one's tab, when each mode was last left. */ modes?: Partial<Record<EditorMode, { left: boolean; right: boolean; tab: string }>>; folded?: Record<string, boolean>; /** The Pages section at the top of the Layers tab. */ pages?: { open?: boolean; height?: number } };
 	/** Show a small map of the page in the canvas's corner. */
 	minimap?: boolean;
 	/** Show a character on the canvas that follows what an agent is doing. */
@@ -36,12 +37,16 @@ export interface DesignCanvasSettings {
 	codeMatch?: "codebase" | "design";
 	/** The name put on comments and replies you write; empty leaves them unsigned. */
 	commentAuthor: string;
-	/** Comment pins are hidden on the canvas. */
+	/** Pins show in every mode, not only in Review. */
+	pinsEverywhere?: boolean;
+	/** In Review, comment pins are hidden on the canvas. */
 	commentPinsHidden?: boolean;
 	/** Requests for agents, by design path: those waiting to be sent and those sent. */
 	agentRequests?: Record<string, AgentRequest[]>;
-	/** Agent pins (requests waiting and sent) are hidden on the canvas. */
+	/** In Review, agent pins (requests waiting and sent) are hidden on the canvas. */
 	agentPinsHidden?: boolean;
+	/** Which threads Review lists: with agents (the default), between people, or all. */
+	reviewTab?: ReviewTab;
 	/** The ask box keeps requests in the list instead of sending them. */
 	askListOnly?: boolean;
 	/** Where requests go: a new agent in Terminus (default) or a copied prompt. */
@@ -57,7 +62,7 @@ export type ToolbarDock = "bottom" | "top" | "left" | "right";
 export type PanelSize = "small" | "regular" | "large";
 
 /** The panels' widths until the user changes them, by dragging an edge or in settings. */
-export const DEFAULT_PANEL_WIDTH = { left: 240, right: 300 } as const;
+export const DEFAULT_PANEL_WIDTH = { left: 280, right: 280 } as const;
 /** The narrowest and widest a panel may be. */
 export const PANEL_WIDTH_LIMITS = { left: { min: 200, max: 560 }, right: { min: 240, max: 560 } } as const;
 
@@ -226,7 +231,7 @@ export class DesignCanvasSettingTab extends PluginSettingTab {
 		new Setting(containerEl).setName("Comments").setHeading();
 		new Setting(containerEl)
 			.setName("Your name")
-			.setDesc("Signs the comments and replies you write, so others syncing the vault can tell who said what. Leave it empty to use the name from your Git settings, if there is one. You can also change it at the top of the comments tab.")
+			.setDesc("Signs the comments and replies you write, so others syncing the vault can tell who said what. Leave it empty to use the name from your Git settings, if there is one. You can also change it from the menu at the top of Review.")
 			.addText((t) =>
 				t
 					.setPlaceholder("Name")

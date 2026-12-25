@@ -143,14 +143,14 @@ body.dc-scrubbing * {
 
 .dc-float-left {
 	left: 12px;
-	width: var(--dc-left-width, 240px);
+	width: var(--dc-left-width, 280px);
 	/* The layers list uses the full height; the properties card fits its content. */
 	height: calc(100% - 24px - var(--dc-status-room, 28px));
 }
 
 .dc-float-right {
 	right: 12px;
-	width: var(--dc-right-width, 300px);
+	width: var(--dc-right-width, 280px);
 }
 
 /* With the properties panel closed, the zoom control makes room for the button that reopens it. */
@@ -2785,10 +2785,11 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
 
 .dc-find {
 	position: absolute;
-	top: 12px;
+	/* Under the mode switch. */
+	top: 56px;
 	left: calc(var(--dc-inset-left, 0px) + (100% - var(--dc-inset-left, 0px) - var(--dc-inset-right, 0px)) / 2);
 	transform: translateX(-50%);
-	z-index: 3;
+	z-index: 7;
 	width: min(420px, calc(100% - 32px));
 	background: var(--background-primary);
 	border: 1px solid var(--background-modifier-border);
@@ -6587,6 +6588,8 @@ button.dc-inspect-row:hover {
  * them that ink, so "still open" and "worth doing first" never look the same.
  */
 .dc-comment-pins,
+.dc-ask-pins,
+.dc-ask-pop,
 .dc-co-pop,
 .dc-co-panel {
 	--dc-co-pin: var(--interactive-accent);
@@ -6605,6 +6608,8 @@ button.dc-inspect-row:hover {
 }
 
 .theme-dark .dc-comment-pins,
+.theme-dark .dc-ask-pins,
+.theme-dark .dc-ask-pop,
 .theme-dark .dc-co-pop,
 .theme-dark .dc-co-panel {
 	--dc-co-pin-soft: color-mix(in srgb, var(--interactive-accent) 18%, transparent);
@@ -6638,7 +6643,8 @@ button.dc-inspect-row:hover {
 }
 
 /* The mark: its sharp corner, at (5, 27), sits on the point that was clicked. */
-.dc-comment-pins .dc-comment-pin {
+.dc-comment-pins .dc-comment-pin,
+.dc-ask-pins .dc-comment-pin {
 	position: absolute;
 	width: 32px;
 	height: 32px;
@@ -6655,32 +6661,41 @@ button.dc-inspect-row:hover {
 	user-select: none;
 }
 
-.dc-comment-pins .dc-comment-pin:hover {
+.dc-comment-pins .dc-comment-pin:hover,
+.dc-ask-pins .dc-comment-pin:hover {
 	background: transparent;
 	filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.2)) drop-shadow(0 6px 12px rgba(0, 0, 0, 0.22));
 }
 
-.dc-comment-pin svg {
+.dc-comment-pin > svg {
 	position: absolute;
 	inset: 0;
 	width: 100%;
 	height: 100%;
 }
 
-.dc-comment-pin svg path {
+.dc-comment-pin > svg path {
 	fill: var(--dc-co-pin);
 	stroke: var(--background-primary);
 }
 
-.dc-comment-pin[data-resolved] span {
-	color: #fff;
+/* How it is filled says where the thread stands. */
+.dc-comment-pin[data-standing="waiting"] > svg path,
+.dc-comment-pin[data-standing="ready"] > svg path {
+	fill: var(--background-primary);
+	stroke: var(--dc-co-pin);
 }
 
-.dc-comment-pin[data-resolved] svg path {
+.dc-comment-pin[data-standing="ready"] > svg path {
+	stroke-dasharray: 5 3.5;
+	stroke-linejoin: miter;
+}
+
+.dc-comment-pin[data-standing="done"] > svg path {
 	fill: var(--dc-co-done);
 }
 
-.dc-comment-pin span {
+.dc-comment-pin .dc-pin-n {
 	position: absolute;
 	left: 5px;
 	top: 3px;
@@ -6695,6 +6710,33 @@ button.dc-inspect-row:hover {
 	font-variant-numeric: tabular-nums;
 	line-height: 1;
 	pointer-events: none;
+}
+
+.dc-comment-pin[data-standing="waiting"] .dc-pin-n,
+.dc-comment-pin[data-standing="ready"] .dc-pin-n {
+	color: var(--dc-co-pin);
+}
+
+.dc-comment-pin[data-standing="done"] .dc-pin-n {
+	color: #fff;
+}
+
+.dc-pin-spark {
+	position: absolute;
+	top: -5px;
+	right: -5px;
+	display: flex;
+	padding: 2px;
+	border-radius: 50%;
+	background: var(--background-primary);
+	color: var(--dc-co-pin);
+	pointer-events: none;
+}
+
+.dc-pin-spark svg {
+	width: 10px;
+	height: 10px;
+	stroke-width: 2.5px;
 }
 
 .dc-comment-pin[data-selected] {
@@ -7084,43 +7126,8 @@ button.dc-co-pri {
 	margin-left: auto;
 }
 
-/* The count of open comments on the toolbar's comment button. */
 .dc-tool {
 	position: relative;
-}
-
-.dc-tool-count {
-	position: absolute;
-	top: -3px;
-	right: -3px;
-	min-width: 15px;
-	height: 15px;
-	padding: 0 4px;
-	border-radius: 8px;
-	background: var(--interactive-accent);
-	color: var(--text-on-accent);
-	font-size: 9.5px;
-	font-weight: 700;
-	line-height: 15px;
-	text-align: center;
-	font-variant-numeric: tabular-nums;
-	pointer-events: none;
-}
-
-/* The Comments tab: a bar of controls, then the threads. */
-.dc-comments-tab .dc-co-panel {
-	padding: 0;
-}
-
-.dc-co-bar {
-	position: sticky;
-	top: 0;
-	z-index: 1;
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	padding: 10px 10px 8px;
-	background: var(--background-primary);
 }
 
 /* All, Open, Resolved: the panel tabs' pill, the chosen one raised in it. */
@@ -7181,29 +7188,6 @@ button.dc-co-pri {
 	font-weight: var(--font-semibold);
 }
 
-/* The eye: the same size as the pill, so the bar reads as one control row. */
-.dc-co-panel .dc-co-eye.clickable-icon {
-	flex: none;
-	width: 28px;
-	height: 28px;
-	padding: 0;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	border-radius: 8px;
-	color: var(--text-muted);
-}
-
-.dc-co-panel .dc-co-eye.clickable-icon:hover {
-	color: var(--text-normal);
-	background: var(--background-modifier-hover);
-}
-
-.dc-co-panel .dc-co-eye.is-active {
-	color: var(--interactive-accent);
-	background: color-mix(in srgb, var(--interactive-accent) 12%, transparent);
-}
-
 .dc-co-hidden-note {
 	display: flex;
 	align-items: center;
@@ -7240,13 +7224,6 @@ button.dc-co-pri {
 .dc-co-panel button.dc-co-hidden-show:hover {
 	text-decoration: underline;
 	text-underline-offset: 2px;
-}
-
-.dc-co-empty {
-	padding: 16px 12px;
-	color: var(--text-faint);
-	font-size: var(--font-ui-smaller);
-	text-align: center;
 }
 
 .dc-co-list {
@@ -7348,32 +7325,10 @@ button.dc-co-pri {
 	line-height: 16px;
 }
 
-.dc-co-on,
-.dc-co-done-tag {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	min-width: 0;
-}
-
 .dc-co-on-name {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-}
-
-.dc-co-foot-icon {
-	display: flex;
-	flex: none;
-}
-
-.dc-co-foot-icon svg {
-	width: 12px;
-	height: 12px;
-}
-
-.dc-co-done-tag {
-	color: var(--text-muted);
 }
 
 /* Version history: Git commits on the left, then two versions side by side. */
@@ -8042,40 +7997,7 @@ button.dc-co-pri {
 	display: none;
 }
 
-/* The Comments tab with nothing in it yet. */
-.dc-co-start {
-	display: flex;
-	flex-direction: column;
-	align-items: center;
-	gap: 6px;
-	padding: 32px 20px;
-	text-align: center;
-}
-
-.dc-co-start-icon {
-	display: flex;
-	color: var(--interactive-accent);
-	margin-bottom: 4px;
-}
-
-.dc-co-start-icon svg {
-	width: 22px;
-	height: 22px;
-}
-
-.dc-co-start-title {
-	font-size: var(--font-ui-small);
-	font-weight: var(--font-semibold);
-	color: var(--text-normal);
-}
-
-.dc-co-start-text {
-	font-size: var(--font-ui-smaller);
-	color: var(--text-muted);
-	line-height: 1.45;
-}
-
-/* Who comments are signed as: a quiet line above the filter, or a name field when there isn't one. */
+/* Who comments are signed as: a field at the top of the list while it is being changed. */
 .dc-co-me {
 	display: flex;
 	align-items: center;
@@ -8092,33 +8014,6 @@ button.dc-co-pri {
 	padding: 10px;
 }
 
-.dc-co-me-label {
-	flex: 1;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.dc-co-me-name {
-	color: var(--text-normal);
-	font-weight: var(--font-medium);
-}
-
-.dc-co-me-src {
-	color: var(--text-faint);
-}
-
-.dc-co-me-edit.clickable-icon {
-	flex: none;
-	padding: 4px;
-	color: var(--text-faint);
-}
-
-.dc-co-me-edit.clickable-icon:hover {
-	color: var(--text-normal);
-}
-
 .dc-co-me-input {
 	flex: 1;
 	min-width: 0;
@@ -8131,12 +8026,6 @@ button.dc-co-pri {
 	height: 28px;
 	padding: 0 12px;
 	font-size: var(--font-ui-smaller);
-}
-
-.dc-co-me-hint {
-	flex-basis: 100%;
-	color: var(--text-faint);
-	line-height: 1.4;
 }
 
 .dc-co-name-input {
@@ -8681,7 +8570,6 @@ button.dc-agent-handle.is-open:not(.clickable-icon) {
 
 .dc-ask-pins,
 .dc-ask-pop,
-.dc-ask-banner,
 .dc-agents-clear,
 .dc-agent-tab {
 	--dc-ask-ease: cubic-bezier(0.22, 1, 0.36, 1);
@@ -8710,82 +8598,8 @@ button.dc-agent-handle.is-open:not(.clickable-icon) {
 	overflow: hidden;
 }
 
-/*
- * Agent pins: a pill with a sparkle and a number, so they never read as
- * comments (a numbered tag). Its sharp corner, bottom left, is the point.
- * Waiting to be sent: outlined and dashed. Sent: solid. Done: grey, ticked.
- */
 .dc-ask-pins.is-hidden {
 	display: none;
-}
-
-.dc-ask-pin {
-	--dc-ask-grad: linear-gradient(135deg, var(--interactive-accent), color-mix(in srgb, var(--interactive-accent) 45%, #ff4fa0));
-	position: absolute;
-	height: 22px;
-	padding: 0 7px 0 5px;
-	transform: translate(-1px, -21px);
-	display: flex;
-	align-items: center;
-	gap: 3px;
-	border: 1.5px dashed var(--interactive-accent);
-	border-radius: 11px 11px 11px 3px;
-	background: var(--background-primary);
-	color: var(--interactive-accent);
-	font-size: 11px;
-	font-weight: 700;
-	font-variant-numeric: tabular-nums;
-	line-height: 1;
-	box-shadow: 0 3px 8px rgba(0, 0, 0, 0.28);
-	pointer-events: auto;
-	cursor: pointer;
-	transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-button.dc-ask-pin:not(.clickable-icon) {
-	height: 22px;
-	padding: 0 7px 0 5px;
-	border: 1.5px dashed var(--interactive-accent);
-	background: var(--background-primary);
-	color: var(--interactive-accent);
-	box-shadow: 0 3px 8px rgba(0, 0, 0, 0.28);
-	font-size: 11px;
-}
-
-.dc-ask-pin:hover {
-	transform: translate(-1px, -23px);
-}
-
-.dc-ask-pin .dc-ask-pin-icon {
-	display: flex;
-}
-
-.dc-ask-pin .dc-ask-pin-icon svg {
-	width: 11px;
-	height: 11px;
-	stroke-width: 2.5px;
-}
-
-button.dc-ask-pin.is-sent:not(.clickable-icon),
-.dc-ask-pin.is-sent {
-	border: none;
-	background: var(--dc-ask-grad);
-	color: #fff;
-	box-shadow: 0 0 0 2px var(--background-primary), 0 3px 8px rgba(0, 0, 0, 0.3);
-}
-
-button.dc-ask-pin.is-done:not(.clickable-icon),
-.dc-ask-pin.is-done {
-	background: #6b7076;
-}
-
-.dc-ask-pin[data-selected] {
-	box-shadow: 0 0 0 2px var(--background-primary), 0 0 0 4px var(--interactive-accent), 0 3px 8px rgba(0, 0, 0, 0.3);
-}
-
-.dc-ask-pins .dc-ask-pin.is-new {
-	pointer-events: none;
-	animation: dc-ask-drop 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes dc-ask-drop {
@@ -8837,8 +8651,7 @@ button.dc-ask-pin.is-done:not(.clickable-icon),
 	height: 13px;
 }
 
-.dc-ask-pop button.dc-ask-icon-btn,
-.dc-agent-tab button.dc-ask-icon-btn {
+.dc-ask-pop button.dc-ask-icon-btn {
 	width: 24px;
 	height: 24px;
 	padding: 0;
@@ -8846,8 +8659,7 @@ button.dc-ask-pin.is-done:not(.clickable-icon),
 	color: var(--text-faint);
 }
 
-.dc-ask-pop button.dc-ask-icon-btn:hover,
-.dc-agent-tab button.dc-ask-icon-btn:hover {
+.dc-ask-pop button.dc-ask-icon-btn:hover {
 	color: var(--text-normal);
 	background: var(--background-modifier-hover);
 }
@@ -8864,10 +8676,6 @@ button.dc-ask-pin.is-done:not(.clickable-icon),
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 4px;
-}
-
-.dc-agent-card .dc-ask-about {
-	flex: none;
 }
 
 .dc-ask-about-label {
@@ -9128,70 +8936,6 @@ button.dc-mention:not(.clickable-icon):hover {
 	height: 14px;
 }
 
-/* Review mode's banner, at the top of the canvas. */
-.dc-ask-banner {
-	position: absolute;
-	top: 56px;
-	left: calc(var(--dc-inset-left, 0px) + (100% - var(--dc-inset-left, 0px) - var(--dc-inset-right, 0px)) / 2);
-	transform: translateX(-50%);
-	z-index: 25;
-	display: flex;
-	align-items: center;
-	gap: 10px;
-	padding: 5px 5px 5px 12px;
-	border-radius: 10px;
-	background: var(--interactive-accent);
-	color: var(--text-on-accent);
-	font-size: var(--font-ui-small);
-	white-space: nowrap;
-	box-shadow: 0 8px 24px -6px rgba(16, 18, 22, 0.45);
-	animation: dc-ask-rise 160ms var(--dc-ask-ease);
-}
-
-.dc-ask-banner-icon {
-	display: flex;
-}
-
-.dc-ask-banner-icon svg {
-	width: 15px;
-	height: 15px;
-}
-
-.dc-ask-banner-title {
-	font-weight: 600;
-}
-
-.dc-ask-banner-count {
-	opacity: 0.85;
-}
-
-.dc-ask-banner button.dc-ask-banner-send:not(.clickable-icon),
-.dc-ask-banner button.dc-ask-banner-done:not(.clickable-icon) {
-	height: 26px;
-	padding: 0 10px;
-	border: none;
-	box-shadow: none;
-	border-radius: 7px;
-	font-size: var(--font-ui-small);
-	color: var(--text-on-accent);
-	background: rgba(255, 255, 255, 0.16);
-}
-
-.dc-ask-banner button.dc-ask-banner-send:not(.clickable-icon) {
-	background: var(--background-primary);
-	color: var(--interactive-accent);
-	font-weight: 600;
-}
-
-.dc-ask-banner button.dc-ask-banner-done:not(.clickable-icon):hover {
-	background: rgba(255, 255, 255, 0.26);
-}
-
-.dc-ask-banner button:disabled {
-	opacity: 0.55;
-	cursor: default;
-}
-
 /* The count on the Agent tab's switch. */
 .dc-float-tab.clickable-icon {
 	position: relative;
@@ -9214,42 +8958,11 @@ button.dc-mention:not(.clickable-icon):hover {
 	pointer-events: none;
 }
 
-/* The Agent tab. */
+/* Sending requests, at the foot of Review's list. */
 .dc-agent-tab {
 	display: flex;
 	flex-direction: column;
 	min-height: 0;
-}
-
-.dc-agent-actions {
-	display: grid;
-	grid-template-columns: 1fr 1fr auto;
-	align-items: center;
-	gap: 6px;
-	padding: 4px 12px 10px;
-	border-bottom: 1px solid var(--background-modifier-border);
-}
-
-.dc-agent-tab button.dc-agent-action:not(.clickable-icon) {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	gap: 6px;
-	height: 28px;
-	padding: 0 8px;
-	font-size: var(--font-ui-small);
-	white-space: nowrap;
-	overflow: hidden;
-}
-
-.dc-agent-tab button.dc-agent-action.is-active:not(.clickable-icon) {
-	background: var(--dc-ask-soft);
-	color: var(--interactive-accent);
-	box-shadow: inset 0 0 0 1px var(--dc-ask-line);
-}
-
-.dc-agent-list {
-	padding: 4px 8px 8px;
 }
 
 .dc-agent-empty {
@@ -9264,135 +8977,6 @@ button.dc-mention:not(.clickable-icon):hover {
 	color: var(--text-normal);
 	font-weight: 600;
 	margin-bottom: 4px;
-}
-
-.dc-agent-subhead {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	padding: 10px 4px 6px;
-	font-size: var(--font-ui-smaller);
-	font-weight: 600;
-	color: var(--text-muted);
-}
-
-.dc-agent-subhead-count {
-	color: var(--text-faint);
-	font-weight: 500;
-}
-
-.dc-agent-tab button.dc-agent-clear:not(.clickable-icon) {
-	margin-left: auto;
-	height: 20px;
-	padding: 0 6px;
-	background: transparent;
-	box-shadow: none;
-	color: var(--text-faint);
-	font-size: var(--font-ui-smaller);
-}
-
-.dc-agent-tab button.dc-agent-clear:not(.clickable-icon):hover {
-	color: var(--text-normal);
-	background: var(--background-modifier-hover);
-}
-
-.dc-agent-card {
-	position: relative;
-	margin-bottom: 6px;
-	padding: 8px 10px;
-	border-radius: 8px;
-	background: var(--background-secondary);
-	border: 1px solid var(--background-modifier-border);
-}
-
-.dc-agent-card.is-link {
-	cursor: pointer;
-}
-
-.dc-agent-card.is-link:hover {
-	border-color: var(--dc-ask-line);
-}
-
-.dc-agent-card-head {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 4px;
-	margin-bottom: 4px;
-	padding-right: 52px;
-}
-
-.dc-agent-num {
-	flex: none;
-	width: 18px;
-	height: 18px;
-	border-radius: 9px 9px 9px 2px;
-	background: var(--interactive-accent);
-	color: var(--text-on-accent);
-	font-size: 10px;
-	font-weight: 700;
-	line-height: 18px;
-	text-align: center;
-}
-
-.dc-agent-card-tools {
-	position: absolute;
-	top: 5px;
-	right: 5px;
-	display: flex;
-	opacity: 0;
-	transition: opacity 120ms ease-out;
-}
-
-.dc-agent-card:hover .dc-agent-card-tools,
-.dc-agent-card:focus-within .dc-agent-card-tools {
-	opacity: 1;
-}
-
-.dc-agent-status {
-	position: absolute;
-	top: 8px;
-	right: 8px;
-	padding: 1px 6px;
-	border-radius: 9px;
-	font-size: 10px;
-	font-weight: 600;
-	background: color-mix(in srgb, var(--color-yellow) 16%, transparent);
-	color: var(--color-yellow);
-}
-
-.dc-agent-status.is-done {
-	background: color-mix(in srgb, var(--color-green) 16%, transparent);
-	color: var(--color-green);
-}
-
-.dc-agent-text {
-	font-size: var(--font-ui-small);
-	line-height: 1.65;
-	white-space: pre-wrap;
-	word-break: break-word;
-}
-
-.dc-agent-reply {
-	margin-top: 6px;
-	padding: 2px 0 2px 8px;
-	border-left: 2px solid var(--color-green);
-	font-size: var(--font-ui-smaller);
-	color: var(--text-muted);
-	display: -webkit-box;
-	-webkit-line-clamp: 3;
-	-webkit-box-orient: vertical;
-	overflow: hidden;
-}
-
-.dc-agent-reply.is-hidden {
-	display: none;
-}
-
-.dc-agent-reply-who {
-	font-weight: 600;
-	margin-right: 4px;
-	color: var(--text-normal);
 }
 
 .dc-agent-foot {
@@ -9457,10 +9041,6 @@ button.dc-agent-handle.is-hidden:not(.clickable-icon),
 	display: none;
 }
 
-.dc-agent-card .dc-ask-attached {
-	padding: 6px 0 0;
-}
-
 .dc-ask-file {
 	display: inline-flex;
 	align-items: center;
@@ -9505,8 +9085,7 @@ button.dc-agent-handle.is-hidden:not(.clickable-icon),
 	padding-right: 2px;
 }
 
-.dc-ask-pop button.dc-ask-file-remove,
-.dc-agent-tab button.dc-ask-file-remove {
+.dc-ask-pop button.dc-ask-file-remove {
 	width: 18px;
 	height: 18px;
 	padding: 0;
@@ -9524,20 +9103,6 @@ button.dc-agent-handle.is-hidden:not(.clickable-icon),
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-}
-
-.dc-agent-tab button.dc-agent-eye {
-	width: 28px;
-	height: 28px;
-}
-
-.dc-agent-tab button.dc-agent-clear + .dc-agent-clear-more {
-	width: 20px;
-	height: 20px;
-}
-
-.dc-agent-subhead .dc-agent-clear + .dc-agent-clear-more {
-	margin-left: 0;
 }
 
 /* A menu item with a line saying what it does; taller than the compact rows of a sectioned menu too. */
@@ -9650,8 +9215,22 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 	top: 64px;
 }
 
+.dc-root[data-toolbar="top"] .dc-find {
+	top: 108px;
+}
+
 .dc-root.is-ui-hidden .dc-modes {
 	display: none;
+}
+
+.is-tight > .dc-zoom {
+	top: auto;
+	bottom: 72px;
+}
+
+/* With everything hidden, find opens at the top. */
+.dc-root.is-ui-hidden .dc-find {
+	top: 12px;
 }
 
 .dc-modes button.dc-mode:not(.clickable-icon) {
@@ -9747,4 +9326,243 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 
 .dc-toolbar .dc-tool.clickable-icon {
 	border-radius: 9px;
+}
+
+.dc-toolbar .dc-tool.is-open {
+	background: var(--background-modifier-hover);
+}
+
+/* Layers and pages can't change outside Design: their controls go, and what is hidden or locked still says so. */
+.dc-root:not([data-mode="design"]) .dc-layer-tool:not(.is-on),
+.dc-root:not([data-mode="design"]) .dc-page-more,
+.dc-root:not([data-mode="design"]) .dc-pages-add {
+	display: none;
+}
+
+/* Review's panel: what to list, then the list. */
+.dc-review-bar {
+	padding: 4px 12px 10px;
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.dc-review-bar .dc-co-filter {
+	display: flex;
+}
+
+.dc-review-bar .dc-co-filter-opt {
+	flex: 1;
+	min-width: 0;
+	white-space: nowrap;
+}
+
+/* Export on one line, in Design. */
+.dc-export-line {
+	display: grid;
+	grid-template-columns: 1fr 1fr 1fr;
+	gap: 6px;
+}
+
+/* Prototype's checks: a screen or layer to look at, and what is wrong with it. */
+.dc-props button.dc-proto-issue:not(.clickable-icon) {
+	display: flex;
+	align-items: center;
+	justify-content: flex-start;
+	gap: 8px;
+	width: 100%;
+	height: auto;
+	padding: 6px;
+	border-radius: 6px;
+	background: transparent;
+	box-shadow: none;
+	text-align: left;
+}
+
+.dc-props button.dc-proto-issue:not(.clickable-icon):hover {
+	background: var(--background-modifier-hover);
+}
+
+.dc-proto-issue-icon {
+	display: flex;
+	flex: none;
+	color: var(--text-muted);
+}
+
+.dc-proto-issue.is-missing .dc-proto-issue-icon {
+	color: var(--text-error);
+}
+
+.dc-proto-issue-icon svg {
+	width: 14px;
+	height: 14px;
+}
+
+.dc-proto-issue-text {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.dc-proto-issue-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: var(--font-ui-small);
+}
+
+.dc-proto-issue-what {
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+}
+
+.dc-review {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+}
+
+.dc-review-head {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	min-height: 40px;
+	padding: 6px 8px 2px 14px;
+}
+
+.dc-review-head .clickable-icon:first-child {
+	margin-left: -6px;
+}
+
+.dc-review-title {
+	flex: 1;
+	font-weight: var(--font-semibold);
+}
+
+.dc-review button.dc-review-resolved:not(.clickable-icon) {
+	height: 24px;
+	padding: 0 6px;
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
+.dc-review button.dc-review-resolved:not(.clickable-icon):hover {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+}
+
+.dc-review-body {
+	padding-top: 6px;
+}
+
+/* The number is its pin's, filled the same way. */
+.dc-co-row-foot .dc-co-num {
+	width: auto;
+	min-width: 16px;
+	height: 16px;
+	padding: 0 4px;
+	border-radius: 8px 8px 8px 2px;
+	font-size: 10px;
+}
+
+.dc-co-row[data-standing="waiting"] .dc-co-num,
+.dc-co-row[data-standing="ready"] .dc-co-num {
+	background: transparent;
+	outline: 1px solid var(--dc-co-pin);
+	outline-offset: -1px;
+	color: var(--dc-co-pin);
+}
+
+.dc-co-row[data-standing="ready"] .dc-co-num {
+	outline-style: dashed;
+}
+
+.dc-co-row {
+	position: relative;
+}
+
+.dc-co-row-foot {
+	flex-wrap: nowrap;
+	gap: 6px;
+	white-space: nowrap;
+}
+
+.dc-co-row-foot .dc-co-on-name {
+	min-width: 0;
+}
+
+.dc-co-standing {
+	flex: none;
+}
+
+.dc-co-standing::before {
+	content: "· ";
+}
+
+.dc-co-row[data-standing="yours"] .dc-co-standing {
+	color: var(--text-normal);
+}
+
+.dc-co-row .dc-co-row-x.clickable-icon {
+	position: absolute;
+	right: 6px;
+	bottom: 6px;
+	padding: 2px;
+	background: var(--background-primary);
+	opacity: 0;
+}
+
+.dc-co-row:hover .dc-co-row-x.clickable-icon,
+.dc-co-row:focus-within .dc-co-row-x.clickable-icon {
+	opacity: 1;
+}
+
+.dc-co-avatar.is-agent {
+	border-radius: 7px;
+	border-color: transparent;
+	background: var(--dc-co-pin-soft);
+	color: var(--dc-co-pin);
+}
+
+/* Who a new comment is for. */
+.dc-co-pop button.dc-co-filter-opt,
+.dc-ask-pop button.dc-co-filter-opt {
+	flex: 1;
+	height: 24px;
+	padding: 0 8px;
+	border-radius: 6px;
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
+.dc-co-pop button.dc-co-filter-opt.is-active,
+.dc-ask-pop button.dc-co-filter-opt.is-active {
+	background: var(--background-primary);
+	color: var(--text-normal);
+	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 0 0 0.5px var(--background-modifier-border);
+	font-weight: var(--font-medium);
+}
+
+.dc-ask-for {
+	display: flex;
+	padding: 2px 2px 0;
+}
+
+.dc-co-unsent {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 8px 14px;
+	border-top: 1px solid var(--background-modifier-border);
+	background: var(--dc-co-pin-soft);
+	font-size: var(--font-ui-small);
+}
+
+.dc-review > .dc-agent-tab {
+	position: sticky;
+	bottom: 0;
+	z-index: 1;
 }

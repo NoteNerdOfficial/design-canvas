@@ -202,14 +202,14 @@ export class LayersPanel {
 		lock.setAttr("aria-label", n.locked ? "Unlock" : "Lock");
 		lock.addEventListener("click", (e) => {
 			e.stopPropagation();
-			ed.setLocked([n.id], !n.locked);
+			if (ed.allowEdit()) ed.setLocked([n.id], !n.locked);
 		});
 		const eye = tools.createSpan({ cls: "dc-layer-tool clickable-icon" + (!n.visible ? " is-on" : "") });
 		setIcon(eye, n.visible ? "eye" : "eye-off");
 		eye.setAttr("aria-label", n.visible ? "Hide" : "Show");
 		eye.addEventListener("click", (e) => {
 			e.stopPropagation();
-			ed.setVisible([n.id], !n.visible);
+			if (ed.allowEdit()) ed.setVisible([n.id], !n.visible);
 		});
 
 		// While a request box is open, a press on a row mentions the layer instead of selecting it.
@@ -228,7 +228,7 @@ export class LayersPanel {
 		row.addEventListener("dblclick", (e) => {
 			e.stopPropagation();
 			window.clearTimeout(this.toggleTimer);
-			this.startRename(n.id, name);
+			if (ed.allowEdit()) this.startRename(n.id, name);
 		});
 		row.addEventListener("mouseenter", () => {
 			ed.hover = n.id;
@@ -242,6 +242,7 @@ export class LayersPanel {
 		});
 
 		row.addEventListener("dragstart", (e) => {
+			if (!ed.allowEdit()) return e.preventDefault();
 			this.dragIds = ed.selection.includes(n.id) ? [...ed.selection] : [n.id];
 			e.dataTransfer?.setData("text/plain", n.name);
 			if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";

@@ -21,7 +21,7 @@ export interface CommentAuthor {
 	/** Written by an agent rather than a person. */
 	agent?: boolean;
 	priority?: CommentPriority | null;
-	/** A request for an agent, sent from the Agent tab. */
+	/** A request for an agent, left in Review. */
 	forAgent?: boolean;
 }
 
@@ -53,6 +53,13 @@ export async function readComment(app: App, file: TFile): Promise<CommentThread>
 export async function replyToComment(app: App, file: TFile, text: string, author?: string): Promise<void> {
 	const date = window.moment().format("YYYY-MM-DD HH:mm");
 	await app.vault.process(file, (content) => addReply(content, date, text, author));
+}
+
+/** Marks a comment as a request for an agent, when it is handed to one. */
+export async function markForAgent(app: App, file: TFile): Promise<void> {
+	await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+		fm.for = "agent";
+	});
 }
 
 export async function setPriority(app: App, file: TFile, priority: CommentPriority | null): Promise<void> {

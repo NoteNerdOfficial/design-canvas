@@ -116,6 +116,8 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Image crop, paste to replace, page map
 - [x] Comments as notes
 - [x] Visual history and compare
+- [x] Review: agents, people and all in one list, one comment tool, pins that say whose turn it is, hand a comment to an agent
+- [x] Modes: edit rules per mode, remembered panels, one Review list, Dev with tokens, code and export, prototype checks
 
 ## How we work
 

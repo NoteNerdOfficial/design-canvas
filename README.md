@@ -54,18 +54,28 @@ Build a part once and reuse it: edit the main component and every instance follo
 - Boolean shapes (union, subtract, intersect, exclude) that stay editable
 - Masks, including gradient masks, and blend modes per layer
 
+### Modes
+
+The switch at the top of the canvas changes what the panels, toolbar and right-click menu are for. Each mode remembers which panels you had open, and every open design follows.
+
+| Mode | | What it is for | What can change |
+| --- | --- | --- | --- |
+| **Design** | `⌥ 1` | Drawing and editing | Everything |
+| **Prototype** | `⌥ 2` | Linking screens and playing them | Links and flows |
+| **Review** | `⌥ 3` | Comments, and requests for agents | Comments and requests |
+| **Dev** | `⌥ 4` | Measurements, tokens, code and export | Nothing |
+
 ### Prototypes
 
-The right panel has three tabs at the top: **Design**, **Prototype** and **Inspect** (`⇧ E` switches to Prototype and back).
-
-- **Link by dragging.** In the Prototype tab, select a layer and drag the **+** on its edge onto the screen it should open. Click an arrow to pick it, drag its end to another screen, or drop it off any screen (or press Delete) to remove it. `⇧ P` shows every link on the page while you design.
+- **Link by dragging.** In Prototype, select a layer and drag the **+** on its edge onto the screen it should open. Click an arrow to pick it, drag its end to another screen, or drop it off any screen (or press Delete) to remove it. `⇧ P` shows every link on the page while you design.
 - **Every trigger.** On click, while hovering, while pressing, mouse enter and leave, after a delay (splash screens, carousels) and key presses. Hovers and presses undo themselves when the pointer leaves or lifts.
 - **Every action.** Navigate, back, open an overlay, swap or close it, scroll to a layer, or open a note or web address. Overlays sit where you place them, with a dim behind and closing on an outside click if you like.
 - **Transitions.** Instant, dissolve, smart animate, move in and out, push, and slide in and out, from any side. Easings include springs (gentle, quick, bouncy, slow) with their curve shown beside them. **Smart animate** moves, resizes and recolours layers with the same name between screens, so cards expand and tabs glide.
 - **Scrolling.** Let a tall screen scroll, and pin its header or tab bar with **Fixed**.
-- **Flows.** Name starting points for each journey, and set the background shown around the screens.
+- **Flows.** Name starting points for each journey, and set the background shown around the screens. Click a flow's label on the canvas to play it.
+- **Check.** With nothing selected, the panel lists screens no flow reaches, screens with no way out, and links that go nowhere. Click one to go to it.
 
-**Play** in the toolbar runs the design full screen, with a flow picker. Back retraces your steps, playing each transition in reverse. Prototypes play inside embeds in notes too, and agents can build them, triggers, transitions and all.
+**Play** in Prototype's toolbar runs the design full screen; the arrow beside it picks the flow, and the button after it plays from the selected screen. Back retraces your steps, playing each transition in reverse. Prototypes play inside embeds in notes too, and agents can build them, triggers, transitions and all.
 
 ## Effects
 
@@ -144,7 +154,8 @@ The **Notes** tab in the left panel shows what a design, or the selected frame, 
 ![The Notes tab for a Cart frame: one decision, a sprint review note that embeds the frame, and three notes linked from its layers, beside the Cart frame on the canvas with a decision mark next to its name](docs/media/notes-tab.png)
 
 - **Decisions.** Choose **New decision for this frame** to start a note beside the design, linked to the frame. Frames show how many decisions and linked notes they have next to their name, such as **1 decision** and **3 links**; click either to see them in the Notes tab. Decisions start from your own templates. The arrow beside the button lists them and has **Edit the template**, which copies the built-in one into your templates folder to change. Add more and choose between them; the folder is set in settings. Templates can use `{{frame}}`, `{{design}}`, `{{designLink}}`, `{{title}}` and `{{date}}`.
-- **Comments are notes.** Press `C` (or the speech bubble in the toolbar) and click a layer to pin a comment to it, with a priority if it matters. Each comment is a small note in a **Comments** folder beside the design, so you can open, search and link it like any other. Pins take your accent colour while open and turn grey once resolved; hide them with `⇧ C` for a clear view. Click one to read the thread with the layer it's about, reply (`⌘ ↩`), step through comments, or **Resolve & next**. The **Comments** tab in the left panel opens with the comment tool, lists every thread, counts what's open and filters by open or resolved. Comments are signed with your name, so others syncing the vault or the repository can tell who wrote what: it comes from your Git settings until you set one at the top of the **Comments** tab (or in settings), and the comment box asks for it if there's none. Agents read open comments with the rest of the context, and can comment, reply and resolve; their comments are marked as written by an agent.
+- **Comments are notes.** Press `C`, or go to **Review**, and click a layer to pin a comment to it, with a priority if it matters. The switch in the box makes it a comment for people or a request for an agent. Commenting stays on until you press Escape or pick another tool. Each comment is a small note in a **Comments** folder beside the design, so you can open, search and link it like any other. A solid pin needs you, an outlined one is waiting on someone else, a dashed one isn't sent yet, and a sparkle marks agents. Pins show in Review, and `⇧ C` shows or hides them in any mode. Click one to read the thread with the layer it's about, reply (`⌘ ↩`), step through comments, or **Resolve & next**. Review's panel lists threads under **Agents**, **People** and **All**, what needs you first, with resolved ones a click away; the mode switch counts what needs you. Comments are signed with your name, so others syncing the vault or the repository can tell who wrote what: it comes from your Git settings until you set one from the menu at the top of Review (or in settings), and the comment box asks for it if there's none. Agents read open comments with the rest of the context, and can comment, reply and resolve; their comments are marked as written by an agent.
+- **Ask agents on the canvas.** Write a request on a layer and send it, or gather a few and send them together from the foot of Review. The agent answers on the pin and leaves it open for you to check. Reply there to ask for a change, or resolve it. **Hand to agent** in a comment's thread passes a teammate's comment on, and the answer lands in the same thread.
 - **Context for every layer.** At the top of the right panel, **Context** links the selected layer to a note: a brief, research or a spec. Agents read it before they design, and it shows in the Notes tab.
 - **Text from notes.** Link a text layer to a note's section (`Copy deck#Hero`), block (`Copy deck#^tagline`) or property, and the two stay in step both ways: edit the copy in the note and every design that uses it follows, or edit the text on the canvas and the note is updated. Link it however suits you:
   - **Choose from a list.** Under **Context** at the top of the right panel, **Text from note** lets you pick the note, then the part of it. Each part shows the words it holds.
@@ -180,9 +191,9 @@ Design Canvas doesn't open other apps' own file formats, but most design apps ca
 - **Ask an agent** when the other app has its own agent tools connected. The agent reads the design there, then rebuilds it here with auto layout, components and variables, following the built-in guide for bringing in designs.
 - **Place a PNG** as an image to trace over when neither is available.
 
-### Inspect
+### Dev
 
-The **Inspect** tab at the top of the right panel shows sizes and positions within the frame, type, colours with the tokens behind them, effects, and the layer's own CSS, read-only. Click any value to copy it, and hover another layer to see the distance to it.
+**Dev** (`⌥ 4`) shows sizes and positions within the frame, type, colours with the tokens behind them, effects, and the layer's own CSS, read-only. Click any value to copy it, and hover another layer to see the distance to it, or select two to see the space between them. A selected frame shows its padding and gaps on the canvas, with their token names. With nothing selected, the panel lists the page's frames and the design's tokens.
 
 ### Export
 
@@ -193,7 +204,7 @@ The **Inspect** tab at the top of the right panel shows sizes and positions with
 
 ### From design to code
 
-The **Code** section of the right panel copies a frame as code or saves it beside the design.
+The **Code** section in Dev copies a frame as code or saves it beside the design.
 
 - **Real elements.** Layers named Button, Nav, Header, Footer, Sidebar, Section, List or Form become those elements, the largest text becomes headings, and picture layers become images.
 - **Components stay components.** In JSX, each component is written once as a function. Its text layers become props, its variants become a prop each, and every instance becomes a use of it with only what it changes.
@@ -269,8 +280,8 @@ The agents start as Claude Code sessions in a new Terminus group. Each gets a co
 | Text | `T` | Create component | `⌥ ⌘ K` | Show grid | `⌘ '` |
 | Pen | `P` | Find | `⌘ F` | Hide agent character | `⇧ ⌘ \` |
 | Comment | `C` | Paste to replace | `⇧ ⌘ R` | Page map | `⇧ M` |
-| | | Prototype tab | `⇧ E` | Show all links | `⇧ P` |
-| | | | | Hide comments | `⇧ C` |
+| Design mode | `⌥ 1` | Prototype mode | `⌥ 2` | Show all links | `⇧ P` |
+| Review mode | `⌥ 3` | Dev mode | `⌥ 4` | Show or hide pins | `⇧ C` |
 
 With nothing selected, the properties panel lists every shortcut.
 

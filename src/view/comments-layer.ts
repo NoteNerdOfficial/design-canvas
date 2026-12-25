@@ -1,9 +1,11 @@
 import { App, Notice, Scope, TFile, setIcon, setTooltip } from "obsidian";
 import type { Editor } from "../engine/editor";
 import { apply, invert } from "../engine/geometry";
-import { type CommentPriority, unsigned } from "../engine/comment-text";
+import { type CommentPriority, type CommentThread, unsigned } from "../engine/comment-text";
+import { type LastWord, type Standing, lastWord, reviewOrder, standingOf } from "../engine/review";
 import { designContext, type NoteRef } from "../notes-context";
 import { deleteComment, makeComment, readComment, replyToComment, setPriority, setResolved } from "../comments";
+import { passThrough } from "./capture-surface";
 import { PopMenu } from "./popover";
 
 /** A rounded tag on a stem; its sharp corner, at (5, 27), is the point the comment is about. */
@@ -27,6 +29,59 @@ function markSvg(parent: HTMLElement): void {
 	path.setAttribute("paint-order", "stroke");
 	svg.appendChild(path);
 	parent.appendChild(svg);
+}
+
+/**
+ * A pin, the same shape for comments and requests. How it is filled says
+ * where the thread stands: solid needs you, outlined is waiting, dashed is
+ * not sent, grey is resolved. A sparkle in the corner marks agents.
+ */
+export function drawPin(parent: HTMLElement, o: { n: number; standing: Standing; agent: boolean; label: string; at: { x: number; y: number }; selected?: boolean; open?: () => void }): HTMLElement {
+	const pin = parent.createEl(o.open ? "button" : "div", { cls: "dc-comment-pin", attr: { "data-standing": o.standing, "aria-label": o.label } });
+	if (o.selected) pin.dataset.selected = "";
+	markSvg(pin);
+	if (o.n) pin.createSpan({ cls: "dc-pin-n", text: String(o.n) });
+	if (o.agent) setIcon(pin.createSpan({ cls: "dc-pin-spark" }), "sparkles");
+	pin.setCssStyles({ left: `${o.at.x}px`, top: `${o.at.y}px` });
+	const open = o.open;
+	if (open) {
+		pin.addEventListener("pointerdown", (e) => e.stopPropagation());
+		pin.addEventListener("click", (e) => {
+			e.stopPropagation();
+			open();
+		});
+	}
+	return pin;
+}
+
+/** The switch at the top of a new comment's box: who it is for. What was written goes along. */
+export function audienceSwitch(parent: HTMLElement, agent: boolean, change: () => void): void {
+	const seg = parent.createDiv({ cls: "dc-co-filter dc-co-audience", attr: { role: "group", "aria-label": "Who it is for" } });
+	for (const [label, on] of [["Comment", !agent], ["Ask an agent", agent]] as const) {
+		const b = seg.createEl("button", { cls: "dc-co-filter-opt", text: label, attr: { "aria-pressed": String(on) } });
+		b.toggleClass("is-active", on);
+		if (!on) b.addEventListener("click", change);
+	}
+}
+
+/** What comments need from requests for agents: a thread can be handed to one, and has its own way to be sent. */
+export interface AgentHooks {
+	/** Whether an agent can be asked here at all. */
+	can(): boolean;
+	/** New pins ask an agent rather than leaving a comment. */
+	asking(): boolean;
+	/** Opens the box for a request at a mouse event, or at a point on a layer with words already written. */
+	askAt(e: MouseEvent): void;
+	switchTo(layerId: string, at: { x: number; y: number }, text: string): void;
+	/** Whether something for an agent is written on this comment and not sent. */
+	unsent(path: string): boolean;
+	send(path: string): void;
+	sendLabel(): string;
+	handOver(ref: NoteRef, text: string): void;
+	/** Something more for the agent on its own thread, waiting to be sent. */
+	followUp(ref: NoteRef, text: string): void;
+	/** A comment was just left. */
+	posted(): void;
 }
 
 /** A round badge with someone's initial; agents get a sparkle instead. */
@@ -67,8 +122,15 @@ export class CommentsLayer {
 	private frame = 0;
 	private readonly off: (() => void)[] = [];
 	active = false;
-	/** Requests sent to agents are hidden with the Agent tab's pins toggle. */
-	hideForAgent = false;
+	/** Requests sent to agents are hidden apart from the other comments. */
+	private hideForAgent = false;
+	private hideComments = false;
+	/** Resolved pins show only while the list shows what is resolved. */
+	private showResolved = false;
+	agents: AgentHooks | null = null;
+	private threads = new Map<string, { mtime: number; thread: CommentThread }>();
+	/** The comment last opened, to step on from. */
+	private lastPath: string | null = null;
 	/** Called when comment mode turns on or off, and when the open count changes. */
 	onChange: () => void = () => {};
 
@@ -83,8 +145,10 @@ export class CommentsLayer {
 	) {
 		this.pinsEl = createDiv({ cls: "dc-comment-pins" });
 		this.captureEl = createDiv({ cls: "dc-comment-capture is-hidden", attr: { "aria-label": "Click a layer to comment on it" } });
-		canvas.insertAdjacentElement("afterend", this.captureEl);
+		// Pins sit above the layer that takes clicks, so a thread still opens while commenting.
 		canvas.insertAdjacentElement("afterend", this.pinsEl);
+		canvas.insertAdjacentElement("afterend", this.captureEl);
+		passThrough(this.captureEl, canvas, editor);
 		for (const ev of ["camera", "doc", "page"] as const) this.off.push(editor.on(ev, () => this.schedule()));
 		this.captureEl.addEventListener("pointerdown", (e) => {
 			if (e.button !== 0) return;
@@ -92,15 +156,22 @@ export class CommentsLayer {
 			e.stopPropagation();
 			this.place(e);
 		});
-		this.captureEl.addEventListener(
-			"wheel",
-			(e) => {
-				// The canvas still scrolls and zooms underneath.
-				canvas.dispatchEvent(new WheelEvent("wheel", e));
-				e.preventDefault();
-			},
-			{ passive: false },
-		);
+		// What a click would be about.
+		this.captureEl.addEventListener("pointermove", (e) => this.hover(this.layersAt(e).pop()?.id ?? null));
+		this.captureEl.addEventListener("pointerleave", () => this.hover(null));
+	}
+
+	private hover(id: string | null): void {
+		if (this.editor.hover === id) return;
+		this.editor.hover = id;
+		this.editor.emit("overlay");
+	}
+
+	/** The layers under a mouse event, outermost first. */
+	private layersAt(e: MouseEvent) {
+		// Not the capture layer: it has no size while commenting is off.
+		const box = this.stage.getBoundingClientRect();
+		return this.editor.hitPath(this.editor.screenToWorld({ x: e.clientX - box.left, y: e.clientY - box.top }));
 	}
 
 	dispose(): void {
@@ -111,14 +182,12 @@ export class CommentsLayer {
 		this.captureEl.remove();
 	}
 
-	/** Hides the pins (and any open thread) for a clear view of the design. */
-	setPinsHidden(hidden: boolean): void {
-		this.pinsEl.toggleClass("is-hidden", hidden);
-		if (hidden) this.closePop();
-	}
-
-	setHideForAgent(hidden: boolean): void {
-		this.hideForAgent = hidden;
+	/** Hides the pins (and any open thread) for a clear view of the design: comments, and requests sent to agents. */
+	setPinsHidden(comments: boolean, forAgent: boolean): void {
+		if (comments === this.hideComments && forAgent === this.hideForAgent) return;
+		this.hideComments = comments;
+		this.hideForAgent = forAgent;
+		if (comments && forAgent) this.closePop();
 		this.schedule();
 	}
 
@@ -127,6 +196,7 @@ export class CommentsLayer {
 		this.active = on;
 		this.captureEl.toggleClass("is-hidden", !on);
 		this.stage.toggleClass("is-commenting", on);
+		if (!on) this.hover(null);
 		if (!on && this.pop?.hasClass("is-composer")) this.closePop();
 		this.onChange();
 	}
@@ -137,13 +207,89 @@ export class CommentsLayer {
 		this.refs = file ? designContext(this.app, file, this.editor.doc).comments : [];
 		this.schedule();
 		this.onChange();
+		void this.readThreads();
 		// A thread that is open follows its note: a reply or a resolve from elsewhere shows up.
 		const open = this.openPath ? this.refs.find((r) => r.path === this.openPath) : undefined;
 		if (open && this.pop?.hasClass("is-thread") && !this.pop.contains(activeDocument.activeElement)) void this.showThread(open, false);
 	}
 
-	openCount(): number {
-		return this.refs.filter((r) => !r.resolved).length;
+	/** Reads what was said in each thread; the notes' properties alone don't say who wrote last. */
+	private async readThreads(): Promise<void> {
+		const refs = this.refs;
+		const got = await Promise.all(
+			refs.map(async (r) => {
+				const file = this.app.vault.getFileByPath(r.path);
+				const had = this.threads.get(r.path);
+				if (!file || had?.mtime === file.stat.mtime) return false;
+				const mtime = file.stat.mtime;
+				this.threads.set(r.path, { mtime, thread: await readComment(this.app, file) });
+				return true;
+			}),
+		);
+		if (refs !== this.refs) return;
+		for (const path of [...this.threads.keys()]) if (!refs.some((r) => r.path === path)) this.threads.delete(path);
+		if (!got.some(Boolean)) return;
+		this.schedule();
+		this.onChange();
+	}
+
+	/** Every comment on the design, oldest first, as their pins are numbered. */
+	get all(): readonly NoteRef[] {
+		return this.refs;
+	}
+
+	/** The latest thing said in a comment's thread; null until its note is read. */
+	last(r: NoteRef): LastWord | null {
+		const t = this.threads.get(r.path)?.thread;
+		return t ? lastWord(t, r) : null;
+	}
+
+	standing(r: NoteRef): Standing {
+		const last = this.last(r);
+		// Not read yet: nothing is claimed to need anyone.
+		if (!last) return r.resolved ? "done" : "waiting";
+		return standingOf({ resolved: r.resolved, forAgent: r.forAgent, unsent: this.agents?.unsent(r.path), last }, this.author());
+	}
+
+	/** When a thread last had something said in it. */
+	lastAt(r: NoteRef): number {
+		const d = this.last(r)?.date;
+		const m = d ? window.moment(d, ["YYYY-MM-DD HH:mm", "YYYY-MM-DD"], true) : null;
+		return m?.isValid() ? m.valueOf() : (r.created ?? 0);
+	}
+
+	/** How many threads need the person reading. */
+	yoursCount(): number {
+		return this.refs.filter((r) => this.standing(r) === "yours").length;
+	}
+
+	/** Open comments that still have their layer, what needs you first. */
+	private openInOrder(): NoteRef[] {
+		return reviewOrder(this.refs.filter((r) => !r.resolved && r.layerId && this.editor.doc.get(r.layerId)).map((ref) => ({ ref, standing: this.standing(ref), at: this.lastAt(ref) }))).map((x) => x.ref);
+	}
+
+	setShowResolved(on: boolean): void {
+		if (this.showResolved === on) return;
+		this.showResolved = on;
+		this.schedule();
+	}
+
+	/** Draws the pins again, after requests written on comments change. */
+	redraw(): void {
+		this.schedule();
+	}
+
+	/** Every comment on the design, resolved ones included. */
+	get count(): number {
+		return this.refs.length;
+	}
+
+	/** Opens the next (or previous) open comment, on from the one opened last, in the order Review lists them. */
+	step(d: 1 | -1): void {
+		const order = this.openInOrder();
+		if (!order.length) return void new Notice("No open comments.");
+		const at = order.findIndex((r) => r.path === (this.openPath ?? this.lastPath));
+		void this.showThread(order[at < 0 ? (d > 0 ? 0 : order.length - 1) : (at + d + order.length) % order.length], true);
 	}
 
 	/** Shows a comment's thread at its pin, bringing the pin into view. */
@@ -180,36 +326,16 @@ export class CommentsLayer {
 	}
 
 	private draw(): void {
-		this.pinsEl.empty();
+		// The open box's own pin stays.
+		for (const el of Array.from(this.pinsEl.children)) if (!el.hasClass("is-ghost")) el.remove();
 		this.refs.forEach((r, i) => {
-			const p = this.screenOf(r);
-			if (!p) return;
-			if (r.forAgent) {
-				// A request sent to an agent: the agent pin's pill, solid now it's sent.
-				if (this.hideForAgent) return;
-				const pin = this.pinsEl.createEl("button", { cls: `dc-ask-pin is-sent${r.resolved ? " is-done" : ""}`, attr: { "aria-label": `Request for an agent, comment ${i + 1}${r.resolved ? ", done" : ""}` } });
-				if (r.path === this.openPath) pin.dataset.selected = "";
-				setIcon(pin.createSpan({ cls: "dc-ask-pin-icon" }), r.resolved ? "check" : "sparkles");
-				pin.createSpan({ text: String(i + 1) });
-				pin.setCssStyles({ left: `${p.x}px`, top: `${p.y}px` });
-				pin.addEventListener("pointerdown", (e) => e.stopPropagation());
-				pin.addEventListener("click", (e) => {
-					e.stopPropagation();
-					void this.showThread(r, false);
-				});
-				return;
-			}
-			const pin = this.pinsEl.createEl("button", { cls: "dc-comment-pin", attr: { "aria-label": `Comment ${i + 1}${r.resolved ? ", resolved" : ""}` } });
-			if (r.resolved) pin.dataset.resolved = "";
-			if (r.path === this.openPath) pin.dataset.selected = "";
-			markSvg(pin);
-			pin.createSpan({ text: String(i + 1) });
-			pin.setCssStyles({ left: `${p.x}px`, top: `${p.y}px` });
-			pin.addEventListener("pointerdown", (e) => e.stopPropagation());
-			pin.addEventListener("click", (e) => {
-				e.stopPropagation();
-				void this.showThread(r, false);
-			});
+			const at = this.screenOf(r);
+			const selected = r.path === this.openPath;
+			if (!at || (!selected && ((r.forAgent ? this.hideForAgent : this.hideComments) || (r.resolved && !this.showResolved)))) return;
+			const standing = this.standing(r);
+			const agent = !!r.forAgent || !!r.agent || !!this.agents?.unsent(r.path);
+			const label = `${agent ? "Request for an agent" : "Comment"} ${i + 1}, ${{ yours: "needs you", ready: "not sent", waiting: "waiting", done: "resolved" }[standing]}`;
+			drawPin(this.pinsEl, { n: i + 1, standing, agent, label, at, selected, open: () => void this.showThread(r, false) });
 		});
 		if (this.pop && this.openPath) {
 			const ref = this.refs.find((r) => r.path === this.openPath);
@@ -218,17 +344,15 @@ export class CommentsLayer {
 		}
 	}
 
-	private place(e: PointerEvent): void {
+	/** Starts a comment on the layer under a mouse event, or a request for an agent when that is what pins are for. */
+	place(e: MouseEvent, comment = false): void {
+		if (!comment && this.agents?.can() && this.agents.asking()) return this.agents.askAt(e);
 		const ed = this.editor;
-		const box = this.captureEl.getBoundingClientRect();
-		const screen = { x: e.clientX - box.left, y: e.clientY - box.top };
-		const world = ed.screenToWorld(screen);
-		const path = ed.hitPath(world);
-		const layer = path[path.length - 1];
+		const layer = this.layersAt(e).pop();
 		if (!layer) return void new Notice("Click on a layer to pin a comment to it.");
-		const local = apply(invert(ed.doc.worldMatrix(layer.id)), world);
-		const at = { x: layer.width ? local.x / layer.width : 0.5, y: layer.height ? local.y / layer.height : 0.5 };
-		this.compose(layer.id, at, screen);
+		const box = this.stage.getBoundingClientRect();
+		const local = apply(invert(ed.doc.worldMatrix(layer.id)), ed.screenToWorld({ x: e.clientX - box.left, y: e.clientY - box.top }));
+		this.compose(layer.id, { x: layer.width ? local.x / layer.width : 0.5, y: layer.height ? local.y / layer.height : 0.5 });
 	}
 
 	private placePop(pop: HTMLElement, at: { x: number; y: number }): void {
@@ -248,7 +372,7 @@ export class CommentsLayer {
 		pop.addEventListener("keydown", (e) => e.stopPropagation());
 		const away = (e: PointerEvent) => {
 			const t = e.target as HTMLElement;
-			if (!pop.contains(t) && !t.closest?.(".dc-comment-pin, .dc-popmenu")) this.closePop();
+			if (!pop.contains(t) && !this.pinsEl.contains(t) && !t.closest?.(".dc-pop")) this.closePop();
 		};
 		window.setTimeout(() => activeDocument.addEventListener("pointerdown", away, true), 0);
 		// The app's hotkeys catch ⌘↩ and Escape before a text box does; a scope of our own takes them first.
@@ -271,7 +395,7 @@ export class CommentsLayer {
 		return pop;
 	}
 
-	private closePop(): void {
+	closePop(): void {
 		for (const f of this.popCleanup) f();
 		this.popCleanup = [];
 		this.pop?.remove();
@@ -341,14 +465,23 @@ export class CommentsLayer {
 		return input;
 	}
 
-	private compose(layerId: string, at: { x: number; y: number }, screen: { x: number; y: number }): void {
+	/** Opens the box for a new comment on a layer, at a point given as fractions of its size. */
+	compose(layerId: string, at: { x: number; y: number }, words = ""): void {
+		const n = this.editor.doc.get(layerId);
+		if (!n) return;
+		const screen = this.editor.worldToScreen(apply(this.editor.doc.worldMatrix(layerId), { x: at.x * n.width, y: at.y * n.height }));
 		const pop = this.makePop("is-composer");
-		const ghost = this.pinsEl.createDiv({ cls: "dc-comment-pin is-ghost" });
-		markSvg(ghost);
-		ghost.setCssStyles({ left: `${screen.x}px`, top: `${screen.y}px` });
+		const ghost = drawPin(this.pinsEl, { n: 0, standing: "yours", agent: false, label: "", at: screen });
+		ghost.addClass("is-ghost");
 		this.popCleanup.push(() => ghost.remove());
 		const head = pop.createDiv({ cls: "dc-co-head" });
-		head.createSpan({ cls: "dc-co-pos", text: "New comment" });
+		if (this.agents?.can())
+			audienceSwitch(head, false, () => {
+				const text = input.value;
+				this.closePop();
+				this.agents?.switchTo(layerId, at, text);
+			});
+		else head.createSpan({ cls: "dc-co-pos", text: "New comment" });
 		const acts = head.createDiv({ cls: "dc-co-acts" });
 		this.iconButton(acts, "x", "Cancel (Esc)", () => this.closePop());
 		this.band(pop, layerId);
@@ -366,9 +499,11 @@ export class CommentsLayer {
 			if (typed) await this.setAuthor(typed);
 			const author = this.author();
 			await makeComment(this.app, file, this.editor.doc, layerId, at, text, { author: author || undefined, priority });
+			// Commenting stays on, ready for the next one; Escape or another tool ends it.
 			this.closePop();
-			this.setMode(false);
+			this.agents?.posted();
 		}, "Comment");
+		input.value = words;
 		const foot = pop.createDiv({ cls: "dc-co-foot" });
 		const pris = foot.createDiv({ cls: "dc-co-pri-pick" });
 		for (const p of PRIORITIES) {
@@ -393,6 +528,7 @@ export class CommentsLayer {
 		const index = this.refs.findIndex((r) => r.path === ref.path);
 		const pop = this.makePop("is-thread");
 		this.openPath = ref.path;
+		this.lastPath = ref.path;
 
 		const head = pop.createDiv({ cls: "dc-co-head" });
 		const pos = head.createSpan({ cls: "dc-co-pos", text: String(index + 1) });
@@ -432,20 +568,32 @@ export class CommentsLayer {
 			const agent = /\s\(agent\)$/.test(r.author ?? "");
 			entry((r.author ?? unsigned(this.author())).replace(/\s\(agent\)$/, ""), agent, m.isValid() ? m.format(r.date.length > 10 ? "D MMM, HH:mm" : "D MMM") : r.date, r.text);
 		}
+		const agents = this.agents?.can() ? this.agents : null;
+		if (agents?.unsent(ref.path)) {
+			const bar = pop.createDiv({ cls: "dc-co-unsent" });
+			bar.createSpan({ text: "Not sent to an agent yet" });
+			const go = bar.createEl("button", { cls: "dc-co-primary", text: "Send now" });
+			setTooltip(go, agents.sendLabel());
+			go.addEventListener("click", () => {
+				this.closePop();
+				agents.send(ref.path);
+			});
+		}
 		const reply = pop.createDiv({ cls: "dc-co-reply" });
-		this.writer(reply, ref.resolved ? "Reply to reopen…" : "Reply…", async (text) => {
+		const toAgent = ref.forAgent ? agents : null;
+		this.writer(reply, ref.resolved ? "Reply to reopen…" : toAgent ? "Ask for a change…" : "Reply…", async (text) => {
 			const author = this.author();
 			await replyToComment(this.app, file, text, author || undefined);
 			if (ref.resolved) await setResolved(this.app, file, false);
+			// An agent only sees what it is sent.
+			if (toAgent) toAgent.followUp(ref, text);
 		});
 
 		const foot = pop.createDiv({ cls: "dc-co-foot" });
 		const nextOpen = () => {
-			for (let k = 1; k <= this.refs.length; k++) {
-				const r = this.refs[(index + k) % this.refs.length];
-				if (r && !r.resolved && r.path !== ref.path) return r;
-			}
-			return null;
+			const order = this.openInOrder();
+			const at = order.findIndex((r) => r.path === ref.path);
+			return order.length > 1 ? order[(at + 1) % order.length] : null;
 		};
 		const primary = foot.createEl("button", { cls: "mod-cta dc-co-primary" });
 		setIcon(primary.createSpan({ cls: "dc-co-btn-icon" }), ref.resolved ? "rotate-ccw" : "check");
@@ -457,15 +605,24 @@ export class CommentsLayer {
 				else this.closePop();
 			});
 		});
-		const note = foot.createEl("button", { cls: "dc-co-secondary" });
-		setIcon(note.createSpan({ cls: "dc-co-btn-icon" }), "file-text");
-		note.createSpan({ text: "Open note" });
-		note.addEventListener("click", () => {
-			this.closePop();
-			this.openNote(ref.path);
-		});
+		if (agents && !ref.forAgent && !ref.resolved && !agents.unsent(ref.path)) {
+			const hand = foot.createEl("button", { cls: "dc-co-secondary" });
+			setIcon(hand.createSpan({ cls: "dc-co-btn-icon" }), "sparkles");
+			hand.createSpan({ text: "Hand to agent" });
+			setTooltip(hand, "Ask an agent to do this; it answers here");
+			hand.addEventListener("click", () => {
+				this.closePop();
+				agents.handOver(ref, thread.text);
+			});
+		}
 		const more = this.iconButton(foot, "more-horizontal", "More", () => {
 			const menu = new PopMenu();
+			menu.addItem((i) =>
+				i.setTitle("Open note").setIcon("file-text").onClick(() => {
+					this.closePop();
+					this.openNote(ref.path);
+				}),
+			);
 			menu.addItem((i) => i.setTitle("Copy link to comment").setIcon("link").onClick(() => void navigator.clipboard.writeText(this.app.fileManager.generateMarkdownLink(file, ""))));
 			menu.addSeparator();
 			menu.addItem((i) =>

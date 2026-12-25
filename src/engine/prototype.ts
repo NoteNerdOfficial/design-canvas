@@ -225,6 +225,69 @@ export function hotspots(doc: Doc, frameId: string): DNode[] {
 	return doc.descendants(frameId).filter((n) => n.visible && liveInteractions(doc, n, ["click", "hover", "press", "enter"]).length > 0);
 }
 
+/** What sets an interaction off, in a word or two, for its arrow on the canvas. */
+export function triggerLabel(i: Interaction): string {
+	switch (triggerOf(i)) {
+		case "click":
+			return "Click";
+		case "hover":
+			return "Hover";
+		case "press":
+			return "Press";
+		case "enter":
+			return "Mouse enter";
+		case "leave":
+			return "Mouse leave";
+		case "delay":
+			return `After ${i.delay ?? 800} ms`;
+		case "key":
+			return i.key ? `Key ${i.key}` : "Key press";
+	}
+}
+
+export interface PrototypeIssue {
+	kind: "missing" | "unreachable" | "dead-end";
+	/** The layer to select: the one with the broken link, or the screen. */
+	id: string;
+	name: string;
+}
+
+/**
+ * What would trip someone playing the page: links whose target is gone,
+ * screens no flow reaches, and screens with no way onward or back. Nothing
+ * is reported until the page has a link.
+ */
+export function prototypeIssues(doc: Doc, pageId: string): PrototypeIssue[] {
+	const screens = flowFrames(doc, pageId).filter((id) => !doc.must(id).isComponent && !doc.must(id).isComponentSet);
+	const layers = new Map(screens.map((id) => [id, [doc.must(id), ...doc.descendants(id)]]));
+	const all = [...layers.values()].flat();
+	if (!all.some((n) => interactionsOf(n).length)) return [];
+	const out: PrototypeIssue[] = all.filter((n) => interactionsOf(n).some((i) => !isLive(doc, i))).map((n) => ({ kind: "missing", id: n.id, name: n.name }));
+
+	const flows = flowsOf(doc, pageId).map((f) => f.frame);
+	const queue = flows.length ? [...flows] : screens.slice(0, 1);
+	const reached = new Set(queue);
+	// Screens shown only as overlays close on their own, so they need no way out.
+	const asScreen = new Set(queue);
+	for (let id = queue.shift(); id; id = queue.shift()) {
+		for (const n of layers.get(id) ?? []) {
+			for (const i of liveInteractions(doc, n)) {
+				if (i.action !== "navigate" && i.action !== "overlay" && i.action !== "swap") continue;
+				if (i.action === "navigate") asScreen.add(i.target!);
+				if (reached.has(i.target!)) continue;
+				reached.add(i.target!);
+				queue.push(i.target!);
+			}
+		}
+	}
+	for (const id of screens) {
+		const name = doc.must(id).name;
+		if (!reached.has(id)) out.push({ kind: "unreachable", id, name });
+		else if (asScreen.has(id) && !layers.get(id)!.some((n) => liveInteractions(doc, n).some((i) => i.action !== "scroll"))) out.push({ kind: "dead-end", id, name });
+	}
+	return out;
+}
+
 export interface Connection {
 	from: string;
 	to: string;
