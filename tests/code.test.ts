@@ -41,8 +41,8 @@ describe("code export", () => {
 		expect(css).toMatch(/\.button \{[^}]*appearance: none;[^}]*border: none;/s);
 		expect(css).toMatch(/\.sign-in-card \{[^}]*display: flex;[^}]*flex-direction: column;[^}]*gap: 12px;[^}]*padding: 24px 24px 24px 24px;/s);
 		// The stroke does not change the layout.
-		// A centred stroke is half inside the box and half outside it.
-		expect(css).toMatch(/\.sign-in-card \{[^}]*box-shadow: inset 0 0 0 0\.5px #e2e0ea, 0 0 0 0\.5px #e2e0ea;/s);
+		// A centred stroke is one outline on the edge.
+		expect(css).toMatch(/\.sign-in-card \{[^}]*outline: 1px solid #e2e0ea;\s*outline-offset: -0\.5px;/s);
 		// Fill sizing stretches across the column; the badge keeps its spot from the right.
 		expect(css).toMatch(/\.button \{[^}]*align-self: stretch;[^}]*height: 44px;[^}]*background: var\(--brand-accent\);/s);
 		expect(css).toMatch(/\.badge \{[^}]*position: absolute;[^}]*right: 20px;[^}]*top: 8px;/s);

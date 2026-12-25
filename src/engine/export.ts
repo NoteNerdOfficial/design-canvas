@@ -176,7 +176,7 @@ export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, image
 				if (isArc(n)) return `<path d="${arcPathData(n)}" ${attrs}/>`;
 				return `<ellipse cx="${num(n.width / 2)}" cy="${num(n.height / 2)}" rx="${num(n.width / 2)}" ry="${num(n.height / 2)}" ${attrs}/>`;
 			case "line":
-				if (n.lineStart === "arrow" || n.lineEnd === "arrow") return `<path d="${pathData(n)}" fill="none" ${attrs}/>`;
+				if (n.lineStart === "arrow" || n.lineEnd === "arrow") return `<path d="${pathData(n)}" ${attrs}/>`;
 				return `<line x1="0" y1="0" x2="${num(n.width)}" y2="0" ${attrs}/>`;
 			case "polygon":
 				return `<path d="${pathData(n)}" ${attrs}/>`;

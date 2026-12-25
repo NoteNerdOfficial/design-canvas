@@ -357,7 +357,7 @@ class Writer {
 		return `${pad}<svg ${attr} viewBox="${vb}" aria-hidden="true"><path ${attrs.join(" ")} /></svg>`;
 	}
 
-	private ownCss(n: DNode): string[] {
+	private ownCss(n: DNode, tag: string): string[] {
 		const css: string[] = [];
 		if (this.isSvg(n)) {
 			const sw = n.strokes.find((s) => s.visible)?.width ?? 0;
@@ -396,22 +396,27 @@ class Writer {
 			if (n.type === "ellipse") css.push("border-radius: 50%;");
 			else if (mixedRadii(n)) css.push(`border-radius: ${radiiOf(n).map(px).join(" ")};`);
 			else if (n.cornerRadius > 0) css.push(`border-radius: ${n.bindings?.cornerRadius ? this.bound(n, "cornerRadius", px(n.cornerRadius)) : px(n.cornerRadius)};`);
-			// Solid strokes are box shadows, so they don't change the layout: inset for inside, spread for outside, half of each for centred.
-			// CSS can dash only one outline, so the first dashed stroke becomes an outline (custom dashes as plain dashes).
+			// Strokes must not change the layout, so inside ones are inset shadows and outside ones are spread shadows.
+			// A box has one outline, which can be dashed or sit on the edge: it goes to the first dashed stroke (custom
+			// dashes as plain dashes), else to the top centred one. Any other centred stroke is a shadow each side of the edge.
+			// Buttons and links keep their outline for keyboard focus, so a centred stroke there goes inside.
+			const control = tag === "button" || tag === "a";
 			const solid = strokes.filter((st) => !strokeDash(st));
 			const dashed = strokes.find((st) => strokeDash(st));
-			const inner = solid.flatMap((st) => {
+			const centred = dashed || control ? undefined : solid.filter((st) => strokeAlign(n, st) === "center").pop();
+			const inner = solid.filter((st) => st !== centred).flatMap((st) => {
 				const c = this.bound(n, `strokes.${n.strokes.indexOf(st)}.color`, color(st.color, st.opacity));
 				const a = strokeAlign(n, st);
-				if (a === "inside") return [`inset 0 0 0 ${px(st.width)} ${c}`];
+				if (a === "inside" || (a === "center" && control)) return [`inset 0 0 0 ${px(st.width)} ${c}`];
 				if (a === "outside") return [`0 0 0 ${px(st.width)} ${c}`];
 				return [`inset 0 0 0 ${px(st.width / 2)} ${c}`, `0 0 0 ${px(st.width / 2)} ${c}`];
 			});
 			css.push(...this.shadowCss(n, inner));
-			if (dashed) {
-				const a = strokeAlign(n, dashed);
-				const offset = a === "inside" ? -dashed.width : a === "outside" ? 0 : -dashed.width / 2;
-				css.push(`outline: ${px(dashed.width)} dashed ${this.bound(n, `strokes.${n.strokes.indexOf(dashed)}.color`, color(dashed.color, dashed.opacity))};`, `outline-offset: ${px(offset)};`);
+			const outlined = dashed ?? centred;
+			if (outlined) {
+				const a = strokeAlign(n, outlined);
+				const offset = a === "inside" ? -outlined.width : a === "outside" ? 0 : -outlined.width / 2;
+				css.push(`outline: ${px(outlined.width)} ${dashed ? "dashed" : "solid"} ${this.bound(n, `strokes.${n.strokes.indexOf(outlined)}.color`, color(outlined.color, outlined.opacity))};`, `outline-offset: ${px(offset)};`);
 			}
 			if (n.type === "frame" && n.clipsContent) css.push("overflow: hidden;");
 		}
@@ -477,7 +482,7 @@ class Writer {
 		const linked = n.link && /^[a-z][a-z0-9+.-]*:\/\//i.test(n.link) ? n.link : null;
 		const tag = this.tagFor(n, ctx, !!linked);
 		const picture = this.isPicture(n);
-		const css = [...(RESETS[tag] ?? []), ...this.boxCss(n, parent), ...(picture ? this.pictureCss(n) : this.ownCss(n))];
+		const css = [...(RESETS[tag] ?? []), ...this.boxCss(n, parent), ...(picture ? this.pictureCss(n) : this.ownCss(n, tag))];
 		this.rules.push(`.${cls} {\n${css.map((l) => `\t${l}`).join("\n")}\n}`);
 		const mode = this.modeClass(n);
 		const classes = mode ? `${cls} ${mode}` : cls;

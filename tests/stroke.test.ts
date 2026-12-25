@@ -64,4 +64,37 @@ describe("stroke options", () => {
 		expect(css).toContain("outline: 2px dashed #ff0000;");
 		expect(css).toContain("outline-offset: -2px;");
 	});
+
+	const cssOf = (name: string, strokes: object[]) => {
+		const ed = new Editor(emptyFile(), measurer);
+		applyAgentOps(ed, [{ op: "create", type: "frame", ref: "f", props: { name, x: 0, y: 0, width: 40, height: 20, strokes } }] as never);
+		return toCode(ed.doc, [...ed.doc.nodes.values()].find((x) => x.type === "frame")!.id).css;
+	};
+
+	it("writes a centred border as one outline, without half shadows", () => {
+		const css = cssOf("Card", [{ color: "#ff0000", width: 1 }]);
+		expect(css).toContain("outline: 1px solid #ff0000;");
+		expect(css).toContain("outline-offset: -0.5px;");
+		expect(css).not.toContain("box-shadow");
+		// The top stroke takes the outline; one below it is still drawn.
+		const two = cssOf("Card", [{ color: "#ff0000", width: 4 }, { color: "#0000ff", width: 2 }]);
+		expect(two).toContain("outline: 2px solid #0000ff;");
+		expect(two).toContain("box-shadow: inset 0 0 0 2px #ff0000, 0 0 0 2px #ff0000;");
+	});
+
+	it("leaves a button's outline for keyboard focus", () => {
+		const css = cssOf("Button", [{ color: "#ff0000", width: 1 }]);
+		expect(css).toContain("box-shadow: inset 0 0 0 1px #ff0000;");
+		expect(css).not.toContain("outline: 1px");
+	});
+
+	it("exports an arrow with each attribute once, so the SVG is valid", () => {
+		const ed = new Editor(emptyFile(), measurer);
+		const id = ed.createNode("line", { x: 0, y: 0, width: 100, height: 0 }, { lineEnd: "arrow" }).id;
+		const path = /<path [^>]*>/.exec(exportSvg(ed.doc, [id], measurer))?.[0] ?? "";
+		const names = [...path.matchAll(/ ([a-z-]+)="/g)].map((m) => m[1]);
+		expect(names).toContain("stroke");
+		expect(path).toContain('fill="none"');
+		expect(new Set(names).size).toBe(names.length);
+	});
 });
