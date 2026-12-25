@@ -73,6 +73,18 @@ async function walkPage(opts: { maxNodes: number; scrollForLazy: boolean; select
 		const cls = typeof el.className === "string" ? el.className.trim().split(/\s+/)[0] : "";
 		return cls ? `${el.tagName.toLowerCase()}.${cls}` : el.tagName.toLowerCase();
 	};
+	/** What the page calls an image or icon, to name its file: its own label, else that of the link or button it stands alone in. */
+	const labelOf = (el: Element): string | undefined => {
+		const own = el.getAttribute("aria-label") || el.getAttribute("alt") || el.getAttribute("title") || el.querySelector(":scope > title")?.textContent;
+		if (own?.trim()) return own.trim().slice(0, 80);
+		const use = el.querySelector("use");
+		const id = (use?.getAttribute("href") ?? use?.getAttribute("xlink:href") ?? "").split("#")[1];
+		if (id) return id.slice(0, 80);
+		const around = el.closest("a, button, [role=button]");
+		if (!around || around.querySelectorAll("svg, img").length !== 1) return undefined;
+		const label = around.getAttribute("aria-label") || around.getAttribute("title") || around.textContent || "";
+		return label.replace(/\s+/g, " ").trim().slice(0, 80) || undefined;
+	};
 	const rectOf = (r: DOMRect) => ({ x: r.left + window.scrollX, y: r.top + window.scrollY, w: r.width, h: r.height });
 	const textStyle = (cs: CSSStyleDeclaration) => ({
 		color: cs.color,
@@ -300,7 +312,7 @@ async function walkPage(opts: { maxNodes: number; scrollForLazy: boolean; select
 		if (tag === "img") {
 			const img = el as HTMLImageElement;
 			const fit = cs.objectFit === "contain" || cs.objectFit === "scale-down" ? "fit" : "fill";
-			return { ...base, kind: "image", src: img.currentSrc || img.src, fit, children: [] };
+			return { ...base, kind: "image", src: img.currentSrc || img.src, label: labelOf(el), fit, children: [] };
 		}
 		if (tag === "svg") {
 			const clone = el.cloneNode(true) as SVGSVGElement;
@@ -331,7 +343,7 @@ async function walkPage(opts: { maxNodes: number; scrollForLazy: boolean; select
 			}
 			// currentColor would be lost outside the page; fix it to the computed colour.
 			const markup = new XMLSerializer().serializeToString(clone).replace(/currentColor/g, cs.color);
-			return { ...base, kind: "svg", svg: markup, children: [] };
+			return { ...base, kind: "svg", svg: markup, label: labelOf(el), children: [] };
 		}
 		if (tag === "video" || tag === "canvas" || tag === "iframe") {
 			return { ...base, kind: "box", name: `${tag} placeholder`, style: { ...style, background: style.background ?? "rgb(220, 220, 224)" }, children: [] };

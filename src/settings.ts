@@ -6,6 +6,8 @@ import { DEFAULT_VIEW_OPTIONS, type EditorMode, ViewOptions } from "./engine/edi
 import type { AgentRequest, RequestTarget } from "./engine/agent-requests";
 import type { ReviewTab } from "./engine/review";
 import type { StoredAgent } from "./team";
+import { DEFAULT_CAPTURE_FOLDER, captureFolderFor } from "./engine/capture-files";
+import { FolderSuggest } from "./view/folder-suggest";
 import { openWelcome } from "./welcome";
 
 export interface DesignCanvasSettings {
@@ -23,6 +25,10 @@ export interface DesignCanvasSettings {
 	agentCompanion: boolean;
 	/** Vault folder of imported icons: SVG files, one subfolder per set. */
 	iconFolder: string;
+	/** Whether captured images go where Obsidian puts attachments, or in captureFolder. */
+	captureLocation: "obsidian" | "plugin";
+	/** Folder for captured images when captureLocation is "plugin"; see captureFolderFor. */
+	captureFolder: string;
 	/** Snapping and grids, the same in every design. */
 	view: ViewOptions;
 	/** Agents started for a job in Terminus, each with its own token. */
@@ -76,6 +82,8 @@ export const DEFAULT_SETTINGS: DesignCanvasSettings = {
 	agentCompanion: true,
 	view: DEFAULT_VIEW_OPTIONS,
 	iconFolder: "Design icons",
+	captureLocation: "obsidian",
+	captureFolder: DEFAULT_CAPTURE_FOLDER,
 	agents: [],
 	welcomeOffered: false,
 	teamModel: "",
@@ -257,8 +265,64 @@ export class DesignCanvasSettingTab extends PluginSettingTab {
 					}),
 			);
 
+		if (Platform.isDesktopApp) this.displayCapture(containerEl);
 		if (Platform.isDesktopApp) this.displayAgentServer(containerEl);
 		this.displaySupport(containerEl);
+	}
+
+	/** Where captured images are saved: with Obsidian's attachments, or in a folder of the user's own. */
+	private displayCapture(containerEl: HTMLElement): void {
+		const s = this.plugin.settings;
+		new Setting(containerEl).setName("Website capture").setHeading();
+		new Setting(containerEl)
+			.setName("Where to save captured images")
+			.setDesc("Where Obsidian puts attachments follows Files and links → Default location for new attachments, with a Captures folder there and a folder in it for each site.")
+			.addDropdown((d) =>
+				d
+					.addOption("obsidian", "Where Obsidian puts attachments")
+					.addOption("plugin", "In the folder set below")
+					.setValue(s.captureLocation)
+					.onChange(async (v) => {
+						s.captureLocation = v === "plugin" ? "plugin" : "obsidian";
+						folder.settingEl.toggle(v === "plugin");
+						await this.plugin.saveSettings();
+					}),
+			);
+		const folder = new Setting(containerEl).setName("Capture folder");
+		folder.descEl.createDiv({ text: "Captures → a folder beside the design · ../assets → up one level · /Assets → from the vault root. {{site}} is the site's name and {{design}} the design's." });
+		const example = folder.descEl.createDiv({ cls: "dc-setting-example" });
+		const show = () => {
+			const design = this.plugin.lastDesignPath ?? "Designs/App.design";
+			let bad = "";
+			let at = "";
+			try {
+				at = captureFolderFor(s.captureFolder, design, "example.com");
+			} catch (err) {
+				bad = (err as Error).message;
+			}
+			example.empty();
+			example.toggleClass("is-error", !!bad);
+			if (bad) return void example.setText(bad);
+			example.appendText(`Capturing example.com into ${design.split("/").pop()?.replace(/\.[^.]*$/, "")} saves to `);
+			example.createEl("code", { text: at || "the vault root" });
+		};
+		folder.addText((t) => {
+			const set = async (v: string) => {
+				s.captureFolder = v.trim() || DEFAULT_CAPTURE_FOLDER;
+				show();
+				await this.plugin.saveSettings();
+			};
+			t.setPlaceholder(DEFAULT_CAPTURE_FOLDER)
+				.setValue(s.captureFolder.trim() || DEFAULT_CAPTURE_FOLDER)
+				.onChange((v) => void set(v));
+			// Always shows the folder in use, so an emptied box fills in again.
+			t.inputEl.addEventListener("blur", () => {
+				if (!t.getValue().trim()) t.setValue(DEFAULT_CAPTURE_FOLDER);
+			});
+			new FolderSuggest(this.app, t.inputEl, (v) => void set(v), true);
+		});
+		folder.settingEl.toggle(s.captureLocation === "plugin");
+		show();
 	}
 
 	/** The agent server: on or off, its port and token, and how to connect an agent. */

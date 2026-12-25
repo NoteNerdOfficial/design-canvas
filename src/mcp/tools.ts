@@ -70,6 +70,8 @@ export interface ToolHost {
 	createDesign(path?: string): Promise<TFile>;
 	/** The folder of decision templates. */
 	decisionFolder(): string;
+	/** Where captured images go; null for where Obsidian puts attachments. */
+	captureFolder(): string | null;
 }
 
 /** Layers as a PNG, base64, no larger than 1600 px on a side. */
@@ -513,7 +515,7 @@ export function createTools(host: ToolHost): ToolDef[] {
 				const pages = await captureOffscreen(url, widths.sort((a, b) => b - a));
 				const view = await designViewFor(host.app, str(args, "file"));
 				act(ctx, view, { doing: "Bringing in", target: new URL(url).hostname, mood: "typing" });
-				const frames = await addCapturesToDesign(host.app, view, pages);
+				const frames = await addCapturesToDesign(host.app, view, pages, host.captureFolder());
 				act(ctx, view, { doing: "Captured", target: new URL(url).hostname, ids: view.editor.page.children.slice(-frames.length), expression: "love" });
 				return text({ file: view.file?.path, frames, truncated: pages.some((p) => p.truncated) || undefined });
 			},

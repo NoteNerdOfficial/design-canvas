@@ -1689,7 +1689,7 @@ export class PropertiesPanel {
 		const frames = flowFrames(ed.doc, ed.pageId);
 		if (frames.length) {
 			const body = this.section("Frames", undefined, { key: "dev-frames", open: true });
-			body.addClass("dc-inspect-rows");
+			body.addClasses(["dc-inspect-rows", "dc-inspect-frames"]);
 			for (const id of frames) {
 				const f = ed.doc.must(id);
 				row(body, f.name, `${formatNumber(f.width)} × ${formatNumber(f.height)}`, "Select it and zoom to it", () => {

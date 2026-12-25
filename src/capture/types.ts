@@ -16,6 +16,8 @@ export interface CapturedNode {
 	fit?: "fill" | "fit";
 	/** SVG: the element's markup. */
 	svg?: string;
+	/** What the page calls an image or icon: its alt text, title, or the button it is in. */
+	label?: string;
 	children: CapturedNode[];
 }
 

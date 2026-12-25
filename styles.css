@@ -2288,7 +2288,17 @@ kbd.dc-kbd {
 
 /* Website capture */
 
+.dc-setting-example {
+	margin-top: 4px;
+	overflow-wrap: anywhere;
+}
+
+.dc-setting-example.is-error {
+	color: var(--text-error);
+}
+
 .dc-capture.view-content {
+	container: dc-capture / inline-size;
 	position: relative;
 	display: flex;
 	flex-direction: column;
@@ -2296,22 +2306,22 @@ kbd.dc-kbd {
 	overflow: hidden;
 }
 
-/* The bar: address, sizes, inspect, then where it goes and Capture. */
+/* The address, with Inspect beside it. */
 .dc-capture-bar {
+	flex: none;
 	display: flex;
-	flex-wrap: wrap;
 	align-items: center;
-	gap: 8px;
+	gap: 6px;
 	padding: 8px 10px;
 	border-bottom: 1px solid var(--background-modifier-border);
 	background: var(--background-primary);
 }
 
 .dc-capture-url {
+	flex: 1;
+	min-width: 0;
 	display: flex;
 	align-items: center;
-	flex: 1 1 200px;
-	min-width: 160px;
 	height: 32px;
 	padding: 0 3px 0 10px;
 	gap: 6px;
@@ -2363,20 +2373,60 @@ kbd.dc-kbd {
 	border-radius: 50%;
 }
 
-.dc-capture-url .dc-capture-go.clickable-icon {
+/* Loading is what to do next only while the address is being typed; after that it is Capture. */
+.dc-capture-url:focus-within .dc-capture-go.clickable-icon {
 	background: var(--interactive-accent);
 	color: var(--text-on-accent);
 }
 
-.dc-capture-sizes,
+/* What to capture and where to, floating over the page as the canvas toolbar does. */
+.dc-capture-foot {
+	position: absolute;
+	left: 12px;
+	right: 12px;
+	bottom: 40px;
+	z-index: 2;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 8px;
+	pointer-events: none;
+}
+
+.dc-capture-dock {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	max-width: 100%;
+	padding: 5px;
+	border-radius: 22px;
+	background: var(--background-primary);
+	border: 1px solid var(--background-modifier-border);
+	box-shadow: 0 14px 34px -14px rgba(0, 0, 0, 0.5);
+	pointer-events: auto;
+}
+
+.dc-capture-dock > * {
+	flex: none;
+}
+
 .dc-capture-target {
 	display: flex;
 	align-items: center;
-	gap: 6px;
+	gap: 8px;
+	min-width: 0;
+	flex: 0 1 auto;
+}
+
+.dc-capture-into-word {
+	padding-left: 4px;
+	color: var(--text-faint);
 	font-size: var(--font-ui-small);
 }
 
 .dc-capture-sizes {
+	display: flex;
+	align-items: center;
 	gap: 2px;
 	padding: 2px;
 	border-radius: 16px;
@@ -2420,75 +2470,141 @@ button.dc-capture-size.is-active:not(.is-previewing):not(.clickable-icon) {
 	height: 14px;
 }
 
-button.dc-capture-inspect:not(.clickable-icon) {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
+.dc-capture-bar .dc-capture-inspect.clickable-icon {
+	flex: none;
+	width: 32px;
 	height: 32px;
-	padding: 0 12px;
-	border-radius: 16px;
-	border: 1px solid var(--background-modifier-border);
-	background: transparent;
-	box-shadow: none;
+	padding: 0;
+	border-radius: 50%;
 	color: var(--text-muted);
-	font-size: var(--font-ui-small);
 }
 
-button.dc-capture-inspect:not(.clickable-icon):hover {
-	color: var(--text-normal);
-	background: var(--background-modifier-hover);
+.dc-capture-bar .dc-capture-inspect.clickable-icon svg {
+	width: 16px;
+	height: 16px;
 }
 
-button.dc-capture-inspect.is-active:not(.clickable-icon) {
-	border-color: transparent;
+.dc-capture-bar .dc-capture-inspect.clickable-icon:disabled {
+	opacity: 0.45;
+	pointer-events: none;
+}
+
+.dc-capture-bar .dc-capture-inspect.clickable-icon.is-active {
 	background: color-mix(in srgb, var(--interactive-accent) 18%, transparent);
 	color: var(--interactive-accent);
 }
 
-/* The element chosen with the inspector. */
+/* The chosen element's details, under the address. One line: what doesn't fit scrolls sideways. */
 .dc-capture-selection {
-	display: inline-flex;
+	flex: none;
+	display: flex;
 	align-items: center;
-	gap: 6px;
-	max-width: 280px;
-	height: 32px;
-	padding: 0 4px 0 10px;
-	border-radius: 16px;
-	background: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
-	color: var(--interactive-accent);
-	font-size: var(--font-ui-smaller);
+	gap: 4px;
+	height: 48px;
+	padding: 0 10px 0 14px;
+	border-bottom: 1px solid var(--background-modifier-border);
+	background: var(--background-primary);
 }
 
 .dc-capture-selection.is-hidden {
 	display: none;
 }
 
-.dc-capture-selection-name {
+.dc-capture-picked {
+	flex: 0 1 auto;
+	min-width: 90px;
+	max-width: 240px;
+	padding-right: 12px;
+	border-right: 1px solid var(--background-modifier-border);
+}
+
+.dc-capture-picked-name {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+	color: var(--interactive-accent);
 	font-family: var(--font-monospace);
+	font-size: var(--font-ui-smaller);
+	line-height: 16px;
 }
 
-.dc-capture-selection-size {
-	color: var(--text-muted);
+.dc-capture-facts {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	gap: 2px;
+	padding: 0 24px 0 4px;
+	overflow-x: auto;
+	scrollbar-width: none;
+	mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+}
+
+.dc-capture-facts::-webkit-scrollbar {
+	display: none;
+}
+
+button.dc-capture-fact:not(.clickable-icon) {
+	flex: none;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	justify-content: center;
+	gap: 0;
+	height: 38px;
+	padding: 0 8px;
+	border: none;
+	border-radius: 6px;
+	background: transparent;
+	box-shadow: none;
+}
+
+button.dc-capture-fact:not(.clickable-icon):hover {
+	background: var(--background-modifier-hover);
+}
+
+.dc-capture-fact-label {
+	color: var(--text-faint);
+	font-size: 11px;
+	line-height: 14px;
 	white-space: nowrap;
 	font-variant-numeric: tabular-nums;
 }
 
-.dc-capture-selection .clickable-icon {
-	width: 24px;
-	height: 24px;
+.dc-capture-fact-value {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	color: var(--text-normal);
+	font-size: var(--font-ui-smaller);
+	line-height: 16px;
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+}
+
+.dc-capture-swatch {
+	width: 11px;
+	height: 11px;
+	border-radius: 3px;
+	border: 1px solid var(--background-modifier-border);
+}
+
+.dc-capture-act.clickable-icon {
+	flex: none;
+	width: 28px;
+	height: 28px;
 	padding: 0;
 	border-radius: 50%;
 	color: var(--text-muted);
 }
 
-.dc-capture-target {
-	margin-left: auto;
+.dc-capture-act.clickable-icon:disabled {
+	opacity: 0.4;
+	pointer-events: none;
 }
 
-.dc-capture-target button.dc-capture-go-btn {
+.dc-capture-dock button.dc-capture-go-btn {
+	margin-left: 4px;
+	white-space: pre;
 	height: 32px;
 	padding: 0 16px;
 	border-radius: 16px;
@@ -2498,11 +2614,53 @@ button.dc-capture-inspect.is-active:not(.clickable-icon) {
 	transition: width 0.18s ease, height 0.18s ease;
 }
 
+/* With less room the bar says less, and stays on one line. */
+@container dc-capture (max-width: 980px) {
+	.dc-capture-word {
+		display: none;
+	}
+}
+
+@container dc-capture (max-width: 780px) {
+	.dc-capture-more {
+		display: none;
+	}
+
+	.dc-capture-dock .dc-capture-target button.dc-capture-into:not(.clickable-icon) {
+		max-width: 140px;
+	}
+}
+
+@container dc-capture (max-width: 560px) {
+	.dc-capture-px {
+		display: none;
+	}
+
+	.dc-capture-picked {
+		max-width: 32%;
+	}
+}
+
+@container dc-capture (max-width: 380px) {
+	.dc-capture-dock .dc-toolbar-sep {
+		display: none;
+	}
+
+	.dc-capture-dock button.dc-capture-size:not(.clickable-icon) {
+		padding: 0 6px;
+	}
+
+	.dc-capture-dock button.dc-capture-go-btn {
+		padding: 0 12px;
+	}
+}
+
 .dc-capture-stage {
 	position: relative;
 	flex: 1;
 	overflow: auto;
-	padding: 24px;
+	/* Room to scroll the page's end clear of the bar. */
+	padding: 24px 24px 108px;
 	background: var(--background-secondary);
 }
 
@@ -2629,13 +2787,9 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
 	color: var(--text-faint);
 }
 
-/* Messages float at the bottom of the page view. */
+/* Messages float just above the bar. */
 .dc-capture-status {
-	position: absolute;
-	left: 50%;
-	bottom: 16px;
-	transform: translateX(-50%);
-	max-width: calc(100% - 48px);
+	max-width: 100%;
 	padding: 7px 14px;
 	border-radius: 18px;
 	background: var(--background-primary);
@@ -3346,8 +3500,8 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
 }
 
 .dc-capture-target button.dc-capture-into:not(.clickable-icon) {
-	min-width: 140px;
-	max-width: 220px;
+	min-width: 0;
+	max-width: 200px;
 	height: 32px;
 	border-radius: 16px;
 }
@@ -6528,7 +6682,16 @@ button.dc-inspect-row:hover {
 	background: var(--background-modifier-hover);
 }
 
+/* Frame names can be long and their sizes are short: the name gets the room. */
+.dc-inspect-frames button.dc-inspect-row {
+	grid-template-columns: minmax(0, 1fr) auto;
+}
+
 .dc-inspect-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 	color: var(--text-muted);
 }
 

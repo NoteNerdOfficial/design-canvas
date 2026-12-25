@@ -2,7 +2,7 @@ import { App, FuzzySuggestModal, ItemView, Notice, TFile, WorkspaceLeaf, setIcon
 import { Dropdown, dropdown } from "./popover";
 import { VIEWPORT_HEIGHT, VIEWPORTS, WebviewTag, addCapturesToDesign, capturePage, createWebview, loadPage, captureAddress, setViewport } from "../capture/capturer";
 import { designViewFor } from "../mcp/tools";
-import { INSPECT_PREFIX, type InspectMessage, PICKED_SELECTOR, inspectorScript } from "../capture/inspector";
+import { type InspectMessage, PICKED_SELECTOR, type Picked, inspectorScript, readInspectMessage } from "../capture/inspector";
 import type DesignCanvasPlugin from "../main";
 import { DESIGN_EXTENSION } from "./DesignView";
 
@@ -25,11 +25,12 @@ export class CaptureView extends ItemView {
 	private busy = false;
 	private resizeObserver: ResizeObserver | null = null;
 	private inspectBtn!: HTMLButtonElement;
+	/** The chosen element's details, under the address; hidden until there is one. */
 	private selectionEl!: HTMLElement;
 	/** Picking an element on the page with the inspector. */
 	private inspecting = false;
 	/** The element chosen with the inspector; capture takes just it. */
-	private selection: { label: string; w: number; h: number } | null = null;
+	private selection: Picked | null = null;
 
 	constructor(leaf: WorkspaceLeaf, private readonly plugin: DesignCanvasPlugin) {
 		super(leaf);
@@ -51,7 +52,13 @@ export class CaptureView extends ItemView {
 		const root = this.contentEl;
 		root.empty();
 		root.addClass("dc-capture");
+		// Where the page comes from is at the top; what to take from it, and where to, floats at the bottom.
 		const bar = root.createDiv({ cls: "dc-capture-bar" });
+		// Inspect: hover the page to see an element's boxes and styles, click to capture just it.
+		this.inspectBtn = bar.createEl("button", { cls: "dc-capture-inspect clickable-icon" });
+		setIcon(this.inspectBtn, "square-dashed-mouse-pointer");
+		setTooltip(this.inspectBtn, "Inspect: point at an element to see its size, spacing and styles; click it to capture just that element");
+		this.inspectBtn.addEventListener("click", () => void this.setInspecting(!this.inspecting));
 		const form = bar.createEl("form", { cls: "dc-capture-url" });
 		setIcon(form.createSpan({ cls: "dc-capture-url-icon" }), "globe");
 		this.urlInput = form.createEl("input", { type: "text", placeholder: "Address, localhost:3000 or an HTML file" });
@@ -67,14 +74,22 @@ export class CaptureView extends ItemView {
 			void this.loadUrl();
 		});
 
+		this.selectionEl = root.createDiv({ cls: "dc-capture-selection is-hidden", attr: { role: "group", "aria-label": "Chosen element" } });
+		this.stage = root.createDiv({ cls: "dc-capture-stage" });
+		this.drawEmpty();
+		const foot = root.createDiv({ cls: "dc-capture-foot" });
+		this.status = foot.createDiv({ cls: "dc-capture-status is-hidden", attr: { role: "status" } });
+		const dock = foot.createDiv({ cls: "dc-capture-dock", attr: { role: "toolbar", "aria-label": "Capture" } });
+
 		// A size shows the page at that width and is the one captured; Shift-click adds more sizes to capture together.
-		const sizes = bar.createDiv({ cls: "dc-capture-sizes" });
+		const sizes = dock.createDiv({ cls: "dc-capture-sizes" });
 		const icons: Record<string, string> = { desktop: "monitor", tablet: "tablet", mobile: "smartphone" };
 		for (const vp of VIEWPORTS) {
 			const chip = sizes.createEl("button", { cls: "dc-capture-size" });
 			setIcon(chip.createSpan({ cls: "dc-capture-size-icon" }), icons[vp.id] ?? "monitor");
-			chip.createSpan({ text: `${vp.label} ${vp.width}` });
-			setTooltip(chip, `Preview and capture at ${vp.width} px wide. Shift-click to capture several sizes at once.`);
+			chip.createSpan({ cls: "dc-capture-word", text: vp.label });
+			chip.createSpan({ cls: "dc-capture-px", text: String(vp.width) });
+			setTooltip(chip, `${vp.label}: preview and capture at ${vp.width} px wide. Shift-click to capture several sizes at once.`);
 			chip.dataset.width = String(vp.width);
 			chip.addEventListener("click", (e) => {
 				if (e.shiftKey || e.metaKey || e.ctrlKey) {
@@ -91,25 +106,16 @@ export class CaptureView extends ItemView {
 		this.sizesEl = sizes;
 		this.updateSizes();
 
-		// Inspect: hover the page to see an element's boxes and styles, click to capture just it.
-		this.inspectBtn = bar.createEl("button", { cls: "dc-capture-inspect" });
-		setIcon(this.inspectBtn.createSpan({ cls: "dc-capture-btn-icon" }), "square-dashed-mouse-pointer");
-		this.inspectBtn.createSpan({ text: "Inspect" });
-		setTooltip(this.inspectBtn, "Point at an element to see its size, spacing and styles; click it to capture just that element");
-		this.inspectBtn.addEventListener("click", () => void this.setInspecting(!this.inspecting));
-		this.selectionEl = bar.createDiv({ cls: "dc-capture-selection is-hidden" });
-
-		const right = bar.createDiv({ cls: "dc-capture-target" });
+		dock.createDiv({ cls: "dc-toolbar-sep" });
+		const right = dock.createDiv({ cls: "dc-capture-target" });
+		right.createSpan({ cls: "dc-capture-word dc-capture-into-word", text: "Into" });
 		this.targetDropdown = dropdown<string>(right, [], (v) => (this.target = v), { title: "Design to capture into", cls: "dc-capture-into" });
 		this.targetDropdown.el.addEventListener("pointerdown", () => this.fillTargets(), true);
-		this.captureBtn = right.createEl("button", { cls: "mod-cta dc-capture-go-btn", text: "Capture" });
+		this.captureBtn = dock.createEl("button", { cls: "mod-cta dc-capture-go-btn" });
 		this.captureBtn.addEventListener("click", () => void this.capture());
 
-		this.stage = root.createDiv({ cls: "dc-capture-stage" });
-		this.drawEmpty();
-		this.status = root.createDiv({ cls: "dc-capture-status is-hidden" });
 		this.fillTargets();
-		this.updateButton();
+		this.setSelection(null);
 		this.resizeObserver = new ResizeObserver(() => this.fit());
 		this.resizeObserver.observe(this.stage);
 		window.setTimeout(() => this.urlInput.focus(), 50);
@@ -151,7 +157,7 @@ export class CaptureView extends ItemView {
 			w.createDiv({ cls: "dc-capture-way-text", text });
 		};
 		way("code-xml", "The whole page", "Frames, text and images you can edit.");
-		way("square-dashed-mouse-pointer", "One element", "Inspect, then click the part you want.");
+		way("square-dashed-mouse-pointer", "One element", "Press this icon by the address, then click a part.");
 		way("monitor-smartphone", "Several sizes", "Shift-click sizes to capture each at once.");
 		empty.createEl("p", { cls: "dc-capture-empty-note", text: "Pages load in a private session that shares nothing with Obsidian. Capture only pages you have the right to use." });
 	}
@@ -160,8 +166,12 @@ export class CaptureView extends ItemView {
 		this.captureBtn.disabled = this.busy || !this.webview || this.widths.size === 0;
 		this.inspectBtn.disabled = !this.webview;
 		const n = this.widths.size;
-		const what = this.selection ? "Capture selection" : "Capture";
-		this.captureBtn.setText(n > 1 ? `${what} at ${n} sizes` : what);
+		// The end of it goes when there is little room; the size buttons and the chosen element say it too.
+		const more = `${this.selection ? " selection" : ""}${n > 1 ? ` at ${n} sizes` : ""}`;
+		this.captureBtn.empty();
+		this.captureBtn.createSpan({ text: "Capture" });
+		if (more) this.captureBtn.createSpan({ cls: "dc-capture-more", text: more });
+		this.captureBtn.setAttr("aria-label", `Capture${more}`);
 	}
 
 	/** Turns the page inspector on or off. */
@@ -170,29 +180,55 @@ export class CaptureView extends ItemView {
 		if (!wv) return;
 		this.inspecting = on;
 		this.inspectBtn.toggleClass("is-active", on);
+		this.inspectBtn.setAttr("aria-pressed", String(on));
 		await wv.executeJavaScript(inspectorScript(on ? "start" : "stop")).catch(() => undefined);
 		if (on) this.setStatus("Point at an element to inspect it; click to choose it. Esc stops.");
 		else if (!this.selection) this.setStatus("");
 	}
 
-	/** Shows the chosen element in the bar, with a way to clear it. */
-	private setSelection(sel: { label: string; w: number; h: number } | null): void {
+	/** Shows the chosen element's details under the address, on one line that scrolls sideways if it must. */
+	private setSelection(sel: Picked | null): void {
 		this.selection = sel;
 		const el = this.selectionEl;
+		const scrolled = el.querySelector(".dc-capture-facts")?.scrollLeft ?? 0;
 		el.empty();
 		el.toggleClass("is-hidden", !sel);
 		if (sel) {
-			setIcon(el.createSpan({ cls: "dc-capture-btn-icon" }), "square-dashed");
-			el.createSpan({ cls: "dc-capture-selection-name", text: sel.label });
-			el.createSpan({ cls: "dc-capture-selection-size", text: `${sel.w} × ${sel.h}` });
-			const x = el.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Clear the selection and capture the whole page" } });
-			setIcon(x, "x");
-			x.addEventListener("click", () => {
-				void this.webview?.executeJavaScript(inspectorScript("clear")).catch(() => undefined);
+			const name = el.createDiv({ cls: "dc-capture-picked" });
+			name.createDiv({ cls: "dc-capture-picked-name", text: sel.label });
+			name.createDiv({ cls: "dc-capture-fact-label", text: `${sel.w} × ${sel.h}` });
+			setTooltip(name, sel.label);
+			const facts = el.createDiv({ cls: "dc-capture-facts" });
+			for (const f of sel.facts) {
+				const b = facts.createEl("button", { cls: "dc-capture-fact" });
+				b.createSpan({ cls: "dc-capture-fact-label", text: f.label });
+				const value = b.createSpan({ cls: "dc-capture-fact-value" });
+				if (f.swatch) value.createSpan({ cls: "dc-capture-swatch" }).setCssStyles({ backgroundColor: f.swatch });
+				value.createSpan({ text: f.value });
+				setTooltip(b, `Copy ${f.label.toLowerCase()}`);
+				b.addEventListener("click", () => {
+					void navigator.clipboard.writeText(f.value);
+					new Notice(`Copied ${f.value}`);
+				});
+			}
+			// A mouse wheel moves it sideways: there is nothing to scroll up or down.
+			facts.addEventListener("wheel", (e) => {
+				if (!e.deltaX) facts.scrollLeft += e.deltaY;
+			}, { passive: true });
+			facts.scrollLeft = scrolled;
+			const act = (icon: string, label: string, run: () => void) => {
+				const b = el.createEl("button", { cls: "dc-capture-act clickable-icon", attr: { "aria-label": label } });
+				setIcon(b, icon);
+				b.addEventListener("click", run);
+				return b;
+			};
+			const tell = (cmd: "parent" | "clear") => void this.webview?.executeJavaScript(inspectorScript(cmd)).catch(() => undefined);
+			act("corner-left-up", "Choose the element around this one", () => tell("parent")).disabled = !sel.hasParent;
+			act("x", "Clear the selection and capture the whole page", () => {
+				tell("clear");
 				this.setSelection(null);
 				this.setStatus("");
 			});
-			setTooltip(el, sel.label);
 		}
 		this.updateButton();
 	}
@@ -203,6 +239,9 @@ export class CaptureView extends ItemView {
 			this.inspectBtn.removeClass("is-active");
 			this.setSelection(m.picked);
 			this.setStatus("Only this element will be captured. Clear it to capture the whole page.");
+		} else if ("changed" in m) {
+			// Cleared while the page was still settling: it stays cleared.
+			if (this.selection) this.setSelection(m.changed);
 		} else {
 			this.inspecting = false;
 			this.inspectBtn.removeClass("is-active");
@@ -252,12 +291,8 @@ export class CaptureView extends ItemView {
 		});
 		wv.addEventListener("console-message", (e) => {
 			const msg = (e as Event & { message?: string }).message ?? "";
-			if (!msg.startsWith(INSPECT_PREFIX)) return;
-			try {
-				this.onInspectMessage(JSON.parse(msg.slice(INSPECT_PREFIX.length)) as InspectMessage);
-			} catch {
-				// Not ours after all.
-			}
+			const m = readInspectMessage(msg);
+			if (m) this.onInspectMessage(m);
 		});
 		wv.addEventListener("did-navigate-in-page", () => (this.urlInput.value = wv.getURL()));
 		this.webview = wv;
@@ -344,7 +379,7 @@ export class CaptureView extends ItemView {
 				path = f.path;
 			}
 			const view = await designViewFor(this.app, path);
-			await addCapturesToDesign(this.app, view, pages, (m) => this.setStatus(m));
+			await addCapturesToDesign(this.app, view, pages, this.plugin.captureFolder(), (m) => this.setStatus(m));
 			const truncated = pages.some((p) => p.truncated);
 			this.setStatus(`Captured ${pages.length === 1 ? "1 frame" : `${pages.length} frames`} into ${view.file?.basename ?? "the design"}.${truncated ? " The page was very large, so only its first part was captured." : ""}`);
 			this.app.workspace.setActiveLeaf(view.leaf, { focus: true });

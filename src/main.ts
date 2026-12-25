@@ -395,7 +395,7 @@ export default class DesignCanvasPlugin extends Plugin {
 		// The server needs Node's http module, which only the desktop app has.
 		if (!this.settings.mcpEnabled || !Platform.isDesktopApp) return;
 		this.mcp ??= new McpHttpServer(
-			createTools({ app: this.app, createDesign: (path) => this.createDesign(undefined, path, false), decisionFolder: () => this.decisionTemplateFolder() }),
+			createTools({ app: this.app, createDesign: (path) => this.createDesign(undefined, path, false), decisionFolder: () => this.decisionTemplateFolder(), captureFolder: () => this.captureFolder() }),
 			{
 				name: "design-canvas",
 				version: this.manifest.version,
@@ -493,6 +493,11 @@ export default class DesignCanvasPlugin extends Plugin {
 	/** Asks how to design a note, then starts an agent on it in Terminus. */
 	designNote(note: TFile): void {
 		new NoteDesignModal(this.teamHost(), note).open();
+	}
+
+	/** The folder captured images go in, as typed in the settings; null to follow Obsidian's attachment setting. */
+	captureFolder(): string | null {
+		return this.settings.captureLocation === "plugin" ? this.settings.captureFolder : null;
 	}
 
 	/** Folder of decision templates: the setting, else a Decisions folder inside the template folder. */

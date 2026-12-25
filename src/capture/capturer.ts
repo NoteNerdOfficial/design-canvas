@@ -1,10 +1,10 @@
-import { App, FileSystemAdapter, Platform, requestUrl } from "obsidian";
+import { App, FileSystemAdapter, Platform, TFile, TFolder, normalizePath, requestUrl } from "obsidian";
 import { IMAGE_EXTENSIONS } from "../engine/types";
-import { saveAttachment } from "../view/images";
 import { CaptureAsset, ConvertedFrame, collectAssets, convertPage, insertCaptures } from "./convert";
 import type { CapturedPage } from "./types";
 import { walkerScript } from "./walker";
 import { fileUrl, normalizeUrl } from "../engine/capture-address";
+import { CAPTURES_FOLDER, assetName, captureFolderFor, freeName, siteFolder } from "../engine/capture-files";
 import { sizedSvg } from "../engine/svg-size";
 
 export { fileUrl, normalizeUrl };
@@ -178,45 +178,75 @@ async function readLocalAsset(url: string): Promise<{ data: ArrayBuffer; ext: st
 	}
 }
 
-/** Downloads the page's images and icons into the vault; returns vault paths by asset key. */
-export async function saveAssets(app: App, pages: CapturedPage[], sourcePath: string, onStep?: (msg: string) => void): Promise<Map<string, string>> {
+/** The folder for a page's images, not made yet: from the setting, or null for a folder per site where Obsidian puts attachments. */
+async function captureFolder(app: App, url: string, designPath: string, setting: string | null): Promise<string> {
+	if (setting !== null) return captureFolderFor(setting, designPath, siteFolder(url));
+	const beside = await app.fileManager.getAvailablePathForAttachment("capture.svg", designPath);
+	return normalizePath(`${beside.split("/").slice(0, -1).join("/")}/${CAPTURES_FOLDER}/${siteFolder(url)}`);
+}
+
+/** Makes a folder and those above it, using ones already there even if typed in another case. */
+async function makeFolder(app: App, path: string): Promise<TFolder> {
+	let at = app.vault.getRoot();
+	for (const part of path.split("/").filter(Boolean)) {
+		const there = at.children.find((c): c is TFolder => c instanceof TFolder && c.name.toLowerCase() === part.toLowerCase());
+		at = there ?? (await app.vault.createFolder(at.isRoot() ? part : `${at.path}/${part}`));
+	}
+	return at;
+}
+
+const sameBytes = (a: ArrayBuffer, b: ArrayBuffer) => {
+	if (a.byteLength !== b.byteLength) return false;
+	const x = new Uint8Array(a);
+	const y = new Uint8Array(b);
+	return x.every((v, i) => v === y[i]);
+};
+
+/** Downloads the page's images and icons into the site's folder, using a file already there when it is the same; returns vault paths by asset key. */
+export async function saveAssets(app: App, pages: CapturedPage[], sourcePath: string, setting: string | null, onStep?: (msg: string) => void): Promise<Map<string, string>> {
 	const assets = new Map<string, CaptureAsset>();
-	for (const p of pages) for (const a of collectAssets(p)) if (assets.size < 80) assets.set(a.key, a);
-	const host = (() => {
-		try {
-			const u = new URL(pages[0].url);
-			// A file is named by its own name: it has no host.
-			const name = u.protocol === "file:" ? (decodeURIComponent(u.pathname).split("/").pop() ?? "").replace(/\.[^.]*$/, "") : u.hostname.replace(/^www\./, "");
-			return name.replace(/[^a-z0-9.-]/gi, "-") || "page";
-		} catch {
-			return "page";
-		}
-	})();
+	for (const p of pages) for (const a of collectAssets(p)) if (assets.size < 80 && !assets.has(a.key)) assets.set(a.key, a);
 	const paths = new Map<string, string>();
-	let n = 0;
 	const list = [...assets.values()];
-	// A few downloads at a time.
+	if (!list.length) return paths;
+	// Worked out first: a folder that can't be used stops here, not after the downloads.
+	const wanted = await captureFolder(app, pages[0].url, sourcePath, setting);
+	let folder: TFolder | null = null;
+	const files: TFile[] = [];
+	const save = async (a: CaptureAsset, got: { data: ArrayBuffer; ext: string }): Promise<string> => {
+		if (!folder) {
+			folder = await makeFolder(app, wanted);
+			for (const f of folder.children) if (f instanceof TFile) files.push(f);
+		}
+		for (const f of files) {
+			if (f.extension.toLowerCase() === got.ext && f.stat.size === got.data.byteLength && sameBytes(await app.vault.readBinary(f), got.data)) return f.path;
+		}
+		const name = freeName(assetName(a), got.ext, new Set(files.map((f) => f.name.toLowerCase())));
+		const file = await app.vault.createBinary(folder.isRoot() ? name : `${folder.path}/${name}`, got.data);
+		files.push(file);
+		return file.path;
+	};
+	// A few downloads at a time, then saved one by one so names and copies are settled in order.
 	for (let i = 0; i < list.length; i += 6) {
 		onStep?.(`Saving images ${Math.min(i + 6, list.length)} of ${list.length}…`);
-		await Promise.all(
-			list.slice(i, i + 6).map(async (a) => {
-				try {
-					const got = await fetchAsset(a);
-					if (!got) return;
-					const file = await saveAttachment(app, `${host} ${++n}.${got.ext}`, got.data, sourcePath);
-					paths.set(a.key, file.path);
-				} catch {
-					// Images that cannot be downloaded become grey placeholders.
-				}
-			}),
-		);
+		const batch = list.slice(i, i + 6);
+		const got = await Promise.all(batch.map((a) => fetchAsset(a).catch(() => null)));
+		for (let j = 0; j < batch.length; j++) {
+			const g = got[j];
+			if (!g) continue;
+			try {
+				paths.set(batch[j].key, await save(batch[j], g));
+			} catch {
+				// Images that cannot be downloaded or saved become grey placeholders.
+			}
+		}
 	}
 	return paths;
 }
 
-/** Converts captured pages, saves their images and adds them to a design as frames. */
-export async function addCapturesToDesign(app: App, view: DesignView, pages: CapturedPage[], onStep?: (msg: string) => void): Promise<string[]> {
-	const paths = await saveAssets(app, pages, view.file?.path ?? "", onStep);
+/** Converts captured pages, saves their images and adds them to a design as frames. `folder` is the capture folder setting, null to follow Obsidian's. */
+export async function addCapturesToDesign(app: App, view: DesignView, pages: CapturedPage[], folder: string | null, onStep?: (msg: string) => void): Promise<string[]> {
+	const paths = await saveAssets(app, pages, view.file?.path ?? "", folder, onStep);
 	onStep?.("Building layers…");
 	const frames: ConvertedFrame[] = pages.map((p) => {
 		const preset = VIEWPORTS.find((v) => v.width === p.width)?.label;

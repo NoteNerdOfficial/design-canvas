@@ -183,6 +183,8 @@ Put `![[Showcase.design#Agent scene]]` in a note and the frame shows there, effe
 
 Enter a web address, a local server (`localhost:3000`, a network address, or just `:3000`) or an HTML file (a full path, a `file://` link, or one picked from the vault), choose a width and capture the page as editable layers: text you can edit, auto layout where the page uses flexbox, and its repeated colours, sizes and spacing as tokens.
 
+The page's images and icons are saved in a folder for each site, such as `Captures/example.com`, where Obsidian puts your attachments. Capturing the same page again reuses the files that are already there. To keep them somewhere else, choose **In the folder set below** in the settings and type a folder: `Captures/{{site}}` is beside the design, `../assets` is up one level and `/Assets/web` starts from the vault root. `{{site}}` and `{{design}}` stand for their names.
+
 ![The capture tab loading a landing page, then the design it was captured into, with a card's title selected in the layers panel](docs/media/website-capture.gif)
 
 ### Bring in designs from other apps

@@ -4,8 +4,8 @@
  * with what matters for a design (size, colours, type, spacing, layout).
  * A click chooses that element instead of following links; the chosen one
  * keeps an outline and a data-dc-picked attribute, so capture can take just
- * it. It tells the view what happened through console messages that start
- * with INSPECT_PREFIX.
+ * it, and the view shows its details. It tells the view what happened
+ * through console messages that start with INSPECT_PREFIX.
  *
  * It must stay self-contained: it is turned into source text and evaluated
  * in the page.
@@ -14,13 +14,54 @@
 export const INSPECT_PREFIX = "__dc_inspect__";
 export const PICKED_SELECTOR = "[data-dc-picked]";
 
-export type InspectCommand = "start" | "stop" | "clear";
+export type InspectCommand = "start" | "stop" | "clear" | "parent";
 
-/** What the page says back: an element chosen, or inspecting ended there (Escape). */
-export type InspectMessage = { picked: { label: string; w: number; h: number } } | { stopped: true };
+/** One thing worth knowing about an element, such as its font or its padding. */
+export interface Fact {
+	label: string;
+	value: string;
+	/** A colour to show beside it. */
+	swatch?: string;
+}
+
+/** The chosen element. */
+export interface Picked {
+	label: string;
+	w: number;
+	h: number;
+	facts: Fact[];
+	/** There is an element around it to choose instead. */
+	hasParent: boolean;
+}
+
+/** What the page says back: an element chosen, the chosen one changed (another size, or its parent), or inspecting ended there (Escape). */
+export type InspectMessage = { picked: Picked } | { changed: Picked } | { stopped: true };
+
+/** Reads a console message from the page; null when it isn't the inspector's. The page could write one itself, so nothing in it is trusted. */
+export function readInspectMessage(msg: string): InspectMessage | null {
+	if (!msg.startsWith(INSPECT_PREFIX)) return null;
+	try {
+		const m = JSON.parse(msg.slice(INSPECT_PREFIX.length)) as Record<string, unknown>;
+		if (m.stopped === true) return { stopped: true };
+		const raw = (m.picked ?? m.changed) as Record<string, unknown> | undefined;
+		if (!raw || typeof raw.label !== "string") return null;
+		const text = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
+		const size = (v: unknown) => (typeof v === "number" && isFinite(v) ? Math.round(v) : 0);
+		const facts = (Array.isArray(raw.facts) ? raw.facts.slice(0, 20) : [])
+			.map((f: Record<string, unknown> | null) => {
+				const swatch = text(f?.swatch, 60);
+				return { label: text(f?.label, 30), value: text(f?.value, 120), ...(/^(rgba?\([\d\s.,/%]+\)|#[\da-f]{3,8})$/i.test(swatch) ? { swatch } : {}) };
+			})
+			.filter((f) => f.label && f.value);
+		const picked: Picked = { label: text(raw.label, 200), w: size(raw.w), h: size(raw.h), facts, hasParent: raw.hasParent === true };
+		return m.picked ? { picked } : { changed: picked };
+	} catch {
+		return null;
+	}
+}
 
 function inspector(cmd: InspectCommand, prefix: string): void {
-	type Api = { start(): void; stop(): void; clear(): void };
+	type Api = { start(): void; stop(): void; clear(): void; parent(): void };
 	const w = window as unknown as { __dcInspector?: Api };
 	if (!w.__dcInspector) {
 		const say = (m: unknown) => console.debug(prefix + JSON.stringify(m));
@@ -98,6 +139,50 @@ function inspector(cmd: InspectCommand, prefix: string): void {
 			return { tag, id, cls };
 		};
 
+		/** What matters for a design, shown on the card and beside the address once chosen. */
+		const facts = (el: Element): Fact[] => {
+			const out: Fact[] = [];
+			const add = (label: string, value: string, swatch?: string) => {
+				if (value) out.push(swatch ? { label, value, swatch } : { label, value });
+			};
+			const cs = getComputedStyle(el);
+			const m = sides(cs, "margin");
+			const p = sides(cs, "padding");
+			const bw = [px(cs.borderTopWidth), px(cs.borderRightWidth), px(cs.borderBottomWidth), px(cs.borderLeftWidth)];
+			const hasText = Array.from(el.childNodes).some((c) => c.nodeType === Node.TEXT_NODE && (c.textContent ?? "").trim());
+			if (hasText) {
+				add("Colour", hex(cs.color), cs.color);
+				add("Font", `${num(px(cs.fontSize))}px ${cs.fontWeight} ${cs.fontFamily.split(",")[0].replace(/["']/g, "")}`);
+				if (cs.lineHeight !== "normal") add("Line height", `${num(px(cs.lineHeight))}px`);
+			}
+			const bg = hex(cs.backgroundColor);
+			if (bg) add("Background", bg, cs.backgroundColor);
+			if (cs.backgroundImage !== "none") add("Image", cs.backgroundImage.startsWith("url") ? "Picture" : "Gradient");
+			if (bw.some((v) => v > 0)) add("Border", `${four(bw)} ${hex(cs.borderTopColor)}`, cs.borderTopColor);
+			const radius = px(cs.borderTopLeftRadius);
+			if (radius) add("Radius", num(radius));
+			if (p.some((v) => v)) add("Padding", four(p));
+			if (m.some((v) => v)) add("Margin", four(m));
+			if (cs.display.includes("flex") || cs.display.includes("grid")) {
+				const gap = px(cs.columnGap) || px(cs.rowGap);
+				add("Layout", `${cs.display.includes("grid") ? "Grid" : cs.flexDirection.startsWith("column") ? "Flex, vertical" : "Flex, horizontal"}${gap ? `, gap ${num(gap)}` : ""}`);
+			}
+			if (px(cs.opacity) < 1 && cs.opacity !== "") add("Opacity", `${Math.round(px(cs.opacity) * 100)}%`);
+			if (cs.boxShadow !== "none") add("Shadow", "Yes");
+			return out;
+		};
+		const describe = (el: Element) => {
+			const n = label(el);
+			const r = el.getBoundingClientRect();
+			const up = el.parentElement;
+			return { label: n.tag + n.id + n.cls, w: Math.round(r.width), h: Math.round(r.height), facts: facts(el), hasParent: !!up && up !== document.documentElement };
+		};
+		const choose = (el: Element) => {
+			document.querySelectorAll("[data-dc-picked]").forEach((x) => x.removeAttribute("data-dc-picked"));
+			el.setAttribute("data-dc-picked", "");
+			chosen = el;
+		};
+
 		const draw = () => {
 			const el = on ? hover : null;
 			badges.textContent = "";
@@ -136,26 +221,7 @@ function inspector(cmd: InspectCommand, prefix: string): void {
 			head.appendChild(name);
 			span(head, `${num(r.width)} × ${num(r.height)}`, "margin-left:auto;color:#5f6368;white-space:nowrap;font-variant-numeric:tabular-nums;");
 			card.appendChild(head);
-			const hasText = Array.from(el.childNodes).some((c) => c.nodeType === Node.TEXT_NODE && (c.textContent ?? "").trim());
-			if (hasText) {
-				row("Color", hex(cs.color), cs.color);
-				row("Font", `${num(px(cs.fontSize))}px ${cs.fontWeight} ${cs.fontFamily.split(",")[0].replace(/["']/g, "")}`);
-				if (cs.lineHeight !== "normal") row("Line height", `${num(px(cs.lineHeight))}px`);
-			}
-			const bg = hex(cs.backgroundColor);
-			if (bg) row("Background", bg, cs.backgroundColor);
-			if (cs.backgroundImage !== "none") row("Image", cs.backgroundImage.startsWith("url") ? "Picture" : "Gradient");
-			if (bw.some((v) => v > 0)) row("Border", `${four(bw)} ${hex(cs.borderTopColor)}`, cs.borderTopColor);
-			const radius = px(cs.borderTopLeftRadius);
-			if (radius) row("Radius", num(radius));
-			if (p.some((v) => v)) row("Padding", four(p));
-			if (m.some((v) => v)) row("Margin", four(m));
-			if (cs.display.includes("flex") || cs.display.includes("grid")) {
-				const gap = px(cs.columnGap) || px(cs.rowGap);
-				row("Layout", `${cs.display.includes("grid") ? "Grid" : cs.flexDirection.startsWith("column") ? "Flex, vertical" : "Flex, horizontal"}${gap ? `, gap ${num(gap)}` : ""}`);
-			}
-			if (px(cs.opacity) < 1 && cs.opacity !== "") row("Opacity", `${Math.round(px(cs.opacity) * 100)}%`);
-			if (cs.boxShadow !== "none") row("Shadow", "Yes");
+			for (const f of facts(el)) row(f.label, f.value, f.swatch);
 			const tip = document.createElement("div");
 			tip.style.cssText = "margin-top:6px;padding-top:6px;border-top:1px solid #e8eaed;color:#5f6368;";
 			tip.textContent = "Click to choose it for capture. Esc stops.";
@@ -189,18 +255,14 @@ function inspector(cmd: InspectCommand, prefix: string): void {
 			e.preventDefault();
 			e.stopImmediatePropagation();
 		};
-		const choose = (e: MouseEvent) => {
+		const click = (e: MouseEvent) => {
 			if (!on) return;
 			swallow(e);
 			const t = hover ?? document.elementFromPoint(e.clientX, e.clientY);
 			if (!t || t === document.documentElement) return;
-			document.querySelectorAll("[data-dc-picked]").forEach((x) => x.removeAttribute("data-dc-picked"));
-			t.setAttribute("data-dc-picked", "");
-			chosen = t;
-			const n = label(t);
-			const r = t.getBoundingClientRect();
+			choose(t);
 			api.stop();
-			say({ picked: { label: n.tag + n.id + n.cls, w: Math.round(r.width), h: Math.round(r.height) } });
+			say({ picked: describe(t) });
 		};
 		const key = (e: KeyboardEvent) => {
 			if (!on || e.key !== "Escape") return;
@@ -209,11 +271,17 @@ function inspector(cmd: InspectCommand, prefix: string): void {
 			say({ stopped: true });
 		};
 		addEventListener("mousemove", over, true);
-		addEventListener("click", choose, true);
+		addEventListener("click", click, true);
 		for (const t of ["mousedown", "mouseup", "pointerdown", "pointerup", "dblclick", "auxclick", "contextmenu"]) addEventListener(t, swallow, true);
 		addEventListener("keydown", key, true);
 		addEventListener("scroll", redraw, true);
-		addEventListener("resize", redraw);
+		// At another width the chosen element often has another size, font or layout.
+		let settle = 0;
+		addEventListener("resize", () => {
+			redraw();
+			clearTimeout(settle);
+			settle = window.setTimeout(() => chosen?.isConnected && say({ changed: describe(chosen) }), 150);
+		});
 		const api: Api = {
 			start() {
 				on = true;
@@ -231,6 +299,13 @@ function inspector(cmd: InspectCommand, prefix: string): void {
 				document.querySelectorAll("[data-dc-picked]").forEach((x) => x.removeAttribute("data-dc-picked"));
 				chosen = null;
 				redraw();
+			},
+			parent() {
+				const up = chosen?.parentElement;
+				if (!up || up === document.documentElement) return;
+				choose(up);
+				redraw();
+				say({ changed: describe(up) });
 			},
 		};
 		document.documentElement.appendChild(root);

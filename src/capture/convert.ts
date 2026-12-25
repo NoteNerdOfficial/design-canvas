@@ -11,6 +11,8 @@ export interface CaptureAsset {
 	key: string;
 	kind: "url" | "svg";
 	value: string;
+	/** What the page calls it, for the file's name. */
+	label?: string;
 }
 
 /** Everything in the page that becomes a file: image URLs and SVG markup, each once. */
@@ -18,11 +20,16 @@ export function collectAssets(page: CapturedPage, limit = 80): CaptureAsset[] {
 	const out = new Map<string, CaptureAsset>();
 	// A page opened from a file may use images beside it on disk; a web page may not reach into the computer's files.
 	const usable = page.url.startsWith("file:") ? /^(https?:|data:image\/|file:)/ : /^(https?:|data:image\/)/;
+	const add = (a: CaptureAsset) => {
+		const had = out.get(a.key);
+		if (!had) out.set(a.key, a);
+		else had.label ??= a.label;
+	};
 	const visit = (n: CapturedNode) => {
 		if (out.size >= limit) return;
-		if (n.kind === "image" && n.src && usable.test(n.src)) out.set(n.src, { key: n.src, kind: "url", value: n.src });
-		if (n.style.backgroundImage && usable.test(n.style.backgroundImage)) out.set(n.style.backgroundImage, { key: n.style.backgroundImage, kind: "url", value: n.style.backgroundImage });
-		if (n.kind === "svg" && n.svg) out.set(svgKey(n.svg), { key: svgKey(n.svg), kind: "svg", value: n.svg });
+		if (n.kind === "image" && n.src && usable.test(n.src)) add({ key: n.src, kind: "url", value: n.src, label: n.label });
+		if (n.style.backgroundImage && usable.test(n.style.backgroundImage)) add({ key: n.style.backgroundImage, kind: "url", value: n.style.backgroundImage });
+		if (n.kind === "svg" && n.svg) add({ key: svgKey(n.svg), kind: "svg", value: n.svg, label: n.label });
 		n.children.forEach(visit);
 	};
 	visit(page.root);

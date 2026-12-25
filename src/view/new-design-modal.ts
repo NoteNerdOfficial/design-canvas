@@ -1,4 +1,5 @@
-import { AbstractInputSuggest, App, Modal, Notice, Setting, TFile, TFolder, normalizePath, prepareFuzzySearch } from "obsidian";
+import { App, Modal, Notice, Setting, TFile, TFolder, normalizePath } from "obsidian";
+import { FolderSuggest } from "./folder-suggest";
 import { availablePath } from "./notes";
 import { emptyFile } from "../engine/document";
 import { DESIGN_EXTENSION } from "./DesignView";
@@ -9,30 +10,6 @@ import { DESIGN_EXTENSION } from "./DesignView";
  * folder if wanted, and a brief note beside it that embeds it, so the design
  * and its context start out together. Plain New design never asks.
  */
-
-class FolderSuggest extends AbstractInputSuggest<TFolder> {
-	constructor(app: App, private readonly input: HTMLInputElement, private readonly chose: (path: string) => void) {
-		super(app, input);
-	}
-	protected getSuggestions(query: string): TFolder[] {
-		const match = prepareFuzzySearch(query.trim());
-		const all = this.app.vault.getAllLoadedFiles().filter((f): f is TFolder => f instanceof TFolder);
-		return all
-			.map((f) => ({ f, m: query.trim() ? match(f.path || "/") : { score: 0 } }))
-			.filter((x) => x.m)
-			.sort((a, b) => (b.m?.score ?? 0) - (a.m?.score ?? 0))
-			.slice(0, 50)
-			.map((x) => x.f);
-	}
-	renderSuggestion(f: TFolder, el: HTMLElement): void {
-		el.setText(f.isRoot() ? "/" : f.path);
-	}
-	selectSuggestion(f: TFolder): void {
-		this.input.value = f.isRoot() ? "/" : f.path;
-		this.chose(this.input.value);
-		this.close();
-	}
-}
 
 export interface NewDesignHost {
 	readonly app: App;
