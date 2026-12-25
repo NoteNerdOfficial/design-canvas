@@ -225,7 +225,7 @@ Other details
 - Anchors: action scroll with target the layer's id or name.
 - Links out: action open with a note name or https address.
 
-Tell the user they can play it with the play button, pick links on the canvas in the Prototype tab, and press ⇧P to see every link.`,
+Tell the user they can play it with the play button, pick links on the canvas in Prototype mode, and press ⇧P to see every link.`,
 	},
 	review: {
 		title: "Checking your work",

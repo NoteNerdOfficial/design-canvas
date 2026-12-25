@@ -21,7 +21,7 @@ An infinite canvas with pages, frames and the tools you would expect, laid out w
 - Smart guides, equal-spacing guides, pixel grid and snapping
 - Measurements while you design: hold `⌥` to see the distance to the layer you hover, the space between two selected layers, and a frame's padding and gaps
 - Pages listed at the top of the Layers tab (fold them to a single row, drag the edge to resize, + to add), a layers panel with drag to reorder (click a layer to select it and bring it into view, a frame or group again to open or close it; auto layout frames show which way they flow: stacked, side by side or a grid, and hovering one shows its padding, gaps and children on the canvas), find, align and distribute
-- **Swap positions** (`⌥ X`): two selected layers trade places, their order in auto layout, or their frames. Or drag the dot in the middle of one onto the other
+- **Swap positions** (`⌥ X`): two selected layers trade places, their order in auto layout, or their frames. Or drag the dot in the middle of one onto the other. It works inside an instance too, which then keeps its own order
 - Two floating panels you can widen by dragging their edge and hide one at a time; `⌘ \` hides everything, toolbar included, and brings it all back
 - A toolbar you can put on any edge: drag its grip to the top, bottom or either side (it sits beside the panel there), or right-click it and pick a position
 
@@ -42,7 +42,8 @@ Build a part once and reuse it: edit the main component and every instance follo
 ![The same card in light and dark modes using shared tokens, beside a Button component and three instances labelled Save, Share and Continue](docs/media/components-tokens.png)
 
 - Components, instances with overrides, and variants. The **Assets** tab shows each one as a preview card; rest on a card to see it larger, then drag it onto the canvas to place an instance
-- Variables and tokens with light and dark modes, and dozens of starter design systems
+- Variables and tokens with light and dark modes, and dozens of starter design systems. Assets shows one set at a time, colours as swatches and numbers as values, in the mode your selection sees; the ones it uses are outlined
+- Bind a token from the diamond inside a field, with a searchable list that previews each value
 - **Agents' answers where you can see them**: Review shows each answer in full, formatted, under what you asked; a new one shows beside its pin, or as a notice when you are elsewhere. Reply to a new agent or to any Claude session open in Terminus
 - **Typography**: search every font on your computer, or add your own font files to the vault; set case, decoration, lists, paragraph spacing, truncation, vertical trim and balanced lines; turn on the features a font has, such as tabular numbers and stylistic sets, by name; and move a variable font's axes
 - **Select matching…** (right-click a layer, or the command) selects every layer on the page with the same fill, stroke, font, style, component, kind or name; **Rename layers…** renames a selection together with a pattern such as `Card $n`, or find and replace, with a preview
@@ -51,7 +52,9 @@ Build a part once and reuse it: edit the main component and every instance follo
 
 ### Paint and shapes
 
-- Solid, linear, radial and angular gradient, image and shader fills
+- Solid, linear, radial and angular gradient, image and shader fills, edited in one floating panel. Images can fill, fit or repeat as tiles
+- A colour picker with an eyedropper and the colours the design already uses
+- Strokes inside, centred on or outside the outline, with joins, ends and solid, dashed or custom dash patterns
 - **Paste to replace** (⇧⌘R) swaps the selected layers for the one you copied, in the same place
 - A page map (⇧M, or from the zoom menu) to see the whole page and jump around it
 - Image crop: double-click an image (or choose Crop on its fill) to drag it inside its shape and scale it by the corners
@@ -157,9 +160,9 @@ The **Notes** tab in the left panel shows what a design, or the selected frame, 
 
 ![The Notes tab for a Cart frame: one decision, a sprint review note that embeds the frame, and three notes linked from its layers, beside the Cart frame on the canvas with a decision mark next to its name](docs/media/notes-tab.png)
 
-- **Decisions.** Choose **New decision for this frame** to start a note beside the design, linked to the frame. Frames show how many decisions and linked notes they have next to their name, such as **1 decision** and **3 links**; click either to see them in the Notes tab. Decisions start from your own templates. The arrow beside the button lists them and has **Edit the template**, which copies the built-in one into your templates folder to change. Add more and choose between them; the folder is set in settings. Templates can use `{{frame}}`, `{{design}}`, `{{designLink}}`, `{{title}}` and `{{date}}`.
+- **Decisions.** Choose **New decision for this frame** to start a note beside the design, linked to the frame. Beside a frame's name, a scales icon counts its decisions and a page icon counts its linked notes. Rest on either to read how the notes begin, then click a note to open it, or ⌘-click to open it to the right. Click the icon itself to see them all in the Notes tab. Decisions start from your own templates. The arrow beside the button lists them and has **Edit the template**, which copies the built-in one into your templates folder to change. Add more and choose between them; the folder is set in settings. Templates can use `{{frame}}`, `{{design}}`, `{{designLink}}`, `{{title}}` and `{{date}}`.
 - **Comments are notes.** Press `C`, or go to **Review**, and click a layer to pin a comment to it, with a priority if it matters. The switch in the box makes it a comment for people or a request for an agent. Commenting stays on until you press Escape or pick another tool. Each comment is a small note in a **Comments** folder beside the design, so you can open, search and link it like any other. A solid pin needs you, one with its colours swapped is waiting on someone else or on you to send it, and a sparkle marks agents. Pins show in Review, and `⇧ C` shows or hides them in any mode. Click one to read the thread with the layer it's about, reply (`⌘ ↩`), step through comments, or **Resolve & next**. Review's panel lists threads under **Agents**, **People** and **All**, what needs you first, with resolved ones a click away; the mode switch counts what needs you. Comments are signed with your name, so others syncing the vault or the repository can tell who wrote what: it comes from your Git settings until you set one from the menu at the top of Review (or in settings), and the comment box asks for it if there's none. Agents read open comments with the rest of the context, and can comment, reply and resolve; their comments are marked as written by an agent.
-- **Ask agents on the canvas.** Write a request on a layer and send it, or gather a few and send them together from the foot of Review. The agent answers on the pin and leaves it open for you to check. Reply there to ask for a change, or resolve it. **Hand to agent** in a comment's thread passes a teammate's comment on, and the answer lands in the same thread.
+- **Ask agents on the canvas.** Write a request on a layer and send it, or gather a few and send them together from the foot of Review. The agent answers on the pin and leaves it open for you to check. Reply there to ask for a change, or resolve it. In the box, `@` mentions a layer, `/` adds a skill, and **+** attaches images, files and notes. Choose where it goes: a new agent or a Claude session already open in Terminus, a prompt to copy, or **Don't send, add to list** to keep it for later. **Hand to agent** in a comment's thread passes a teammate's comment on, and the answer lands in the same thread.
 - **Context for every layer.** At the top of the right panel, **Context** links the selected layer to a note: a brief, research or a spec. Agents read it before they design, and it shows in the Notes tab.
 - **Text from notes.** Link a text layer to a note's section (`Copy deck#Hero`), block (`Copy deck#^tagline`) or property, and the two stay in step both ways: edit the copy in the note and every design that uses it follows, or edit the text on the canvas and the note is updated. Link it however suits you:
   - **Choose from a list.** Under **Context** at the top of the right panel, **Text from note** lets you pick the note, then the part of it. Each part shows the words it holds.
@@ -184,6 +187,8 @@ Put `![[Showcase.design#Agent scene]]` in a note and the frame shows there, effe
 ### Capture a website
 
 Enter a web address, a local server (`localhost:3000`, a network address, or just `:3000`) or an HTML file (a full path, a `file://` link, or one picked from the vault), choose a width and capture the page as editable layers: text you can edit, auto layout where the page uses flexbox, and its repeated colours, sizes and spacing as tokens.
+
+**Inspect**, beside the address, shows an element's size, spacing and styles as you point at it. Click one to capture just that element.
 
 The page's images and icons are saved in a folder for each site, such as `Captures/example.com`, where Obsidian puts your attachments. Capturing the same page again reuses the files that are already there. To keep them somewhere else, choose **In the folder set below** in the settings and type a folder: `Captures/{{site}}` is beside the design, `../assets` is up one level and `/Assets/web` starts from the vault root. `{{site}}` and `{{design}}` stand for their names.
 
@@ -242,7 +247,7 @@ Design Canvas runs a small agent server so coding agents that speak MCP can desi
 
 Agents build with auto layout: the built-in guides tell them to make every container a frame with a direction, gap and padding, so a design they make stays tidy when you change its content. If an edit leaves a frame with layers placed side by side by hand, the agent is told which frame and the auto layout that would hold it.
 
-A pixel character walks to whatever an agent is working on and says what it is doing, so you can watch the design come together. Click it to hide it from its menu, or press `⇧ ⌘ \`.
+A pixel character walks to whatever an agent is working on and says what it is doing, so you can watch the design come together. A moving outline marks the layers being changed, and they light up briefly when the work is done. Click the character to hide it from its menu, or press `⇧ ⌘ \`. When there is nothing to do, it waits in Review: say hello.
 
 ![An agent building a profile card on the canvas: the character walks to each new layer and says what it is adding, then the card turns to liquid glass](docs/media/agent.gif)
 
@@ -297,6 +302,8 @@ Your designs are plain files in your vault, and nothing is sent anywhere unless 
 
 - **Agent server:** off until you turn it on. It listens only on `127.0.0.1` and needs a token you can change at any time.
 - **Website capture:** loads the address you enter and saves that page's images into your vault. HTML files on your computer are read from disk.
+- **Skills:** to list the skills you can add to a request, the plugin reads their names and descriptions from `~/.claude` (your skills, and those of the Claude Code plugins you turned on) and from `.claude/skills` in your vault and codebase folder. Desktop only.
+- **Fonts:** the font list reads the names of the fonts on your computer.
 - **Icon sets:** downloaded from the jsDelivr CDN only when you choose a set in **Download icon sets**.
 - **Version history:** read from Git on this computer with `git log`, `git show` and `git status`. The plugin commits only when you choose **Commit…**, and it never fetches or pushes.
 
