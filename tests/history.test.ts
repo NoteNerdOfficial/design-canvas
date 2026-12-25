@@ -128,4 +128,66 @@ describe("version history", () => {
 			expect(ed.doc.must(a.id).fills[0]).toMatchObject({ color: "#222222" });
 		});
 	});
+
+	describe("adding an earlier frame beside the one there is now", () => {
+		function changed() {
+			const ed = new Editor(emptyFile(), measurer);
+			const home = ed.createNode("frame", { x: 0, y: 0, width: 200, height: 200 }, { name: "Home" });
+			const box = ed.createNode("rect", { x: 10, y: 10, width: 20, height: 20 }, { constraints: { h: "right", v: "bottom" } }, home.id);
+			const cart = ed.createNode("frame", { x: 300, y: 0, width: 200, height: 200 }, { name: "Cart" });
+			return { ed, home, box, cart, page: ed.pageId, save: () => new Doc(structuredClone(ed.doc.toFile())) };
+		}
+		const copyOf = (ed: Editor) => ed.doc.must(ed.selection[0]);
+
+		it("leaves the current one alone, clears its neighbours and undoes in one step", () => {
+			const { ed, home, box, cart, page, save } = changed();
+			const older = save();
+			ed.updateNodes([box.id], (n) => (n.width = 99), "b", "Edit");
+			const before = JSON.stringify(ed.doc.toFile());
+			expect(ed.copyFrom(older, home.id, "4 Dec")).toBe("Home (4 Dec)");
+			const copy = copyOf(ed);
+			expect(ed.doc.must(page).children).toEqual([home.id, cart.id, copy.id]);
+			expect([copy.x, copy.y]).toEqual([580, 0]);
+			expect(ed.doc.must(box.id).width).toBe(99);
+			expect(ed.doc.must(copy.children[0])).toMatchObject({ x: 10, y: 10, width: 20 });
+			expect(copy.children[0]).not.toBe(box.id);
+			expect(ed.copyFrom(older, home.id, "4 Dec")).not.toBe("Home (4 Dec)");
+			ed.undo();
+			ed.undo();
+			expect(JSON.parse(JSON.stringify(ed.doc.toFile()))).toEqual(JSON.parse(before));
+		});
+
+		it("puts a layer's copy on the page, not in the frame it came from", () => {
+			const { ed, home, box, page, save } = changed();
+			const older = save();
+			ed.updateNodes([box.id], (n) => (n.width = 99), "b", "Edit");
+			ed.copyFrom(older, box.id, "4 Dec");
+			expect(ed.doc.must(home.id).children).toEqual([box.id]);
+			expect(copyOf(ed)).toMatchObject({ parent: page, width: 20, y: 0 });
+			expect(copyOf(ed).constraints).toBeUndefined();
+		});
+
+		it("keeps old words and links inside the copy, and isn't a second main component", () => {
+			const { ed, home, box, save } = changed();
+			ed.transact("Links", (tx) => {
+				tx.update(home.id, { isComponent: true });
+				tx.update(box.id, { textFrom: { note: "Copy" } as never, interactions: [{ action: "scroll", target: box.id }] });
+			});
+			ed.copyFrom(save(), home.id, "4 Dec");
+			const copy = copyOf(ed);
+			const inner = ed.doc.must(copy.children[0]);
+			expect(copy.isComponent).toBeUndefined();
+			expect(inner.textFrom).toBeUndefined();
+			expect(inner.interactions?.[0].target).toBe(inner.id);
+			expect(ed.doc.must(home.id).isComponent).toBe(true);
+		});
+
+		it("says so when the frame is gone", () => {
+			const { ed, home, save } = changed();
+			const older = save();
+			ed.select([home.id]);
+			ed.deleteSelection();
+			expect(() => ed.copyFrom(older, home.id, "4 Dec")).toThrow("isn't in the design");
+		});
+	});
 });

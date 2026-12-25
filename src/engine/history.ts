@@ -1,4 +1,4 @@
-import { Doc, type Transaction, clone } from "./document";
+import { Doc, type Transaction, clone, newId } from "./document";
 import type { DNode, NodeType, Paint, Stroke } from "./types";
 
 /** What changed between two versions of a design, by layer id. */
@@ -306,4 +306,62 @@ export function restoreLayer(tx: Transaction, from: Doc, id: string): string[] {
 	};
 	put(id, parent, index);
 	return ids;
+}
+
+/** Room between a copy from an older version and what is on the page. */
+const COPY_GAP = 80;
+
+/**
+ * Adds one frame or layer from another version beside the one there is now,
+ * which stays as it is. The copy goes on the page, to the right of the frame
+ * the layer is in and clear of the others, so no layout moves to fit it.
+ * It keeps its tokens and styles, but not its links to notes and components:
+ * those would bring it up to date, and it is there to show how it was.
+ * Returns the ids of the copy, its top layer first.
+ */
+export function copyLayer(tx: Transaction, from: Doc, id: string): string[] {
+	const doc = tx.doc;
+	const top = topOf(doc, id);
+	const page = pageOfNode(doc, id);
+	if (!top || !page) throw new Error("it isn't in the design any more");
+	const originals = [id, ...from.descendants(id).map((n) => n.id)];
+	const ids = new Map(originals.map((x) => [x, newId()]));
+	const put = (x: string, into: string) => {
+		const n = clone(from.must(x));
+		const children = n.children;
+		n.id = ids.get(x)!;
+		n.children = [];
+		for (const k of ["instanceOf", "sourceId", "overrides", "isComponent", "isComponentSet", "textFrom"] as const) delete n[k];
+		for (const i of [...(n.interactions ?? []), ...(n.interaction ? [n.interaction] : [])]) if (i.target) i.target = ids.get(i.target) ?? i.target;
+		if (x === id) {
+			// On the page there is nothing to mask, fill, scroll with or be pinned to.
+			for (const k of ["isMask", "absolute", "constraints", "scrollFixed"] as const) delete n[k];
+			if (n.sizing) n.sizing = { h: n.sizing.h === "fill" ? "fixed" : n.sizing.h, v: n.sizing.v === "fill" ? "fixed" : n.sizing.v };
+			const w = from.worldMatrix(id);
+			n.rotation = Math.round(((Math.atan2(w[1], w[0]) * 180) / Math.PI) * 100) / 100;
+			// The light or dark it was shown in may have come from a frame around it.
+			const modes = Object.assign({}, ...from.ancestors(id).map((a) => a.modes ?? {}).reverse(), n.modes ?? {}) as Record<string, string>;
+			if (Object.keys(modes).length) n.modes = modes;
+		}
+		tx.insert(n, into);
+		for (const c of children) put(c, n.id);
+	};
+	put(id, page);
+
+	const root = ids.get(id)!;
+	const beside = doc.worldBounds(top);
+	const b = doc.worldBounds(root);
+	let x = beside.x + beside.width + COPY_GAP;
+	const others = doc
+		.must(page)
+		.children.filter((c) => c !== root)
+		.map((c) => doc.worldBounds(c))
+		.filter((r) => r.y < beside.y + b.height && r.y + r.height > beside.y)
+		.sort((p, q) => p.x - q.x);
+	for (const r of others) if (r.x < x + b.width && r.x + r.width > x) x = r.x + r.width + COPY_GAP;
+	tx.mutate(root, (n) => {
+		n.x += Math.round(x - b.x);
+		n.y += Math.round(beside.y - b.y);
+	});
+	return [...ids.values()];
 }

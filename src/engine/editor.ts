@@ -15,7 +15,7 @@ import {
 	unionRects,
 } from "./geometry";
 import { Guide, Measure } from "./snap";
-import { restoreLayer } from "./history";
+import { copyLayer, restoreLayer } from "./history";
 import { createInstance, detachInstance, findVariant, instanceRootOf, keepOrder, parseVariant, resetInstance, settleComponents, swapInstance, syncInstance, variantName } from "./components";
 import { applyConstraints } from "./constraints";
 import { applyVariables, unbindEdited, collections, defaultCollection, findVariable, variableHolder } from "./variables";
@@ -424,6 +424,23 @@ export class Editor {
 		}
 		this.select([id]);
 		return changed;
+	}
+
+	/** Adds one frame or layer as it was in another version beside the one there is now, as one step to undo. Returns the copy's name. */
+	copyFrom(from: Doc, id: string, label: string): string {
+		if (this.gesture) this.commit();
+		// Selected layers count as edited by hand, which would loosen them from their tokens.
+		this.select([]);
+		const was = from.must(id).name;
+		const root = this.transact(`Add earlier ${was}`, (tx) => {
+			const ids = copyLayer(tx, from, id);
+			for (const x of ids) this.placed.add(x);
+			const page = this.doc.must(ids[0]).parent as string;
+			tx.update(ids[0], { name: this.copyName(`${was} (${label})`, page, ids[0]) });
+			return ids[0];
+		});
+		this.select([root]);
+		return this.doc.must(root).name;
 	}
 
 	undo(): void {

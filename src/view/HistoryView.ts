@@ -11,11 +11,15 @@ import { DesignGit, type Commit } from "../git";
 import type DesignCanvasPlugin from "../main";
 import { DesignView, parseFile } from "./DesignView";
 import { VaultImages } from "./images";
+import { availablePath } from "./notes";
 import { promptName } from "./prompt";
+import { RestoreModal, type RestoreChoice, type RestoreHow } from "./restore-modal";
 
 export const VIEW_TYPE_HISTORY = "design-canvas-history";
 
 const measurer = new CanvasTextMeasurer();
+/** The room the floating bar takes at the bottom of the panes. */
+const DOCK = 60;
 const COLORS = { added: "#2fb36d", removed: "#e5484d", changed: "#f5a524" };
 
 /** What is on the left of the comparison, against what on the right. */
@@ -175,7 +179,7 @@ export class HistoryView extends ItemView {
 		}
 		box.createEl("p", { text: "Each commit of a design becomes a version you can see beside how it is now, with what changed marked. This vault isn't a Git repository yet." });
 		box.createEl("p", { cls: "dc-history-setup-sub", text: "Commit from here, from the terminal, or with a Git plugin that commits for you on a schedule." });
-		const btn = box.createEl("button", { cls: "mod-cta", text: "Set up Git for this vault" });
+		const btn = box.createEl("button", { cls: "dc-history-pill is-main", text: "Set up Git for this vault" });
 		btn.addEventListener("click", () => {
 			void DesignGit.installed(this.app).then((ok) => {
 				if (!ok) return void new Notice("Git isn't installed on this computer. Install it from git-scm.com, then try again.");
@@ -194,7 +198,7 @@ export class HistoryView extends ItemView {
 		head.createSpan({ cls: "dc-history-meta", text: `${this.commits.length} ${this.commits.length === 1 ? "commit" : "commits"}` });
 		const acts = head.createDiv({ cls: "dc-history-acts" });
 		if (this.dirty) {
-			const commit = acts.createEl("button", { cls: "mod-cta" });
+			const commit = acts.createEl("button", { cls: "dc-history-pill is-main" });
 			setIcon(commit.createSpan({ cls: "dc-history-btn-icon" }), "git-commit-horizontal");
 			commit.createSpan({ text: "Commit…" });
 			setTooltip(commit, "Commit this design alone");
@@ -236,10 +240,12 @@ export class HistoryView extends ItemView {
 
 		const main = body.createDiv({ cls: "dc-history-main" });
 		main.createDiv({ cls: "dc-history-compare" });
-		main.createDiv({ cls: "dc-history-nav" });
-		main.createDiv({ cls: "dc-history-summary" });
+		const where = main.createDiv({ cls: "dc-history-where" });
+		where.createDiv({ cls: "dc-history-nav" });
+		where.createDiv({ cls: "dc-history-summary" });
 		const stage = main.createDiv({ cls: "dc-history-stage" });
-		const panes = stage.createDiv({ cls: "dc-history-panes", attr: { tabindex: "0", "aria-label": "Comparison. Arrow keys step through changes; scroll to pan, pinch or ⌘-scroll to zoom." } });
+		const view = stage.createDiv({ cls: "dc-history-compared" });
+		const panes = view.createDiv({ cls: "dc-history-panes", attr: { tabindex: "0", "aria-label": "Comparison. Arrow keys step through changes; scroll to pan, pinch or ⌘-scroll to zoom." } });
 		panes.toggleClass("is-swipe", this.mode === "swipe");
 		const pane = () => {
 			const p = panes.createDiv({ cls: "dc-history-pane" });
@@ -252,27 +258,8 @@ export class HistoryView extends ItemView {
 		const handle = this.panes.right.parentElement!.createDiv({ cls: "dc-history-swipe", attr: { role: "slider", tabindex: "0", "aria-label": "Divider between before and after", "aria-valuemin": "0", "aria-valuemax": "100" } });
 		handle.createDiv({ cls: "dc-history-swipe-knob" });
 		this.wirePanes(panes, handle);
-		const changes = stage.createDiv({ cls: "dc-history-changes", attr: { "aria-label": "Changes" } });
-		void changes;
-		const foot = main.createDiv({ cls: "dc-history-foot" });
-		const legend = foot.createDiv({ cls: "dc-history-legend" });
-		for (const [k, label] of [["added", "Added"], ["removed", "Removed"], ["changed", "Changed"]] as const) {
-			const item = legend.createSpan({ cls: "dc-history-key" });
-			item.createSpan({ cls: "dc-history-swatch" }).setCssStyles({ background: COLORS[k] });
-			item.createSpan({ text: label });
-		}
-		const hl = foot.createEl("label", { cls: "dc-history-toggle" });
-		const box = hl.createEl("input", { type: "checkbox" });
-		box.checked = this.highlight;
-		hl.createSpan({ text: "Show changes" });
-		box.addEventListener("change", () => {
-			this.highlight = box.checked;
-			this.draw();
-		});
-		const part = foot.createEl("button", { cls: "dc-history-restore-part is-hidden" });
-		part.addEventListener("click", () => void this.restorePart());
-		const restore = foot.createEl("button", { cls: "dc-history-restore", text: "Restore this version" });
-		restore.addEventListener("click", () => void this.restore());
+		stage.createDiv({ cls: "dc-history-changes", attr: { "aria-label": "Changes" } });
+		this.renderDock(view.createDiv({ cls: "dc-history-dock", attr: { role: "toolbar", "aria-label": "Comparison" } }));
 
 		this.observer?.disconnect();
 		this.observer = new ResizeObserver(() => {
@@ -280,6 +267,39 @@ export class HistoryView extends ItemView {
 			this.draw();
 		});
 		this.observer.observe(panes);
+	}
+
+	/** The bar floating over the comparison: the zoom, whether changes are marked, and restoring. */
+	private renderDock(dock: HTMLElement): void {
+		const icon = (name: string, label: string, run: () => void) => {
+			const b = dock.createEl("button", { cls: "dc-history-nav-btn clickable-icon", attr: { "aria-label": label } });
+			setIcon(b, name);
+			setTooltip(b, label);
+			b.addEventListener("click", run);
+			return b;
+		};
+		icon("minus", "Zoom out (-)", () => this.zoomBy(1 / 1.25));
+		const pct = dock.createEl("button", { cls: "dc-history-zoom-pct", text: `${Math.round(this.cam.zoom * 100)}%` });
+		setTooltip(pct, "Fit (⇧1)");
+		pct.addEventListener("click", () => this.refit());
+		icon("plus", "Zoom in (+)", () => this.zoomBy(1.25));
+		dock.createDiv({ cls: "dc-history-dock-sep" });
+		const marks = icon("scan-eye", "Mark what changed", () => {
+			this.highlight = !this.highlight;
+			show();
+			this.draw();
+		});
+		const show = () => {
+			marks.toggleClass("is-active", this.highlight);
+			marks.setAttr("aria-pressed", String(this.highlight));
+		};
+		show();
+		const restore = dock.createEl("button", { cls: "dc-history-pill is-main dc-history-restore" });
+		setIcon(restore.createSpan({ cls: "dc-history-btn-icon" }), "rotate-ccw");
+		restore.createSpan({ text: "Restore…" });
+		setTooltip(restore, "Bring back this frame or the whole design. You choose whether it replaces the current one.");
+		restore.disabled = !this.commits.length;
+		restore.addEventListener("click", () => void this.openRestore());
 	}
 
 	private row(list: HTMLElement, icon: string, title: string, sub: string, commit: Commit | null): HTMLElement {
@@ -331,11 +351,6 @@ export class HistoryView extends ItemView {
 		this.loadChanges();
 		this.setLabels(left, right);
 		this.summarize(!!left);
-		const restore = this.contentEl.querySelector<HTMLButtonElement>(".dc-history-restore");
-		if (restore) {
-			restore.disabled = !commit;
-			restore.setText(commit ? `Restore all of ${commit.sha.slice(0, 7)}` : "Restore this version");
-		}
 		const paths = new Set<string>();
 		for (const doc of [a, b]) if (doc) for (const p of imagePathsIn([...doc.nodes.values()])) paths.add(p);
 		await Promise.all([...paths].map((p) => this.images.load(p)));
@@ -350,8 +365,9 @@ export class HistoryView extends ItemView {
 			bar.createSpan({ cls: "dc-history-compare-label", text: "Uncommitted changes against the last commit" });
 		} else {
 			bar.createSpan({ cls: "dc-history-compare-label", text: "Compare with" });
+			const seg = bar.createDiv({ cls: "dc-history-mode dc-history-against", attr: { role: "radiogroup", "aria-label": "Compare with" } });
 			for (const [key, label] of [["previous", "The commit before"], ["now", "Now"]] as const) {
-				const b = bar.createEl("button", { cls: "dc-history-compare-option", text: label });
+				const b = seg.createEl("button", { cls: "dc-history-compare-option", text: label, attr: { role: "radio", "aria-checked": String(this.compare === key) } });
 				b.toggleClass("is-active", this.compare === key);
 				b.addEventListener("click", () => {
 					this.compare = key;
@@ -469,7 +485,6 @@ export class HistoryView extends ItemView {
 	private renderNav(): void {
 		const nav = this.contentEl.querySelector<HTMLElement>(".dc-history-nav");
 		if (!nav) return;
-		this.renderRestorePart();
 		nav.empty();
 		const n = this.frames.length;
 		const btn = (icon: string, label: string, run: () => void, disabled = false) => {
@@ -498,72 +513,122 @@ export class HistoryView extends ItemView {
 			}
 			where.createSpan({ cls: "dc-history-nav-count", text: f.layer !== null ? `Change ${f.layer + 1} of ${g.layers.length}` : `Frame ${f.frame + 1} of ${n}` });
 		}
-		const whole = nav.createEl("button", { cls: "dc-history-nav-whole", text: f ? "Whole page" : "First change" });
+		const whole = nav.createEl("button", { cls: "dc-history-pill dc-history-nav-whole", text: f ? "Whole page" : "First change" });
 		setTooltip(whole, f ? "See the whole page (Esc)" : "Go to the first frame that changed (→)");
 		whole.disabled = !f && !n;
 		whole.addEventListener("click", () => (f ? this.setFocus(null) : this.stepFrame(1)));
-		const zoom = nav.createDiv({ cls: "dc-history-zoom" });
-		const zb = (icon: string, label: string, run: () => void) => {
-			const b = zoom.createEl("button", { cls: "dc-history-nav-btn clickable-icon", attr: { "aria-label": label } });
-			setIcon(b, icon);
-			setTooltip(b, label);
-			b.addEventListener("click", run);
-		};
-		zb("minus", "Zoom out (-)", () => this.zoomBy(1 / 1.25));
-		const pctBtn = zoom.createEl("button", { cls: "dc-history-zoom-pct", text: `${Math.round(this.cam.zoom * 100)}%` });
-		setTooltip(pctBtn, "Fit (⇧1)");
-		pctBtn.addEventListener("click", () => this.refit());
-		zb("plus", "Zoom in (+)", () => this.zoomBy(1.25));
 	}
 
 	/**
-	 * The frame or layer in view, and the version it can be put back from: the
-	 * one picked, or, when it was removed there, the one before. Null on the
-	 * whole page, and for what neither has.
+	 * What can be brought back from the version in view: the layer stepped to,
+	 * the frame it is in, and the whole design. Something the picked commit
+	 * removed comes from the commit before it.
 	 */
-	private partToRestore(): { id: string; name: string; from: Doc; before: boolean } | null {
+	private async restoreChoices(): Promise<RestoreChoice[]> {
+		const file = this.file();
+		const commit = this.selected ?? this.commits[0];
+		if (!file || !commit || !this.git) return [];
+		const now = new Doc(parseFile(await this.current()));
+		const open = !!this.openView();
+		const short = (c: Commit) => window.moment(c.time).format("D MMM");
+		const long = (c: Commit) => window.moment(c.time).format("D MMM, HH:mm");
+		const shape = (d: Doc, id: string) => JSON.stringify([d.must(id), ...d.descendants(id)]);
+		const out: RestoreChoice[] = [];
+
+		const byCommit = !!this.selected && this.compare === "previous";
+		const picked = byCommit ? this.newer : this.older;
+		const prev = this.selected ? this.git.parentOf(this.commits, this.selected) : null;
+		const part = (key: "layer" | "frame", id: string) => {
+			const removed = !picked?.get(id) && byCommit && !!prev && !!this.older?.get(id);
+			const from = removed ? this.older : picked;
+			if (!from?.get(id)) return;
+			const c = removed ? prev : commit;
+			const name = from.must(id).name;
+			const here = now.get(id) ? id : null;
+			const beside = here && now.ancestors(id).find((a) => now.get(a.parent)?.type === "page");
+			out.push({
+				key,
+				name,
+				when: long(c),
+				then: { doc: from, ids: [id] },
+				now: here ? { doc: now, ids: [id] } : null,
+				same: !!here && shape(now, id) === shape(from, id),
+				loses: this.dirty && !open,
+				replaceNote: open ? "The earlier one takes its place. Undo in the design takes it back." : "The earlier one takes its place. The rest of the design stays as it is.",
+				copyNote: `It stays, and “${name} (${short(c)})” is added beside ${beside ? beside.name : "it"}.`,
+				run: (how) => this.restorePart(from, id, how, short(c)),
+			});
+		};
 		const f = this.focus;
 		const g = f ? this.frames[f.frame] : undefined;
-		if (!f || !g) return null;
-		const { id, name } = f.layer === null ? g : g.layers[f.layer];
-		const picked = this.selected && this.compare === "previous" ? this.newer : this.older;
-		if (picked?.get(id)) return { id, name, from: picked, before: false };
-		return this.selected && this.compare === "previous" && this.older?.get(id) ? { id, name, from: this.older, before: true } : null;
+		if (f && g) {
+			const layer = f.layer === null ? null : g.layers[f.layer].id;
+			if (layer && layer !== g.id) part("layer", layer);
+			part("frame", g.id);
+		}
+
+		const content = await this.git.show(commit);
+		let whole: Doc | null = null;
+		try {
+			whole = new Doc(parseFile(content));
+		} catch {
+			// Its frames may still come from a version that can be read.
+		}
+		if (whole) {
+			const page = whole.get(this.pageId) ? this.pageId : whole.pages[0];
+			const nowPage = now.get(page) ? page : now.pages[0];
+			const tops = (d: Doc, p: string) => d.must(p).children.filter((id) => d.must(id).visible);
+			const copyName = `${file.basename} (${short(commit)})`;
+			out.push({
+				key: "design",
+				name: file.basename,
+				when: long(commit),
+				then: { doc: whole, ids: tops(whole, page) },
+				now: { doc: now, ids: tops(now, nowPage) },
+				same: JSON.stringify(now.toFile()) === JSON.stringify(whole.toFile()),
+				loses: this.dirty,
+				replaceNote: this.dirty ? "Every page goes back to the earlier version." : "Every page goes back to the earlier version. The current one stays in the history.",
+				copyNote: `This design stays, and the earlier one is saved as “${copyName}”.`,
+				run: (how) => this.restoreWhole(content, how, copyName, commit),
+			});
+		}
+		return out;
 	}
 
-	/** The button that puts back only what is in view. */
-	private renderRestorePart(): void {
-		const b = this.contentEl.querySelector<HTMLButtonElement>(".dc-history-restore-part");
-		if (!b) return;
-		const p = this.partToRestore();
-		b.toggleClass("is-hidden", !p);
-		if (!p) return;
-		const name = p.name.length > 24 ? `${p.name.slice(0, 23).trimEnd()}…` : p.name;
-		b.empty();
-		setIcon(b.createSpan({ cls: "dc-history-btn-icon" }), "rotate-ccw");
-		b.createSpan({ text: p.before ? `Bring back ${name}` : `Restore only ${name}` });
-		const when = p.before ? "before this commit removed it" : this.selected ? `in ${this.selected.sha.slice(0, 7)}` : "in the last commit";
-		setTooltip(b, `Put ${p.name} back as it was ${when}. The rest of the design stays as it is now.`);
-	}
-
-	/** Puts one frame or layer back into the design as it is now. */
-	private async restorePart(): Promise<void> {
-		const p = this.partToRestore();
+	/** Asks what to restore and how, with what is unsaved counted as part of how the design is now. */
+	private async openRestore(): Promise<void> {
 		const file = this.file();
-		if (!p || !file) return;
+		if (!file || !this.git) return;
+		try {
+			await this.openView()?.save();
+			this.dirty = await this.git.changed(file.path);
+			const choices = await this.restoreChoices();
+			if (!choices.length) return void new Notice("This version couldn't be read, so there is nothing to restore.");
+			const nodes = choices.flatMap((c) => [c.then, c.now].flatMap((p) => (p ? [...p.doc.nodes.values()] : [])));
+			await Promise.all([...new Set(imagePathsIn(nodes))].map((p) => this.images.load(p)));
+			new RestoreModal(this.app, choices, measurer, this.images).open();
+		} catch (err) {
+			new Notice(`Couldn't read this version: ${err instanceof Error ? err.message : String(err)}`);
+		}
+	}
+
+	/** Puts one frame or layer back into the design as it is now, or adds it beside the current one. */
+	private async restorePart(from: Doc, id: string, how: RestoreHow, label: string): Promise<void> {
+		const file = this.file();
+		if (!file) return;
+		const name = from.must(id).name;
 		try {
 			const open = this.openView();
-			let changed: boolean;
-			if (open) changed = await open.restoreFrom(p.from, p.id);
-			else {
-				const ed = new Editor(parseFile(await this.app.vault.read(file)), measurer);
-				changed = ed.restoreFrom(p.from, p.id);
-				if (changed) await this.app.vault.modify(file, JSON.stringify(ed.doc.toFile(), null, "\t") + "\n");
-			}
-			new Notice(changed ? `Restored ${p.name}. The rest of ${file.basename} is as it was.${open ? " Undo in the design takes it back." : ""}` : `${p.name} is like that already.`);
-			if (changed) await this.reload();
+			const undo = open ? " Undo in the design takes it back." : "";
+			const ed = open ? null : new Editor(parseFile(await this.app.vault.read(file)), measurer);
+			let said: string;
+			if (how === "copy") said = `Added ${open ? await open.copyFrom(from, id, label) : ed!.copyFrom(from, id, label)}.${undo}`;
+			else said = (open ? await open.restoreFrom(from, id) : ed!.restoreFrom(from, id)) ? `Restored ${name}. The rest of ${file.basename} is as it was.${undo}` : `${name} is like that already.`;
+			if (ed) await this.app.vault.modify(file, JSON.stringify(ed.doc.toFile(), null, "\t") + "\n");
+			new Notice(said);
+			await this.reload();
 		} catch (err) {
-			new Notice(`Couldn't restore ${p.name}: ${err instanceof Error ? err.message : String(err)}`);
+			new Notice(`Couldn't restore ${name}: ${err instanceof Error ? err.message : String(err)}`);
 		}
 	}
 
@@ -668,13 +733,18 @@ export class HistoryView extends ItemView {
 		const box = this.paneBox();
 		const r = this.focusRect();
 		if (!box.width || !box.height || !r) return false;
-		const pad = 32;
+		const pad = Math.min(32, Math.min(box.width, box.height) * 0.1);
+		// In a narrow tab the bar sits under the panes instead, and takes nothing from them.
+		const bar = this.contentEl.querySelector(".dc-history-dock");
+		const dock = bar && getComputedStyle(bar).position === "absolute" ? DOCK : 0;
 		const max = this.focus?.layer !== null && this.focus ? 4 : 2;
 		this.cam = {
 			x: r.x + r.width / 2,
 			y: r.y + r.height / 2,
-			zoom: Math.min((box.width - pad * 2) / Math.max(1, r.width), (box.height - pad * 2) / Math.max(1, r.height), max),
+			zoom: Math.min((box.width - pad * 2) / Math.max(1, r.width), Math.max(40, box.height - pad * 2 - dock) / Math.max(1, r.height), max),
 		};
+		// Centred in what the floating bar leaves free.
+		this.cam.y += dock / 2 / this.cam.zoom;
 		this.updateZoomLabel();
 		return true;
 	}
@@ -989,25 +1059,27 @@ export class HistoryView extends ItemView {
 		await this.reload();
 	}
 
-	private async restore(): Promise<void> {
-		const c = this.selected;
+	/** Puts the whole design back as it was in a commit, or saves that version as a design of its own. */
+	private async restoreWhole(content: string, how: RestoreHow, copyName: string, commit: Commit): Promise<void> {
 		const file = this.file();
-		if (!c || !file || !this.git) return;
-		const content = await this.git.show(c);
+		if (!file) return;
 		try {
-			parseFile(content);
-		} catch {
-			return void new Notice("This version couldn't be read, so it wasn't restored.");
-		}
-		const go = async () => {
+			if (how === "copy") {
+				// Words that come from a note would be brought up to date: this copy keeps the ones it had.
+				const doc = new Doc(parseFile(content));
+				for (const n of doc.nodes.values()) delete n.textFrom;
+				const made = await this.app.vault.create(availablePath(this.app, file.parent?.path ?? "", copyName), JSON.stringify(doc.toFile(), null, "\t") + "\n");
+				await this.app.workspace.getLeaf("tab").openFile(made);
+				new Notice(`Saved the earlier version as ${made.basename}. ${file.basename} is as it was.`);
+				return;
+			}
 			await this.app.vault.modify(file, content);
-			new Notice(`Restored ${file.basename} to ${c.sha.slice(0, 7)}. Commit it to keep it in the history.`);
+			new Notice(`Restored ${file.basename} to ${commit.sha.slice(0, 7)}. Commit it to keep it in the history.`);
 			this.selected = null;
 			await this.reload();
-		};
-		if (this.dirty)
-			new ConfirmModal(this.plugin, "Replace uncommitted changes?", "The design has changes that aren't committed. Restoring replaces them, and they can't be brought back from the history. Commit first to keep them.", "Restore anyway", () => void go()).open();
-		else await go();
+		} catch (err) {
+			new Notice(`Couldn't restore ${file.basename}: ${err instanceof Error ? err.message : String(err)}`);
+		}
 	}
 }
 
@@ -1040,14 +1112,16 @@ class ConfirmModal extends Modal {
 	}
 
 	onOpen(): void {
-		this.titleEl.setText(this.heading);
-		this.contentEl.createEl("p", { text: this.text });
-		const row = this.contentEl.createDiv({ cls: "modal-button-container" });
-		row.createEl("button", { cls: "mod-cta", text: this.action }).addEventListener("click", () => {
+		this.modalEl.addClass("dc-build-modal");
+		this.setTitle(this.heading);
+		this.contentEl.addClass("dc-build");
+		this.contentEl.createDiv({ cls: "dc-restore-note", text: this.text });
+		const row = this.contentEl.createDiv({ cls: "dc-restore-foot" });
+		row.createEl("button", { cls: "dc-co-pill", text: "Cancel" }).addEventListener("click", () => this.close());
+		row.createEl("button", { cls: "dc-co-pill is-main", text: this.action }).addEventListener("click", () => {
 			this.close();
 			this.onYes();
 		});
-		row.createEl("button", { text: "Cancel" }).addEventListener("click", () => this.close());
 	}
 }
 

@@ -391,11 +391,12 @@ export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, image
 }
 
 
-/** Draws a layer scaled to fit a small canvas, centred, for previews such as the assets list. */
-export function drawThumbnail(canvas: HTMLCanvasElement, doc: Doc, id: string, measurer: TextMeasurer, images: ImageSource | null = null, pad = 4, shaders: ShaderSource | null = null): void {
+/** Draws a layer, or several together, scaled to fit a small canvas, centred, for previews such as the assets list. */
+export function drawThumbnail(canvas: HTMLCanvasElement, doc: Doc, id: string | string[], measurer: TextMeasurer, images: ImageSource | null = null, pad = 4, shaders: ShaderSource | null = null): void {
 	const ctx = canvas.getContext("2d");
-	if (!ctx || !doc.get(id)) return;
-	const b = exportBounds(doc, [id]);
+	const ids = (typeof id === "string" ? [id] : id).filter((x) => doc.get(x));
+	if (!ctx || !ids.length) return;
+	const b = exportBounds(doc, ids);
 	const w = canvas.width - pad * 2;
 	const h = canvas.height - pad * 2;
 	const scale = Math.min(w / Math.max(1, b.width), h / Math.max(1, b.height));
@@ -403,7 +404,9 @@ export function drawThumbnail(canvas: HTMLCanvasElement, doc: Doc, id: string, m
 	const oy = pad + (h - b.height * scale) / 2;
 	ctx.setTransform(1, 0, 0, 1, 0, 0);
 	ctx.clearRect(0, 0, canvas.width, canvas.height);
-	const m = multiply([scale, 0, 0, scale, ox - b.x * scale, oy - b.y * scale], doc.parentMatrix(id));
-	ctx.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
-	drawNode(ctx, doc, id, { measurer, scale, images, shaders });
+	for (const x of ids) {
+		const m = multiply([scale, 0, 0, scale, ox - b.x * scale, oy - b.y * scale], doc.parentMatrix(x));
+		ctx.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
+		drawNode(ctx, doc, x, { measurer, scale, images, shaders });
+	}
 }

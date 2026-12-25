@@ -1858,6 +1858,13 @@ export class DesignView extends TextFileView {
 		return true;
 	}
 
+	/** Adds one frame or layer from another version beside the one there is now, and saves. Returns the copy's name. */
+	async copyFrom(from: Doc, id: string, label: string): Promise<string> {
+		const name = this.editor.copyFrom(from, id, label);
+		await this.save();
+		return name;
+	}
+
 	/** The vault's folder on disk, on desktop. */
 	private vaultBase(): string {
 		const a = this.app.vault.adapter;
