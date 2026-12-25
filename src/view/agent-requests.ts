@@ -6,7 +6,7 @@ import { type AgentRequest, type Attachment, type PromptItem, type RequestPart, 
 import { parseThread } from "../engine/comment-text";
 import { deleteComment, makeComment } from "../comments";
 import { layerIcon } from "./layers";
-import { PopMenu, dropdown } from "./popover";
+import { type DropdownOption, PopMenu, dropdown } from "./popover";
 
 /** What the requests need from the design view and the plugin. */
 export interface AgentRequestsHost {
@@ -15,6 +15,9 @@ export interface AgentRequestsHost {
 	save(list: AgentRequest[]): void;
 	target(): RequestTarget;
 	setTarget(t: RequestTarget): void;
+	/** The ask box adds to the list instead of sending. */
+	listOnly(): boolean;
+	setListOnly(on: boolean): void;
 	author(): string;
 	/** Why a new agent can't be started in Terminus, or null when it can. */
 	terminusProblem(): { action: string; why: string } | null;
@@ -402,6 +405,8 @@ export class AgentRequests {
 	/** What the open box writes: a new request, or one already in the list. */
 	private draft: { about: string[]; pin?: AgentRequest["pin"]; id?: string } | null = null;
 	/** What the open box sends along: files and skills. */
+	/** What the box's send button and ⌘↵ do: send, copy or add to the list. */
+	private sendNow: (() => void) | null = null;
 	private attached: Attachment[] = [];
 	private attachedEl: HTMLElement | null = null;
 	private frame = 0;
@@ -691,41 +696,47 @@ export class AgentRequests {
 		setIcon(attach, "plus");
 		attach.addEventListener("click", () => this.attachMenu(attach));
 		const now = createEl("button", { cls: "dc-ask-send" });
+		const LIST = "list" as RequestTarget;
 		const target = dropdown<RequestTarget>(
 			bar,
-			this.targetOptions(),
+			[{ value: LIST, label: "Don't send, add to list", icon: "list-plus", hint: "Send later" }, ...this.targetOptions(true)],
 			(v) => {
-				this.host.setTarget(v);
+				this.host.setListOnly(v === LIST);
+				if (v !== LIST) this.host.setTarget(v);
 				drawNow();
 				this.renderTab();
 				this.updateBanner();
 			},
 			{ title: "Send now to", cls: "dc-ask-target" },
 		);
-		target.set(this.target());
 		bar.createDiv({ cls: "dc-ask-grow" });
 		const add = bar.createEl("button", { cls: "dc-ask-add", text: existing ? "Save" : "Add to list" });
 		setTooltip(add, existing ? "Save (↵)" : "Add to the Agent tab to send later (↵)");
 		add.addEventListener("click", () => this.commit());
 		bar.appendChild(now);
 		const drawNow = () => {
+			const listOnly = this.host.listOnly();
+			target.set(listOnly ? LIST : this.target());
+			add.toggleClass("is-hidden", listOnly);
 			const copy = this.target() === "copy";
 			now.empty();
-			setIcon(now, copy ? "copy" : "arrow-up");
-			now.setAttr("aria-label", copy ? "Copy as a prompt" : "Send now");
-			setTooltip(now, `${copy ? "Copy just this one" : "Send just this one"} (⌘↵): ${this.targetLabel()}`);
+			setIcon(now, listOnly ? (existing ? "check" : "list-plus") : copy ? "copy" : "arrow-up");
+			const label = listOnly ? (existing ? "Save" : "Add to list") : copy ? "Copy as a prompt" : "Send now";
+			now.setAttr("aria-label", label);
+			setTooltip(now, listOnly ? `${label} (↵)` : `${copy ? "Copy just this one" : "Send just this one"} (⌘↵): ${this.targetLabel()}`);
 		};
 		drawNow();
-		now.addEventListener("click", () => {
+		this.sendNow = () => {
+			if (this.host.listOnly()) return this.commit();
 			const r = this.take();
 			if (r) void this.send([r]);
-		});
+		};
+		now.addEventListener("click", () => this.sendNow?.());
 
 		// The app's hotkeys catch ⌘↩ and Escape before a text box does; a scope of our own takes them first.
 		const scope = new Scope(this.app.scope);
 		scope.register(["Mod"], "Enter", () => {
-			const r = this.take();
-			if (r) void this.send([r]);
+			this.sendNow?.();
 			return false;
 		});
 		scope.register([], "Escape", () => {
@@ -820,6 +831,7 @@ export class AgentRequests {
 		this.popCleanup = [];
 		this.pop?.remove();
 		this.pop = null;
+		this.sendNow = null;
 		this.box = null;
 		this.draft = null;
 		this.attached = [];
@@ -926,12 +938,17 @@ export class AgentRequests {
 	// ---------------------------------------------------------- where requests go
 
 	/** The chosen target; a session that has ended falls back to a new agent. */
-	/** Where requests can go: a new agent, each Claude session running in Terminus, or a copied prompt. */
-	private targetOptions(): { value: RequestTarget; label: string; icon: string; hint?: string }[] {
+	/**
+	 * Where requests can go, in groups: Terminus (a new agent, then each Claude
+	 * session running there) and a copied prompt. With sep, Terminus starts a
+	 * group of its own, below choices put above it.
+	 */
+	private targetOptions(sep = false): DropdownOption<RequestTarget>[] {
+		const running = this.host.runningAgents();
 		return [
-			{ value: "terminus", label: "New agent in Terminus", icon: "square-terminal" },
-			...this.host.runningAgents().map((a) => ({ value: `agent:${a.id}` as RequestTarget, label: a.name, icon: "bot", hint: [a.group, a.status].filter(Boolean).join(" · ") })),
-			{ value: "copy", label: "Copy prompt for any agent", icon: "copy" },
+			{ value: "terminus", label: "New agent in Terminus", icon: "square-terminal", sep },
+			...running.map((a, i) => ({ value: `agent:${a.id}` as RequestTarget, label: a.name, icon: "bot", hint: [a.group, a.status].filter(Boolean).join(" · "), heading: i === 0 ? "Open in Terminus" : undefined })),
+			{ value: "copy", label: "Copy prompt for any agent", icon: "copy", sep: true },
 		];
 	}
 

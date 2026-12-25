@@ -195,6 +195,21 @@ export class AgentCompanion {
 	}
 
 	private menuHandler: ((e: MouseEvent) => void) | null = null;
+	/** Told when it appears on the canvas and when it goes. */
+	onShownChange: (shown: boolean) => void = () => {};
+
+	get shown(): boolean {
+		return this.el.isShown() && !this.el.hasClass("is-leaving");
+	}
+
+	/** Waves off and goes, as after a long quiet; it comes back if the agent works again. */
+	leave(): void {
+		if (!this.el.isShown()) return;
+		window.clearTimeout(this.leaveTimer);
+		this.el.addClass("is-leaving");
+		this.onShownChange(false);
+		window.setTimeout(() => this.el.hasClass("is-leaving") && this.hide(), 400);
+	}
 
 	/** What a click on the character does: the view shows a menu. */
 	onMenu(fn: (e: MouseEvent) => void): void {
@@ -218,8 +233,10 @@ export class AgentCompanion {
 		const point = a.point ?? this.at ?? this.entry();
 		if (!this.at || point.x !== this.at.x || point.y !== this.at.y) this.glide(point, first);
 		this.placeBubble(point);
+		const was = this.shown;
 		this.el.removeClass("is-resting", "is-hovering", "is-leaving");
 		this.el.show();
+		if (!was) this.onShownChange(true);
 		// The first time it appears, it waves hello.
 		if (first) this.express("hello");
 		else if (a.expression) this.express(a.expression);
@@ -270,8 +287,10 @@ export class AgentCompanion {
 
 	/** Hides it straight away. */
 	hide(): void {
+		const was = this.el.isShown();
 		this.el.hide();
 		this.at = null;
+		if (was) this.onShownChange(false);
 	}
 
 	dispose(): void {
@@ -291,10 +310,7 @@ export class AgentCompanion {
 			this.el.removeClass("is-hovering", "is-clicking", "is-typing", "is-reading", "is-moving");
 			this.el.addClass("is-resting");
 		}, DOZE_MS);
-		this.leaveTimer = window.setTimeout(() => {
-			this.el.addClass("is-leaving");
-			window.setTimeout(() => this.el.hasClass("is-leaving") && this.hide(), 400);
-		}, LEAVE_MS);
+		this.leaveTimer = window.setTimeout(() => this.leave(), LEAVE_MS);
 	}
 
 	/** Where it first appears when its first action has no place: near the top left of the free canvas. */

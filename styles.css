@@ -8450,6 +8450,7 @@ button.dc-agent-handle.is-open:not(.clickable-icon) {
 .dc-ask-pins,
 .dc-ask-pop,
 .dc-ask-banner,
+.dc-agents-clear,
 .dc-agent-tab {
 	--dc-ask-ease: cubic-bezier(0.22, 1, 0.36, 1);
 	--dc-ask-soft: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
@@ -9349,4 +9350,46 @@ button.dc-agent-handle.is-hidden:not(.clickable-icon),
 
 .dc-pop.dc-pop-plain-icons .dc-pop-item {
 	height: 28px;
+}
+
+/* The ask box in list-only mode: the round button adds, so the text one goes. */
+.dc-ask-pop button.dc-ask-add.is-hidden:not(.clickable-icon) {
+	display: none;
+}
+
+/* Beside the zoom, while agent characters are on the canvas: clears them. */
+button.dc-agents-clear:not(.clickable-icon) {
+	position: absolute;
+	top: 12px;
+	right: calc(var(--dc-inset-right, 0px) + 12px + var(--dc-zoom-width, 48px) + 6px);
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	height: 26px;
+	padding: 0 10px 0 8px;
+	border-radius: 8px;
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-primary);
+	box-shadow: none;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	animation: dc-ask-rise 160ms var(--dc-ask-ease);
+}
+
+button.dc-agents-clear:not(.clickable-icon):hover {
+	color: var(--text-normal);
+	background: var(--background-modifier-hover);
+}
+
+button.dc-agents-clear.is-hidden:not(.clickable-icon) {
+	display: none;
+}
+
+.dc-agents-clear-icon {
+	display: flex;
+}
+
+.dc-agents-clear-icon svg {
+	width: 12px;
+	height: 12px;
 }

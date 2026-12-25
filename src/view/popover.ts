@@ -287,6 +287,10 @@ export interface DropdownOption<T extends string> {
 	label: string;
 	icon?: string;
 	hint?: string;
+	/** A line above this option, starting a new group. */
+	sep?: boolean;
+	/** A small label above this option. */
+	heading?: string;
 }
 
 export interface Dropdown<T extends string> {
@@ -328,6 +332,8 @@ export function dropdown<T extends string>(parent: HTMLElement, options: Dropdow
 		// Pictures of the choices (how a stroke joins or ends) are drawn large; plain symbols keep the usual size.
 		if (icons.length && !icons.every((o) => PICTURE_ICON.test(o.icon ?? ""))) menu.addClass("dc-pop-plain-icons");
 		for (const o of list) {
+			if (o.sep) menu.addSeparator();
+			if (o.heading) menu.addHeading(o.heading);
 			menu.addItem((i) => {
 				i.setTitle(o.label).setChecked(o.value === current).onClick(() => {
 					current = o.value;

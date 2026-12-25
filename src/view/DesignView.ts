@@ -141,6 +141,8 @@ export class DesignView extends TextFileView {
 	/** Keeps text layers that take their words from notes in step with them. */
 	readonly noteText: NoteTextSync;
 	private zoomLabel: HTMLElement | null = null;
+	/** Beside the zoom: sends away the agent characters on the canvas. */
+	private agentsClear: HTMLElement | null = null;
 	private panelEls: {
 		left: HTMLElement;
 		right: HTMLElement;
@@ -1438,6 +1440,11 @@ export class DesignView extends TextFileView {
 				s.agentTarget = t;
 				void this.plugin.saveSettings();
 			},
+			listOnly: () => !!s.askListOnly,
+			setListOnly: (on) => {
+				s.askListOnly = on || undefined;
+				void this.plugin.saveSettings();
+			},
 			author: () => this.plugin.commentAuthor(),
 			terminusProblem: () => {
 				if (!Platform.isDesktopApp) return { action: "Copy instead", why: "Agents can only be started in Terminus on desktop." };
@@ -1535,9 +1542,11 @@ export class DesignView extends TextFileView {
 				const menu = new PopMenu();
 				if (agent && this.plugin.terminalOf(agent.id))
 					menu.addItem((i) => i.setTitle("Show its terminal").setIcon("terminal-square").onClick(() => void this.plugin.showAgentTerminal(agent.id)));
+				menu.addItem((i) => i.setTitle("Dismiss").setDescription("It comes back if the agent works here again").setIcon("x").onClick(() => c.leave()));
 				menu.addItem((i) => i.setTitle("Hide agent characters").setHint("⇧⌘\\").setIcon("eye-off").onClick(() => void this.plugin.toggleAgentCompanion()));
 				menu.showAtMouseEvent(e);
 			});
+			c.onShownChange = () => this.updateAgentsClear();
 			entry = { c, world: null };
 			this.companions.set(key, entry);
 		} else if (!agent) entry.c.setName(agentName());
@@ -1790,6 +1799,27 @@ export class DesignView extends TextFileView {
 			void e;
 		});
 		this.updateZoomLabel();
+
+		const clear = stage.createEl("button", { cls: "dc-agents-clear is-hidden" });
+		this.agentsClear = clear;
+		clear.addEventListener("click", () => {
+			for (const { c } of this.companions.values()) c.leave();
+		});
+	}
+
+	/** Shows the Clear agents button while characters are on the canvas, just left of the zoom. */
+	private updateAgentsClear(): void {
+		const el = this.agentsClear;
+		if (!el) return;
+		const shown = [...this.companions.values()].filter(({ c }) => c.shown);
+		el.toggleClass("is-hidden", !shown.length);
+		if (!shown.length) return;
+		el.empty();
+		setIcon(el.createSpan({ cls: "dc-agents-clear-icon" }), "x");
+		el.createSpan({ text: shown.length > 1 ? `Clear ${shown.length} agents` : "Clear agent" });
+		setTooltip(el, "Send the agent characters away when their work is done. They come back if an agent works here again.");
+		const zoomWidth = this.zoomLabel?.offsetWidth ?? 48;
+		el.setCssProps({ "--dc-zoom-width": `${zoomWidth}px` });
 	}
 
 	/** Shows or hides the page map in every open design. */
@@ -1801,6 +1831,7 @@ export class DesignView extends TextFileView {
 
 	private updateZoomLabel(): void {
 		this.zoomLabel?.setText(`${Math.round(this.editor.camera.zoom * 100)}%`);
+		if (this.agentsClear && !this.agentsClear.hasClass("is-hidden")) this.agentsClear.setCssProps({ "--dc-zoom-width": `${this.zoomLabel?.offsetWidth ?? 48}px` });
 	}
 
 	// ------------------------------------------------------------ menus

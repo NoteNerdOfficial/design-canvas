@@ -42,6 +42,8 @@ export interface DesignCanvasSettings {
 	agentRequests?: Record<string, AgentRequest[]>;
 	/** Agent pins (requests waiting and sent) are hidden on the canvas. */
 	agentPinsHidden?: boolean;
+	/** The ask box keeps requests in the list instead of sending them. */
+	askListOnly?: boolean;
 	/** Where requests go: a new agent in Terminus (default) or a copied prompt. */
 	agentTarget?: RequestTarget;
 	/** How big the panels' contents are drawn; regular when unset. */
