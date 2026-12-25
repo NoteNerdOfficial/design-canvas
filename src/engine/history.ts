@@ -152,6 +152,8 @@ export function describeChange(was: DNode, now: DNode): string[] {
 			if (a.lineHeight !== b.lineHeight) out.push(`Line height ${a.lineHeight === null ? "auto" : px(a.lineHeight)} → ${b.lineHeight === null ? "auto" : px(b.lineHeight)}`);
 			if (a.letterSpacing !== b.letterSpacing) out.push(`Letter spacing ${px(a.letterSpacing)} → ${px(b.letterSpacing)}`);
 			if (a.align !== b.align) out.push(`Aligned ${a.align} → ${b.align}`);
+			const names = { italic: "Italic", valign: "Vertical alignment", case: "Case", decoration: "Decoration", list: "List", paragraphSpacing: "Paragraph spacing", paragraphIndent: "Paragraph indent", maxLines: "Line limit", balance: "Balanced lines", trim: "Vertical trim", features: "Font features", axes: "Font axes" } as const;
+			for (const k of Object.keys(names) as (keyof typeof names)[]) if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) out.push(`${names[k]} changed`);
 		} else out.push("Text style changed");
 	}
 	if (!same("layout")) {

@@ -3,7 +3,7 @@ import { Doc } from "./document";
 import { FrameCache } from "./frame-cache";
 import { Editor } from "./editor";
 import { Point, Rect, apply, rectCorners } from "./geometry";
-import { TextMeasurer, fontString, layoutNodeText } from "./text";
+import { TextMeasurer, layoutNodeText, lineLeft, paintText, textTop } from "./text";
 import { ImageSource, imageRect } from "./images";
 import { Measure } from "./snap";
 import { swapHandles } from "./swap";
@@ -217,30 +217,18 @@ function drawText(ctx: CanvasRenderingContext2D, n: DNode, measurer: TextMeasure
 	const style = n.textStyle;
 	if (!layout || !style) return;
 	const boxW = n.textResize === "width" ? layout.width : n.width;
+	const top = textTop(n, layout);
+	if (top) ctx.translate(0, top);
 	// Text too small to read is drawn as soft bars where its lines are: much faster, and looks the same.
 	if (style.fontSize * scale < 3) {
 		ctx.save();
 		ctx.globalAlpha *= 0.35;
 		ctx.fillStyle = color;
 		const barH = Math.max(style.fontSize * 0.55, 1 / scale);
-		layout.lines.forEach((line, i) => {
-			const w = Math.min(line.width, boxW);
-			const x = style.align === "left" ? 0 : style.align === "center" ? (boxW - w) / 2 : boxW - w;
-			ctx.fillRect(x, i * layout.lineHeight + (layout.lineHeight - barH) / 2, w, barH);
-		});
+		for (const line of layout.lines) ctx.fillRect(lineLeft(line, style, boxW), line.y + (layout.lineHeight - barH) / 2, Math.min(line.width, boxW), barH);
 		ctx.restore();
-		return;
-	}
-	ctx.font = fontString(style);
-	ctx.letterSpacing = `${style.letterSpacing}px`;
-	ctx.textBaseline = "middle";
-	ctx.fillStyle = color;
-	const boxWidth = n.textResize === "width" ? layout.width : n.width;
-	ctx.textAlign = style.align;
-	const x = style.align === "left" ? 0 : style.align === "center" ? boxWidth / 2 : boxWidth;
-	layout.lines.forEach((line, i) => {
-		ctx.fillText(line.text, x, i * layout.lineHeight + layout.lineHeight / 2);
-	});
+	} else paintText(ctx, layout, style, measurer, boxW, color);
+	if (top) ctx.translate(0, -top);
 }
 
 /** Icons: the drawing in the first visible solid fill's colour, scaled to fit the box. */

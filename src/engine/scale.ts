@@ -24,7 +24,8 @@ export function scaledStyle(n: DNode, k: number): Partial<DNode> {
 	}
 	if (n.textStyle) {
 		const t = n.textStyle;
-		patch.textStyle = { ...t, fontSize: r(t.fontSize), lineHeight: t.lineHeight === null ? null : r(t.lineHeight), letterSpacing: r(t.letterSpacing) };
+		patch.textStyle = { ...t, fontSize: r(t.fontSize), lineHeight: t.lineHeight === null ? null : r(t.lineHeight), letterSpacing: r(t.letterSpacing), ...(t.paragraphSpacing ? { paragraphSpacing: r(t.paragraphSpacing) } : {}), ...(t.paragraphIndent ? { paragraphIndent: r(t.paragraphIndent) } : {}) };
+		if (n.minHeight) patch.minHeight = r(n.minHeight);
 	}
 	if (n.layout) {
 		const p = n.layout.padding;

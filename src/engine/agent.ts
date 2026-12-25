@@ -1,3 +1,4 @@
+import { withText } from "./text-options";
 import { findDesignSystem, mergeDesignSystem } from "./design-systems";
 import { createInstance } from "./components";
 import { Doc, makeNode, newId } from "./document";
@@ -232,7 +233,7 @@ function applyProps(n: DNode, props: AgentProps, where: string, frameRef: (targe
 				continue;
 			case "textStyle": {
 				const base: TextStyle = n.textStyle ?? { fontFamily: "Inter", fontSize: 16, fontWeight: 400, lineHeight: null, letterSpacing: 0, align: "left" };
-				n.textStyle = { ...base, ...(value as Partial<TextStyle>) };
+				n.textStyle = withText(base, value as Partial<TextStyle>);
 				continue;
 			}
 			case "interaction":
@@ -586,6 +587,10 @@ export function summarize(ed: Editor, id: string, depth: number): Record<string,
 			if (n.textFrom) out.textFrom = n.textFrom;
 			const s = n.textStyle;
 			if (s) out.font = `${s.fontWeight} ${s.fontSize}px ${s.fontFamily}${s.align !== "left" ? ` ${s.align}` : ""}`;
+			if (s) {
+				const { fontFamily: _f, fontSize: _s, fontWeight: _w, lineHeight: _l, letterSpacing: _p, align: _a, ...extra } = s;
+				if (Object.keys(extra).length) out.textOptions = extra;
+			}
 		}
 		if (n.link) out.link = n.link;
 		if (n.textStyleId) out.textStyleName = sharedStyles(doc).find((x) => x.id === n.textStyleId)?.name ?? "(missing style)";

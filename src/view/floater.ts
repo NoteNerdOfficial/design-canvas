@@ -80,7 +80,8 @@ export class Floater {
 		const a = anchor.getBoundingClientRect();
 		// Beside the panel it came from: the properties panel, or the floating panel it was opened in.
 		const panel = (this.parent?.el ?? anchor.closest(".dc-props") ?? anchor).getBoundingClientRect();
-		const r = this.el.getBoundingClientRect();
+		// Its laid-out size: the opening animation scales what is on screen.
+		const r = { width: this.el.offsetWidth, height: this.el.offsetHeight };
 		const gap = 8;
 		let left: number;
 		let top: number;

@@ -2,6 +2,8 @@ import { HistoryView, VIEW_TYPE_HISTORY, openHistory } from "./view/HistoryView"
 import { Keymap, Menu, Notice, Platform, Plugin, TAbstractFile, WorkspaceLeaf, TFile, TFolder, normalizePath } from "obsidian";
 import { setIconProvider } from "./engine/icons";
 import { NewDesignModal } from "./view/new-design-modal";
+import { inFontFolder, loadCustomFonts, unloadCustomFonts } from "./view/fonts";
+import { dropFontCanvases } from "./engine/font-canvas";
 import { registerPanelIcons } from "./view/stroke-icons";
 import { AGENT_LIFETIME_MS, NoteDesignModal, TeamModal, type TeamHost, launchAgents, terminusApi } from "./team";
 import { BuildCodeModal } from "./build-code";
@@ -64,6 +66,7 @@ export default class DesignCanvasPlugin extends Plugin {
 		this.app.workspace.onLayoutReady(() => {
 			void this.restartMcp();
 			void this.reloadIcons();
+			void this.reloadFonts();
 			void offerWelcome(this);
 			void DesignGit.userName(this.app).then((name) => (this.gitName = name));
 			// Added once the workspace is ready, so a new icon joins the end of the ribbon like other plugins' icons.
@@ -71,7 +74,12 @@ export default class DesignCanvasPlugin extends Plugin {
 		});
 		// Icons added to, changed in or removed from the icon folder show up straight away.
 		let iconTimer = 0;
+		let fontTimer = 0;
 		const iconsChanged = (file: TAbstractFile, oldPath?: string) => {
+			if (inFontFolder(file, oldPath)) {
+				window.clearTimeout(fontTimer);
+				fontTimer = window.setTimeout(() => void this.reloadFonts(), 300);
+			}
 			if (!inIconFolder(file, oldPath)) return;
 			window.clearTimeout(iconTimer);
 			iconTimer = window.setTimeout(() => void this.reloadIcons(), 300);
@@ -283,6 +291,17 @@ export default class DesignCanvasPlugin extends Plugin {
 		});
 	}
 
+	/** Loads the font folder's fonts again and measures text in open designs with them. */
+	async reloadFonts(): Promise<void> {
+		await loadCustomFonts(this.app, this.settings.fontFolder, () => {
+			for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DESIGN)) {
+				if (!(leaf.view instanceof DesignView)) continue;
+				leaf.view.measurer.reset();
+				leaf.view.redraw();
+			}
+		});
+	}
+
 	/** Changes snapping or grid preferences, for every open design. */
 	async setViewOptions(patch: Partial<ViewOptions>): Promise<void> {
 		const v = this.settings.view;
@@ -365,6 +384,8 @@ export default class DesignCanvasPlugin extends Plugin {
 
 	onunload(): void {
 		setIconProvider(null);
+		unloadCustomFonts();
+		dropFontCanvases();
 		this.mcp?.stop();
 		// Menus live on the document body, outside any view.
 		closeMenus();

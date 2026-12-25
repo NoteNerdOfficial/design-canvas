@@ -201,6 +201,8 @@ export class Editor {
 	}
 
 	marquee: Rect | null = null;
+	/** Signs new sticky notes; none when it gives "". */
+	noteAuthor: (() => string) | null = null;
 	editingTextId: string | null = null;
 	snapToPixels = true;
 	/** Moving and resizing line up with other layers' edges and centres. */

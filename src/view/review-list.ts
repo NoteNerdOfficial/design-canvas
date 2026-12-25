@@ -1,13 +1,15 @@
-import { App, Notice, TFile, setIcon, setTooltip } from "obsidian";
+import { App, Component, Notice, TFile, setIcon, setTooltip } from "obsidian";
 import { deleteComment } from "../comments";
 import type { AgentRequest } from "../engine/agent-requests";
-import { unsigned } from "../engine/comment-text";
+import { plainWords, unsigned } from "../engine/comment-text";
 import type { Editor } from "../engine/editor";
 import { type ReviewTab, type Standing, inTab, reviewOrder } from "../engine/review";
 import type { NoteRef } from "../notes-context";
 import type { AgentRequests } from "./agent-requests";
 import { type CommentsLayer, avatar } from "./comments-layer";
+import { layerIcon } from "./layers";
 import { PopMenu } from "./popover";
+import { renderWords } from "./reply-text";
 
 export interface ReviewListHost {
 	comments(): CommentsLayer | null;
@@ -37,6 +39,9 @@ interface Item {
 	draft?: AgentRequest;
 }
 
+/** How much of an agent's answer the list shows at first; the style sheet has the same. */
+const ANSWER_HEIGHT = 160;
+
 const TABS: [ReviewTab, string][] = [["agents", "Agents"], ["people", "People"], ["all", "All"]];
 
 /**
@@ -50,6 +55,10 @@ export class ReviewList {
 	private root: HTMLElement | null = null;
 	private editingName = false;
 	private frame = 0;
+	/** Answers already drawn, so drawing the list again doesn't flicker. */
+	private readonly answers = new Map<string, { text: string; el: HTMLElement; owner: Component }>();
+	/** Long answers opened out. */
+	private readonly whole = new Set<string>();
 
 	constructor(
 		private readonly app: App,
@@ -59,6 +68,8 @@ export class ReviewList {
 
 	dispose(): void {
 		window.cancelAnimationFrame(this.frame);
+		for (const a of this.answers.values()) a.owner.unload();
+		this.answers.clear();
 	}
 
 	render(el: HTMLElement): void {
@@ -223,6 +234,43 @@ export class ReviewList {
 		});
 	}
 
+	/** An agent's answer, formatted. A long one shows its start, and opens out in place from its bar. */
+	private answer(parent: HTMLElement, bar: HTMLElement, ref: NoteRef, text: string): void {
+		let a = this.answers.get(ref.path);
+		if (a?.text !== text) {
+			a?.owner.unload();
+			a = { text, el: createDiv({ cls: "dc-co-answer" }), owner: new Component() };
+			a.owner.load();
+			this.answers.set(ref.path, a);
+			renderWords(this.app, a.el, text, ref.path, a.owner);
+		}
+		const el = a.el;
+		parent.appendChild(el);
+		const more = bar.createEl("button", { cls: "dc-co-pill dc-co-answer-more is-hidden", attr: { "data-key": `more-${ref.path}` } });
+		const fit = () => {
+			const open = this.whole.has(ref.path);
+			el.toggleClass("is-open", open);
+			// Not worth folding for a line or two.
+			const long = el.scrollHeight > ANSWER_HEIGHT + 40;
+			el.toggleClass("is-cut", long && !open);
+			more.toggleClass("is-hidden", !long);
+			more.empty();
+			setIcon(more.createSpan({ cls: "dc-co-btn-icon" }), open ? "chevron-up" : "chevron-down");
+			more.createSpan({ text: open ? "Less" : "More" });
+			setTooltip(more, open ? "Show only the start" : "Show the whole answer");
+			more.setAttr("aria-expanded", String(open));
+		};
+		more.addEventListener("click", (e) => {
+			e.stopPropagation();
+			if (!this.whole.delete(ref.path)) this.whole.add(ref.path);
+			fit();
+		});
+		// Its height changes as it is drawn, as images load and as the panel is resized.
+		const watch = new ResizeObserver(() => (el.isConnected && more.isConnected ? fit() : watch.disconnect()));
+		watch.observe(el);
+		fit();
+	}
+
 	private row(list: HTMLElement, i: Item): void {
 		const { ref, draft } = i;
 		const c = this.host.comments();
@@ -232,24 +280,56 @@ export class ReviewList {
 		const last = ref && !waiting ? c?.last(ref) : null;
 		const me = this.host.author().name;
 		const who = last?.author ?? (last?.agent ? "Agent" : waiting ? me || "You" : unsigned(me));
-		const layer = ref ? ref.layerName : draft?.about.map((id) => this.editor.doc.get(id)?.name).find(Boolean);
 		const open = () => (waiting ? r?.edit(waiting.id) : ref && c?.reveal(ref.path));
 
 		const row = list.createDiv({ cls: "dc-co-row", attr: { tabindex: "0", role: "button", "data-standing": i.standing, "data-key": i.id } });
 		if (i.standing === "done") row.dataset.resolved = "";
-		avatar(row, who, last?.agent).toggleClass("is-agent", !!last?.agent);
-		const main = row.createDiv({ cls: "dc-co-row-main" });
-		const meta = main.createDiv({ cls: "dc-co-meta" });
-		meta.createSpan({ cls: "dc-co-author", text: who });
+		// Its thread is open on the canvas.
+		if (ref && c?.opened === ref.path) row.addClass("is-open");
+		// Its pin leads, as on the canvas, then the layer it is on. The pin is the row's only badge.
+		const top = row.createDiv({ cls: "dc-co-row-top" });
+		top.createSpan({ cls: "dc-co-num", text: String(i.n) });
+		const layerId = ref ? ref.layerId : draft?.about.find((id) => this.editor.doc.get(id));
+		const node = layerId ? this.editor.doc.get(layerId) : undefined;
+		const on = top.createSpan({ cls: "dc-co-on" });
+		setIcon(on.createSpan({ cls: "dc-co-on-icon" }), node ? layerIcon(node) : "circle-off");
+		on.createSpan({ cls: "dc-co-on-text", text: node?.name ?? "Deleted layer" });
+		if (ref?.priority) top.createSpan({ cls: "dc-co-row-pri", text: ref.priority[0].toUpperCase() + ref.priority.slice(1), attr: { "data-level": ref.priority } });
 		const when = window.moment(i.at);
-		meta.createSpan({ cls: "dc-co-time", text: when.isSame(window.moment(), "day") ? when.format("HH:mm") : when.format("D MMM") });
-		main.createDiv({ cls: "dc-co-row-text", text: last?.text || (waiting && r ? r.textOf(waiting) : ref?.title.replace(/^.*? - /, "")) || "" });
-		const foot = main.createDiv({ cls: "dc-co-row-foot" });
-		foot.createSpan({ cls: "dc-co-num", text: String(i.n) });
-		foot.createSpan({ cls: "dc-co-on-name", text: layer ?? "Removed layer" });
-		const says = { yours: i.agents ? "Agent replied" : "", ready: "Not sent", waiting: i.agents ? "With an agent" : "Waiting for a reply", done: "" }[i.standing];
-		if (says) foot.createSpan({ cls: "dc-co-standing", text: says });
-		if (ref?.priority) foot.createSpan({ cls: "dc-co-row-pri", text: ref.priority[0].toUpperCase() + ref.priority.slice(1), attr: { "data-level": ref.priority } });
+		top.createSpan({ cls: "dc-co-time", text: when.isSame(window.moment(), "day") ? when.format("HH:mm") : when.format("D MMM") });
+
+		if (ref && c && last?.agent && i.standing === "yours") {
+			const asked = plainWords(c.asked(ref));
+			if (asked) row.createDiv({ cls: "dc-co-asked", text: asked });
+			// The answer in a well, with what you can do about it in its bar, as in the box for asking.
+			const well = row.createDiv({ cls: "dc-co-well" });
+			const meta = well.createDiv({ cls: "dc-co-meta" });
+			avatar(meta, who, true).addClass("is-agent");
+			meta.createSpan({ cls: "dc-co-author", text: who });
+			const bar = createDiv({ cls: "dc-ask-bar" });
+			this.answer(well, bar, ref, last.text);
+			well.appendChild(bar);
+			bar.createDiv({ cls: "dc-ask-grow" });
+			const act = (icon: string, label: string, main: boolean, run: () => void) => {
+				const b = bar.createEl("button", { cls: `dc-co-pill${main ? " is-main" : ""}`, attr: { "data-key": `${label}-${i.id}` } });
+				setIcon(b.createSpan({ cls: "dc-co-btn-icon" }), icon);
+				b.createSpan({ text: label });
+				b.addEventListener("click", (e) => {
+					e.stopPropagation();
+					run();
+				});
+			};
+			act("check", "Resolve", false, () => void c.resolve(ref.path, true));
+			act("reply", "Reply", true, () => c.reveal(ref.path, true));
+		} else {
+			const said = row.createDiv({ cls: "dc-co-row-text" });
+			said.setText(plainWords(last?.text || (waiting && r ? r.textOf(waiting) : ref?.title.replace(/^.*? - /, "")) || ""));
+			// Who said it, unless it was you, goes with where it stands: a name in front of the words reads as part of them.
+			const name = who === "No name" ? "someone" : who;
+			const from = who === (me || "You") ? "" : last?.date ? `${name[0].toUpperCase()}${name.slice(1)} replied` : `From ${name}`;
+			const says = { yours: from, ready: "Not sent", waiting: i.agents ? "With an agent" : "Waiting for a reply", done: from }[i.standing];
+			if (says) row.createDiv({ cls: "dc-co-standing", text: says });
+		}
 		if (waiting) this.iconButton(row, "x", ref ? "Don't send this" : "Delete this request", () => r?.remove(waiting.id), "dc-co-row-x");
 
 		row.addEventListener("click", open);

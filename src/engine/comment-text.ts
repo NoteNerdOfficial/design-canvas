@@ -61,10 +61,12 @@ export function parseThread(content: string): CommentThread {
 	const replies: CommentReply[] = [];
 	if (at >= 0) {
 		for (const line of body.slice(at + REPLIES.length).split("\n")) {
-			const m = /^- \*\*(.+?)\*\*(?:, \*\*(.+?)\*\*)?:\s?(.*)$/.exec(line.trim());
+			const m = /^- \*\*(\d{4}-\d{2}-\d{2}.*?)\*\*(?:, \*\*(.+?)\*\*)?:\s?(.*)$/.exec(line.trimEnd());
 			if (m) replies.push(m[2] ? { date: m[1], author: m[2], text: m[3] } : { date: m[1], text: m[3] });
-			else if (line.trim() && replies.length) replies[replies.length - 1].text += `\n${line.trim()}`;
+			// The rest of a reply is indented under its first line.
+			else if (replies.length) replies[replies.length - 1].text += `\n${line.replace(/^(\t| {1,2})/, "").trimEnd()}`;
 		}
+		for (const r of replies) r.text = r.text.trim();
 	}
 	return { text, replies };
 }
@@ -72,7 +74,10 @@ export function parseThread(content: string): CommentThread {
 /** The note's text with a reply added at the end of its Replies list. */
 export function addReply(content: string, date: string, text: string, author?: string): string {
 	const who = author ? `, **${author.replace(/\*/g, "")}**` : "";
-	const line = `- **${date}**${who}: ${text.trim().replace(/\n+/g, " ")}`;
+	// Its lines stay, indented so they belong to the list item; a list, heading or code block starts on a line of its own.
+	const words = text.trim().replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").split("\n");
+	const first = /^\s*([-*+>|#]|\d+[.)]\s|```)/.test(words[0]) && !/^\*\*?\S/.test(words[0]) ? "" : ` ${words.shift() ?? ""}`;
+	const line = [`- **${date}**${who}:${first}`, ...words.map((l) => (l.trim() ? `  ${l.trimEnd()}` : ""))].join("\n");
 	const trimmed = content.replace(/\s+$/, "");
 	return trimmed.includes(REPLIES) ? `${trimmed}\n${line}\n` : `${trimmed}\n\n${REPLIES}\n\n${line}\n`;
 }
@@ -92,4 +97,33 @@ export function commentTitle(frame: string, text: string): string {
  */
 export function unsigned(me: string): string {
 	return me ? "No name" : "You";
+}
+
+/**
+ * A reply ready to show as formatted text. Replies used to be saved on one
+ * line, which ran headings and lists together ("**Size** - Wide: 20 - Tall:
+ * 40"); those get their lines back.
+ */
+export function layOut(text: string): string {
+	if (text.includes("\n") || !/\*\*[^*]+\*\* - /.test(text)) return text;
+	const at = text.search(/\*\*[^*]+\*\* - /);
+	const rest = text
+		.slice(at)
+		.replace(/\s*(\*\*[^*]+\*\*) - /g, "\n\n$1\n\n- ")
+		.replace(/ - /g, "\n- ");
+	return `${text.slice(0, at).trim()}${rest}`.trim();
+}
+
+/** The words alone, on one line, for where there is no room for formatting. */
+export function plainWords(text: string): string {
+	return text
+		.replace(/```\w*\n?/g, "")
+		.replace(/!\[\[[^\]]*\]\]/g, "")
+		.replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, "$1")
+		.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+		.replace(/\n\s*(?:[-*+]|\d+[.)])\s+/g, " · ")
+		.replace(/^\s*(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, "")
+		.replace(/(\*\*|__|`)/g, "")
+		.replace(/\s+/g, " ")
+		.trim();
 }

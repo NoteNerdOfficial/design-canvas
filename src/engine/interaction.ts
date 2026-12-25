@@ -86,6 +86,10 @@ export interface InteractionHost {
 	openNotes?(id: string): void;
 }
 
+/** A sticky note's card and writing. */
+const NOTE_COLOR = "#b1b9ce";
+const NOTE_INK = "#23283a";
+
 /** Turns pointer and wheel input on the canvas into editor commands. */
 export class Interaction {
 	readonly text: TextEditOverlay;
@@ -784,7 +788,7 @@ export class Interaction {
 		}
 		let a = d.start;
 		let b = world;
-		if (e.shiftKey) {
+		if (e.shiftKey || d.tool === "note") {
 			const s = Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y));
 			b = { x: a.x + Math.sign(b.x - a.x || 1) * s, y: a.y + Math.sign(b.y - a.y || 1) * s };
 		}
@@ -798,6 +802,7 @@ export class Interaction {
 		ed.transact("Create", (tx) => {
 			const patch: Partial<DNode> = { width: Math.max(1, r.width), height: Math.max(1, r.height) };
 			if (d.type === "text") patch.textResize = "height";
+			if (d.tool === "note") patch.minHeight = patch.height;
 			tx.update(id, patch);
 			ed.placeAt(tx, id, { x: r.x, y: r.y });
 			ed.fitText(tx, id);
@@ -819,23 +824,34 @@ export class Interaction {
 		if (tool === "star") Object.assign(node, { name: "Star", pointCount: 5, innerRadius: 0.4 });
 		if (tool === "arrow") Object.assign(node, { name: "Arrow", lineEnd: "arrow" });
 		if (tool === "note") {
-			// A sticky note: a warm card that grows with its text.
+			// A sticky note: a square card, signed at the bottom, that grows when its text needs more room.
+			const side = Math.max(size.x, 80);
 			Object.assign(node, {
 				name: ed.nextName("Note"),
-				fills: [{ type: "solid", color: "#fde68a", opacity: 1, visible: true }],
-				cornerRadius: 6,
+				width: side,
+				height: side,
+				minHeight: side,
+				fills: [{ type: "solid", color: NOTE_COLOR, opacity: 1, visible: true }],
+				cornerRadius: 2,
 				clipsContent: false,
-				layout: { direction: "vertical", gap: 8, padding: { top: 16, right: 16, bottom: 16, left: 16 }, justify: "start", align: "start" },
+				layout: { direction: "vertical", gap: 16, padding: { top: 20, right: 20, bottom: 18, left: 20 }, justify: "space-between", align: "start" },
 				sizing: { h: "fixed", v: "hug" },
-				effects: [{ type: "drop-shadow", x: 0, y: 2, blur: 8, color: "#000000", opacity: 0.12, visible: true }],
+				effects: [{ type: "drop-shadow", x: 0, y: 8, blur: 24, color: "#000000", opacity: 0.22, visible: true }],
 			});
 		}
 		tx.insert(node, parent.id);
 		if (tool === "note") {
 			const text = makeNode("text", { name: "Text", textResize: "height", sizing: { h: "fill", v: "hug" } });
-			text.fills = [{ type: "solid", color: "#3f3416", opacity: 1, visible: true }];
-			if (text.textStyle) text.textStyle = { ...text.textStyle, fontSize: 14, lineHeight: 20 };
+			text.fills = [{ type: "solid", color: NOTE_INK, opacity: 1, visible: true }];
+			if (text.textStyle) text.textStyle = { ...text.textStyle, fontSize: 16, lineHeight: 24 };
 			tx.insert(text, node.id);
+			const author = ed.noteAuthor?.().trim();
+			if (author) {
+				const by = makeNode("text", { name: "Author", text: author, textResize: "height", sizing: { h: "fill", v: "hug" } });
+				by.fills = [{ type: "solid", color: NOTE_INK, opacity: 0.7, visible: true }];
+				if (by.textStyle) by.textStyle = { ...by.textStyle, fontSize: 12, lineHeight: 16 };
+				tx.insert(by, node.id);
+			}
 		}
 		const p = ed.snapStep ? { x: ed.snapValue(at.x), y: ed.snapValue(at.y) } : at;
 		ed.placeAt(tx, node.id, p);
@@ -932,7 +948,7 @@ export class Interaction {
 				let id = d.id;
 				if (!id) {
 					// A click without a drag makes a default-sized layer.
-					const size = d.type === "text" ? { x: 1, y: 1 } : d.type === "line" ? { x: 100, y: 0 } : d.tool === "note" ? { x: 200, y: 120 } : d.type === "icon" ? { x: 24, y: 24 } : { x: 100, y: 100 };
+					const size = d.type === "text" ? { x: 1, y: 1 } : d.type === "line" ? { x: 100, y: 0 } : d.tool === "note" ? { x: 240, y: 240 } : d.type === "icon" ? { x: 24, y: 24 } : { x: 100, y: 100 };
 					id = this.insertNew(d.tool, d.start, size);
 					if (d.type === "text") ed.transact("Create", (tx) => ed.fitText(tx, id as string));
 				}
@@ -941,7 +957,7 @@ export class Interaction {
 				if (note) {
 					// Type into a new note straight away; an empty one is taken back out.
 					ed.transact("Create", (tx) => ed.fitText(tx, note));
-					this.text.start(note, true);
+					this.text.start(note, true, true, "Type anything");
 				} else if (d.type === "text") {
 					this.text.start(id, true);
 				} else {

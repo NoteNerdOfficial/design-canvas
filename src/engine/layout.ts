@@ -106,7 +106,7 @@ export class LayoutEngine {
 			const cross = kids.reduce((m, k) => Math.max(m, horizontal ? k.h : k.w), 0);
 			const hugW = (horizontal ? main : cross) + l.padding.left + l.padding.right;
 			const hugH = (horizontal ? cross : main) + l.padding.top + l.padding.bottom;
-			size = { w: sizing.h === "hug" ? hugW : n.width, h: sizing.v === "hug" ? hugH : n.height };
+			size = { w: sizing.h === "hug" ? hugW : n.width, h: sizing.v === "hug" ? Math.max(hugH, n.minHeight ?? 0) : n.height };
 		}
 		this.measured.set(n.id, size);
 		return size;

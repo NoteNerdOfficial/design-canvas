@@ -1,3 +1,4 @@
+import { axesCss, featureCss } from "./text-options";
 import { measureBetween } from "./snap";
 import { toCode } from "./code";
 import type { Doc } from "./document";
@@ -80,6 +81,15 @@ export function inspect(doc: Doc, id: string): InspectGroup[] {
 		);
 		if (t.letterSpacing) rows.push({ label: "Letter spacing", value: px(t.letterSpacing) });
 		if (t.align !== "left") rows.push({ label: "Align", value: t.align });
+		if (t.italic) rows.push({ label: "Slope", value: "italic" });
+		if (t.case) rows.push({ label: "Case", value: t.case });
+		if (t.decoration) rows.push({ label: "Decoration", value: t.decoration });
+		if (t.list) rows.push({ label: "List", value: t.list === "number" ? "numbered" : "bulleted" });
+		if (t.paragraphSpacing) rows.push({ label: "Paragraph gap", value: px(t.paragraphSpacing) });
+		if (t.paragraphIndent) rows.push({ label: "First line in", value: px(t.paragraphIndent) });
+		if (t.maxLines !== undefined) rows.push({ label: "Cut off", value: t.maxLines ? `after ${t.maxLines} lines` : "at the box" });
+		if (t.features) rows.push({ label: "Features", value: featureCss(t) });
+		if (t.axes) rows.push({ label: "Axes", value: axesCss(t) });
 		rows.push({ label: "Text", value: n.text ?? "" });
 		groups.push({ title: "Text", rows });
 	}

@@ -43,6 +43,8 @@ Build a part once and reuse it: edit the main component and every instance follo
 
 - Components, instances with overrides, and variants. The **Assets** tab shows each one as a preview card; rest on a card to see it larger, then drag it onto the canvas to place an instance
 - Variables and tokens with light and dark modes, and dozens of starter design systems
+- **Agents' answers where you can see them**: Review shows each answer in full, formatted, under what you asked; a new one shows beside its pin, or as a notice when you are elsewhere. Reply to a new agent or to any Claude session open in Terminus
+- **Typography**: search every font on your computer, or add your own font files to the vault; set case, decoration, lists, paragraph spacing, truncation, vertical trim and balanced lines; turn on the features a font has, such as tabular numbers and stylistic sets, by name; and move a variable font's axes
 - **Select matching…** (right-click a layer, or the command) selects every layer on the page with the same fill, stroke, font, style, component, kind or name; **Rename layers…** renames a selection together with a pattern such as `Card $n`, or find and replace, with a preview
 - Shared text and effect styles: save a heading or a card shadow once, apply it from the Text or Effects menu or the Assets tab, and update every layer that uses it in one go
 - Icon sets you can download or import

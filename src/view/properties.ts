@@ -10,7 +10,7 @@ import { openVariablePicker } from "./variable-picker";
 import { hasLayout, sizingOf } from "../engine/layout";
 import { apply } from "../engine/geometry";
 import { describeFrom } from "./copy-link";
-import { AutoLayout, BLEND_MODES, BlendMode, BooleanOp, VariableType, DNode, BackgroundBlur, DropShadow, Effect, InnerShadow, GradientPaint, HConstraint, VConstraint, ImagePaint, ImageScaleMode, LayerBlur, LayoutAlign, LayoutDirection, Paint, ShaderEffect, ShaderPaint, ShaderPlay, SizingMode, Stroke, StrokeAlign, StrokeCap, StrokeJoin, StrokeStyle, TextFrom, TextResize, TextStyle, Interaction, OverlayPosition, Easing, TransitionType, Direction, Trigger } from "../engine/types";
+import { AutoLayout, BLEND_MODES, BlendMode, BooleanOp, VariableType, DNode, BackgroundBlur, DropShadow, Effect, InnerShadow, GradientPaint, HConstraint, VConstraint, ImagePaint, ImageScaleMode, LayerBlur, LayoutAlign, LayoutDirection, Paint, ShaderEffect, ShaderPaint, ShaderPlay, SizingMode, Stroke, StrokeAlign, StrokeCap, StrokeJoin, StrokeStyle, TextFrom, TextStyle, Interaction, OverlayPosition, Easing, TransitionType, Direction, Trigger } from "../engine/types";
 import { ACTIONS, EASINGS, TRANSITION_TYPES, TRIGGERS, easingFn, flowFrames, prototypeIssues, flowsOf, interactionsOf, setInteractions, topFrameOf, transitionOf, overlayOf } from "../engine/prototype";
 import { applyStyle, createStyle, deleteStyle, detachStyle, findStyle, matchesStyle, nextStyleName, renameStyle, resetToStyle, sharedStyles, styleIdOf, updateStyleFrom, type StyleKind } from "../engine/styles";
 import { promptName } from "./prompt";
@@ -20,6 +20,10 @@ import { gradientCss, shaderFallbackCss, sortedStops } from "../engine/paint";
 import { BUILTIN_EFFECTS, BUILTIN_SHADERS, builtinEffect, builtinShader, defaultEffect, defaultShader, isShaderFile, shaderBody, shaderParams, shaderRunner } from "../engine/shader";
 import { Field, colorField, colorFieldDefaults, formatNumber, iconButton, numberField, segmented } from "./fields";
 import { Floater } from "./floater";
+import { openFontPicker } from "./font-picker";
+import { familyFaces } from "./fonts";
+import { TypePanel } from "./type-panel";
+import { withText } from "../engine/text-options";
 import { colorPicker } from "./color-picker";
 import { topColors } from "../engine/color";
 import { defaultDash, isOpenOutline, parseDash, strokeAlign, strokeCap, strokeJoin } from "../engine/stroke";
@@ -253,7 +257,6 @@ function segmentedWide<T extends string>(parent: HTMLElement, options: { value: 
 	return f;
 }
 
-const FONT_SUGGESTIONS = ["Inter", "system-ui", "Helvetica Neue", "Arial", "Georgia", "Times New Roman", "Menlo", "SF Pro Display", "Roboto", "Segoe UI"];
 const WEIGHTS: [number, string][] = [
 	[100, "Thin"],
 	[200, "Extra light"],
@@ -1573,7 +1576,7 @@ export class PropertiesPanel {
 	 * The shared style the selection uses: pick one, make one from this layer,
 	 * or, once the layer differs from its style, update the style or reset.
 	 */
-	private styleRow(body: HTMLElement, kind: StyleKind): void {
+	private styleRow(body: HTMLElement, kind: StyleKind, opener?: HTMLElement): void {
 		const ed = this.editor;
 		const row = body.createDiv({ cls: "dc-style-row" });
 		const btn = row.createEl("button", { cls: "dc-dropdown dc-grow dc-style-pick", attr: { "aria-label": kind === "text" ? "Text style" : "Effect style" } });
@@ -1587,8 +1590,7 @@ export class PropertiesPanel {
 			const style = id ? findStyle(ed.doc, id) : undefined;
 			return { nodes, id, style, differs: !!style && nodes.some((n) => !matchesStyle(n, style)) };
 		};
-		btn.addEventListener("click", (e) => {
-			e.preventDefault();
+		const open = (at: HTMLElement) => {
 			const { nodes, id, style, differs } = state();
 			const ids = nodes.map((n) => n.id);
 			const menu = new PopMenu();
@@ -1630,10 +1632,15 @@ export class PropertiesPanel {
 				menu.addItem((i) => i.setTitle("Detach from style").setIcon("unlink").onClick(() => detachStyle(ed, ids, kind)));
 				menu.addItem((i) => i.setTitle(`Delete ${style.name}`).setIcon("trash-2").onClick(() => deleteStyle(ed, style.id)));
 			}
-			btn.addClass("is-open");
-			menu.onClose(() => btn.removeClass("is-open"));
-			menu.showAt(btn, "below", true);
-		});
+			at.addClass("is-open");
+			menu.onClose(() => at.removeClass("is-open"));
+			menu.showAt(at, "below", at === btn);
+		};
+		for (const el of opener ? [btn, opener] : [btn])
+			el.addEventListener("click", (e) => {
+				e.preventDefault();
+				open(el);
+			});
 		const f: Field = {
 			el: row,
 			update: () => {
@@ -1641,6 +1648,8 @@ export class PropertiesPanel {
 				label.setText(id === null ? "Mixed styles" : style ? style.name : kind === "text" ? "No text style" : "No effect style");
 				label.toggleClass("is-mixed", !style);
 				changed.toggle(differs);
+				// With a button in the header, the row is only there to say which style is used.
+				if (opener) return void row.toggle(!!style || id === null);
 				row.toggle(!!style || id === null || sharedStyles(ed.doc, kind).length > 0 || (kind === "text" ? nodes.length === 1 : nodes.length === 1 && nodes[0].effects.length > 0));
 			},
 		};
@@ -2121,82 +2130,108 @@ export class PropertiesPanel {
 
 	private renderText(nodes: DNode[]): void {
 		const ed = this.editor;
-		const body = this.section("Text");
-		this.styleRow(body, "text");
-		const style = <K extends keyof TextStyle>(k: K) => common(this.nodes(), (n) => (n.textStyle as TextStyle)[k]);
-		const setStyle = <K extends keyof TextStyle>(k: K, v: TextStyle[K], key: string) =>
-			this.edit((n) => {
-				if (n.textStyle) n.textStyle = { ...n.textStyle, [k]: v };
-			}, key);
-
-		// Font family with suggestions.
-		const famRow = body.createDiv({ cls: "dc-row" });
-		const fam = famRow.createEl("input", { type: "text", cls: "dc-text-input dc-grow" });
-		const listId = `dc-fonts-${Math.random().toString(36).slice(2)}`;
-		fam.setAttr("list", listId);
-		const dl = famRow.createEl("datalist");
-		dl.id = listId;
-		for (const f of FONT_SUGGESTIONS) dl.createEl("option", { value: f });
-		const famField: Field = {
-			el: famRow,
-			update: () => {
-				if (document.activeElement === fam) return;
-				const v = style("fontFamily");
-				fam.value = v ?? "";
-				fam.placeholder = v === null ? "Mixed" : "Font";
-			},
-		};
-		fam.addEventListener("keydown", (e) => {
-			e.stopPropagation();
-			if (e.key === "Enter") fam.blur();
+		let styles: HTMLElement | undefined;
+		const body = this.section("Typography", (h) => {
+			styles = iconButton(h, "dc-styles", "Text styles", () => undefined);
 		});
-		fam.addEventListener("change", () => fam.value.trim() && setStyle("fontFamily", fam.value.trim(), "font"));
-		famField.update();
-		this.add(famField);
+		this.styleRow(body, "text", styles);
+		const style = <K extends keyof TextStyle>(k: K) => common(this.nodes(), (n) => (n.textStyle as TextStyle)[k]);
+		const patchStyle = (patch: Partial<Record<keyof TextStyle, unknown>>, key: string) =>
+			this.edit((n) => {
+				if (n.textStyle) n.textStyle = withText(n.textStyle, patch);
+			}, key);
+		const setStyle = <K extends keyof TextStyle>(k: K, v: TextStyle[K], key: string) => patchStyle({ [k]: v }, key);
+
+		// The font, chosen from a searchable list.
+		const fam = body.createEl("button", { cls: "dc-dropdown dc-font-button", attr: { "aria-label": "Font", "aria-haspopup": "dialog" } });
+		const famName = fam.createSpan({ cls: "dc-dropdown-label" });
+		setIcon(fam.createSpan({ cls: "dc-dropdown-chevron" }), "chevron-down");
+		let picker: Floater | null = null;
+		fam.addEventListener("click", () => {
+			if (picker?.isOpen) return picker.close();
+			fam.addClass("is-open");
+			// Features and axes belong to one font; another has its own.
+			picker = openFontPicker(fam, style("fontFamily"), (f) => patchStyle(f === style("fontFamily") ? {} : { fontFamily: f, features: undefined, axes: undefined }, "font"));
+			picker.onClosed(() => fam.removeClass("is-open"));
+		});
 
 		const row2 = body.createDiv({ cls: "dc-grid2" });
-		const weight = dropdown<string>(row2, WEIGHTS.map(([w, label]) => ({ value: String(w), label, hint: String(w) })), (v) => setStyle("fontWeight", Number(v), "weight"), { title: "Font weight" });
-		const weightField: Field = {
-			el: weight.el,
-			update: () => {
-				const v = style("fontWeight");
-				weight.set(v === null ? null : String(v));
-			},
+		const weightValue = (w: number, italic: boolean) => `${w}${italic ? "i" : ""}`;
+		const weight = dropdown<string>(row2, [], (v) => patchStyle({ fontWeight: parseInt(v, 10), italic: v.endsWith("i") || undefined }, "weight"), { title: "Font weight" });
+		let listed = "";
+		const listWeights = (faces: { weight: number; italic: boolean }[] | null) => {
+			// Weights set along a variable axis sit between the named ones; the current one is always listed.
+			const now = this.nodes().map((n) => n.textStyle).filter((t): t is TextStyle => !!t);
+			const all = [...(faces ?? WEIGHTS.flatMap(([w]) => [{ weight: w, italic: false }, { weight: w, italic: true }])), ...now.map((t) => ({ weight: t.fontWeight, italic: !!t.italic }))];
+			const seen = new Set<string>();
+			const options = all
+				.filter((f) => !seen.has(weightValue(f.weight, f.italic)) && seen.add(weightValue(f.weight, f.italic)))
+				.sort((a, b) => Number(a.italic) - Number(b.italic) || a.weight - b.weight)
+				.map((f) => {
+					const name = WEIGHTS.find(([w]) => w === f.weight)?.[1] ?? String(f.weight);
+					return { value: weightValue(f.weight, f.italic), label: f.italic ? (f.weight === 400 ? "Italic" : `${name} italic`) : name, hint: String(f.weight) };
+				});
+			const firstItalic = options.findIndex((o) => o.value.endsWith("i"));
+			weight.setOptions(options.map((o, i) => ({ ...o, sep: i > 0 && i === firstItalic })));
 		};
-		weightField.update();
-		this.add(weightField);
+		let faces: { weight: number; italic: boolean }[] | null = null;
+		this.add({
+			el: fam,
+			update: () => {
+				const v = style("fontFamily");
+				famName.setText(v === null ? "Mixed" : v === "system-ui" ? "System font" : v);
+				famName.toggleClass("is-mixed", v === null);
+				if (v !== listed) {
+					listed = v ?? "";
+					faces = null;
+					if (v)
+						void familyFaces(v).then((f) => {
+							if (listed !== v) return;
+							faces = f;
+							setWeight();
+						});
+				}
+			},
+		}).update();
+		const setWeight = () => {
+			listWeights(faces);
+			const w = style("fontWeight");
+			const i = common(this.nodes(), (n) => !!n.textStyle?.italic);
+			weight.set(w === null || i === null ? null : weightValue(w, i));
+		};
+		this.add({ el: weight.el, update: setWeight }).update();
 		this.add(numberField(row2, ed, { label: "icon:a-large-small", tooltip: "Font size", min: 1, get: () => style("fontSize"), set: (v) => setStyle("fontSize", v, "size") }));
 
 		const grid = body.createDiv({ cls: "dc-grid2" });
-		const lh = numberField(grid, ed, {
-			label: "icon:baseline",
+		const labelled = (parent: HTMLElement, text: string) => {
+			const cell = parent.createDiv({ cls: "dc-labelled" });
+			cell.createDiv({ cls: "dc-field-label", text });
+			return cell;
+		};
+		const lh = numberField(labelled(grid, "Line height"), ed, {
+			label: "icon:dc-line-height",
 			tooltip: "Line height (empty for auto)",
 			min: 0,
-			get: () => {
-				const v = style("lineHeight");
-				return v === null ? null : v;
-			},
+			get: () => style("lineHeight"),
 			set: (v) => setStyle("lineHeight", v, "lh"),
 		});
 		const lhInput = lh.el.querySelector("input");
 		const baseUpdate = lh.update.bind(lh);
 		lh.update = () => {
 			baseUpdate();
-			if (lhInput && document.activeElement !== lhInput && common(this.nodes(), (n) => n.textStyle?.lineHeight ?? null) === null) {
-				lhInput.placeholder = "Auto";
-			}
+			if (lhInput && document.activeElement !== lhInput && this.nodes().every((n) => (n.textStyle?.lineHeight ?? null) === null)) lhInput.placeholder = "Auto";
 		};
 		lhInput?.addEventListener("keydown", (e) => {
 			if (e.key === "Enter" && lhInput.value.trim() === "") setStyle("lineHeight", null, "lh");
 		});
 		lh.update();
 		this.add(lh);
-		this.add(numberField(grid, ed, { label: "icon:space", tooltip: "Letter spacing", get: () => style("letterSpacing"), set: (v) => setStyle("letterSpacing", v, "ls"), step: 0.1 }));
+		this.add(numberField(labelled(grid, "Letter spacing"), ed, { label: "icon:dc-letter-spacing", tooltip: "Letter spacing", get: () => style("letterSpacing"), set: (v) => setStyle("letterSpacing", v, "ls"), step: 0.1 }));
 
-		const row3 = body.createDiv({ cls: "dc-row dc-row-split" });
+		const align = labelled(body, "Alignment").createDiv({ cls: "dc-type-align" });
 		this.add(
 			segmented(
-				row3,
+				align,
 				[
 					{ value: "left", icon: "align-left", tooltip: "Align left" },
 					{ value: "center", icon: "align-center", tooltip: "Align centre" },
@@ -2207,17 +2242,40 @@ export class PropertiesPanel {
 			),
 		);
 		this.add(
-			segmented<TextResize>(
-				row3,
+			segmented<"top" | "middle" | "bottom">(
+				align,
 				[
-					{ value: "width", icon: "move-horizontal", tooltip: "Auto width" },
-					{ value: "height", icon: "move-vertical", tooltip: "Auto height" },
-					{ value: "fixed", icon: "maximize", tooltip: "Fixed size" },
+					{ value: "top", icon: "arrow-up-to-line", tooltip: "Align top" },
+					{ value: "middle", icon: "fold-vertical", tooltip: "Align middle" },
+					{ value: "bottom", icon: "arrow-down-to-line", tooltip: "Align bottom" },
 				],
-				() => common(this.nodes(), (n) => n.textResize ?? "width"),
-				(v) => this.edit((n) => (n.textResize = v), "resize-mode"),
+				() => common(this.nodes(), (n) => n.textStyle?.valign ?? "top"),
+				(v) => patchStyle({ valign: v === "top" ? undefined : v }, "valign"),
 			),
 		);
+		let type: TypePanel | null = null;
+		const more = iconButton(align, "sliders-vertical", "Type settings", () => {
+			if (type?.floater.isOpen) return type.floater.close();
+			more.addClass("is-open");
+			type = new TypePanel(more, {
+				editor: ed,
+				sample: () => {
+					const n = this.nodes()[0];
+					return n?.textStyle ? { style: n.textStyle, text: n.text ?? "" } : null;
+				},
+				get: style,
+				set: (patch) => patchStyle(patch, `type-${Object.keys(patch).join()}`),
+				setCutOff: (on) =>
+					this.edit((n) => {
+						if (!n.textStyle) return;
+						// A fixed box shows what fits; one that grows with its text shows a number of lines.
+						if (on && (n.textResize ?? "width") === "width") n.textResize = "height";
+						n.textStyle = withText(n.textStyle, { maxLines: on ? (n.textResize === "fixed" ? 0 : 1) : undefined });
+					}, "type-cut"),
+			});
+			type.floater.onClosed(() => more.removeClass("is-open"));
+		}, "dc-type-open");
+		this.add({ el: more, update: () => type?.update() });
 		void nodes;
 	}
 

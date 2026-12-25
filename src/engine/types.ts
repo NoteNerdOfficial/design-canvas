@@ -177,7 +177,8 @@ export interface ShaderEffect {
 
 export type Effect = DropShadow | InnerShadow | LayerBlur | BackgroundBlur | ShaderEffect;
 
-export type TextAlign = "left" | "center" | "right";
+export type TextAlign = "left" | "center" | "right" | "justify";
+export type TextCase = "upper" | "lower" | "title" | "small-caps";
 /** width: grows horizontally; height: fixed width, grows vertically; fixed: both fixed. */
 export type TextResize = "width" | "height" | "fixed";
 
@@ -189,6 +190,27 @@ export interface TextStyle {
 	lineHeight: number | null;
 	letterSpacing: number;
 	align: TextAlign;
+	italic?: boolean;
+	/** Where the text sits in a box taller than it; the top by default. */
+	valign?: "middle" | "bottom";
+	case?: TextCase;
+	decoration?: "underline" | "strikethrough";
+	/** Each paragraph is an item of a list. */
+	list?: "bullet" | "number";
+	/** Space between paragraphs, on top of the line height, in px. */
+	paragraphSpacing?: number;
+	/** How far a paragraph's first line starts in, in px. */
+	paragraphIndent?: number;
+	/** Cut off with "…" after this many lines; 0 is as many as fit the box. */
+	maxLines?: number;
+	/** Breaks lines so they come out about as long as each other. */
+	balance?: boolean;
+	/** Trims the box to the tops of the capitals and the last baseline. */
+	trim?: boolean;
+	/** The font's own features by tag, such as {"ss01": 1} or {"liga": 0}. */
+	features?: Record<string, number>;
+	/** A variable font's axes by tag, such as {"slnt": -10}. Weight is fontWeight. */
+	axes?: Record<string, number>;
 }
 
 export type LineCap = "none" | "arrow";
@@ -341,6 +363,8 @@ export interface DNode {
 	textResize?: TextResize;
 	/** Frames only: stack children automatically. */
 	layout?: AutoLayout | null;
+	/** Auto layout frames that hug their height: no shorter than this. */
+	minHeight?: number;
 	/** How width (h) and height (v) are decided inside or by auto layout. Default fixed. */
 	sizing?: { h: SizingMode; v: SizingMode };
 	/** Keeps a child of an auto-layout frame out of the flow, placed freely. */

@@ -4,7 +4,8 @@ import { Doc } from "./document";
 import { Rect, multiply } from "./geometry";
 import { ImageSource, imagePathsIn, imageRect } from "./images";
 import { drawNode } from "./render";
-import { TextMeasurer, layoutNodeText, lineHeightOf } from "./text";
+import { TextMeasurer, layoutNodeText, lineHeightOf, lineLeft, markerGap, textTop } from "./text";
+import { axesCss, featureCss } from "./text-options";
 import { DNode, GradientPaint, Paint, ShaderPaint, Stroke } from "./types";
 import { strokeAlign, strokeCap, strokeDash, strokeJoin, strokeReach } from "./stroke";
 import { areaPathData, cachedBooleanArea } from "./boolean";
@@ -337,18 +338,26 @@ export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, image
 		if (n.type === "text" && n.textStyle) {
 			const layout = layoutNodeText(n, measurer);
 			const s = n.textStyle;
-			const anchor = s.align === "left" ? "start" : s.align === "center" ? "middle" : "end";
+			const align = s.align === "justify" ? "left" : s.align;
+			const anchor = align === "left" ? "start" : align === "center" ? "middle" : "end";
 			const w = n.textResize === "width" ? layout?.width ?? n.width : n.width;
-			const x = s.align === "left" ? 0 : s.align === "center" ? w / 2 : w;
+			const top = layout ? textTop(n, layout) : 0;
 			const lh = lineHeightOf(s);
 			const solid = fills.find((f) => f.type === "solid");
 			const grad = fills.find((f) => f.type === "gradient" && f.kind !== "angular");
 			const fillAttr = solid && solid.type === "solid" ? paintAttr(solid.color, solid.opacity, "fill") : grad && grad.type === "gradient" ? gradientFill(n, grad) : 'fill="none"';
 			const spans = (layout?.lines ?? [])
-				.map((l, i) => `<tspan x="${num(x)}" y="${num(i * lh + lh / 2)}">${esc(l.text) || " "}</tspan>`)
+				.map((l) => {
+					const x = align === "left" ? l.x : align === "center" ? (l.x + w) / 2 : w;
+					const y = num(top + l.y + lh / 2);
+					const mark = l.marker ? `<tspan x="${num(lineLeft(l, s, w) - markerGap(s))}" y="${y}" text-anchor="end">${esc(l.marker)}</tspan>` : "";
+					return `${mark}<tspan x="${num(x)}" y="${y}"${l.space ? ` word-spacing="${num(l.space)}"` : ""}>${esc(l.text) || " "}</tspan>`;
+				})
 				.join("");
+			const looks = [s.case === "small-caps" ? "font-variant-caps:small-caps" : "", featureCss(s) ? `font-feature-settings:${featureCss(s)}` : "", axesCss(s) ? `font-variation-settings:${axesCss(s)}` : ""].filter(Boolean).join(";");
+			const more = `${s.italic ? ' font-style="italic"' : ""}${s.decoration ? ` text-decoration="${s.decoration === "underline" ? "underline" : "line-through"}"` : ""}${looks ? ` style="${esc(looks)}"` : ""}`;
 			parts.push(
-				`<text font-family="${esc(s.fontFamily)}" font-size="${num(s.fontSize)}" font-weight="${s.fontWeight}"${s.letterSpacing ? ` letter-spacing="${num(s.letterSpacing)}"` : ""} text-anchor="${anchor}" dominant-baseline="central" ${fillAttr}>${spans}</text>`,
+				`<text font-family="${esc(s.fontFamily)}" font-size="${num(s.fontSize)}" font-weight="${s.fontWeight}"${s.letterSpacing ? ` letter-spacing="${num(s.letterSpacing)}"` : ""}${more} text-anchor="${anchor}" dominant-baseline="central" ${fillAttr}>${spans}</text>`,
 			);
 		} else if (n.type !== "group" || n.booleanOp) {
 			if (n.type !== "line") for (const f of fills) parts.push(fillPart(n, f));

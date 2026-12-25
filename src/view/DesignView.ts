@@ -43,6 +43,8 @@ function agentName(): string {
 		.map((w) => w[0].toUpperCase() + w.slice(1))
 		.join(" ");
 }
+import { plainWords } from "../engine/comment-text";
+import type { LastWord } from "../engine/review";
 import { AssetsPanel, COMPONENT_DRAG_TYPE } from "./assets";
 import { LinkSuggest } from "./link-suggest";
 import { VaultImages, isImageFile, naturalSize, pickImage, saveAttachment } from "./images";
@@ -126,6 +128,8 @@ export function parseFile(data: string): DesignFile {
 }
 
 export class DesignView extends TextFileView {
+	/** The agent's answer last told, so two tabs on one design don't both tell it. */
+	private static answered = "";
 	editor: Editor;
 	readonly measurer = new CanvasTextMeasurer();
 	private renderer: Renderer | null = null;
@@ -198,6 +202,7 @@ export class DesignView extends TextFileView {
 	constructor(leaf: WorkspaceLeaf, private readonly plugin: DesignCanvasPlugin) {
 		super(leaf);
 		this.editor = new Editor(emptyFile(), this.measurer);
+		this.editor.noteAuthor = () => this.plugin.commentAuthor();
 		this.noteText = new NoteTextSync(this.app, this.editor, () => this.file);
 		this.editor.setViewOptions(plugin.settings.view);
 		this.images = new VaultImages(this.app, () => {
@@ -630,12 +635,13 @@ export class DesignView extends TextFileView {
 				this.requests?.askOn(layer, at, text);
 			},
 			unsent: (path) => !!this.requests?.unsent(path),
-			send: (path) => this.requests?.sendOn(path),
-			sendLabel: () => this.requests?.sendLabel() ?? "",
+			send: (path, to) => this.requests?.sendOn(path, to),
+			pickTarget: (parent, path, by, list, changed) => this.requests?.pickTarget(parent, path, by, list, changed) ?? (() => null),
 			handOver: (ref, text) => this.requests?.handOver(ref, text),
 			followUp: (ref, text) => this.requests?.followUp(ref, text),
 			posted: () => this.showInList(false),
 		};
+		this.comments.onAnswer = (ref, said) => this.sayAnswered(ref.path, said);
 		this.comments.onChange = () => {
 			this.updateCommentButton();
 			this.updateModeSwitch();
@@ -1876,6 +1882,31 @@ export class DesignView extends TextFileView {
 			this.placeAgentHandle();
 		};
 		return r;
+	}
+
+	/** An agent answered: with Review in view its pin says so, anywhere else a notice does, and opens it. */
+	private sayAnswered(path: string, said: LastWord): void {
+		if (this.panelMode() === "agent" && this.containerEl.isShown()) return;
+		// The design can be open in more than one tab; one of them says it.
+		const key = `${path} ${said.date} ${said.text.length}`;
+		if (DesignView.answered === key) return;
+		DesignView.answered = key;
+		const words = plainWords(said.text);
+		const open = () => {
+			this.app.workspace.setActiveLeaf(this.leaf, { focus: true });
+			this.setPanelMode("agent");
+			this.comments?.reveal(path);
+		};
+		new Notice(
+			createFragment((f) => {
+				const box = f.createDiv({ cls: "dc-answer-notice" });
+				box.addEventListener("click", open);
+				box.createDiv({ cls: "dc-answer-notice-who", text: `${said.author ?? "An agent"} replied${this.file ? ` on ${this.file.basename}` : ""}` });
+				box.createDiv({ text: words.length > 140 ? `${words.slice(0, 139).trimEnd()}…` : words });
+				box.createDiv({ cls: "dc-answer-notice-open", text: "Click to open" });
+			}),
+			12000,
+		);
 	}
 
 	/** Commenting on or off: clicks on layers leave a comment, or a request for an agent. Turning it on goes to Review. */

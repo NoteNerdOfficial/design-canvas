@@ -1,14 +1,16 @@
-import { App, Notice, Scope, TFile, setIcon, setTooltip } from "obsidian";
+import { App, Component, Notice, Scope, TFile, setIcon, setTooltip } from "obsidian";
 import type { Editor } from "../engine/editor";
 import type { DNode } from "../engine/types";
 import { apply, invert } from "../engine/geometry";
-import { type CommentPriority, type CommentThread, unsigned } from "../engine/comment-text";
+import type { RequestTarget } from "../engine/agent-requests";
+import { type CommentPriority, type CommentThread, plainWords, unsigned } from "../engine/comment-text";
 import { type LastWord, type Standing, lastWord, reviewOrder, standingOf } from "../engine/review";
 import { designContext, type NoteRef } from "../notes-context";
 import { deleteComment, makeComment, readComment, replyToComment, setPriority, setResolved } from "../comments";
 import { passThrough } from "./capture-surface";
 import { layerIcon } from "./layers";
 import { PopMenu } from "./popover";
+import { renderWords } from "./reply-text";
 
 /** A rounded tag on a stem; its sharp corner, at (5, 27), is the point the comment is about. */
 const MARK = "M13 3 L21 3 A8 8 0 0 1 29 11 L29 19 A8 8 0 0 1 21 27 L5 27 L5 11 A8 8 0 0 1 13 3 Z";
@@ -99,8 +101,9 @@ export interface AgentHooks {
 	switchTo(layerId: string, at: { x: number; y: number }, text: string): void;
 	/** Whether something for an agent is written on this comment and not sent. */
 	unsent(path: string): boolean;
-	send(path: string): void;
-	sendLabel(): string;
+	send(path: string, to?: RequestTarget): void;
+	/** A menu of where to send it, starting on whoever answered; what it returns gives the choice, null to keep it in the list. */
+	pickTarget(parent: HTMLElement, path: string, answeredBy: string | undefined, list: boolean, changed: (label: string, to: RequestTarget | null) => void): () => RequestTarget | null;
 	handOver(ref: NoteRef, text: string): void;
 	/** Something more for the agent on its own thread, waiting to be sent. */
 	followUp(ref: NoteRef, text: string): void;
@@ -124,7 +127,7 @@ export function priorityPill(parent: HTMLElement, level: CommentPriority | undef
 		el.dataset.level = p.level;
 		el.createSpan({ cls: "dc-co-pri-mark", text: p.mark });
 		el.createSpan({ text: p.label });
-	} else el.setText("Priority");
+	}
 	return el;
 }
 
@@ -153,6 +156,10 @@ export class CommentsLayer {
 	private showResolved = false;
 	agents: AgentHooks | null = null;
 	private threads = new Map<string, { mtime: number; thread: CommentThread }>();
+	/** Agents' replies that came in while the design was open and haven't been looked at, by comment. */
+	private readonly fresh = new Set<string>();
+	/** Called when an agent answers. */
+	onAnswer: (ref: NoteRef, said: LastWord) => void = () => {};
 	/** The comment last opened, to step on from. */
 	private lastPath: string | null = null;
 	/** Called when comment mode turns on or off, and when the open count changes. */
@@ -246,7 +253,13 @@ export class CommentsLayer {
 				const had = this.threads.get(r.path);
 				if (!file || had?.mtime === file.stat.mtime) return false;
 				const mtime = file.stat.mtime;
-				this.threads.set(r.path, { mtime, thread: await readComment(this.app, file) });
+				const thread = await readComment(this.app, file);
+				this.threads.set(r.path, { mtime, thread });
+				const said = lastWord(thread, r);
+				if (had && said.agent && thread.replies.length > had.thread.replies.length && r.path !== this.openPath) {
+					this.fresh.add(r.path);
+					this.onAnswer(r, said);
+				} else if (!said.agent) this.fresh.delete(r.path);
 				return true;
 			}),
 		);
@@ -266,6 +279,14 @@ export class CommentsLayer {
 	last(r: NoteRef): LastWord | null {
 		const t = this.threads.get(r.path)?.thread;
 		return t ? lastWord(t, r) : null;
+	}
+
+	/** What an agent was last asked in a thread, to go above its answer. */
+	asked(r: NoteRef): string {
+		const t = this.threads.get(r.path)?.thread;
+		if (!t) return "";
+		const mine = t.replies.filter((x) => !/\s\(agent\)$/.test(x.author ?? "")).pop();
+		return mine?.text ?? (r.agent ? "" : t.text);
 	}
 
 	standing(r: NoteRef): Standing {
@@ -303,6 +324,11 @@ export class CommentsLayer {
 		this.schedule();
 	}
 
+	/** The comment whose thread is open. */
+	get opened(): string | null {
+		return this.openPath;
+	}
+
 	/** Every comment on the design, resolved ones included. */
 	get count(): number {
 		return this.refs.length;
@@ -317,10 +343,16 @@ export class CommentsLayer {
 	}
 
 	/** Shows a comment's thread at its pin, bringing the pin into view. */
-	reveal(path: string): void {
+	reveal(path: string, reply = false): void {
 		const ref = this.refs.find((r) => r.path === path);
 		if (!ref?.layerId || !this.editor.doc.get(ref.layerId)) return this.openNote(path);
-		void this.showThread(ref, true);
+		void this.showThread(ref, true, reply);
+	}
+
+	/** Marks a comment resolved, or open again. */
+	async resolve(path: string, on: boolean): Promise<void> {
+		const file = this.app.vault.getFileByPath(path);
+		if (file) await setResolved(this.app, file, on);
 	}
 
 	private schedule(): void {
@@ -360,12 +392,39 @@ export class CommentsLayer {
 			const agent = !!r.forAgent || !!r.agent || !!this.agents?.unsent(r.path);
 			const label = `${agent ? "Request for an agent" : "Comment"} ${i + 1}, ${{ yours: "needs you", ready: "not sent", waiting: "waiting", done: "resolved" }[standing]}`;
 			drawPin(this.pinsEl, { n: i + 1, standing, agent, label, at, selected, open: () => void this.showThread(r, false) });
+			if (this.fresh.has(r.path) && !selected && !r.resolved) this.answerBubble(r, at);
 		});
 		if (this.pop && this.openPath) {
 			const ref = this.refs.find((r) => r.path === this.openPath);
 			const p = ref && this.screenOf(ref);
 			if (p) placeBeside(this.stage, this.pop, p);
 		}
+	}
+
+	/** The start of an agent's new answer beside its pin, until it is opened or put away. */
+	private answerBubble(r: NoteRef, at: { x: number; y: number }): void {
+		const said = this.last(r);
+		if (!said) return;
+		const b = this.pinsEl.createDiv({ cls: "dc-co-bubble", attr: { role: "button", tabindex: "0", "aria-label": "Read the answer" } });
+		const head = b.createDiv({ cls: "dc-co-bubble-head" });
+		setIcon(head.createSpan({ cls: "dc-co-bubble-icon" }), "sparkles");
+		head.createSpan({ cls: "dc-co-author", text: said.author ?? "Agent" });
+		const x = head.createEl("button", { cls: "clickable-icon dc-co-bubble-x", attr: { "aria-label": "Put away" } });
+		setIcon(x, "x");
+		b.createDiv({ cls: "dc-co-bubble-text", text: plainWords(said.text) });
+		b.setCssStyles({ left: `${at.x}px`, top: `${at.y}px` });
+		// On the pin's left where the right panel would cover it.
+		b.toggleClass("is-left", at.x + 28 + 240 > rightLimit(this.stage));
+		b.addEventListener("pointerdown", (e) => e.stopPropagation());
+		b.addEventListener("click", () => void this.showThread(r, false));
+		b.addEventListener("keydown", (e) => {
+			if (e.key === "Enter" && e.target === b) void this.showThread(r, false);
+		});
+		x.addEventListener("click", (e) => {
+			e.stopPropagation();
+			this.fresh.delete(r.path);
+			this.schedule();
+		});
 	}
 
 	/** Starts a comment on the layer under a mouse event, or a request for an agent when that is what pins are for. */
@@ -417,6 +476,7 @@ export class CommentsLayer {
 		if (this.openPath) {
 			this.openPath = null;
 			this.schedule();
+			this.onChange();
 		}
 	}
 
@@ -428,21 +488,6 @@ export class CommentsLayer {
 		return b;
 	}
 
-	/** What the comment is about, quoted in a band above it. */
-	private band(parent: HTMLElement, layerId: string | undefined, resolved = false): void {
-		const n = layerId ? this.editor.doc.get(layerId) : undefined;
-		const band = parent.createDiv({ cls: "dc-co-band" });
-		if (resolved) band.dataset.resolved = "";
-		setIcon(band.createSpan({ cls: "dc-co-band-icon" }), n?.type === "text" ? "type" : n?.type === "frame" ? "frame" : "square");
-		const frame = n ? this.frameName(n.id) : null;
-		band.createSpan({ cls: "dc-co-band-text", text: n ? `${n.name}${frame && frame !== n.name ? ` · ${frame}` : ""}` : "A layer that was removed" });
-		if (n) {
-			band.addClass("is-link");
-			setTooltip(band, "Select the layer");
-			band.addEventListener("click", () => this.editor.select([n.id]));
-		}
-	}
-
 	private frameName(id: string): string | null {
 		let n = this.editor.doc.get(id);
 		while (n?.parent) {
@@ -451,16 +496,6 @@ export class CommentsLayer {
 			n = p;
 		}
 		return null;
-	}
-
-	/** An auto-growing box with a send arrow inside; ⌘↩ sends too. */
-	private writer(parent: HTMLElement, placeholder: string, send: (text: string) => Promise<void>): void {
-		const row = parent.createDiv({ cls: "dc-co-write" });
-		avatar(row, this.author() || "You");
-		const field = row.createDiv({ cls: "dc-co-field" });
-		const input = field.createEl("textarea", { attr: { placeholder, rows: "1" } });
-		this.takes(input, send);
-		this.iconButton(field, "arrow-up", "Send (⌘↩)", () => this.send?.()).addClass("dc-co-send");
 	}
 
 	/** Makes a text box grow with what is written, and sends it when asked. */
@@ -554,103 +589,65 @@ export class CommentsLayer {
 		input.focus();
 	}
 
-	private async showThread(ref: NoteRef, bringIntoView: boolean): Promise<void> {
+	private async showThread(ref: NoteRef, bringIntoView: boolean, write = false): Promise<void> {
 		const file = this.app.vault.getFileByPath(ref.path);
 		if (!file) return;
 		if (bringIntoView) this.bringIntoView(ref);
 		const thread = await readComment(this.app, file);
 		const index = this.refs.findIndex((r) => r.path === ref.path);
-		const pop = this.makePop("dc-co-pop is-thread");
+		const pop = this.makePop("dc-ask-pop dc-co-pop is-thread");
 		this.openPath = ref.path;
 		this.lastPath = ref.path;
+		this.fresh.delete(ref.path);
+		this.onChange();
+		const words = new Component();
+		words.load();
+		this.popCleanup.push(() => words.unload());
 
-		const head = pop.createDiv({ cls: "dc-co-head" });
-		const pos = head.createSpan({ cls: "dc-co-pos", text: String(index + 1) });
-		pos.createSpan({ text: ` of ${this.refs.length}` });
-		const pri = priorityPill(head, ref.priority, "button");
-		pri.addEventListener("click", () => {
-			const menu = new PopMenu();
+		const agents = this.agents?.can() ? this.agents : null;
+		const toAgent = ref.forAgent ? agents : null;
+		// Laid out as the box it was written in: what it is about, then what was said, then a well to answer in.
+		const head = pop.createDiv({ cls: "dc-ask-head" });
+		const about = head.createDiv({ cls: "dc-ask-about" });
+		const layer = ref.layerId ? this.editor.doc.get(ref.layerId) : undefined;
+		const onLayer = chip(about, layer, ref.layerId ?? "");
+		if (layer) {
+			const frame = this.frameName(layer.id);
+			setTooltip(onLayer, `Select ${layer.name}${frame && frame !== layer.name ? ` in ${frame}` : ""}`);
+			onLayer.addEventListener("click", () => this.editor.select([layer.id]));
+		}
+		const priorities = (menu: PopMenu) => {
 			for (const p of PRIORITIES) menu.addItem((i) => i.setTitle(p.label).setChecked(ref.priority === p.level).onClick(() => void setPriority(this.app, file, p.level)));
-			menu.addSeparator();
-			menu.addItem((i) => i.setTitle("No priority").setChecked(!ref.priority).onClick(() => void setPriority(this.app, file, null)));
-			menu.showAt(pri);
-		});
-		const acts = head.createDiv({ cls: "dc-co-acts" });
+			if (ref.priority) menu.addItem((i) => i.setTitle("No priority").onClick(() => void setPriority(this.app, file, null)));
+		};
+		if (ref.priority) {
+			const pri = priorityPill(about, ref.priority, "button");
+			setTooltip(pri, "Priority");
+			pri.addEventListener("click", () => {
+				const menu = new PopMenu();
+				priorities(menu);
+				menu.showAt(pri);
+			});
+		}
+		const round = (icon: string, label: string, run: () => void) => {
+			const b = this.iconButton(head, icon, label, run);
+			b.addClass("dc-ask-icon-btn");
+			return b;
+		};
 		const step = (d: number) => {
 			const next = this.refs[(index + d + this.refs.length) % this.refs.length];
 			if (next) void this.showThread(next, true);
 		};
-		this.iconButton(acts, "chevron-up", "Previous comment", () => step(-1)).disabled = this.refs.length < 2;
-		this.iconButton(acts, "chevron-down", "Next comment", () => step(1)).disabled = this.refs.length < 2;
-		this.iconButton(acts, "x", "Close (Esc)", () => this.closePop());
-
-		this.band(pop, ref.layerId, ref.resolved);
-		const list = pop.createDiv({ cls: "dc-co-thread" });
-		const entry = (author: string, agent: boolean, when: string, text: string) => {
-			const e = list.createDiv({ cls: "dc-co-entry" });
-			avatar(e, author, agent);
-			const main = e.createDiv({ cls: "dc-co-entry-main" });
-			const meta = main.createDiv({ cls: "dc-co-meta" });
-			meta.createSpan({ cls: "dc-co-author", text: author });
-			if (agent) meta.createSpan({ cls: "dc-co-agent", text: "Agent" });
-			if (when) meta.createSpan({ cls: "dc-co-time", text: when });
-			main.createDiv({ cls: "dc-co-text", text });
-		};
-		entry(ref.author ?? (ref.agent ? "Agent" : unsigned(this.author())), !!ref.agent, ref.created ? window.moment(ref.created).format("D MMM, HH:mm") : "", thread.text || "(empty)");
-		for (const r of thread.replies) {
-			const m = window.moment(r.date, ["YYYY-MM-DD HH:mm", "YYYY-MM-DD"], true);
-			const agent = /\s\(agent\)$/.test(r.author ?? "");
-			entry((r.author ?? unsigned(this.author())).replace(/\s\(agent\)$/, ""), agent, m.isValid() ? m.format(r.date.length > 10 ? "D MMM, HH:mm" : "D MMM") : r.date, r.text);
+		if (this.refs.length > 1) {
+			head.createSpan({ cls: "dc-co-count", text: `${index + 1}/${this.refs.length}`, attr: { "aria-label": `Comment ${index + 1} of ${this.refs.length}` } });
+			round("chevron-up", "Previous comment", () => step(-1));
+			round("chevron-down", "Next comment", () => step(1));
 		}
-		const agents = this.agents?.can() ? this.agents : null;
-		if (agents?.unsent(ref.path)) {
-			const bar = pop.createDiv({ cls: "dc-co-unsent" });
-			bar.createSpan({ text: "Not sent to an agent yet" });
-			const go = bar.createEl("button", { cls: "dc-co-primary", text: "Send now" });
-			setTooltip(go, agents.sendLabel());
-			go.addEventListener("click", () => {
-				this.closePop();
-				agents.send(ref.path);
-			});
-		}
-		const reply = pop.createDiv({ cls: "dc-co-reply" });
-		const toAgent = ref.forAgent ? agents : null;
-		this.writer(reply, ref.resolved ? "Reply to reopen…" : toAgent ? "Ask for a change…" : "Reply…", async (text) => {
-			const author = this.author();
-			await replyToComment(this.app, file, text, author || undefined);
-			if (ref.resolved) await setResolved(this.app, file, false);
-			// An agent only sees what it is sent.
-			if (toAgent) toAgent.followUp(ref, text);
-		});
-
-		const foot = pop.createDiv({ cls: "dc-co-foot" });
-		const nextOpen = () => {
-			const order = this.openInOrder();
-			const at = order.findIndex((r) => r.path === ref.path);
-			return order.length > 1 ? order[(at + 1) % order.length] : null;
-		};
-		const primary = foot.createEl("button", { cls: "mod-cta dc-co-primary" });
-		setIcon(primary.createSpan({ cls: "dc-co-btn-icon" }), ref.resolved ? "rotate-ccw" : "check");
-		primary.createSpan({ text: ref.resolved ? "Reopen" : nextOpen() ? "Resolve & next" : "Resolve" });
-		primary.addEventListener("click", () => {
-			const next = ref.resolved ? null : nextOpen();
-			void setResolved(this.app, file, !ref.resolved).then(() => {
-				if (next) void this.showThread(next, true);
-				else this.closePop();
-			});
-		});
-		if (agents && !ref.forAgent && !ref.resolved && !agents.unsent(ref.path)) {
-			const hand = foot.createEl("button", { cls: "dc-co-secondary" });
-			setIcon(hand.createSpan({ cls: "dc-co-btn-icon" }), "sparkles");
-			hand.createSpan({ text: "Hand to agent" });
-			setTooltip(hand, "Ask an agent to do this; it answers here");
-			hand.addEventListener("click", () => {
-				this.closePop();
-				agents.handOver(ref, thread.text);
-			});
-		}
-		const more = this.iconButton(foot, "more-horizontal", "More", () => {
+		const more = round("more-horizontal", "More", () => {
 			const menu = new PopMenu();
+			menu.addHeading("Priority");
+			priorities(menu);
+			menu.addSeparator();
 			menu.addItem((i) =>
 				i.setTitle("Open note").setIcon("file-text").onClick(() => {
 					this.closePop();
@@ -665,13 +662,117 @@ export class CommentsLayer {
 					void deleteComment(this.app, file);
 				}),
 			);
-			menu.showAt(more, "above");
+			menu.showAt(more, "below");
 		});
-		more.addClass("dc-co-more");
+		round("x", "Close (Esc)", () => this.closePop());
+
+		const list = pop.createDiv({ cls: "dc-co-thread" });
+		let latest: HTMLElement | null = null;
+		// The latest thing said is what the thread was opened for: start there, once its size is known.
+		const settle = () => {
+			if (this.pop !== pop) return;
+			if (latest && thread.replies.length) list.scrollTop = latest.offsetTop - list.offsetTop;
+			const p = this.screenOf(ref);
+			if (p) placeBeside(this.stage, pop, p);
+		};
+		let before = "";
+		const entry = (author: string, agent: boolean, at: ReturnType<typeof window.moment> | null, text: string, timed = true) => {
+			// Your own words sit in a well; everyone else's are on the page.
+			const e = list.createDiv({ cls: "dc-co-entry" });
+			e.toggleClass("is-mine", !agent && author === (this.author() || "You"));
+			// One person saying a few things in a row is named once.
+			const same = before === `${author} ${agent}`;
+			before = `${author} ${agent}`;
+			e.toggleClass("is-next", same);
+			const meta = e.createDiv({ cls: "dc-co-meta" });
+			const face = avatar(meta, author, agent);
+			face.toggleClass("is-agent", agent);
+			if (agent) setTooltip(face, "Agent");
+			meta.createSpan({ cls: "dc-co-author", text: author });
+			if (at?.isValid()) {
+				const today = at.isSame(window.moment(), "day");
+				const time = meta.createSpan({ cls: "dc-co-time", text: today && timed ? at.format("HH:mm") : today ? "Today" : at.format("D MMM") });
+				setTooltip(time, at.format(timed ? "D MMMM YYYY, HH:mm" : "D MMMM YYYY"));
+			}
+			renderWords(this.app, e.createDiv({ cls: "dc-co-text" }), text, ref.path, words, settle);
+			latest = e;
+		};
+		entry(ref.author ?? (ref.agent ? "Agent" : unsigned(this.author())), !!ref.agent, ref.created ? window.moment(ref.created) : null, thread.text || "(empty)");
+		for (const r of thread.replies) {
+			const m = window.moment(r.date, ["YYYY-MM-DD HH:mm", "YYYY-MM-DD"], true);
+			const agent = /\s\(agent\)$/.test(r.author ?? "");
+			entry((r.author ?? unsigned(this.author())).replace(/\s\(agent\)$/, ""), agent, m, r.text, r.date.length > 10);
+		}
+		const answeredBy = thread.replies.map((r) => r.author ?? "").filter((a) => /\s\(agent\)$/.test(a)).pop()?.replace(/\s\(agent\)$/, "");
+		if (agents?.unsent(ref.path)) {
+			const bar = pop.createDiv({ cls: "dc-co-unsent" });
+			bar.createSpan({ text: "Not sent to an agent yet" });
+			const row = bar.createDiv({ cls: "dc-co-unsent-row" });
+			const go = createEl("button", { cls: "dc-co-pill is-main", text: "Send now" });
+			const to = agents.pickTarget(row, ref.path, answeredBy, false, (label) => setTooltip(go, label));
+			row.appendChild(go);
+			go.addEventListener("click", () => {
+				const where = to() ?? undefined;
+				this.closePop();
+				agents.send(ref.path, where);
+			});
+		}
+		const field = pop.createDiv({ cls: "dc-ask-field" });
+		const input = field.createEl("textarea", { cls: "dc-ask-input", attr: { placeholder: ref.resolved ? "Reply to reopen" : toAgent ? "Ask for a change" : "Reply", rows: "1" } });
+		let sendTo: (() => RequestTarget | null) | null = null;
+		this.takes(input, async (text) => {
+			const author = this.author();
+			await replyToComment(this.app, file, text, author || undefined);
+			if (ref.resolved) await setResolved(this.app, file, false);
+			// An agent only sees what it is sent.
+			if (!toAgent) return;
+			toAgent.followUp(ref, text);
+			const to = sendTo?.();
+			if (to) toAgent.send(ref.path, to);
+		});
+		const bar = field.createDiv({ cls: "dc-ask-bar" });
+		const submit = createEl("button", { cls: "dc-ask-send", attr: { "aria-label": "Send" } });
+		setIcon(submit, "arrow-up");
+		setTooltip(submit, "Send (⌘↩)");
+		submit.addEventListener("click", () => this.send?.());
+		const pill = (icon: string, label: string, tip: string, run: () => void) => {
+			const b = bar.createEl("button", { cls: "dc-co-pill" });
+			setIcon(b.createSpan({ cls: "dc-co-btn-icon" }), icon);
+			b.createSpan({ text: label });
+			setTooltip(b, tip);
+			b.addEventListener("click", run);
+		};
+		if (toAgent)
+			sendTo = toAgent.pickTarget(bar, ref.path, answeredBy, true, (label, to) => {
+				submit.empty();
+				setIcon(submit, to === null ? "list-plus" : to === "copy" ? "copy" : "arrow-up");
+				submit.setAttr("aria-label", label);
+				setTooltip(submit, `${label} (⌘↩)`);
+			});
+		else if (agents && !ref.resolved && !agents.unsent(ref.path))
+			pill("sparkles", "Hand to agent", "Ask an agent to do this; it answers here", () => {
+				this.closePop();
+				agents.handOver(ref, thread.text);
+			});
+		bar.createDiv({ cls: "dc-ask-grow" });
+		const nextOpen = () => {
+			const order = this.openInOrder();
+			const at = order.findIndex((r) => r.path === ref.path);
+			return order.length > 1 ? order[(at + 1) % order.length] : null;
+		};
+		pill(ref.resolved ? "rotate-ccw" : "check", ref.resolved ? "Reopen" : "Resolve", ref.resolved ? "Open it again" : nextOpen() ? "Resolve, and go to the next" : "Resolve", () => {
+			const next = ref.resolved ? null : nextOpen();
+			void setResolved(this.app, file, !ref.resolved).then(() => {
+				if (next) void this.showThread(next, true);
+				else this.closePop();
+			});
+		});
+		bar.appendChild(submit);
 
 		this.schedule();
 		const p = this.screenOf(ref);
 		if (p) placeBeside(this.stage, pop, p);
+		if (write) input.focus();
 	}
 
 	/** Pans the view to a pin that is off screen, switching page when it is on another. */

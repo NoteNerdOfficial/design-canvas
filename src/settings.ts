@@ -25,6 +25,8 @@ export interface DesignCanvasSettings {
 	agentCompanion: boolean;
 	/** Vault folder of imported icons: SVG files, one subfolder per set. */
 	iconFolder: string;
+	/** Vault folder of the user's own fonts. */
+	fontFolder: string;
 	/** Whether captured images go where Obsidian puts attachments, or in captureFolder. */
 	captureLocation: "obsidian" | "plugin";
 	/** Folder for captured images when captureLocation is "plugin"; see captureFolderFor. */
@@ -82,6 +84,7 @@ export const DEFAULT_SETTINGS: DesignCanvasSettings = {
 	agentCompanion: true,
 	view: DEFAULT_VIEW_OPTIONS,
 	iconFolder: "Design icons",
+	fontFolder: "Design fonts",
 	captureLocation: "obsidian",
 	captureFolder: DEFAULT_CAPTURE_FOLDER,
 	agents: [],
@@ -262,6 +265,21 @@ export class DesignCanvasSettingTab extends PluginSettingTab {
 						s.iconFolder = v.trim() || "Design icons";
 						await this.plugin.saveSettings();
 						await this.plugin.reloadIcons();
+					}),
+			);
+
+		new Setting(containerEl).setName("Fonts").setHeading();
+		new Setting(containerEl)
+			.setName("Font folder")
+			.setDesc("Your own fonts are kept here as TTF, OTF, WOFF or WOFF2 files, and can be used in every design.")
+			.addText((t) =>
+				t
+					.setPlaceholder("Design fonts")
+					.setValue(s.fontFolder)
+					.onChange(async (v) => {
+						s.fontFolder = v.trim() || "Design fonts";
+						await this.plugin.saveSettings();
+						await this.plugin.reloadFonts();
 					}),
 			);
 

@@ -118,6 +118,8 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Comments as notes
 - [x] Visual history and compare
 - [x] Review: agents, people and all in one list, one comment tool, pins that say whose turn it is, hand a comment to an agent
+- [x] Agents' answers: Markdown kept and shown, in full in the Review list, previewed at the pin or in a notice; replies choose which session they go to
+- [x] Typography: font list with custom fonts kept in the vault, type settings (basics, a font's own features, variable axes), text options in SVG and CSS; type previews in Assets
 - [x] Modes: edit rules per mode, remembered panels, one Review list, Dev with tokens, code and export, prototype checks
 
 ## How we work

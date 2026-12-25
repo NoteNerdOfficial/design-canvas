@@ -1,6 +1,7 @@
 import { Editor } from "./editor";
 import { apply, matrixRotation } from "./geometry";
-import { fontString, lineHeightOf } from "./text";
+import { fontString, layoutNodeText, lineHeightOf, textTop } from "./text";
+import { axesCss, featureCss } from "./text-options";
 
 /**
  * Edits a text layer in place with a textarea laid exactly over it. The
@@ -19,7 +20,7 @@ export class TextEditOverlay {
 	}
 
 	/** Starts editing. Pass created when the layer was made by this same gesture. */
-	start(id: string, created = false, selectAll = true): void {
+	start(id: string, created = false, selectAll = true, hint = ""): void {
 		this.finish();
 		const n = this.editor.doc.get(id);
 		if (!n || n.type !== "text") return;
@@ -33,6 +34,7 @@ export class TextEditOverlay {
 		el.className = "dc-text-editor";
 		el.spellcheck = false;
 		el.value = n.text ?? "";
+		el.placeholder = hint;
 		el.addEventListener("input", () => this.onInput());
 		el.addEventListener("keydown", (e) => this.onKey(e));
 		el.addEventListener("blur", () => this.finish());
@@ -84,6 +86,16 @@ export class TextEditOverlay {
 		el.style.lineHeight = `${lineHeightOf(s) * z}px`;
 		el.style.letterSpacing = `${s.letterSpacing * z}px`;
 		el.style.textAlign = s.align;
+		el.style.fontVariantCaps = s.case === "small-caps" ? "small-caps" : "normal";
+		el.style.textTransform = s.case === "upper" ? "uppercase" : s.case === "lower" ? "lowercase" : s.case === "title" ? "capitalize" : "none";
+		el.style.textDecoration = s.decoration === "underline" ? "underline" : s.decoration ? "line-through" : "none";
+		el.style.fontFeatureSettings = featureCss(s) || "normal";
+		el.style.fontVariationSettings = axesCss(s) || "normal";
+		el.style.textIndent = s.list ? "0" : `${(s.paragraphIndent ?? 0) * z}px`;
+		// Lists are typed without their bullets, in the place the words will be.
+		el.style.paddingLeft = s.list ? `${s.fontSize * 1.5 * z}px` : "0";
+		const laid = s.valign ? layoutNodeText(n, this.editor.measurer) : null;
+		el.style.paddingTop = laid ? `${textTop(n, laid) * z}px` : "0";
 		el.style.color = fill && fill.type === "solid" ? fill.color : "#000000";
 		el.style.whiteSpace = n.textResize === "width" ? "pre" : "pre-wrap";
 		// A little extra width keeps the caret visible at the end of a line.

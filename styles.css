@@ -776,6 +776,7 @@ input.dc-props-name:focus {
 	height: 16px;
 	padding: 0;
 	border-radius: 50%;
+	corner-shape: round;
 	border: 1.5px solid var(--text-faint);
 	background: transparent;
 	box-shadow: none;
@@ -856,6 +857,11 @@ button.dc-wide {
 
 .dc-section-actions {
 	display: flex;
+}
+
+/* Room under the title, when there is something under it. */
+.dc-section-body:has(> :not(.is-hidden, [style*="display: none"])) {
+	margin-top: 6px;
 }
 
 .dc-section-body {
@@ -1167,6 +1173,7 @@ button.dc-token-set:focus-visible {
 	height: 16px;
 	margin-left: -6px;
 	border-radius: 50%;
+	corner-shape: round;
 	background: var(--dc-swatch);
 	box-shadow: 0 0 0 2px var(--background-primary), inset 0 0 0 1px rgba(127, 127, 127, 0.25);
 }
@@ -1494,6 +1501,7 @@ kbd.dc-kbd {
 	width: 4px;
 	height: 4px;
 	border-radius: 50%;
+	corner-shape: round;
 	background: var(--text-faint);
 }
 
@@ -2325,7 +2333,8 @@ kbd.dc-kbd {
 	height: 32px;
 	padding: 0 3px 0 10px;
 	gap: 6px;
-	border-radius: 16px;
+	border-radius: 999px;
+	corner-shape: round;
 	background: var(--background-secondary);
 	border: 1px solid var(--background-modifier-border);
 	transition: border-color 120ms, box-shadow 120ms;
@@ -2371,6 +2380,7 @@ kbd.dc-kbd {
 	height: 26px;
 	padding: 0;
 	border-radius: 50%;
+	corner-shape: round;
 }
 
 /* Loading is what to do next only while the address is being typed; after that it is Capture. */
@@ -2399,7 +2409,7 @@ kbd.dc-kbd {
 	gap: 4px;
 	max-width: 100%;
 	padding: 5px;
-	border-radius: 22px;
+	border-radius: 14px;
 	background: var(--background-primary);
 	border: 1px solid var(--background-modifier-border);
 	box-shadow: 0 14px 34px -14px rgba(0, 0, 0, 0.5);
@@ -2429,7 +2439,7 @@ kbd.dc-kbd {
 	align-items: center;
 	gap: 2px;
 	padding: 2px;
-	border-radius: 16px;
+	border-radius: 10px;
 	background: var(--background-modifier-hover);
 }
 
@@ -2440,7 +2450,7 @@ button.dc-capture-size:not(.clickable-icon) {
 	white-space: nowrap;
 	height: 28px;
 	padding: 0 10px;
-	border-radius: 14px;
+	border-radius: 8px;
 	box-shadow: none;
 	background: transparent;
 	color: var(--text-muted);
@@ -2476,6 +2486,7 @@ button.dc-capture-size.is-active:not(.is-previewing):not(.clickable-icon) {
 	height: 32px;
 	padding: 0;
 	border-radius: 50%;
+	corner-shape: round;
 	color: var(--text-muted);
 }
 
@@ -2594,6 +2605,7 @@ button.dc-capture-fact:not(.clickable-icon):hover {
 	height: 28px;
 	padding: 0;
 	border-radius: 50%;
+	corner-shape: round;
 	color: var(--text-muted);
 }
 
@@ -2607,7 +2619,7 @@ button.dc-capture-fact:not(.clickable-icon):hover {
 	white-space: pre;
 	height: 32px;
 	padding: 0 16px;
-	border-radius: 16px;
+	border-radius: 9px;
 }
 
 .dc-capture-frame {
@@ -3151,6 +3163,14 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
 	background: var(--background-secondary);
 }
 
+/* Tokens in Assets: name, swatch, value, as in Dev. */
+.dc-assets button.dc-token-line {
+	grid-template-columns: minmax(0, 1fr) minmax(84px, auto);
+	width: 100%;
+	margin: 0;
+	box-sizing: border-box;
+}
+
 /* A larger picture of a component, beside the panel while a card is hovered. */
 .dc-asset-peek {
 	position: fixed;
@@ -3503,7 +3523,7 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
 	min-width: 0;
 	max-width: 200px;
 	height: 32px;
-	border-radius: 16px;
+	border-radius: 9px;
 }
 
 .dc-float-restore.is-right.clickable-icon {
@@ -3563,6 +3583,7 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
   margin: -6px 0 0 -6px;
   border: 2px solid var(--dc-agent-accent);
   border-radius: 50%;
+  corner-shape: round;
   animation: dc-agent-ripple 800ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
@@ -3872,6 +3893,7 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
   width: 6px;
   height: 6px;
   border-radius: 50%;
+  corner-shape: round;
   background: var(--dc-agent-accent);
 }
 
@@ -4065,7 +4087,7 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
 .dc-chip {
   height: 28px;
   padding: 0 10px;
-  border-radius: 14px;
+  border-radius: 8px;
   background: var(--background-modifier-hover);
   box-shadow: none;
   font-size: var(--font-ui-small);
@@ -4174,6 +4196,7 @@ button.dc-system-card:hover {
   width: 10px;
   height: 10px;
   border-radius: 50%;
+  corner-shape: round;
   background: var(--sys-c);
 }
 
@@ -4674,6 +4697,7 @@ label.dc-team-label {
 	width: 10px;
 	height: 10px;
 	border-radius: 50%;
+	corner-shape: round;
 	background: var(--dc-team-color);
 	box-shadow: 0 0 0 3px color-mix(in srgb, var(--dc-team-color) 22%, transparent);
 }
@@ -4727,6 +4751,7 @@ button.dc-dropdown.dc-team-lean {
 	height: 7px;
 	margin-top: 5px;
 	border-radius: 50%;
+	corner-shape: round;
 	background: var(--color-green);
 }
 
@@ -4749,6 +4774,7 @@ button.dc-dropdown.dc-team-lean {
 	display: flex;
 	padding: 10px;
 	border-radius: 50%;
+	corner-shape: round;
 	background: var(--background-secondary);
 	color: var(--text-muted);
 }
@@ -5131,6 +5157,7 @@ button.dc-dropdown.dc-team-lean {
 	height: 14px;
 	transform: translate(-50%, -50%);
 	border-radius: 50%;
+	corner-shape: round;
 	background: var(--dc-cp-color);
 	box-shadow: 0 0 0 2px #ffffff, 0 0 0 3px rgba(0, 0, 0, 0.25), 0 1px 4px rgba(0, 0, 0, 0.3);
 	pointer-events: none;
@@ -6897,6 +6924,7 @@ button.dc-inspect-row:hover {
 	display: flex;
 	padding: 2px;
 	border-radius: 50%;
+	corner-shape: round;
 	background: var(--background-primary);
 	color: var(--dc-co-pin);
 	pointer-events: none;
@@ -6925,10 +6953,8 @@ button.dc-inspect-row:hover {
 
 /* The comment popup. */
 .dc-co-pop {
-	position: absolute;
-	z-index: 30;
-	width: 340px;
-	max-height: min(440px, calc(100% - 16px));
+	width: 360px;
+	max-height: min(560px, calc(100% - 16px));
 	display: flex;
 	flex-direction: column;
 	overflow: hidden;
@@ -6945,34 +6971,6 @@ button.dc-inspect-row:hover {
 	to { opacity: 1; transform: none; }
 }
 
-.dc-co-head {
-	display: flex;
-	align-items: center;
-	gap: 9px;
-	min-height: 40px;
-	padding: 6px 8px 6px 14px;
-	border-bottom: 1px solid var(--background-modifier-border);
-	background: var(--background-secondary);
-}
-
-.dc-co-pos {
-	font-size: var(--font-ui-small);
-	font-weight: var(--font-semibold);
-	font-variant-numeric: tabular-nums;
-}
-
-.dc-co-pos span {
-	color: var(--text-faint);
-	font-weight: var(--font-normal);
-}
-
-.dc-co-acts {
-	display: flex;
-	align-items: center;
-	gap: 2px;
-	margin-left: auto;
-}
-
 .dc-co-icon svg {
 	width: 16px;
 	height: 16px;
@@ -6987,7 +6985,7 @@ button.dc-inspect-row:hover {
 	flex: none;
 	padding: 2px 9px;
 	border: 1px solid var(--background-modifier-border);
-	border-radius: 999px;
+	border-radius: 6px;
 	background: var(--background-secondary);
 	color: var(--text-muted);
 	font-size: 11px;
@@ -7043,95 +7041,6 @@ button.dc-co-pri {
 	border-color: var(--dc-co-pri-fg, var(--text-muted));
 }
 
-.dc-co-row-foot .dc-co-row-pri {
-	gap: 5px;
-	padding: 0;
-	border: none;
-	background: none;
-	color: var(--dc-co-pri-fg, var(--text-faint));
-	font-size: var(--font-ui-smaller);
-	font-weight: var(--font-medium);
-}
-
-.dc-co-row-foot .dc-co-row-pri::before {
-	content: "";
-	width: 6px;
-	height: 6px;
-	border-radius: 50%;
-	background: currentColor;
-}
-
-.dc-co-row[data-resolved] .dc-co-row-foot .dc-co-row-pri {
-	color: var(--text-faint);
-}
-
-/* What the comment is on, quoted in a band: the design talking, not a person. */
-.dc-co-band {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	margin: 12px 14px 0;
-	padding: 7px 10px;
-	border-left: 2px solid var(--dc-co-pin);
-	border-radius: 0 6px 6px 0;
-	background: var(--dc-co-pin-soft);
-	color: var(--text-muted);
-	font-size: var(--font-ui-smaller);
-	font-style: italic;
-}
-
-.dc-co-band[data-resolved] {
-	border-left-color: var(--dc-co-done);
-	background: var(--background-secondary);
-}
-
-.dc-co-band.is-link {
-	cursor: pointer;
-}
-
-.dc-co-band.is-link:hover {
-	color: var(--text-normal);
-}
-
-.dc-co-band-icon {
-	display: flex;
-	flex: none;
-}
-
-.dc-co-band-icon svg {
-	width: 13px;
-	height: 13px;
-}
-
-.dc-co-band-text {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.dc-co-thread {
-	flex: 1;
-	min-height: 0;
-	overflow-y: auto;
-	padding: 4px 14px;
-}
-
-.dc-co-entry {
-	display: flex;
-	gap: 10px;
-	padding: 10px 0;
-}
-
-.dc-co-entry + .dc-co-entry {
-	border-top: 1px solid var(--background-modifier-border);
-}
-
-.dc-co-entry-main {
-	flex: 1;
-	min-width: 0;
-}
-
 .dc-co-avatar {
 	flex: none;
 	width: 22px;
@@ -7140,6 +7049,7 @@ button.dc-co-pri {
 	align-items: center;
 	justify-content: center;
 	border-radius: 50%;
+	corner-shape: round;
 	border: 1px solid var(--background-modifier-border);
 	background: var(--background-secondary);
 	color: var(--text-muted);
@@ -7165,16 +7075,6 @@ button.dc-co-pri {
 	font-weight: var(--font-semibold);
 }
 
-/* A comment no person typed: a fact about where it came from, so not coloured. */
-.dc-co-agent {
-	padding: 0 6px;
-	border: 1px solid var(--background-modifier-border);
-	border-radius: 999px;
-	color: var(--text-muted);
-	font-size: 10px;
-	line-height: 16px;
-}
-
 .dc-co-time {
 	color: var(--text-faint);
 	font-size: var(--font-ui-smaller);
@@ -7189,91 +7089,10 @@ button.dc-co-pri {
 	overflow-wrap: anywhere;
 }
 
-.dc-co-reply {
-	padding: 10px 14px;
-	border-top: 1px solid var(--background-modifier-border);
-}
-
-.dc-co-write {
-	display: flex;
-	align-items: flex-start;
-	gap: 10px;
-}
-
-.dc-co-write > .dc-co-avatar {
-	margin-top: 5px;
-}
-
-.dc-co-field {
-	position: relative;
-	flex: 1;
-	min-width: 0;
-	display: flex;
-	align-items: flex-end;
-	border-radius: 8px;
-	background: var(--background-secondary);
-	border: 1px solid transparent;
-}
-
-.dc-co-field:focus-within {
-	border-color: var(--background-modifier-border-focus);
-}
-
-.dc-co-field textarea {
-	flex: 1;
-	min-width: 0;
-	min-height: 32px;
-	padding: 6px 10px;
-	border: none;
-	background: transparent;
-	box-shadow: none;
-	resize: none;
-	font-size: var(--font-ui-small);
-	line-height: 1.45;
-}
-
-.dc-co-field textarea:focus {
-	box-shadow: none;
-}
-
-.dc-co-send {
-	margin: 3px;
-}
-
-.dc-co-foot {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	padding: 10px 14px;
-	border-top: 1px solid var(--background-modifier-border);
-}
-
 .dc-co-pri-pick {
 	display: flex;
 	gap: 4px;
 	flex: 1;
-}
-
-.dc-co-pop button.dc-co-primary {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	background: var(--dc-co-pin);
-	color: var(--text-on-accent);
-}
-
-.dc-co-pop button.dc-co-primary:hover {
-	background: color-mix(in srgb, var(--dc-co-pin) 88%, black);
-}
-
-.dc-co-pop button.dc-co-secondary {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	background: transparent;
-	border: 1px solid var(--dc-co-pin);
-	color: var(--dc-co-pin);
-	box-shadow: none;
 }
 
 .dc-co-btn-icon {
@@ -7283,10 +7102,6 @@ button.dc-co-pri {
 .dc-co-btn-icon svg {
 	width: 14px;
 	height: 14px;
-}
-
-.dc-co-more {
-	margin-left: auto;
 }
 
 .dc-tool {
@@ -7423,6 +7238,7 @@ button.dc-co-pri {
 	align-items: center;
 	justify-content: center;
 	border-radius: 50%;
+	corner-shape: round;
 	background: var(--dc-co-pin);
 	color: var(--text-on-accent);
 	font-size: 10.5px;
@@ -7435,14 +7251,6 @@ button.dc-co-pri {
 	background: transparent;
 	box-shadow: inset 0 0 0 1.5px var(--dc-co-done);
 	color: var(--dc-co-done);
-}
-
-.dc-co-row-main {
-	flex: 1;
-	min-width: 0;
-	display: flex;
-	flex-direction: column;
-	gap: 3px;
 }
 
 .dc-co-row .dc-co-meta {
@@ -7475,23 +7283,6 @@ button.dc-co-pri {
 .dc-co-row[data-resolved] .dc-co-row-text,
 .dc-co-row[data-resolved] .dc-co-author {
 	color: var(--text-muted);
-}
-
-.dc-co-row-foot {
-	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: 4px 10px;
-	margin-top: 3px;
-	color: var(--text-faint);
-	font-size: var(--font-ui-smaller);
-	line-height: 16px;
-}
-
-.dc-co-on-name {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
 }
 
 /* Version history: Git commits on the left, then two versions side by side. */
@@ -7854,6 +7645,7 @@ button.dc-co-pri {
 	height: 8px;
 	margin-top: 6px;
 	border-radius: 50%;
+	corner-shape: round;
 }
 
 .dc-history-dot.is-small {
@@ -8667,6 +8459,7 @@ body.dc-dragging-toolbar * {
 	width: 7px;
 	height: 7px;
 	border-radius: 50%;
+	corner-shape: round;
 	background: var(--color-green);
 }
 
@@ -8700,6 +8493,7 @@ button.dc-agent-handle:not(.clickable-icon) {
 	padding: 0;
 	border: none;
 	border-radius: 50%;
+	corner-shape: round;
 	background: var(--interactive-accent);
 	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
 	color: var(--text-on-accent);
@@ -8819,6 +8613,7 @@ button.dc-agent-handle.is-open:not(.clickable-icon) {
 	height: 24px;
 	padding: 0;
 	border-radius: 50%;
+	corner-shape: round;
 	color: var(--text-faint);
 }
 
@@ -9031,7 +8826,7 @@ button.dc-mention:not(.clickable-icon):hover {
 	height: 28px;
 	max-width: 150px;
 	padding: 0 8px 0 10px;
-	border-radius: 14px;
+	border-radius: 8px;
 	border: none;
 	box-shadow: none;
 	background: transparent;
@@ -9054,7 +8849,7 @@ button.dc-mention:not(.clickable-icon):hover {
 .dc-ask-pop button.dc-ask-add:not(.clickable-icon) {
 	height: 28px;
 	padding: 0 10px;
-	border-radius: 14px;
+	border-radius: 8px;
 	border: none;
 	box-shadow: none;
 	background: transparent;
@@ -9072,6 +8867,7 @@ button.dc-mention:not(.clickable-icon):hover {
 	height: 30px;
 	padding: 0;
 	border-radius: 50%;
+	corner-shape: round;
 	border: none;
 	background: var(--interactive-accent);
 	color: var(--text-on-accent);
@@ -9367,6 +9163,7 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 	gap: 2px;
 	padding: 3px;
 	border-radius: 999px;
+	corner-shape: round;
 	background: color-mix(in srgb, var(--background-primary) 88%, transparent);
 	backdrop-filter: blur(14px);
 	border: 1px solid var(--background-modifier-border);
@@ -9401,6 +9198,7 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 	height: 28px;
 	padding: 0 13px 0 11px;
 	border-radius: 999px;
+	corner-shape: round;
 	border: none;
 	background: transparent;
 	box-shadow: none;
@@ -9436,6 +9234,7 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 	top: 3px;
 	bottom: 3px;
 	border-radius: 999px;
+	corner-shape: round;
 	background: var(--background-modifier-hover);
 	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
 	pointer-events: none;
@@ -9633,16 +9432,6 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 	padding-top: 6px;
 }
 
-/* The number is its pin's, filled the same way. */
-.dc-co-row-foot .dc-co-num {
-	width: auto;
-	min-width: 16px;
-	height: 16px;
-	padding: 0 4px;
-	border-radius: 8px 8px 8px 2px;
-	font-size: 10px;
-}
-
 .dc-co-row[data-standing="waiting"] .dc-co-num,
 .dc-co-row[data-standing="ready"] .dc-co-num {
 	background: transparent;
@@ -9653,28 +9442,6 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 
 .dc-co-row {
 	position: relative;
-}
-
-.dc-co-row-foot {
-	flex-wrap: nowrap;
-	gap: 6px;
-	white-space: nowrap;
-}
-
-.dc-co-row-foot .dc-co-on-name {
-	min-width: 0;
-}
-
-.dc-co-standing {
-	flex: none;
-}
-
-.dc-co-standing::before {
-	content: "· ";
-}
-
-.dc-co-row[data-standing="yours"] .dc-co-standing {
-	color: var(--text-normal);
 }
 
 .dc-co-row .dc-co-row-x.clickable-icon {
@@ -9741,19 +9508,852 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 	padding: 2px 2px 0;
 }
 
-.dc-co-unsent {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-	padding: 8px 14px;
-	border-top: 1px solid var(--background-modifier-border);
-	background: var(--dc-co-pin-soft);
-	font-size: var(--font-ui-small);
-}
-
 .dc-review > .dc-agent-tab {
 	position: sticky;
 	bottom: 0;
 	z-index: 1;
+}
+
+/* ------------------------------------------------------------ typography */
+
+.dc-labelled {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+	margin-top: 2px;
+}
+
+.dc-field-label,
+.dc-type-label {
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
+.dc-props button.dc-font-button {
+	width: 100%;
+}
+
+.dc-props button.dc-font-button .dc-dropdown-label {
+	flex: 1;
+	text-align: left;
+}
+
+.dc-props .dc-type-open.is-open {
+	background: var(--background-modifier-active-hover);
+	color: var(--text-normal);
+}
+
+/* Both groups share the width, under the two columns above, with the settings button at the end. */
+.dc-type-align {
+	display: grid;
+	grid-template-columns: 1fr 1fr 28px;
+	align-items: center;
+	gap: 6px;
+}
+
+.dc-type-align .dc-segmented {
+	min-width: 0;
+}
+
+.dc-type-align .dc-segmented .dc-icon-btn {
+	flex: 1;
+	min-width: 0;
+	height: 24px;
+	padding: 0;
+}
+
+.dc-props .dc-type-align .dc-type-open {
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	border-radius: 6px;
+	background: var(--background-modifier-form-field);
+}
+
+.dc-type-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	min-height: 28px;
+}
+
+/* Where text using a font's own features is drawn before it is copied over: in the page, never seen. */
+.dc-font-canvas {
+	position: fixed;
+	left: 0;
+	top: 0;
+	width: 1px;
+	height: 1px;
+	visibility: hidden;
+	pointer-events: none;
+	contain: strict;
+}
+
+/* Font list */
+.dc-floater.dc-fonts {
+	width: 264px;
+}
+
+.dc-font-bar {
+	flex: none;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 8px;
+}
+
+.dc-font-tabs {
+	display: flex;
+	padding: 2px;
+	border-radius: 8px;
+	background: var(--background-modifier-hover);
+}
+
+.dc-font-tabs button,
+.dc-type-tabs button {
+	height: 26px;
+	padding: 0 10px;
+	border: none;
+	border-radius: 6px;
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+
+.dc-font-tabs button {
+	flex: 1;
+}
+
+.dc-font-tabs button.is-active {
+	background: var(--background-primary);
+	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+	color: var(--text-normal);
+}
+
+.dc-btn.dc-font-add {
+	flex: none;
+	width: 100%;
+}
+
+.dc-font-list {
+	position: relative;
+	height: 340px;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.dc-font-space {
+	position: relative;
+}
+
+.dc-font-row {
+	position: absolute;
+	left: 4px;
+	right: 4px;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: 32px;
+	padding: 0 10px;
+	border-radius: 6px;
+	font-size: var(--font-ui-small);
+	cursor: var(--cursor);
+}
+
+.dc-font-row.is-focused {
+	background: var(--background-modifier-hover);
+}
+
+.dc-font-row.is-current {
+	font-weight: var(--font-medium);
+}
+
+.dc-font-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.dc-font-sample {
+	flex: none;
+	max-width: 48px;
+	overflow: hidden;
+	color: var(--text-muted);
+	font-size: 15px;
+	line-height: 32px;
+}
+
+/* Type settings */
+.dc-floater.dc-type {
+	width: 276px;
+	height: min(560px, calc(100vh - 16px));
+	max-height: none;
+}
+
+.dc-type-head {
+	flex: none;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 8px 8px 8px 10px;
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.dc-type-tabs {
+	display: flex;
+	gap: 2px;
+}
+
+.dc-type-tabs button.is-active {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+	font-weight: var(--font-medium);
+}
+
+.dc-type-preview {
+	flex: none;
+	display: flex;
+	align-items: center;
+	height: 112px;
+	margin: 14px 14px 4px;
+	padding: 0 16px;
+	border-radius: 8px;
+	background: var(--background-secondary);
+	color: var(--text-normal);
+	overflow: hidden;
+}
+
+.dc-type-preview-text {
+	width: 100%;
+	max-height: 108px;
+	overflow: hidden;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.dc-type-body {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.dc-type-section {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 12px 14px;
+}
+
+.dc-type-section + .dc-type-section {
+	border-top: 1px solid var(--background-modifier-border);
+}
+
+.dc-type-title {
+	margin-bottom: 2px;
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-semibold);
+}
+
+.dc-type .dc-type-label {
+	min-width: 0;
+	font-size: var(--font-ui-small);
+}
+
+.dc-type .dc-segmented {
+	flex: none;
+}
+
+.dc-type .dc-segmented .dc-icon-btn {
+	min-width: 28px;
+	height: 24px;
+	padding: 0 6px;
+	font-size: var(--font-ui-small);
+	color: var(--text-muted);
+}
+
+.dc-type .dc-segmented .dc-icon-btn.is-active {
+	color: var(--text-normal);
+}
+
+.dc-type .dc-segmented svg {
+	width: 15px;
+	height: 15px;
+}
+
+.dc-type .is-small-caps {
+	font-variant-caps: small-caps;
+}
+
+.dc-type .is-lining {
+	font-variant-numeric: lining-nums;
+}
+
+.dc-type .is-oldstyle {
+	font-family: Georgia, serif;
+	font-variant-numeric: oldstyle-nums;
+}
+
+.dc-type .dc-type-row .dc-num {
+	flex: 0 0 88px;
+	width: 88px;
+	min-width: 0;
+	box-sizing: border-box;
+	padding-left: 8px;
+}
+
+.dc-type .dc-num input[type="text"] {
+	flex: 1;
+	width: 0;
+	min-width: 0;
+}
+
+.dc-type .dc-num-label:empty {
+	display: none;
+}
+
+.dc-type-empty {
+	padding: 16px 14px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+	line-height: 1.5;
+}
+
+.dc-type input[type="range"].dc-type-range {
+	width: 100%;
+	height: 16px;
+	margin: 0;
+	border-radius: 8px;
+	background: linear-gradient(to right, var(--interactive-accent) var(--dc-at, 50%), var(--background-modifier-border) var(--dc-at, 50%));
+}
+
+.dc-type input[type="range"].dc-type-range::-webkit-slider-runnable-track {
+	background: transparent;
+}
+
+.dc-type input[type="range"].dc-type-range::-webkit-slider-thumb {
+	width: 18px;
+	height: 18px;
+	top: 0;
+	margin: 0;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 50%;
+	corner-shape: round;
+	background: #fff;
+	box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+
+/* Type shown beside the Assets panel */
+.dc-type-peek {
+	width: 280px;
+}
+
+.dc-type-peek-text {
+	padding: 16px 14px;
+	border-radius: 6px;
+	background: var(--background-secondary);
+	color: var(--text-normal);
+	max-height: 220px;
+	overflow: hidden;
+}
+
+.dc-type-peek-line {
+	font-size: 20px;
+	line-height: 1.5;
+	letter-spacing: normal;
+}
+
+.dc-text-editor::placeholder {
+	color: currentColor;
+	opacity: 0.45;
+}
+
+/* ------------------------------------------------------------ agents' answers */
+
+/* What was written, formatted, at the size of the panel it is in. */
+.dc-co-md {
+	font-size: var(--font-ui-small);
+	line-height: 1.5;
+	white-space: normal;
+	overflow-wrap: anywhere;
+	--p-spacing: 8px;
+	--list-indent: 1.4em;
+	--list-spacing: 2px;
+}
+
+.dc-co-md > :first-child {
+	margin-top: 0;
+}
+
+.dc-co-md > :last-child {
+	margin-bottom: 0;
+}
+
+.dc-co-md :is(p, ul, ol, pre, blockquote, table) {
+	margin-block: 0 8px;
+}
+
+.dc-co-md :is(ul, ol) {
+	padding-inline-start: 18px;
+}
+
+.dc-co-md :is(ul, ol) > li {
+	margin-inline-start: 0;
+}
+
+.dc-co-md li > :is(ul, ol) {
+	margin-block: 2px 0;
+}
+
+.dc-co-md :is(h1, h2, h3, h4, h5, h6) {
+	margin: 12px 0 4px;
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-semibold);
+	line-height: 1.4;
+}
+
+.dc-co-md pre {
+	padding: 8px 10px;
+	border-radius: 6px;
+	font-size: var(--font-ui-smaller);
+	overflow-x: auto;
+}
+
+.dc-co-md img {
+	max-width: 100%;
+	border-radius: 6px;
+}
+
+.dc-co-md :is(.copy-code-button, .collapse-indicator, .heading-collapse-indicator) {
+	display: none;
+}
+
+/* What the agent was asked, above its answer. */
+.dc-co-answer {
+	margin-top: 4px;
+	max-height: 160px;
+	overflow: hidden;
+}
+
+.dc-co-answer:not(.is-cut) {
+	max-height: 200px;
+}
+
+.dc-co-answer.is-open {
+	max-height: none;
+}
+
+.dc-co-answer.is-cut {
+	mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
+}
+
+.dc-co-panel button.dc-co-answer-more.is-hidden {
+	display: none;
+}
+
+/* A new answer, beside its pin. */
+.dc-co-bubble {
+	position: absolute;
+	width: 240px;
+	margin: -24px 0 0 28px;
+	padding: 8px 10px 10px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 10px;
+	background: var(--background-primary);
+	box-shadow: 0 1px 2px rgba(16, 18, 22, 0.06), 0 8px 24px -6px rgba(16, 18, 22, 0.28);
+	color: var(--text-normal);
+	font-size: var(--font-ui-small);
+	line-height: 1.45;
+	cursor: pointer;
+	pointer-events: auto;
+}
+
+.dc-co-bubble.is-left {
+	margin-left: -252px;
+}
+
+.dc-co-bubble:hover {
+	border-color: var(--background-modifier-border-hover);
+}
+
+.dc-co-bubble-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 22px;
+}
+
+.dc-co-bubble-icon {
+	display: flex;
+	color: var(--interactive-accent);
+}
+
+.dc-co-bubble-icon svg {
+	width: 13px;
+	height: 13px;
+}
+
+.dc-co-bubble-x.clickable-icon {
+	margin-left: auto;
+	padding: 2px;
+}
+
+.dc-co-bubble-x svg {
+	width: 13px;
+	height: 13px;
+}
+
+.dc-co-bubble-text {
+	display: -webkit-box;
+	-webkit-line-clamp: 3;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+	overflow-wrap: anywhere;
+}
+
+.dc-answer-notice {
+	cursor: pointer;
+}
+
+.dc-answer-notice-who {
+	margin-bottom: 2px;
+	font-weight: var(--font-semibold);
+}
+
+.dc-answer-notice-open {
+	margin-top: 6px;
+	opacity: 0.7;
+	font-size: var(--font-ui-smaller);
+}
+
+/* Corners: on a Mac the app squares off every button's corners a little. Icon buttons
+   say corner-shape: round, so they are circles. Buttons with words keep the toolbar's slight corners instead. */
+
+/* ------------------------------------------------------------ threads, in the style of the box they were written in */
+
+.dc-co-panel {
+	--dc-ask-soft: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
+	--dc-ask-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dc-ask-pop.dc-co-pop.is-thread {
+	width: 360px;
+	max-height: min(560px, calc(100% - 16px));
+	overflow: hidden;
+	transition: left 0.3s var(--dc-co-ease), top 0.3s var(--dc-co-ease);
+}
+
+.is-thread .dc-ask-head {
+	flex: none;
+	gap: 2px;
+}
+
+.is-thread .dc-ask-about > .dc-co-pri {
+	flex: none;
+}
+
+.dc-co-count {
+	flex: none;
+	margin-right: 2px;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+	font-variant-numeric: tabular-nums;
+}
+
+.dc-co-thread {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.dc-co-entry {
+	flex: none;
+	padding: 6px 12px 8px;
+	border-radius: 13px;
+}
+
+.dc-co-entry.is-mine {
+	background: var(--background-secondary);
+}
+
+.dc-co-meta > .dc-co-avatar {
+	width: 18px;
+	height: 18px;
+	font-size: 10px;
+}
+
+.dc-co-meta > .dc-co-avatar.is-agent {
+	border-radius: 6px;
+}
+
+.dc-co-meta > .dc-co-avatar svg {
+	width: 11px;
+	height: 11px;
+}
+
+.dc-co-entry .dc-co-time {
+	margin-left: auto;
+}
+
+.is-thread .dc-ask-field {
+	flex: none;
+}
+
+.is-thread .dc-ask-field textarea.dc-ask-input {
+	height: 44px;
+	min-height: 44px;
+}
+
+/* Text buttons in a bar, beside the round one that sends. */
+.dc-ask-pop button.dc-co-pill:not(.clickable-icon),
+.dc-co-panel button.dc-co-pill:not(.clickable-icon) {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	height: 28px;
+	padding: 0 11px 0 9px;
+	border: none;
+	border-radius: 8px;
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	font-weight: var(--font-medium);
+	transition: transform 120ms var(--dc-ask-ease), background 120ms, color 120ms;
+}
+
+.dc-ask-pop button.dc-co-pill:not(.clickable-icon):hover,
+.dc-co-panel button.dc-co-pill:not(.clickable-icon):hover {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+}
+
+.dc-ask-pop button.dc-co-pill.is-main:not(.clickable-icon),
+.dc-co-panel button.dc-co-pill.is-main:not(.clickable-icon) {
+	background: var(--interactive-accent);
+	box-shadow: 0 2px 6px -1px color-mix(in srgb, var(--interactive-accent) 60%, transparent);
+	color: var(--text-on-accent);
+}
+
+.dc-ask-pop button.dc-co-pill.is-main:not(.clickable-icon):hover,
+.dc-co-panel button.dc-co-pill.is-main:not(.clickable-icon):hover {
+	background: var(--interactive-accent-hover);
+	transform: translateY(-1px);
+}
+
+.dc-ask-pop button.dc-co-pill:focus-visible,
+.dc-co-panel button.dc-co-pill:focus-visible {
+	outline: 2px solid var(--background-modifier-border-focus);
+	outline-offset: 1px;
+}
+
+/* Written for an agent and not sent. */
+.dc-co-unsent {
+	flex: none;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 8px 6px 6px 12px;
+	border-radius: 13px;
+	background: var(--dc-ask-soft);
+	font-size: var(--font-ui-small);
+}
+
+.dc-co-unsent-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+	margin-left: -10px;
+}
+
+/* A thread in the list: what it is on, then what was said. */
+.dc-co-panel .dc-co-row {
+	flex-direction: column;
+	gap: 6px;
+	padding: 8px;
+	border-radius: 15px;
+}
+
+.dc-co-panel .dc-co-row:has(.dc-co-well) {
+	padding: 8px 6px 6px;
+}
+
+.dc-co-row:has(.dc-co-well) > :is(.dc-co-row-top, .dc-co-asked) {
+	padding-inline: 2px;
+}
+
+.dc-co-row-top {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+
+.dc-co-row-top .dc-co-num {
+	width: auto;
+	min-width: 18px;
+	height: 18px;
+	padding: 0 4px;
+	/* The pin's own shape: corners a third of its size, and the sharp one it points with. */
+	border-radius: 6px 6px 6px 1px;
+	font-size: 10px;
+}
+
+.dc-co-row-top .dc-co-row-pri {
+	flex: none;
+}
+
+.dc-co-asked {
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+	line-height: 1.45;
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+	overflow-wrap: anywhere;
+}
+
+.dc-co-well {
+	display: flex;
+	flex-direction: column;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 13px;
+	background: var(--background-secondary);
+	transition: border-color 120ms;
+}
+
+.dc-co-row:hover .dc-co-well {
+	border-color: var(--background-modifier-border-hover);
+}
+
+.dc-co-well > .dc-co-meta {
+	padding: 8px 12px 0;
+}
+
+.dc-co-well > .dc-co-answer {
+	padding: 0 12px;
+}
+
+/* The preview at a pin, and the bar that sends what is waiting, in the same shapes. */
+.dc-co-bubble {
+	padding: 8px 12px 10px;
+	border-radius: 16px;
+	box-shadow: 0 1px 2px rgba(16, 18, 22, 0.06), 0 16px 40px -10px rgba(16, 18, 22, 0.45);
+}
+
+.dc-co-bubble-x.clickable-icon {
+	margin-right: -6px;
+	border-radius: 50%;
+	corner-shape: round;
+}
+
+.dc-agent-tab button.dc-agent-send,
+.dc-agent-tab button.dc-agent-target {
+	border-radius: 8px;
+}
+
+.dc-co-entry .dc-co-text,
+.dc-co-well > .dc-co-answer {
+	margin-top: 5px;
+}
+
+.dc-co-panel .dc-co-list {
+	gap: 6px;
+	padding: 0 6px 10px;
+}
+
+.dc-co-row.is-open {
+	background: var(--background-modifier-hover);
+}
+
+/* The layer a thread is on: the row's title. */
+.dc-co-on {
+	flex: 0 1 auto;
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-medium);
+}
+
+.dc-co-on-icon {
+	flex: none;
+	display: flex;
+	color: var(--text-muted);
+}
+
+.dc-co-on-icon svg {
+	width: 12px;
+	height: 12px;
+}
+
+.dc-co-on-text {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.dc-co-row .dc-co-standing {
+	margin-top: -2px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
+/* On the left of the answer's bar, where its text is. */
+.dc-co-panel .dc-co-well .dc-ask-bar {
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 2px;
+}
+
+.dc-co-panel .dc-co-well button.dc-co-pill:not(.clickable-icon) {
+	padding: 0 9px 0 6px;
+	gap: 4px;
+}
+
+.dc-co-panel .dc-co-well button.dc-co-pill.is-main:not(.clickable-icon) {
+	margin-left: 2px;
+	padding: 0 10px 0 8px;
+}
+
+.is-thread .dc-ask-head {
+	padding-left: 12px;
+}
+
+.is-thread .dc-ask-about {
+	flex-wrap: nowrap;
+	margin-right: 6px;
+}
+
+.dc-co-entry.is-next {
+	margin-top: -4px;
+}
+
+.dc-co-entry.is-next .dc-co-meta {
+	display: none;
+}
+
+.dc-co-entry.is-next .dc-co-text {
+	margin-top: 2px;
+}
+
+.dc-ask-pop button.dc-ask-icon-btn:focus-visible,
+.dc-ask-pop button.dc-ask-send:focus-visible,
+.dc-ask-pop button.dc-ask-target:focus-visible {
+	outline: 2px solid var(--background-modifier-border-focus);
+	outline-offset: 1px;
 }

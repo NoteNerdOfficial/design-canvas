@@ -23,6 +23,12 @@ const ICONS: Record<string, string> = {
 	"dc-arc-ratio": '<circle cx="50" cy="50" r="34" fill="none" stroke="currentColor" stroke-width="8"/><circle cx="50" cy="50" r="15" fill="none" stroke="currentColor" stroke-width="8"/>',
 	// Requests for agents: a speech bubble open at its top right, where an outlined four-pointed star sits.
 	"dc-agent-review": '<g fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"><path d="M42 16 H24 A10 10 0 0 0 14 26 V88 L32 72 H72 A10 10 0 0 0 82 62 V58"/><path d="M73 6 C75 19 80 24 93 26 C80 28 75 33 73 46 C71 33 66 28 53 26 C66 24 71 19 73 6 Z"/></g>',
+	// Type: line height, letter spacing, vertical trim, and the shared styles' four dots.
+	"dc-line-height": '<g fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 14 H82"/><path d="M18 86 H82"/><path d="M32 70 50 30 68 70"/><path d="M39 56 H61"/></g>',
+	"dc-letter-spacing": '<g fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 18 V82"/><path d="M86 18 V82"/><path d="M32 70 50 30 68 70"/><path d="M39 56 H61"/></g>',
+	"dc-trim-none": '<g fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 12 H82"/><path d="M18 88 H82"/><path d="M34 66 50 34 66 66"/><path d="M40 55 H60"/></g>',
+	"dc-trim-cap": '<g fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 24 H82"/><path d="M18 76 H82"/><path d="M34 76 50 24 66 76"/><path d="M40 58 H60"/></g>',
+	"dc-styles": '<g fill="none" stroke="currentColor" stroke-width="8"><circle cx="30" cy="30" r="12"/><circle cx="70" cy="30" r="12"/><circle cx="30" cy="70" r="12"/><circle cx="70" cy="70" r="12"/></g>',
 	// Tile: four repeats of one square.
 	"dc-tile": '<g fill="none" stroke="currentColor" stroke-width="8"><rect x="16" y="16" width="30" height="30" rx="4"/><rect x="54" y="16" width="30" height="30" rx="4"/><rect x="16" y="54" width="30" height="30" rx="4"/><rect x="54" y="54" width="30" height="30" rx="4"/></g>',
 };

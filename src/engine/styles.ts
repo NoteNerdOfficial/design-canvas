@@ -1,6 +1,7 @@
 import { clone, newId, type Transaction } from "./document";
 import type { Editor } from "./editor";
 import type { DNode, SharedStyle } from "./types";
+import { sameText } from "./text-options";
 import { variableHolder } from "./variables";
 import type { Doc } from "./document";
 
@@ -23,7 +24,7 @@ export function styleIdOf(n: DNode, kind: StyleKind): string | undefined {
 
 /** Whether a layer still looks exactly like its style, or was changed since. */
 export function matchesStyle(n: DNode, style: SharedStyle): boolean {
-	if (style.kind === "text") return JSON.stringify(n.textStyle) === JSON.stringify(style.text);
+	if (style.kind === "text") return sameText(n.textStyle, style.text);
 	return JSON.stringify(n.effects) === JSON.stringify(style.effects ?? []);
 }
 

@@ -51,7 +51,7 @@ blendMode ("normal", "multiply", "screen", "overlay", "darken", "lighten", "colo
 isMask (true: the layer masks the layers above it in the same group or frame, which show only where it is opaque, gradients included; the mask itself isn't drawn. Put the mask and the layers it masks in one group, mask at the bottom),
 booleanOp on groups ("union", "subtract", "intersect", "exclude", or null): the group's children combine into one shape painted with the group's own fills and strokes; subtract takes the others away from the bottom child. Create the group, its shapes inside, then set booleanOp and fills on the group,
 effects, drawn in order ([{"type":"drop-shadow","color":"#000000","opacity":0.2,"x":0,"y":4,"blur":12,"spread":0,"showBehind":true,"visible":true}], where showBehind false keeps the shadow from showing through see-through fills; {"type":"inner-shadow"} takes the same keys and falls inside the shape; {"type":"layer-blur","radius":4}; {"type":"background-blur","radius":16} blurs what is behind the layer inside its shape, so give the layer a see-through fill; or a shader effect over the whole layer and its children {"type":"shader","shader":"<effect id: see guide topic shaders>","play":"loop"|"once","params":{...}}; read guide topic "shaders"),
-text, textStyle ({"fontFamily":"Inter","fontSize":16,"fontWeight":400,"lineHeight":null,"letterSpacing":0,"align":"left"}),
+text, textStyle ({"fontFamily":"Inter","fontSize":16,"fontWeight":400,"lineHeight":null,"letterSpacing":0,"align":"left"}; align also takes justify; optional: italic, valign middle|bottom, case upper|lower|title|small-caps, decoration underline|strikethrough, list bullet|number, paragraphSpacing, paragraphIndent, maxLines (0 = as many as fit), balance, trim, features {"tnum":1}, axes {"slnt":-10}; null removes one),
 textResize ("width" grows, "height" wraps at the width, "fixed"),
 layout on frames: {"direction":"vertical"|"horizontal","gap":8,"padding":16,"justify":"start"|"center"|"end"|"space-between"|"space-around","align":"start"|"center"|"end"} (null removes it; new auto-layout frames hug their content); a grid is {"direction":"grid","columns":3,"gap":16,"rowGap":16}: children fill rows of equal columns in order, justify and align place each child in its cell (start, center, end), and children with sizing fill take the whole cell (a grid of fixed height shares it between rows),
 sizing: {"h":"fixed"|"hug"|"fill","v":...} (fill takes the space left in an auto-layout parent), absolute (ignore parent auto layout),
@@ -371,12 +371,12 @@ export function createTools(host: ToolHost): ToolDef[] {
 		{
 			name: "reply_comment",
 			title: "Reply to a comment",
-			description: "Adds a reply to a comment note (its path from get_context), and can resolve it. Reply when you have addressed a comment, saying what you changed.",
+			description: "Adds a reply to a comment note (its path from get_context), and can resolve it. Reply when you have addressed a comment, saying what you changed. The person reads it beside the design, so put the answer first and keep it short.",
 			inputSchema: {
 				type: "object",
 				properties: {
 					path: { type: "string", description: "The comment note's path." },
-					text: { type: "string", description: "The reply." },
+					text: { type: "string", description: "The reply, in Markdown. Put headings and list items on lines of their own." },
 					resolve: { type: "boolean", description: "Also mark the comment resolved." },
 				},
 				required: ["path", "text"],

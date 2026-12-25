@@ -3,7 +3,8 @@ import { hasLayout, sizingOf } from "./layout";
 import { DNode, Paint, VariableCollection } from "./types";
 import { collections, findVariable } from "./variables";
 import { isArc, mixedRadii, pathData, radiiOf } from "./shapes";
-import { fallbackFonts } from "./text";
+import { fallbackFonts, lineHeightOf } from "./text";
+import { textOptionsCss } from "./text-options";
 import { parseVariant } from "./components";
 import { iconSvgBody } from "./icons";
 import { areaPathData, cachedBooleanArea } from "./boolean";
@@ -377,6 +378,7 @@ class Writer {
 				css.push(`line-height: ${ts.lineHeight === null ? "1.2" : px(ts.lineHeight)};`);
 				if (ts.letterSpacing) css.push(`letter-spacing: ${px(ts.letterSpacing)};`);
 				if (ts.align !== "left") css.push(`text-align: ${ts.align};`);
+				css.push(...textOptionsCss(ts, lineHeightOf(ts), n.height));
 			}
 			const grad = n.fills.find((f) => f.visible && (f.type === "gradient" || f.type === "shader"));
 			if (fill && fill.type === "solid") css.push(`color: ${this.bound(n, `fills.${n.fills.indexOf(fill)}.color`, color(fill.color, fill.opacity))};`);
@@ -496,6 +498,21 @@ class Writer {
 		if (n.type === "text") {
 			const prop = ctx.component?.props.get(id);
 			const text = n.text ?? "";
+			const ts = n.textStyle;
+			const paras = text.split("\n");
+			// List items, and paragraphs with space between them, are elements of their own; a component's text prop stays one string.
+			if (ts && !prop && (ts.list || (ts.paragraphSpacing && paras.length > 1))) {
+				const gap = ts.paragraphSpacing ? px(ts.paragraphSpacing) : "";
+				const style = (i: number) => {
+					const css: [string, string, string][] = [];
+					if (ts.list) css.push(["display", "display", "list-item"], ["list-style", "listStyle", `${ts.list === "number" ? "decimal" : "disc"} outside`], ["margin-left", "marginLeft", "1.5em"]);
+					else css.push(["display", "display", "block"]);
+					if (gap && i) css.push(["margin-top", "marginTop", gap]);
+					return jsx ? ` style={{ ${css.map(([, k, v]) => `${k}: "${v}"`).join(", ")} }}` : ` style="${css.map(([k, , v]) => `${k}: ${v}`).join("; ")}"`;
+				};
+				const items = paras.map((p, i) => `${pad}\t<span${style(i)}>${jsx ? escapeJsx(p) : escapeHtml(p)}</span>`);
+				return `${pad}<${tag} ${attr}${label}${href}>\n${items.join("\n")}\n${pad}</${tag}>`;
+			}
 			const body = prop ? `{${prop}}` : jsx ? text.split("\n").map(escapeJsx).join("<br />") : escapeHtml(text).replace(/\n/g, "<br>");
 			return `${pad}<${tag} ${attr}${label}${href}>${body}</${tag}>`;
 		}

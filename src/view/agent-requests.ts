@@ -528,9 +528,37 @@ export class AgentRequests {
 		this.save([...this.list(), { id: newId(), page: this.pageOf(layer) ?? this.editor.pageId, about: [layer], parts: [text], pin: { layer, ...(ref.at ?? { x: 1, y: 0 }) }, created: Date.now(), onComment: ref.path }]);
 	}
 
-	sendOn(path: string): void {
+	sendOn(path: string, to?: RequestTarget): void {
 		const r = this.on(path);
-		if (r) void this.send([r]);
+		if (r) void this.send([r], to);
+	}
+
+	/**
+	 * Where a reply on an agent's thread goes, chosen as in the box for a new
+	 * request. It starts on the session that has been answering there while
+	 * that is still running. Returns what is chosen; null keeps it in the list.
+	 */
+	pickTarget(parent: HTMLElement, path: string, answeredBy: string | undefined, list: boolean, changed: (label: string, to: RequestTarget | null) => void): () => RequestTarget | null {
+		const LIST = "list" as RequestTarget;
+		const running = this.host.runningAgents();
+		const sentTo = this.list().filter((r) => r.comment === path && r.via?.startsWith("agent:")).map((r) => r.via);
+		const same = running.find((a) => `agent:${a.id}` === sentTo[sentTo.length - 1]) ?? running.filter((a) => a.name === answeredBy).pop();
+		let chosen: RequestTarget = list && this.host.listOnly() ? LIST : same ? `agent:${same.id}` : this.target();
+		const label = () => (chosen === LIST ? "Keeps it in Review to send later" : this.targetLabel(chosen).replace(/^./, (c) => c.toUpperCase()));
+		dropdown<RequestTarget>(
+			parent,
+			[...(list ? [{ value: LIST, label: "Don't send, add to list", icon: "list-plus", hint: "Send later" }] : []), ...this.targetOptions(list)],
+			(v) => {
+				chosen = v;
+				if (list) this.host.setListOnly(v === LIST);
+				if (v !== LIST) this.host.setTarget(v);
+				changed(label(), v === LIST ? null : v);
+				this.onChange();
+			},
+			{ title: "Send to", cls: "dc-ask-target" },
+		).set(chosen);
+		changed(label(), chosen === LIST ? null : chosen);
+		return () => (chosen === LIST ? null : chosen);
 	}
 
 	private layerAt(e: MouseEvent): { node: DNode; world: { x: number; y: number } } | null {

@@ -1,4 +1,4 @@
-import { App, Notice, setIcon } from "obsidian";
+import { App, Notice, setIcon, setTooltip } from "obsidian";
 import { applyStyle, deleteStyle, renameStyle, sharedStyles, styleUsers } from "../engine/styles";
 import { PopMenu } from "./popover";
 import { promptName } from "./prompt";
@@ -6,8 +6,9 @@ import { assetMatches, componentAssets, tokenAssets } from "../engine/assets";
 import { Editor } from "../engine/editor";
 import { drawThumbnail } from "../engine/export";
 import { ImageSource } from "../engine/images";
-import { TextMeasurer } from "../engine/text";
-import { Variable, VariableCollection } from "../engine/types";
+import { TextMeasurer, fontString, lineHeightOf } from "../engine/text";
+import { textOptionsCss } from "../engine/text-options";
+import { TextStyle, Variable, VariableCollection } from "../engine/types";
 import { collections, variableGroups, variableLeaf } from "../engine/variables";
 import { fitBackdrop } from "./thumb-contrast";
 
@@ -126,14 +127,7 @@ export class AssetsPanel {
 				this.reveal(c.id, c.pageId);
 			});
 			// Resting on a card shows it larger beside the panel, where details too small for the card can be seen.
-			item.addEventListener("mouseenter", () => {
-				window.clearTimeout(this.peekTimer);
-				this.peekTimer = window.setTimeout(() => this.showPeek(item, c.mainId, c.name), this.peekEl ? 0 : 350);
-			});
-			item.addEventListener("mouseleave", () => {
-				window.clearTimeout(this.peekTimer);
-				this.peekTimer = window.setTimeout(() => this.hidePeek(), 80);
-			});
+			this.peekOnHover(item, () => this.showPeek(item, c.mainId, c.name));
 			item.addEventListener("dblclick", () => {
 				if (!ed.allowEdit()) return;
 				// Centred in view, on the canvas rather than inside whatever frame is there.
@@ -156,7 +150,7 @@ export class AssetsPanel {
 		if (!styles.length) {
 			styleSec.createDiv({
 				cls: "dc-hint",
-				text: q ? "No styles match." : "Save a text style or a set of effects to reuse: select a layer, open the style menu in Text or Effects, and choose Create style.",
+				text: q ? "No styles match." : "Save a text style or a set of effects to reuse: select a layer, open the style menu in Typography or Effects, and choose Create style.",
 			});
 		}
 		for (const st of styles) {
@@ -167,6 +161,8 @@ export class AssetsPanel {
 			} else setIcon(row.createSpan({ cls: "dc-token-icon" }), "sparkles");
 			row.createSpan({ cls: "dc-token-name", text: st.name });
 			row.createSpan({ cls: "dc-token-value", text: st.text ? `${st.text.fontFamily} ${st.text.fontSize}` : `${st.effects?.length ?? 0} effect${st.effects?.length === 1 ? "" : "s"}` });
+			const ts = st.text;
+			if (ts) this.peekOnHover(row, () => this.showTypePeek(row, st.name, ts));
 			row.addEventListener("click", () => {
 				if (!ed.allowEdit()) return;
 				const ids = ed.selectedNodes().filter((n) => st.kind === "effect" || n.type === "text").map((n) => n.id);
@@ -243,28 +239,49 @@ export class AssetsPanel {
 	}
 
 	private tokenRow(parent: HTMLElement, col: VariableCollection, v: Variable, label: string): void {
-		const mode = col.modes[0];
-		const value = mode ? v.values[mode.id] : undefined;
-		const row = parent.createDiv({ cls: "dc-token-row" });
-		if (v.type === "color") {
-			const sw = row.createSpan({ cls: "dc-swatch" });
-			sw.style.setProperty("--dc-swatch", String(value ?? "transparent"));
+		const show = (x: string | number | undefined) => (x === undefined ? "–" : typeof x === "number" ? String(x) : x.toUpperCase());
+		const value = v.values[col.modes[0]?.id ?? ""];
+		const row = parent.createEl("button", { cls: "dc-inspect-row dc-token-line" });
+		row.createSpan({ cls: "dc-inspect-label", text: label });
+		const val = row.createSpan({ cls: "dc-inspect-value" });
+		if (v.type === "color") val.createSpan({ cls: "dc-swatch" }).style.setProperty("--dc-swatch", String(value ?? "transparent"));
+		val.createSpan({ cls: "dc-inspect-text", text: show(value) });
+		// A size for type shows as type; anything else says its full name, and its value in each mode.
+		if (v.type === "number" && typeof value === "number" && this.isFontSize(v)) {
+			this.peekOnHover(row, () => this.showTypePeek(row, v.name, { fontFamily: this.mainFont(), fontSize: value, fontWeight: 400, lineHeight: null, letterSpacing: 0, align: "left" }, `${value} px`));
 		} else {
-			setIcon(row.createSpan({ cls: "dc-token-icon" }), "ruler");
+			const modes = col.modes.length > 1 ? `\n${col.modes.map((m) => `${m.name}: ${show(v.values[m.id])}`).join("\n")}` : "";
+			setTooltip(row, v.name + modes, { placement: "right", delay: 200 });
 		}
-		row.createSpan({ cls: "dc-token-name", text: label, attr: { title: v.name } });
-		const vals = row.createSpan({ cls: "dc-token-value" });
-		// Show every mode's value, so light and dark can be compared at a glance.
-		col.modes.forEach((m, i) => {
-			const x = v.values[m.id];
-			if (i) vals.createSpan({ cls: "dc-token-sep", text: " / " });
-			vals.createSpan({ text: x === undefined ? "–" : typeof x === "number" ? `${x}` : String(x).toUpperCase().replace(/^#/, "") });
+		row.addEventListener("click", () => {
+			this.hidePeek();
+			if (v.type === "color") return this.applyColor(v.id, v.name);
+			if (this.isFontSize(v)) return this.applyFontSize(v.id, v.name);
+			new Notice(`Use ${v.name} from the diamond beside a number in the panel on the right.`);
 		});
-		if (col.modes.length > 1) row.title = `${v.name}\n${col.modes.map((m) => `${m.name}: ${v.values[m.id] ?? "–"}`).join("\n")}`;
-		if (v.type === "color") {
-			row.addClass("is-clickable");
-			row.addEventListener("click", () => this.applyColor(v.id, v.name));
-		}
+	}
+
+	/** Whether a number is for type: text uses it as its size, or it is named as one. */
+	private isFontSize(v: Variable): boolean {
+		if (/font.?size|text.?size|type.?size|^(text|type|font)[/ -]/i.test(v.name)) return true;
+		for (const n of this.editor.doc.nodes.values()) if (n.bindings?.["textStyle.fontSize"] === v.id) return true;
+		return false;
+	}
+
+	/** The font most of the design's text is in, for showing sizes. */
+	private mainFont(): string {
+		const count = new Map<string, number>();
+		for (const n of this.editor.doc.nodes.values()) if (n.textStyle) count.set(n.textStyle.fontFamily, (count.get(n.textStyle.fontFamily) ?? 0) + 1);
+		return [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "Inter";
+	}
+
+	/** Binds the selected text's size to a token. */
+	private applyFontSize(id: string, name: string): void {
+		const ed = this.editor;
+		if (!ed.allowEdit()) return;
+		const ids = ed.selectedNodes().filter((n) => n.type === "text").map((n) => n.id);
+		if (!ids.length) return void new Notice(`Select text layers to size them with ${name}.`);
+		ed.bindVariable(ids, "textStyle.fontSize", id);
 	}
 
 	private section(title: string, count: number, actions?: (head: HTMLElement) => void): HTMLElement {
@@ -308,11 +325,48 @@ export class AssetsPanel {
 		const meta = peek.createDiv({ cls: "dc-asset-peek-meta" });
 		meta.createSpan({ cls: "dc-asset-peek-name", text: name });
 		meta.createSpan({ cls: "dc-asset-peek-size", text: `${Math.round(main.width)} × ${Math.round(main.height)}` });
+		this.placePeek(peek, card);
+	}
+
+	/** Shows a preview while the pointer rests on something. */
+	private peekOnHover(el: HTMLElement, show: () => void): void {
+		el.addEventListener("mouseenter", () => {
+			window.clearTimeout(this.peekTimer);
+			this.peekTimer = window.setTimeout(show, this.peekEl ? 0 : 350);
+		});
+		el.addEventListener("mouseleave", () => {
+			window.clearTimeout(this.peekTimer);
+			this.peekTimer = window.setTimeout(() => this.hidePeek(), 80);
+		});
+	}
+
+	/** Type set in a style beside the panel, with its name and numbers. */
+	private showTypePeek(row: HTMLElement, name: string, style: TextStyle, detail?: string): void {
+		if (!row.isConnected) return;
+		this.peekEl?.remove();
+		const peek = row.doc.body.createDiv({ cls: "dc-asset-peek dc-type-peek", attr: { "aria-hidden": "true" } });
+		this.peekEl = peek;
+		// At its own size, up to what the preview has room for.
+		const size = Math.max(8, Math.min(64, style.fontSize));
+		const k = size / Math.max(1, style.fontSize);
+		const lh = lineHeightOf(style) * k;
+		const sample = peek.createDiv({ cls: "dc-type-peek-text", text: size > 28 ? "Ag" : "The quick brown fox jumps over the lazy dog" });
+		if (size > 28) sample.createDiv({ cls: "dc-type-peek-line", text: "Aa Bb Cc 123" });
+		const plain = { ...style, fontSize: size, maxLines: undefined, valign: undefined, trim: undefined };
+		sample.style.cssText = `font: ${fontString(plain)}; line-height: ${lh}px; letter-spacing: ${style.letterSpacing * k}px; ${textOptionsCss(plain, lh, 0).join(" ")}`;
+		const meta = peek.createDiv({ cls: "dc-asset-peek-meta" });
+		meta.createSpan({ cls: "dc-asset-peek-name", text: name });
+		meta.createSpan({ cls: "dc-asset-peek-size", text: detail ?? `${style.fontFamily} · ${style.fontWeight} · ${style.fontSize}/${style.lineHeight ?? "auto"}` });
+		this.placePeek(peek, row);
+	}
+
+	/** Puts a preview beside the panel, level with what it is of. */
+	private placePeek(peek: HTMLElement, card: HTMLElement): void {
 		// Beside the panel, level with the card, kept inside the window.
 		const panel = (this.el.closest(".dc-float") ?? this.el).getBoundingClientRect();
 		const r = card.getBoundingClientRect();
 		const box = peek.getBoundingClientRect();
-		const win = doc.win;
+		const win = card.doc.win;
 		const room = win.innerWidth - panel.right - 12;
 		const left = room >= box.width ? panel.right + 10 : Math.max(8, panel.left - box.width - 10);
 		const top = Math.min(Math.max(8, r.top + r.height / 2 - box.height / 2), win.innerHeight - box.height - 8);
