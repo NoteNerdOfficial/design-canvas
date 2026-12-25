@@ -8,6 +8,7 @@ import { type LastWord, type Standing, lastWord, reviewOrder, standingOf } from 
 import { designContext, type NoteRef } from "../notes-context";
 import { deleteComment, makeComment, readComment, replyToComment, setPriority, setResolved } from "../comments";
 import { passThrough } from "./capture-surface";
+import { glide } from "./glide";
 import { layerIcon } from "./layers";
 import { PopMenu } from "./popover";
 import { renderWords } from "./reply-text";
@@ -88,6 +89,7 @@ export function audienceSwitch(parent: HTMLElement, agent: boolean, change: () =
 		b.toggleClass("is-active", on);
 		if (!on) b.addEventListener("click", change);
 	}
+	glide(seg, "audience")();
 }
 
 /** What comments need from requests for agents: a thread can be handed to one, and has its own way to be sent. */
@@ -111,7 +113,7 @@ export interface AgentHooks {
 	posted(): void;
 }
 
-/** A round badge with someone's initial; agents get a sparkle instead. */
+/** A badge in the pin's shape with someone's initial; agents get a sparkle instead. */
 export function avatar(parent: HTMLElement, name: string, agent = false): HTMLElement {
 	const a = parent.createSpan({ cls: "dc-co-avatar" });
 	if (agent) setIcon(a, "sparkles");

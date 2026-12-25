@@ -129,6 +129,39 @@ function drawPixels(group: SVGElement, rows: string[], top = 0, left = 0): void 
   });
 }
 
+/** The character itself, with every face and effect; classes on the .dc-agent around it pick which show. */
+function drawBuddy(parent: HTMLElement): void {
+	const svg = parent.createSvg("svg", {
+		attr: { viewBox: `${VIEW.left} ${VIEW.top} ${VIEW.width} ${VIEW.height}`, "shape-rendering": "crispEdges", "aria-hidden": "true" },
+	});
+	const sprite = svg.createSvg("g", { cls: "buddy-sprite" });
+	drawPixels(sprite.createSvg("g", { cls: "buddy-body" }), BODY);
+	for (const [face, rows] of Object.entries(FACES)) drawPixels(sprite.createSvg("g", { cls: ["buddy-face", `buddy-face-${face}`] }), rows, 8);
+	LEGS.forEach((rows, i) => drawPixels(sprite.createSvg("g", { cls: ["buddy-legs", `buddy-frame-${i}`] }), rows, BODY.length));
+	ARMS.forEach((rows, i) => drawPixels(sprite.createSvg("g", { cls: ["buddy-arms", i < 2 ? `buddy-frame-${i}` : "buddy-arms-up"] }), rows, 0));
+	for (const [fx, parts] of Object.entries(EFFECTS)) {
+		const group = svg.createSvg("g", { cls: ["buddy-fx", `buddy-fx-${fx}`] });
+		parts.forEach(([rows, left, top], i) => drawPixels(group.createSvg("g", { cls: `buddy-fx-part-${i}` }), rows, top, left));
+	}
+}
+
+/** The character on its own, awake with nothing to do. It watches the pointer, so it looks at the layer about to be asked about. */
+export function idleBuddy(parent: HTMLElement): void {
+	const el = parent.createDiv({ cls: ["dc-agent", "is-inline"], attr: { "aria-hidden": "true" } });
+	drawBuddy(el);
+	const doc = parent.doc;
+	const look = (e: PointerEvent) => {
+		if (!el.isConnected) return doc.removeEventListener("pointermove", look);
+		const r = el.getBoundingClientRect();
+		const dx = e.clientX - (r.left + r.width / 2);
+		const dy = e.clientY - (r.top + r.height / 2);
+		// A pixel each way at most: eyes, not a wandering face.
+		const step = (d: number, near: number) => (Math.abs(d) < near ? 0 : Math.sign(d));
+		el.setCssProps({ "--dc-look-x": String(step(dx, 24)), "--dc-look-y": String(step(dy, 40)) });
+	};
+	doc.addEventListener("pointermove", look, { passive: true });
+}
+
 export interface AgentActivity {
 	/** What it is doing, such as "Creating" or "Reading". */
 	doing: string;
@@ -174,18 +207,7 @@ export class AgentCompanion {
 			e.preventDefault();
 			this.menuHandler?.(e);
 		});
-		const svg = buddy.createSvg("svg", {
-			attr: { viewBox: `${VIEW.left} ${VIEW.top} ${VIEW.width} ${VIEW.height}`, "shape-rendering": "crispEdges", "aria-hidden": "true" },
-		});
-		const sprite = svg.createSvg("g", { cls: "buddy-sprite" });
-		drawPixels(sprite.createSvg("g", { cls: "buddy-body" }), BODY);
-		for (const [face, rows] of Object.entries(FACES)) drawPixels(sprite.createSvg("g", { cls: ["buddy-face", `buddy-face-${face}`] }), rows, 8);
-		LEGS.forEach((rows, i) => drawPixels(sprite.createSvg("g", { cls: ["buddy-legs", `buddy-frame-${i}`] }), rows, BODY.length));
-		ARMS.forEach((rows, i) => drawPixels(sprite.createSvg("g", { cls: ["buddy-arms", i < 2 ? `buddy-frame-${i}` : "buddy-arms-up"] }), rows, 0));
-		for (const [fx, parts] of Object.entries(EFFECTS)) {
-			const group = svg.createSvg("g", { cls: ["buddy-fx", `buddy-fx-${fx}`] });
-			parts.forEach(([rows, left, top], i) => drawPixels(group.createSvg("g", { cls: `buddy-fx-part-${i}` }), rows, top, left));
-		}
+		drawBuddy(buddy);
 
 		this.bubble = this.el.createDiv({ cls: "dc-agent-bubble" });
 		this.nameEl = this.bubble.createSpan({ cls: "dc-agent-name", text: name });

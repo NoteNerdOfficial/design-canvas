@@ -1,3 +1,4 @@
+import { glide } from "./glide";
 import { App, Modal, Notice, normalizePath } from "obsidian";
 import { CodeFormat, relativePath, toCode } from "../engine/code";
 import { Doc } from "../engine/document";
@@ -35,6 +36,7 @@ export class CodeModal extends Modal {
 				this.render();
 			});
 		}
+		glide(tabs, "code-format")();
 		if (this.format === "html") {
 			const save = bar.createEl("button", { text: "Save as page", cls: "mod-cta" });
 			save.addEventListener("click", () => void this.savePage());

@@ -389,6 +389,10 @@ export function createTools(host: ToolHost): ToolDef[] {
 				if (!body) throw new Error("text is required");
 				await replyToComment(host.app, file, body, `${ctx.agent?.name ?? "Agent"} (agent)`);
 				if (args.resolve === true) await setResolved(host.app, file, true);
+				// Done with it: the character shows it's pleased, by the layer.
+				const layer: unknown = host.app.metadataCache.getFileCache(file)?.frontmatter?.layer;
+				const view = typeof layer === "string" ? designViews(host.app).find((v) => v.isLoaded && v.editor.doc.get(layer)) : undefined;
+				if (view && typeof layer === "string") act(ctx, view, { doing: "Done with", target: quote(view.editor.doc.must(layer).name), ids: [layer], expression: "love" });
 				const thread = await readComment(host.app, file);
 				return text({ path: file.path, replies: thread.replies.length, resolved: args.resolve === true });
 			},

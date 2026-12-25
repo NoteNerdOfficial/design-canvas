@@ -25,6 +25,9 @@ import type { ExportFormat, PanelMode } from "./properties";
 import { PagesSection } from "./pages";
 import { DesignSystemsModal } from "./design-systems-modal";
 import { importSvg } from "../engine/svg-import";
+import { AgentMarks } from "./agent-marks";
+import { glide } from "./glide";
+import { NotePeek } from "./note-peek";
 import { AgentCompanion, Expression, Mood } from "./agent-companion";
 import type { AgentIdentity } from "../mcp/protocol";
 import { TERMINUS_FIX, fixTerminus, teamFrames, terminusApi, terminusState } from "../team";
@@ -180,6 +183,8 @@ export class DesignView extends TextFileView {
 	} | null = null;
 	private stageEl: HTMLElement | null = null;
 	/** One character per agent: "main" for one using the main token, else the agent's id. */
+	/** Outlines on the layers agents are changing. */
+	private agentMarks: AgentMarks | null = null;
 	private companions = new Map<string, { c: AgentCompanion; world: { x: number; y: number } | null }>();
 	private systemsModal: DesignSystemsModal | null = null;
 	/** Each panel text field's value when it was last applied or focused, to tell typing apart from applied values. */
@@ -755,6 +760,16 @@ export class DesignView extends TextFileView {
 		this.buildAgentHandle(stage);
 		this.setupDrop(stage);
 		this.stageEl = stage;
+		if (this.canvasEl) {
+			const marks = (this.agentMarks = new AgentMarks(this.canvasEl, this.editor));
+			this.register(() => marks.dispose());
+			for (const ev of ["camera", "doc", "page"] as const) this.register(this.editor.on(ev, () => marks.place()));
+			const peek = new NotePeek(this.app, stage, this.editor, () => this.file);
+			this.register(() => peek.hide());
+			this.register(this.editor.on("overlay", () => peek.update()));
+			for (const ev of ["camera", "page", "selection"] as const) this.register(this.editor.on(ev, () => peek.hide()));
+			this.registerDomEvent(this.canvasEl, "pointerleave", () => peek.hide());
+		}
 		// The agent companion stays over the same spot of the design as the view moves.
 		this.register(this.editor.on("camera", () => {
 			for (const { c, world } of this.companions.values()) c.follow(world ? this.editor.worldToScreen(world) : null);
@@ -1745,6 +1760,7 @@ export class DesignView extends TextFileView {
 			hidePanel: () => this.setPanel("right", false),
 			commenting: () => !!this.comments?.active,
 			startCommenting: () => this.setCommenting(true),
+			companion: () => this.plugin.settings.agentCompanion,
 			noteMenu: (ref, e) => this.notes?.menu(ref, e),
 		});
 		this.register(() => this.review?.dispose());
@@ -1932,6 +1948,8 @@ export class DesignView extends TextFileView {
 		c.setMode(on);
 	}
 
+	private slideTabs: (() => void) | null = null;
+
 	showTab(id: string, save = true): void {
 		const p = this.panelEls;
 		if (!p) return;
@@ -1942,6 +1960,8 @@ export class DesignView extends TextFileView {
 		this.currentTab = id;
 		this.updatePanelTitle();
 		for (const b of Array.from(p.tabs.children) as HTMLElement[]) b.toggleClass("is-active", b.dataset.tab === id);
+		this.slideTabs ??= glide(p.tabs, "left-tabs");
+		this.slideTabs();
 		if (save && this.plugin.settings.panels.tab !== id) {
 			this.plugin.settings.panels.tab = id;
 			void this.plugin.saveSettings();
@@ -1954,9 +1974,13 @@ export class DesignView extends TextFileView {
 	 */
 	agentActivity(a: { doing: string; target: string; ids?: string[]; mood?: Mood | null; expression?: Expression }, agent: AgentIdentity | null = null): void {
 		const stage = this.stageEl;
-		if (!stage || this.viewer || !this.plugin.settings.agentCompanion) return;
+		if (!stage || this.viewer) return;
 		const ed = this.editor;
 		const key = agent?.id ?? "main";
+		// Only steps that change layers outline them.
+		if (a.ids?.length && (a.mood === "typing" || a.mood === "clicking")) this.agentMarks?.changing(key, a.ids, agent?.color ?? "var(--color-orange, #e8834e)");
+		else this.agentMarks?.busy(key);
+		if (!this.plugin.settings.agentCompanion) return;
 		let entry = this.companions.get(key);
 		if (!entry) {
 			const c = new AgentCompanion(stage, agent?.name ?? agentName());

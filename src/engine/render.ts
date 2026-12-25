@@ -752,6 +752,11 @@ export function selectionHandles(box: SelectionBox): Handle[] {
 	return handles;
 }
 
+/** The marks after frame names. */
+const MARK_FONT = "600 10px system-ui, -apple-system, sans-serif";
+const NOTE = "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z M14 2v4a2 2 0 0 0 2 2h4 M16 13H8 M16 17H8";
+const SCALES = "M16 16l3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z M2 16l3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z M7 21h10 M12 3v18 M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2";
+
 export class Renderer {
 	readonly ctx: CanvasRenderingContext2D;
 	theme: Theme = DEFAULT_THEME;
@@ -1136,31 +1141,38 @@ export class Renderer {
 	}
 
 	/** How wide a frame mark is, before drawing it. */
-	private frameMarkWidth(label: string): number {
+	private frameMarkWidth(count: string): number {
 		const { ctx } = this;
 		ctx.save();
-		ctx.font = `500 10px system-ui, -apple-system, sans-serif`;
-		const w = ctx.measureText(label).width + 12;
+		ctx.font = MARK_FONT;
+		const w = ctx.measureText(count).width + 22;
 		ctx.restore();
 		return w;
 	}
 
-	/** "2 decisions" or "3 links" after a frame's name: a pill that opens the Notes tab. Returns where it was drawn, in screen space. */
-	private drawFrameMark(x: number, y: number, label: string, color: string, hot: boolean): Rect {
+	/** A scales or a note with a count, after a frame's name: decisions about it, or layers tied to notes. Opens the Notes tab. Returns where it was drawn, in screen space. */
+	private drawFrameMark(x: number, y: number, kind: string, count: string, color: string, hot: boolean): Rect {
 		const { ctx } = this;
+		const w = this.frameMarkWidth(count);
 		ctx.save();
-		ctx.font = `500 10px system-ui, -apple-system, sans-serif`;
-		const w = ctx.measureText(label).width + 12;
-		ctx.fillStyle = color;
-		ctx.globalAlpha = hot ? 0.3 : 0.18;
+		ctx.font = MARK_FONT;
+		ctx.fillStyle = ctx.strokeStyle = color;
+		ctx.globalAlpha = hot ? 0.3 : 0.16;
+		// The pin's shape: a sharp corner at the frame's name.
 		ctx.beginPath();
-		ctx.roundRect(x, y - 7, w, 14, 7);
+		ctx.roundRect(x, y - 8, w, 16, [5, 5, 5, 1]);
 		ctx.fill();
 		ctx.globalAlpha = 1;
 		ctx.textBaseline = "middle";
-		ctx.fillText(label, x + 6, y + 0.5);
+		ctx.fillText(count, x + 17, y + 0.5);
+		// Icons are drawn on a 24 grid, shown at 11.
+		ctx.translate(x + 4, y - 5.5);
+		ctx.scale(11 / 24, 11 / 24);
+		ctx.lineWidth = 2.4;
+		ctx.lineCap = ctx.lineJoin = "round";
+		ctx.stroke(new Path2D(kind === "decisions" ? SCALES : NOTE));
 		ctx.restore();
-		return { x, y: y - 7, width: w, height: 14 };
+		return { x, y: y - 8, width: w, height: 16 };
 	}
 
 	/** While cropping: the whole image faintly around the layer, with corner handles to scale it. */
@@ -1415,17 +1427,17 @@ export class Renderer {
 			ctx.fillText(n.name, r.x, r.y + 12);
 			ctx.restore();
 			let mx = r.x + r.width + 6;
-			const marks: [kind: string, label: string][] = [];
+			const marks: [kind: string, count: string][] = [];
 			const decided = this.frameBadges.get(id);
-			if (decided) marks.push(["decisions", `${decided} decision${decided === 1 ? "" : "s"}`]);
+			if (decided) marks.push(["decisions", String(decided)]);
 			const linked = this.frameLinks.get(id);
-			if (linked) marks.push(["links", `${linked} link${linked === 1 ? "" : "s"}`]);
+			if (linked) marks.push(["links", String(linked)]);
 			// Only within the frame's width, so zoomed out they don't run over the frame beside it.
 			const right = r.x + Math.max(r.width, n.width * editor.camera.zoom);
-			for (const [kind, label] of marks) {
-				if (mx + this.frameMarkWidth(label) > right) break;
+			for (const [kind, count] of marks) {
+				if (mx + this.frameMarkWidth(count) > right) break;
 				const key = `${id}|${kind}`;
-				const rect = this.drawFrameMark(mx, r.y + 8, label, theme.label, editor.hoverFrameMark === key);
+				const rect = this.drawFrameMark(mx, r.y + 8, kind, count, theme.label, editor.hoverFrameMark === key);
 				editor.frameMarks.set(key, rect);
 				mx += rect.width + 4;
 			}

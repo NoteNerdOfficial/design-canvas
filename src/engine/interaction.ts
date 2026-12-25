@@ -135,6 +135,7 @@ export class Interaction {
 			if (this.drag && e.buttons === 0) this.onUp(e);
 		});
 		on("pointerleave", () => {
+			this.editor.hoverFrameMark = null;
 			if (!this.drag && (this.editor.hover || this.editor.hoverLabel)) {
 				this.editor.hover = null;
 				this.editor.hoverLabel = null;

@@ -1,3 +1,4 @@
+import { glide } from "./glide";
 import { setIcon, setTooltip } from "obsidian";
 import type { Editor } from "../engine/editor";
 import { type FontInfo, ON_BY_DEFAULT, featureGroups } from "../engine/font-info";
@@ -130,6 +131,7 @@ export class TypePanel {
 			});
 			return b;
 		});
+		const slide = glide(el, `type|${list.map((c) => c.tip).join("|")}`);
 		this.add({
 			el,
 			update: () => {
@@ -138,6 +140,7 @@ export class TypePanel {
 					buttons[i].toggleClass("is-active", c.value === v);
 					buttons[i].setAttr("aria-checked", String(c.value === v));
 				});
+				slide();
 			},
 		});
 	}

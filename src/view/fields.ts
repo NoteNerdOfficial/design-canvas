@@ -1,6 +1,7 @@
 import { setIcon, setTooltip } from "obsidian";
 import { Editor } from "../engine/editor";
 import { ColorPickerOptions, openColorPicker } from "./color-picker";
+import { glide } from "./glide";
 
 /** Evaluates simple arithmetic such as "120/2+8"; null when it is not a number. */
 export function evalNumber(input: string): number | null {
@@ -135,6 +136,7 @@ export function numberField(parent: HTMLElement, editor: Editor, o: NumberFieldO
 				moved = true;
 				editor.begin("Edit");
 				document.body.addClass("dc-scrubbing");
+				el.addClass("is-scrubbing");
 			}
 			const v = start + Math.round(dx / 2) * step * (ev.shiftKey ? 10 : 1);
 			o.set(clamp(v / scale));
@@ -151,6 +153,7 @@ export function numberField(parent: HTMLElement, editor: Editor, o: NumberFieldO
 			label.removeEventListener("pointercancel", up);
 			label.removeEventListener("lostpointercapture", up);
 			document.body.removeClass("dc-scrubbing");
+			el.removeClass("is-scrubbing");
 			if (moved) editor.commit();
 			else if (ev.type === "pointerup") input.focus();
 		};
@@ -275,9 +278,11 @@ export function segmented<T extends string>(
 		});
 		return { b, opt };
 	});
+	const slide = glide(el, options.map((o) => o.tooltip).join("|"));
 	const update = () => {
 		const v = get();
 		for (const { b, opt } of buttons) b.toggleClass("is-active", opt.value === v);
+		slide();
 	};
 	update();
 	return { el, update };

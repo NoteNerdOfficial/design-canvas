@@ -866,7 +866,7 @@ export class Editor {
 		return null;
 	}
 
-	/** Where the counts after frame names ("2 decisions", "3 links") were last drawn, in screen space, keyed "frameId|kind". */
+	/** Where the note marks after frame names were last drawn, in screen space, keyed "frameId|kind". */
 	readonly frameMarks = new Map<string, Rect>();
 	/** The frame mark under the pointer, as "frameId|kind". */
 	hoverFrameMark: string | null = null;

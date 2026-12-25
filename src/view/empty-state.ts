@@ -44,7 +44,8 @@ const ART = {
 } satisfies Record<string, [keyof SVGElementTagNameMap, Record<string, string | number>][]>;
 
 export interface EmptyState {
-	art?: keyof typeof ART;
+	/** One of the drawings, or something that draws itself. */
+	art?: keyof typeof ART | ((parent: HTMLElement) => void);
 	title?: string;
 	/** One short line. */
 	text?: string;
@@ -54,7 +55,8 @@ export interface EmptyState {
 /** What a list or section shows before there is anything in it: a drawing, a short line and what to do next. */
 export function emptyState(parent: HTMLElement, o: EmptyState): HTMLElement {
 	const box = parent.createDiv({ cls: "dc-empty" });
-	if (o.art) {
+	if (typeof o.art === "function") o.art(box);
+	else if (o.art) {
 		const svg = box.createSvg("svg", { cls: "dc-empty-art", attr: { viewBox: "0 0 72 44", "aria-hidden": "true" } });
 		for (const [tag, attr] of ART[o.art]) svg.createSvg(tag, { attr });
 	}

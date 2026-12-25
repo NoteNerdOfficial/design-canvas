@@ -4,11 +4,16 @@ body {
 	--dc-well: var(--background-modifier-form-field);
 	--dc-well-hover: color-mix(in srgb, var(--text-normal) 6%, var(--dc-well));
 	--dc-soft: var(--background-secondary);
+	/* Field labels, quieter than what is in the field. */
+	--dc-label: color-mix(in srgb, var(--text-muted) 76%, transparent);
+	/* The comment pin's outline, for whatever has someone behind it. */
+	--dc-pin-shape: 33% 33% 33% 2px;
 }
 
 body.theme-light {
 	--dc-well: color-mix(in srgb, var(--color-base-25, #efefef) 50%, var(--color-base-30, #e4e4e4));
 	--dc-soft: var(--color-base-25, #efefef);
+	--dc-label: color-mix(in srgb, var(--text-muted) 92%, transparent);
 }
 
 /* Plain text fields in the panels and popups match. */
@@ -261,7 +266,7 @@ body.dc-scrubbing * {
 .dc-float-tab.clickable-icon.is-active,
 .dc-float-tab.clickable-icon.is-active:hover {
 	color: var(--interactive-accent);
-	background: var(--background-primary);
+	background: transparent;
 	box-shadow: none;
 }
 
@@ -928,8 +933,14 @@ button.dc-wide {
 	border-color: var(--background-modifier-border-hover);
 }
 
-.dc-num:focus-within {
+.dc-num:focus-within,
+.dc-num.is-scrubbing {
 	border-color: var(--interactive-accent);
+}
+
+.dc-num-label:hover,
+.dc-num.is-scrubbing .dc-num-label {
+	color: var(--text-normal);
 }
 
 .dc-num-label {
@@ -939,7 +950,7 @@ button.dc-wide {
 	justify-content: center;
 	min-width: 24px;
 	height: 100%;
-	color: var(--text-muted);
+	color: var(--dc-label);
 	font-size: var(--font-ui-smaller);
 	cursor: ew-resize;
 }
@@ -967,12 +978,13 @@ button.dc-wide {
 	border: none;
 	background: transparent;
 	box-shadow: none;
+	color: var(--text-normal);
 	font-size: var(--font-ui-small);
 	font-variant-numeric: tabular-nums;
 }
 
 .dc-num-suffix {
-	color: var(--text-faint);
+	color: var(--dc-label);
 	font-size: var(--font-ui-smaller);
 }
 
@@ -1074,7 +1086,7 @@ button.dc-swatch.is-mixed:not(.clickable-icon),
 }
 
 .dc-segmented .dc-icon-btn.is-active {
-	background: var(--background-primary);
+	background: transparent;
 	color: var(--text-normal);
 	box-shadow: none;
 }
@@ -2966,10 +2978,6 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
 	background: transparent;
 }
 
-.dc-code-bar .dc-segmented button.is-active {
-	background: var(--background-primary);
-}
-
 .dc-code-head {
 	display: flex;
 	justify-content: space-between;
@@ -3952,6 +3960,145 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
 
 .dc-agent.is-hovering .dc-agent-bubble {
   display: none;
+}
+
+/* On its own in a panel: awake, watching the pointer. */
+.dc-agent.is-inline {
+  --dc-px: 3px;
+  position: static;
+  margin: 0 0 14px;
+  transform: none;
+  transition: none;
+}
+
+.dc-agent.is-inline svg {
+  width: calc(26 * var(--dc-px));
+  height: calc(24 * var(--dc-px));
+}
+
+/* Its outline in a deep tint of its own colour, which shows on dark panels and light ones. */
+.dc-agent.is-inline .px-o {
+  fill: color-mix(in srgb, currentColor 72%, #3a1a08);
+}
+
+.dc-agent.is-inline .buddy-face {
+  transform: translate(calc(var(--dc-look-x, 0) * 1px), calc(var(--dc-look-y, 0) * 1px));
+}
+
+.dc-agent.is-inline .buddy-sprite,
+.dc-agent.is-inline .buddy-frame-0,
+.dc-agent.is-inline .buddy-frame-1 {
+  animation-duration: 1800ms;
+}
+
+/* What an agent is changing: a light runs round its outline, then what changed is lit for a moment. */
+@property --dc-turn {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+.dc-agent-marks {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.dc-agent-mark {
+  position: absolute;
+  border-radius: 6px;
+}
+
+.dc-agent-mark.is-hidden {
+  display: none;
+}
+
+.dc-agent-mark.is-working {
+  padding: 2px;
+  background: conic-gradient(from var(--dc-turn), color-mix(in srgb, var(--dc-agent-accent) 35%, transparent) 0 55%, var(--dc-agent-accent) 85%, color-mix(in srgb, var(--dc-agent-accent) 35%, transparent));
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  animation: dc-agent-turn 2400ms linear infinite;
+}
+
+.dc-agent-mark.is-done {
+  background: color-mix(in srgb, var(--dc-agent-accent) 16%, transparent);
+  outline: 1.5px solid var(--dc-agent-accent);
+  outline-offset: -1.5px;
+  opacity: 0;
+  animation: dc-agent-lit 1600ms ease-out;
+}
+
+@keyframes dc-agent-turn {
+  to { --dc-turn: 360deg; }
+}
+
+@keyframes dc-agent-lit {
+  0%, 35% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dc-agent-mark.is-working {
+    animation: none;
+  }
+
+  .dc-agent.is-inline .buddy-sprite,
+  .dc-agent.is-inline .buddy-frame-0,
+  .dc-agent.is-inline .buddy-frame-1 {
+    animation: none;
+  }
+}
+
+/* The notes behind a frame, from the mark after its name. */
+.dc-note-peek {
+  position: absolute;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 260px;
+  padding: 12px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 10px;
+  background: var(--background-primary);
+  box-shadow: var(--shadow-l);
+  font-size: var(--font-ui-smaller);
+  line-height: 1.45;
+  pointer-events: none;
+}
+
+.dc-note-peek-row {
+  display: flex;
+  gap: 8px;
+}
+
+.dc-note-peek-icon {
+  display: flex;
+  flex: none;
+  height: 1.45em;
+  align-items: center;
+  color: var(--text-muted);
+}
+
+.dc-note-peek-icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+.dc-note-peek-text {
+  min-width: 0;
+}
+
+.dc-note-peek-title {
+  color: var(--text-normal);
+  font-weight: var(--font-semibold);
+  overflow-wrap: anywhere;
+}
+
+.dc-note-peek-words,
+.dc-note-peek-foot {
+  color: var(--text-muted);
 }
 
 /* The speech bubble: themed, rounded, the corner nearest the companion tucked in */
@@ -7119,7 +7266,7 @@ button.dc-co-pri {
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	border-radius: 50%;
+	border-radius: var(--dc-pin-shape);
 	corner-shape: round;
 	border: 1px solid var(--background-modifier-border);
 	background: var(--dc-soft);
@@ -7215,7 +7362,7 @@ button.dc-co-pri {
 
 .dc-co-panel button.dc-co-filter-opt.is-active,
 .dc-co-panel button.dc-co-filter-opt.is-active:hover {
-	background: var(--background-primary);
+	background: transparent;
 	color: var(--text-normal);
 	box-shadow: none;
 	font-weight: var(--font-medium);
@@ -7308,7 +7455,7 @@ button.dc-co-pri {
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	border-radius: 50%;
+	border-radius: var(--dc-pin-shape);
 	corner-shape: round;
 	background: var(--dc-co-pin);
 	color: var(--text-on-accent);
@@ -8552,7 +8699,7 @@ body.dc-dragging-toolbar * {
 	pointer-events: none;
 }
 
-/* The agent button beside the selection: small, round, in the accent colour. */
+/* The agent button beside the selection: small, in the pin's shape and the accent colour. */
 button.dc-agent-handle:not(.clickable-icon) {
 	position: absolute;
 	z-index: 5;
@@ -8563,7 +8710,7 @@ button.dc-agent-handle:not(.clickable-icon) {
 	height: 24px;
 	padding: 0;
 	border: none;
-	border-radius: 50%;
+	border-radius: var(--dc-pin-shape);
 	corner-shape: round;
 	background: var(--interactive-accent);
 	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
@@ -9285,6 +9432,26 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 	color: var(--text-normal);
 }
 
+/* The pill behind the chosen button in a row of them, which glides the same way (view/glide.ts). */
+.has-glide {
+	position: relative;
+}
+
+.has-glide > :not(.dc-glide) {
+	position: relative;
+	z-index: 1;
+}
+
+.dc-glide {
+	position: absolute;
+	background: var(--dc-glide-fill, var(--background-primary));
+	pointer-events: none;
+}
+
+.dc-glide.is-hidden {
+	display: none;
+}
+
 /* The pill behind the mode in use: it glides to the next one. */
 .dc-mode-pill {
 	position: absolute;
@@ -9325,7 +9492,8 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 	min-width: 16px;
 	height: 16px;
 	padding: 0 4px;
-	border-radius: 8px;
+	border-radius: 5px 5px 5px 1px;
+	corner-shape: round;
 	background: var(--interactive-accent);
 	color: var(--text-on-accent);
 	font-size: 10px;
@@ -9516,7 +9684,6 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 }
 
 .dc-co-avatar.is-agent {
-	border-radius: 7px;
 	border-color: transparent;
 	background: var(--dc-co-pin-soft);
 	color: var(--dc-co-pin);
@@ -9554,7 +9721,7 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 }
 
 .dc-ask-pop button.dc-co-filter-opt.is-active {
-	background: var(--background-primary);
+	background: transparent;
 	color: var(--text-normal);
 	box-shadow: none;
 	font-weight: var(--font-medium);
@@ -10147,10 +10314,6 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 	width: 18px;
 	height: 18px;
 	font-size: 10px;
-}
-
-.dc-co-meta > .dc-co-avatar.is-agent {
-	border-radius: 6px;
 }
 
 .dc-co-meta > .dc-co-avatar svg {

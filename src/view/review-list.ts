@@ -1,4 +1,6 @@
+import { idleBuddy } from "./agent-companion";
 import { emptyState } from "./empty-state";
+import { glide } from "./glide";
 import { App, Component, Notice, TFile, setIcon, setTooltip } from "obsidian";
 import { deleteComment } from "../comments";
 import type { AgentRequest } from "../engine/agent-requests";
@@ -27,6 +29,8 @@ export interface ReviewListHost {
 	/** Whether clicking a layer leaves a comment or a request now. */
 	commenting(): boolean;
 	startCommenting(): void;
+	/** Whether the agents' characters show. */
+	companion(): boolean;
 	/** The menu for a comment's note. */
 	noteMenu(ref: NoteRef, e: MouseEvent): void;
 }
@@ -133,6 +137,7 @@ export class ReviewList {
 			b.toggleClass("is-active", tab === key);
 			b.addEventListener("click", () => this.host.setTab(key));
 		}
+		glide(seg, "review-tabs")();
 		const body = el.createDiv({ cls: "dc-review-body" });
 		if (this.editingName) this.nameField(body);
 		if (this.host.pinsHidden()) {
@@ -231,7 +236,8 @@ export class ReviewList {
 		const ask = tab === "agents";
 		const ready = this.host.commenting();
 		emptyState(parent, {
-			art: "comment",
+			// The character waits for something to do, where agents are.
+			art: tab !== "people" && this.host.companion() ? idleBuddy : "comment",
 			title: ask ? "Nothing with agents" : tab === "people" ? "No open comments" : "Nothing open",
 			text: ask ? "Click a layer to ask for a change." : "Click a layer to comment on it.",
 			// Already on, the next click on a layer does it.
