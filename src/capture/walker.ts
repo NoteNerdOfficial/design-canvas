@@ -5,7 +5,7 @@ import type { CapturedNode, CapturedPage } from "./types";
  * into source text and evaluated in the page, so it cannot use anything
  * from outside this function.
  */
-async function walkPage(opts: { maxNodes: number; scrollForLazy: boolean }): Promise<CapturedPage> {
+async function walkPage(opts: { maxNodes: number; scrollForLazy: boolean; selector?: string }): Promise<CapturedPage> {
 	const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
 	/** The address in a CSS url(). Read up to the closing quote, since inline SVG data often holds ")" (as in rgb()). */
 	const cssUrl = (value: string): string | null => {
@@ -228,6 +228,8 @@ async function walkPage(opts: { maxNodes: number; scrollForLazy: boolean }): Pro
 	};
 	const visit = (el: Element): CapturedNode | null => {
 		if (SKIP.has(el.tagName)) return null;
+		// The inspector's own highlight and label are not part of the page.
+		if (el.hasAttribute("data-dc-inspector")) return null;
 		if (count >= opts.maxNodes) {
 			truncated = true;
 			return null;
@@ -366,6 +368,28 @@ async function walkPage(opts: { maxNodes: number; scrollForLazy: boolean }): Pro
 		return { ...base, kind: "box", children };
 	};
 	const body = document.body;
+	// Just one element, chosen with the inspector: it becomes the frame, its corner at 0, 0.
+	const picked = opts.selector ? document.querySelector(opts.selector) : null;
+	if (picked) {
+		const r = rectOf(picked.getBoundingClientRect());
+		const node = visit(picked) ?? { kind: "box" as const, name: nameOf(picked), tag: picked.tagName.toLowerCase(), x: r.x, y: r.y, w: r.w, h: r.h, style: {}, children: [] };
+		const shift = (n: CapturedNode) => {
+			n.x -= r.x;
+			n.y -= r.y;
+			n.children.forEach(shift);
+		};
+		shift(node);
+		// Behind it, the first colour an ancestor paints, so it looks as it did on the page.
+		let bg = "rgb(255, 255, 255)";
+		for (let a: Element | null = picked.parentElement; a; a = a.parentElement) {
+			const c = getComputedStyle(a).backgroundColor;
+			if (!transparent(c)) {
+				bg = c;
+				break;
+			}
+		}
+		return { url: location.href, title: `${document.title} – ${nameOf(picked)}`, width: Math.max(1, Math.round(r.w)), height: Math.max(1, Math.round(r.h)), background: bg, root: node, truncated };
+	}
 	const root = visit(body) ?? { kind: "box", name: "body", tag: "body", x: 0, y: 0, w: 0, h: 0, style: {}, children: [] };
 	const htmlBg = getComputedStyle(document.documentElement).backgroundColor;
 	const bodyBg = getComputedStyle(body).backgroundColor;
@@ -381,8 +405,8 @@ async function walkPage(opts: { maxNodes: number; scrollForLazy: boolean }): Pro
 }
 
 /** Source text that walks the current page and resolves to a CapturedPage. */
-export function walkerScript(maxNodes = 4000, scrollForLazy = true): string {
-	return `(${walkPage.toString()})(${JSON.stringify({ maxNodes, scrollForLazy })})`;
+export function walkerScript(maxNodes = 4000, scrollForLazy = true, selector?: string): string {
+	return `(${walkPage.toString()})(${JSON.stringify({ maxNodes, scrollForLazy, selector })})`;
 }
 
 export type { CapturedPage };

@@ -10,6 +10,12 @@ export default defineConfig([
     rules: { "obsidianmd/prefer-create-el": "off" },
   },
   {
+    // Runs inside the captured web page, which has neither Obsidian's helpers nor its
+    // stylesheet, so its highlight styles itself inline with plain DOM APIs.
+    files: ["src/capture/inspector.ts"],
+    rules: { "obsidianmd/prefer-create-el": "off", "obsidianmd/no-static-styles-assignment": "off", "obsidianmd/prefer-window-timers": "off" },
+  },
+  {
     files: ["**/*.ts"],
     languageOptions: {
       parser: tsparser,

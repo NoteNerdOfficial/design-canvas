@@ -2,6 +2,7 @@ import { App, FuzzySuggestModal, ItemView, Notice, TFile, WorkspaceLeaf, setIcon
 import { Dropdown, dropdown } from "./popover";
 import { VIEWPORT_HEIGHT, VIEWPORTS, WebviewTag, addCapturesToDesign, capturePage, createWebview, loadPage, captureAddress, setViewport } from "../capture/capturer";
 import { designViewFor } from "../mcp/tools";
+import { INSPECT_PREFIX, type InspectMessage, PICKED_SELECTOR, inspectorScript } from "../capture/inspector";
 import type DesignCanvasPlugin from "../main";
 import { DESIGN_EXTENSION } from "./DesignView";
 
@@ -23,6 +24,12 @@ export class CaptureView extends ItemView {
 	private widths = new Set<number>([1440]);
 	private busy = false;
 	private resizeObserver: ResizeObserver | null = null;
+	private inspectBtn!: HTMLButtonElement;
+	private selectionEl!: HTMLElement;
+	/** Picking an element on the page with the inspector. */
+	private inspecting = false;
+	/** The element chosen with the inspector; capture takes just it. */
+	private selection: { label: string; w: number; h: number } | null = null;
 
 	constructor(leaf: WorkspaceLeaf, private readonly plugin: DesignCanvasPlugin) {
 		super(leaf);
@@ -46,14 +53,14 @@ export class CaptureView extends ItemView {
 		root.addClass("dc-capture");
 		const bar = root.createDiv({ cls: "dc-capture-bar" });
 		const form = bar.createEl("form", { cls: "dc-capture-url" });
-		this.urlInput = form.createEl("input", { type: "text", placeholder: "example.com, localhost:3000 or a path to an HTML file" });
+		setIcon(form.createSpan({ cls: "dc-capture-url-icon" }), "globe");
+		this.urlInput = form.createEl("input", { type: "text", placeholder: "Address, localhost:3000 or an HTML file" });
 		this.urlInput.spellcheck = false;
 		setTooltip(this.urlInput, "A web address, a local server (localhost:3000, a network address, or just :3000), or an HTML file: a file:// link, a full path, or a path in the vault");
-		const pick = form.createEl("button", { cls: "dc-capture-pick", attr: { type: "button", "aria-label": "Choose an HTML file from the vault" } });
+		const pick = form.createEl("button", { cls: "dc-capture-pick clickable-icon", attr: { type: "button", "aria-label": "Choose an HTML file from the vault" } });
 		setIcon(pick, "file-code");
-		setTooltip(pick, "Choose an HTML file from the vault");
 		pick.addEventListener("click", () => this.pickHtml());
-		const go = form.createEl("button", { attr: { type: "submit", "aria-label": "Load page" } });
+		const go = form.createEl("button", { cls: "dc-capture-go clickable-icon", attr: { type: "submit", "aria-label": "Load page" } });
 		setIcon(go, "arrow-right");
 		form.addEventListener("submit", (e) => {
 			e.preventDefault();
@@ -84,18 +91,23 @@ export class CaptureView extends ItemView {
 		this.sizesEl = sizes;
 		this.updateSizes();
 
+		// Inspect: hover the page to see an element's boxes and styles, click to capture just it.
+		this.inspectBtn = bar.createEl("button", { cls: "dc-capture-inspect" });
+		setIcon(this.inspectBtn.createSpan({ cls: "dc-capture-btn-icon" }), "square-dashed-mouse-pointer");
+		this.inspectBtn.createSpan({ text: "Inspect" });
+		setTooltip(this.inspectBtn, "Point at an element to see its size, spacing and styles; click it to capture just that element");
+		this.inspectBtn.addEventListener("click", () => void this.setInspecting(!this.inspecting));
+		this.selectionEl = bar.createDiv({ cls: "dc-capture-selection is-hidden" });
+
 		const right = bar.createDiv({ cls: "dc-capture-target" });
-		right.createSpan({ text: "Into" });
 		this.targetDropdown = dropdown<string>(right, [], (v) => (this.target = v), { title: "Design to capture into", cls: "dc-capture-into" });
 		this.targetDropdown.el.addEventListener("pointerdown", () => this.fillTargets(), true);
-		this.captureBtn = right.createEl("button", { cls: "mod-cta", text: "Capture" });
+		this.captureBtn = right.createEl("button", { cls: "mod-cta dc-capture-go-btn", text: "Capture" });
 		this.captureBtn.addEventListener("click", () => void this.capture());
 
 		this.stage = root.createDiv({ cls: "dc-capture-stage" });
-		const empty = this.stage.createDiv({ cls: "dc-capture-empty" });
-		empty.createEl("p", { text: "Enter a web address to load a page, then capture it as editable layers." });
-		empty.createEl("p", { cls: "dc-muted", text: "Pages load in a private session that shares nothing with Obsidian. Capture only pages you have the right to use." });
-		this.status = root.createDiv({ cls: "dc-capture-status" });
+		this.drawEmpty();
+		this.status = root.createDiv({ cls: "dc-capture-status is-hidden" });
 		this.fillTargets();
 		this.updateButton();
 		this.resizeObserver = new ResizeObserver(() => this.fit());
@@ -118,12 +130,84 @@ export class CaptureView extends ItemView {
 	private setStatus(msg: string, error = false): void {
 		this.status.setText(msg);
 		this.status.toggleClass("is-error", error);
+		this.status.toggleClass("is-hidden", !msg);
+	}
+
+	/** Before a page loads: what capture does, and the ways to use it. */
+	private drawEmpty(): void {
+		const empty = this.stage.createDiv({ cls: "dc-capture-empty" });
+		setIcon(empty.createDiv({ cls: "dc-capture-empty-icon" }), "globe");
+		empty.createEl("h3", { text: "Capture from the web" });
+		empty.createEl("p", { cls: "dc-capture-empty-lead", text: "Open a live site, your local dev server or an HTML file, then bring it onto the canvas as editable layers." });
+		const cta = empty.createEl("button", { cls: "dc-capture-empty-cta" });
+		cta.createSpan({ text: "Enter an address" });
+		setIcon(cta.createSpan({ cls: "dc-capture-btn-icon" }), "chevron-right");
+		cta.addEventListener("click", () => this.urlInput.focus());
+		const ways = empty.createDiv({ cls: "dc-capture-ways" });
+		const way = (icon: string, title: string, text: string) => {
+			const w = ways.createDiv({ cls: "dc-capture-way" });
+			setIcon(w.createDiv({ cls: "dc-capture-way-icon" }), icon);
+			w.createDiv({ cls: "dc-capture-way-title", text: title });
+			w.createDiv({ cls: "dc-capture-way-text", text });
+		};
+		way("code-xml", "The whole page", "Frames, text and images you can edit.");
+		way("square-dashed-mouse-pointer", "One element", "Inspect, then click the part you want.");
+		way("monitor-smartphone", "Several sizes", "Shift-click sizes to capture each at once.");
+		empty.createEl("p", { cls: "dc-capture-empty-note", text: "Pages load in a private session that shares nothing with Obsidian. Capture only pages you have the right to use." });
 	}
 
 	private updateButton(): void {
 		this.captureBtn.disabled = this.busy || !this.webview || this.widths.size === 0;
+		this.inspectBtn.disabled = !this.webview;
 		const n = this.widths.size;
-		this.captureBtn.setText(n > 1 ? `Capture ${n} sizes` : "Capture");
+		const what = this.selection ? "Capture selection" : "Capture";
+		this.captureBtn.setText(n > 1 ? `${what} at ${n} sizes` : what);
+	}
+
+	/** Turns the page inspector on or off. */
+	private async setInspecting(on: boolean): Promise<void> {
+		const wv = this.webview;
+		if (!wv) return;
+		this.inspecting = on;
+		this.inspectBtn.toggleClass("is-active", on);
+		await wv.executeJavaScript(inspectorScript(on ? "start" : "stop")).catch(() => undefined);
+		if (on) this.setStatus("Point at an element to inspect it; click to choose it. Esc stops.");
+		else if (!this.selection) this.setStatus("");
+	}
+
+	/** Shows the chosen element in the bar, with a way to clear it. */
+	private setSelection(sel: { label: string; w: number; h: number } | null): void {
+		this.selection = sel;
+		const el = this.selectionEl;
+		el.empty();
+		el.toggleClass("is-hidden", !sel);
+		if (sel) {
+			setIcon(el.createSpan({ cls: "dc-capture-btn-icon" }), "square-dashed");
+			el.createSpan({ cls: "dc-capture-selection-name", text: sel.label });
+			el.createSpan({ cls: "dc-capture-selection-size", text: `${sel.w} × ${sel.h}` });
+			const x = el.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Clear the selection and capture the whole page" } });
+			setIcon(x, "x");
+			x.addEventListener("click", () => {
+				void this.webview?.executeJavaScript(inspectorScript("clear")).catch(() => undefined);
+				this.setSelection(null);
+				this.setStatus("");
+			});
+			setTooltip(el, sel.label);
+		}
+		this.updateButton();
+	}
+
+	private onInspectMessage(m: InspectMessage): void {
+		if ("picked" in m) {
+			this.inspecting = false;
+			this.inspectBtn.removeClass("is-active");
+			this.setSelection(m.picked);
+			this.setStatus("Only this element will be captured. Clear it to capture the whole page.");
+		} else {
+			this.inspecting = false;
+			this.inspectBtn.removeClass("is-active");
+			if (!this.selection) this.setStatus("");
+		}
 	}
 
 	/** Chooses the design that captures go into. */
@@ -159,7 +243,22 @@ export class CaptureView extends ItemView {
 		this.stage.empty();
 		const frame = this.stage.createDiv({ cls: "dc-capture-frame" });
 		const wv = createWebview(frame);
-		wv.addEventListener("did-navigate", () => (this.urlInput.value = wv.getURL()));
+		wv.addEventListener("did-navigate", () => {
+			this.urlInput.value = wv.getURL();
+			// A new page: the inspector and its selection went with the old one.
+			this.inspecting = false;
+			this.inspectBtn.removeClass("is-active");
+			this.setSelection(null);
+		});
+		wv.addEventListener("console-message", (e) => {
+			const msg = (e as Event & { message?: string }).message ?? "";
+			if (!msg.startsWith(INSPECT_PREFIX)) return;
+			try {
+				this.onInspectMessage(JSON.parse(msg.slice(INSPECT_PREFIX.length)) as InspectMessage);
+			} catch {
+				// Not ours after all.
+			}
+		});
 		wv.addEventListener("did-navigate-in-page", () => (this.urlInput.value = wv.getURL()));
 		this.webview = wv;
 		this.sizeWebview(this.preview);
@@ -235,7 +334,8 @@ export class CaptureView extends ItemView {
 		this.updateButton();
 		const widths = [...this.widths].sort((a, b) => b - a);
 		try {
-			const pages = await capturePage(wv, widths, (m) => this.setStatus(m));
+			if (this.inspecting) await this.setInspecting(false);
+			const pages = await capturePage(wv, widths, (m) => this.setStatus(m), this.selection ? PICKED_SELECTOR : undefined);
 			await setViewport(wv, this.preview);
 			this.fit();
 			let path = this.target;

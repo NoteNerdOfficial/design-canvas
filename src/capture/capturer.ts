@@ -110,12 +110,14 @@ export async function setViewport(wv: WebviewTag, width: number): Promise<void> 
 }
 
 /** Captures the loaded page at each width, widest first. */
-export async function capturePage(wv: WebviewTag, widths: number[], onStep?: (msg: string) => void): Promise<CapturedPage[]> {
+export async function capturePage(wv: WebviewTag, widths: number[], onStep?: (msg: string) => void, selector?: string): Promise<CapturedPage[]> {
 	const out: CapturedPage[] = [];
 	for (const [i, width] of widths.entries()) {
 		onStep?.(`Capturing at ${width} px…`);
 		await setViewport(wv, width);
-		const page = (await wv.executeJavaScript(walkerScript(4000, i === 0))) as CapturedPage;
+		// A chosen element needs no scroll through the page; it may be hidden at another width.
+		const page = (await wv.executeJavaScript(walkerScript(4000, i === 0 && !selector, selector))) as CapturedPage;
+		if (selector && page.width <= 1 && page.height <= 1) throw new Error(`The selection isn't shown at ${width} px.`);
 		out.push(page);
 	}
 	return out;
