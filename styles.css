@@ -9131,7 +9131,7 @@ button.dc-mention:not(.clickable-icon):hover {
 /* Review mode's banner, at the top of the canvas. */
 .dc-ask-banner {
 	position: absolute;
-	top: 12px;
+	top: 56px;
 	left: calc(var(--dc-inset-left, 0px) + (100% - var(--dc-inset-left, 0px) - var(--dc-inset-right, 0px)) / 2);
 	transform: translateX(-50%);
 	z-index: 25;
@@ -9624,4 +9624,127 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 .dc-agents-clear-icon svg {
 	width: 12px;
 	height: 12px;
+}
+
+/* ---------------------------------------------------------------- modes
+   Design, Prototype, Review and Dev: a switch on the canvas at the top.
+   Each mode shows its own tools; the others' are hidden. */
+.dc-modes {
+	position: absolute;
+	top: 12px;
+	left: calc(var(--dc-inset-left, 0px) + (100% - var(--dc-inset-left, 0px) - var(--dc-inset-right, 0px)) / 2);
+	transform: translateX(-50%);
+	z-index: 6;
+	display: flex;
+	gap: 2px;
+	padding: 3px;
+	border-radius: 12px;
+	background: color-mix(in srgb, var(--background-primary) 88%, transparent);
+	backdrop-filter: blur(14px);
+	border: 1px solid var(--background-modifier-border);
+	box-shadow: 0 10px 28px -12px rgba(0, 0, 0, 0.45);
+}
+
+/* With the toolbar along the top, the switch sits under it. */
+.dc-root[data-toolbar="top"] .dc-modes {
+	top: 64px;
+}
+
+.dc-root.is-ui-hidden .dc-modes {
+	display: none;
+}
+
+.dc-modes button.dc-mode:not(.clickable-icon) {
+	--dc-mode-colour: var(--text-muted);
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 28px;
+	padding: 0 11px 0 9px;
+	border-radius: 9px;
+	border: none;
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+	font-weight: 500;
+	transition: background 120ms, color 120ms;
+}
+
+.dc-modes button.dc-mode[data-mode="prototype"] {
+	--dc-mode-colour: #3b9eff;
+}
+
+.dc-modes button.dc-mode[data-mode="agent"] {
+	--dc-mode-colour: var(--interactive-accent);
+}
+
+.dc-modes button.dc-mode[data-mode="inspect"] {
+	--dc-mode-colour: #2fb383;
+}
+
+.dc-modes button.dc-mode:not(.clickable-icon):hover {
+	color: var(--text-normal);
+}
+
+.dc-modes button.dc-mode.is-active:not(.clickable-icon) {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+}
+
+.dc-mode-icon {
+	display: flex;
+}
+
+.dc-mode-icon svg {
+	width: 14px;
+	height: 14px;
+}
+
+.dc-mode.is-active .dc-mode-icon {
+	color: var(--dc-mode-colour);
+}
+
+.dc-mode-count {
+	min-width: 16px;
+	height: 16px;
+	padding: 0 4px;
+	border-radius: 8px;
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+	font-size: 10px;
+	font-weight: 600;
+	line-height: 16px;
+	text-align: center;
+}
+
+.dc-mode-count.is-hidden {
+	display: none;
+}
+
+/* A narrow tab: icons only. */
+.dc-root.is-narrow .dc-mode-label {
+	display: none;
+}
+
+/* Each mode shows its own tools. */
+.dc-root[data-mode="design"] .dc-toolbar [data-modes]:not([data-modes~="design"]),
+.dc-root[data-mode="prototype"] .dc-toolbar [data-modes]:not([data-modes~="prototype"]),
+.dc-root[data-mode="review"] .dc-toolbar [data-modes]:not([data-modes~="review"]),
+.dc-root[data-mode="dev"] .dc-toolbar [data-modes]:not([data-modes~="dev"]) {
+	display: none;
+}
+
+/* The toolbar, restyled to match: rounder, floating. */
+.dc-toolbar {
+	border-radius: 14px;
+	padding: 5px;
+	background: color-mix(in srgb, var(--background-primary) 90%, transparent);
+	backdrop-filter: blur(14px);
+	box-shadow: 0 14px 34px -14px rgba(0, 0, 0, 0.5);
+}
+
+.dc-toolbar .dc-tool.clickable-icon {
+	border-radius: 9px;
 }

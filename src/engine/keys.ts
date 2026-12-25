@@ -21,6 +21,8 @@ export interface KeyHost {
 	toggleLinks?(): void;
 	/** Switches the right panel to prototyping and back. */
 	togglePrototype?(): void;
+	/** Switches to a mode by its place in the mode switch: Design, Prototype, Review, Dev. */
+	setModeAt?(index: number): void;
 	/** Shows or hides the comment pins on the canvas. */
 	toggleCommentPins?(): void;
 	/** Turns comment mode on or off; with on false, says whether it was on. */
@@ -143,6 +145,7 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 		return false;
 	}
 
+	if (e.altKey && !e.shiftKey && !mod && /^Digit[1-4]$/.test(code) && host.setModeAt) return run(() => host.setModeAt?.(Number(code.slice(5)) - 1));
 	if (e.shiftKey) {
 		if (code === "Digit1") return run(() => editor.zoomToFit());
 		if (code === "Digit2") return run(() => editor.zoomToSelection());

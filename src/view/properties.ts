@@ -87,7 +87,6 @@ export interface PropertiesHost {
 	/** Draws the Agent tab: requests for agents, to send together. */
 	renderAgentTab(el: HTMLElement): void;
 	/** Requests waiting to be sent, for the Agent tab's badge. */
-	agentWaiting(): number;
 }
 
 const PAINT_KINDS: { value: string; label: string; icon: string }[] = [
@@ -200,12 +199,6 @@ function kindLabel(n: DNode): string {
 /** Segmented buttons that share the full width. */
 export type PanelMode = "design" | "prototype" | "inspect" | "agent";
 
-const PANEL_MODES: { mode: PanelMode; icon: string; label: string }[] = [
-	{ mode: "design", icon: "pencil-ruler", label: "Design" },
-	{ mode: "prototype", icon: "workflow", label: "Prototype" },
-	{ mode: "inspect", icon: "code-xml", label: "Inspect: measurements and CSS" },
-	{ mode: "agent", icon: "sparkles", label: "Agent: requests to send" },
-];
 
 const OVERLAY_POSITIONS: { value: OverlayPosition; label: string }[] = [
 	{ value: "center", label: "Center" },
@@ -574,7 +567,6 @@ export class PropertiesPanel {
 		} else {
 			head.createSpan({ cls: "dc-props-name", text: `${nodes.length} selected` });
 		}
-		this.modeSwitch(head);
 		iconButton(head, "panel-right-close", "Hide this panel", () => this.host.hideRight(), "dc-props-head-toggle");
 		const canMake = nodes.every((n) => !n.isComponent && !n.isComponentSet && !n.instanceOf && !(n.sourceId && instanceRootOf(ed.doc, n.id)));
 		if (canMake && this.host.panelMode() === "design") {
@@ -1503,27 +1495,6 @@ export class PropertiesPanel {
 		btn.addEventListener("click", () => this.host.editPath(n.id));
 	}
 
-	/** Design, Prototype and Inspect: one pill, the open tab raised in it, as the left panel's switch is. */
-	private modeSwitch(head: HTMLElement): void {
-		const pill = head.createDiv({ cls: "dc-float-tabs dc-props-modes", attr: { role: "tablist" } });
-		const now = this.host.panelMode();
-		for (const m of PANEL_MODES) {
-			const b = pill.createEl("button", { cls: "dc-float-tab clickable-icon", attr: { role: "tab", "aria-label": m.label, "aria-selected": String(m.mode === now) } });
-			setIcon(b, m.icon);
-			setTooltip(b, m.mode === "prototype" ? "Prototype: links, transitions and flows" : m.label);
-			b.toggleClass("is-active", m.mode === now);
-			const waiting = m.mode === "agent" ? this.host.agentWaiting() : 0;
-			if (waiting) {
-				b.createSpan({ cls: "dc-tab-count", text: waiting > 99 ? "99+" : String(waiting) });
-				b.setAttr("aria-label", `${m.label}, ${waiting} waiting`);
-			}
-			b.addEventListener("click", () => {
-				this.host.setPanelMode(m.mode);
-				this.render();
-			});
-		}
-	}
-
 	/** The page's name, renamed in place, with the tab switch: the head of the panel with nothing selected. */
 	private renderPageHead(): void {
 		const ed = this.editor;
@@ -1545,7 +1516,6 @@ export class PropertiesPanel {
 			if (v && v !== ed.page.name) ed.renamePage(ed.pageId, v);
 			else name.value = ed.page.name;
 		});
-		this.modeSwitch(head);
 		iconButton(head, "panel-right-close", "Hide this panel", () => this.host.hideRight(), "dc-props-head-toggle");
 	}
 
