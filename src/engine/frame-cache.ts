@@ -1,3 +1,4 @@
+import { newCanvas as blankCanvas } from "./canvas-el";
 import { Doc } from "./document";
 import { effectReach as shaderReach, isBackdropProgram, shaderBody } from "./shader";
 import { Rect } from "./geometry";
@@ -27,7 +28,7 @@ type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
 function newCanvas(w: number, h: number): HTMLCanvasElement | OffscreenCanvas {
 	if (typeof OffscreenCanvas !== "undefined") return new OffscreenCanvas(w, h);
-	const c = document.createElement("canvas");
+	const c = blankCanvas();
 	c.width = w;
 	c.height = h;
 	return c;

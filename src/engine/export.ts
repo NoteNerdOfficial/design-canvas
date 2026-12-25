@@ -1,3 +1,4 @@
+import { newCanvas } from "./canvas-el";
 import { iconSvgBody } from "./icons";
 import { PdfPage, buildPdf, deflate, splitRgba } from "./pdf";
 import { Doc } from "./document";
@@ -93,7 +94,7 @@ async function renderToCanvas(doc: Doc, ids: string[], measurer: TextMeasurer, s
 	if (images) await Promise.all(imagePathsIn(subtree(doc, ids)).map((p) => images.load(p)));
 	if (shaders) await loadShaders(doc, ids, shaders);
 	const b = exportBounds(doc, ids);
-	const canvas = document.createElement("canvas");
+	const canvas = newCanvas();
 	canvas.width = Math.max(1, Math.round(b.width * scale));
 	canvas.height = Math.max(1, Math.round(b.height * scale));
 	const ctx = canvas.getContext("2d");
@@ -140,7 +141,7 @@ function rasterPaint(n: DNode, paint: GradientPaint | ShaderPaint, shaders: Shad
 	const scale = Math.min(2, 2048 / Math.max(n.width, n.height));
 	const w = Math.max(1, Math.round(n.width * scale));
 	const h = Math.max(1, Math.round(n.height * scale));
-	const canvas = document.createElement("canvas");
+	const canvas = newCanvas();
 	canvas.width = w;
 	canvas.height = h;
 	const ctx = canvas.getContext("2d");

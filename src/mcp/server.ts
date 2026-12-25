@@ -1,5 +1,9 @@
-import type { IncomingMessage, Server, ServerResponse } from "http";
+import { Platform } from "obsidian";
 import { AgentIdentity, ServerInfo, ToolDef, checkRequest, handleBody } from "./protocol";
+
+type Server = import("http").Server;
+type IncomingMessage = import("http").IncomingMessage;
+type ServerResponse = import("http").ServerResponse;
 
 const MAX_BODY = 20 * 1024 * 1024;
 
@@ -19,6 +23,7 @@ export class McpHttpServer {
 	}
 
 	start(port: number, token: string): Promise<void> {
+		if (!Platform.isDesktop) return Promise.reject(new Error("The agent server needs the desktop app."));
 		this.stop();
 		// eslint-disable-next-line @typescript-eslint/no-require-imports -- Node modules come from Electron at run time and must be loaded with require() in Obsidian.
 		const http = require("http") as typeof import("http");

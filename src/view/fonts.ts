@@ -34,7 +34,7 @@ const infos = new Map<string, Promise<FontInfo | null>>();
 let run = 0;
 
 function inflaters(): Inflaters {
-	if (!Platform.isDesktopApp) return {};
+	if (!Platform.isDesktop) return {};
 	// eslint-disable-next-line @typescript-eslint/no-require-imports -- Node modules come from Electron at run time and must be loaded with require() in Obsidian.
 	const zlib = require("zlib") as typeof import("zlib");
 	return { zlib: (d) => new Uint8Array(zlib.inflateSync(d)), brotli: (d) => new Uint8Array(zlib.brotliDecompressSync(d)) };

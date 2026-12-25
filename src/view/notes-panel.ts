@@ -39,8 +39,8 @@ export class NotesPanel {
 	refresh(force = false): void {
 		if (!this.visible) return;
 		if (force) this.signature = "";
-		cancelAnimationFrame(this.frame);
-		this.frame = requestAnimationFrame(() => this.render());
+		window.cancelAnimationFrame(this.frame);
+		this.frame = window.requestAnimationFrame(() => this.render());
 	}
 
 	/** The frame the tab is about: the selection's top-level frame, if there is one. */

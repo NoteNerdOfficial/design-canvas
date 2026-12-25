@@ -1,5 +1,5 @@
 import { addDecisionTemplate, decisionTemplates } from "./view/notes-panel";
-import { App, Notice, Platform, PluginSettingTab, Setting, normalizePath, setIcon } from "obsidian";
+import { App, Notice, Platform, PluginSettingTab, Setting, setIcon } from "obsidian";
 import type DesignCanvasPlugin from "./main";
 import { showConnectionCheck } from "./connection-check";
 import { DEFAULT_VIEW_OPTIONS, type EditorMode, ViewOptions } from "./engine/editor";

@@ -18,6 +18,7 @@ interface Line {
 
 /* eslint-disable @typescript-eslint/no-require-imports -- Node modules come from Electron at run time and must be loaded with require() in Obsidian. */
 function node() {
+	if (!Platform.isDesktop) throw new Error("This needs the desktop app.");
 	return {
 		http: require("http") as typeof import("http"),
 		cp: require("child_process") as typeof import("child_process"),

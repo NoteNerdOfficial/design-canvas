@@ -155,7 +155,8 @@ export function designContext(app: App, design: TFile, doc: Doc, scope?: string 
 	}
 	const byFrameThenName = (a: NoteRef, b: NoteRef) => Number(!a.frameId) - Number(!b.frameId) || a.title.localeCompare(b.title);
 	usedIn.sort(byFrameThenName);
-	decisions.sort((a, b) => (app.vault.getAbstractFileByPath(b.path) as TFile).stat.ctime - (app.vault.getAbstractFileByPath(a.path) as TFile).stat.ctime);
+	const made = (r: NoteRef) => app.vault.getFileByPath(r.path)?.stat.ctime ?? 0;
+	decisions.sort((a, b) => made(b) - made(a));
 	comments.sort((a, b) => (a.created ?? 0) - (b.created ?? 0));
 	return { fromLayers, usedIn, decisions, comments };
 }

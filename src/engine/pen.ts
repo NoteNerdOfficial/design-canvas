@@ -340,7 +340,6 @@ export class PenController {
 		const id = this.editId;
 		if (!id) return;
 		const ed = this.ed;
-		const n = ed.doc.must(id);
 		const toLocal = invert(ed.doc.worldMatrix(id));
 		const local: PathPoint[] = this.points.map((p) => {
 			const q: PathPoint = apply(toLocal, p);

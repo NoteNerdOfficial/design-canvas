@@ -1,3 +1,4 @@
+import { newCanvas } from "./canvas-el";
 import { ShaderEffect, ShaderPaint, ShaderPlay } from "./types";
 
 /**
@@ -806,7 +807,7 @@ class ShaderRunner {
 		if (this.gl || this.failed) return this.gl;
 		try {
 			// A page canvas: copies from it with drawImage are complete, which isn't so for every offscreen one.
-			const canvas = typeof document !== "undefined" ? document.createElement("canvas") : null;
+			const canvas = typeof document !== "undefined" ? newCanvas() : null;
 			const gl = canvas?.getContext("webgl", { premultipliedAlpha: false, preserveDrawingBuffer: true, antialias: false });
 			if (!canvas || !gl) {
 				this.failed = true;

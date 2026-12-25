@@ -65,27 +65,53 @@ function inspector(cmd: InspectCommand, prefix: string): void {
 	const w = window as unknown as { __dcInspector?: Api };
 	if (!w.__dcInspector) {
 		const say = (m: unknown) => console.debug(prefix + JSON.stringify(m));
-		const mark = (el: HTMLElement) => {
-			el.setAttribute("data-dc-inspector", "");
+		// The page has neither Obsidian's helpers nor its stylesheet. A shadow root with a
+		// stylesheet of its own keeps the page's rules off the highlight, and these off the page.
+		const make = (tag: string, cls = "", text = "") => {
+			const el = document.createElement(tag);
+			el.className = cls;
+			el.textContent = text;
 			return el;
 		};
-		const layer = (css: string) => {
-			const el = mark(document.createElement("div"));
-			el.style.cssText = `position:fixed;pointer-events:none;box-sizing:border-box;z-index:2147483646;border-style:solid;${css}`;
-			return el;
+		const host = make("div");
+		host.setAttribute("data-dc-inspector", "");
+		const root = host.attachShadow({ mode: "open" });
+		const sheet = new CSSStyleSheet();
+		sheet.replaceSync(`
+			:host { all: initial !important; position: fixed !important; inset: 0 !important; pointer-events: none !important; z-index: 2147483647 !important; }
+			.layer { display: none; position: fixed; box-sizing: border-box; border-style: solid; }
+			.margin { border-color: rgba(246,178,107,.55); }
+			.padding { border-color: rgba(147,196,125,.55); background: rgba(111,168,220,.5); background-clip: padding-box; }
+			.outline { border: 1px solid rgba(80,140,220,.9); }
+			.picked { border: 2px dashed #7c5cff; border-radius: 2px; box-shadow: 0 0 0 1px rgba(255,255,255,.7); }
+			.badge { position: fixed; transform: translate(-50%,-50%); padding: 0 5px; border-radius: 4px; background: #5c9e46; color: #fff; font: 600 11px/16px -apple-system,sans-serif; }
+			.card { display: none; position: fixed; max-width: 320px; padding: 8px 10px; border-radius: 8px; background: #fff; color: #202124; font: 12px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; box-shadow: 0 2px 4px rgba(0,0,0,.12),0 8px 24px rgba(0,0,0,.18); }
+			.is-on { display: block; }
+			.head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 4px; }
+			.name { font-weight: 600; word-break: break-all; }
+			.tag { color: #881280; }
+			.id { color: #994500; }
+			.cls { color: #1a1aa6; }
+			.size { margin-left: auto; color: #5f6368; white-space: nowrap; font-variant-numeric: tabular-nums; }
+			.row { display: flex; align-items: center; gap: 8px; }
+			.label { color: #5f6368; min-width: 74px; }
+			.swatch { width: 12px; height: 12px; border-radius: 3px; border: 1px solid rgba(0,0,0,.15); }
+			.value { font-variant-numeric: tabular-nums; }
+			.tip { margin-top: 6px; padding-top: 6px; border-top: 1px solid #e8eaed; color: #5f6368; }
+		`);
+		root.adoptedStyleSheets = [sheet];
+		// On the page itself, only while inspecting.
+		const cursor = new CSSStyleSheet();
+		cursor.replaceSync(":root { cursor: crosshair !important; }");
+		const crosshair = (show: boolean) => {
+			document.adoptedStyleSheets = [...document.adoptedStyleSheets.filter((s) => s !== cursor), ...(show ? [cursor] : [])];
 		};
-		const root = mark(document.createElement("div"));
-		root.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483646;";
-		const margin = layer("border-color:rgba(246,178,107,.55);");
-		const padding = layer("border-color:rgba(147,196,125,.55);background:rgba(111,168,220,.5);background-clip:padding-box;");
-		const outline = layer("border:1px solid rgba(80,140,220,.9);");
-		const picked = layer("border:2px dashed #7c5cff;border-radius:2px;box-shadow:0 0 0 1px rgba(255,255,255,.7);");
-		const badges = mark(document.createElement("div"));
-		badges.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483647;";
-		const card = mark(document.createElement("div"));
-		card.style.cssText =
-			"position:fixed;z-index:2147483647;pointer-events:none;max-width:320px;padding:8px 10px;border-radius:8px;background:#fff;color:#202124;" +
-			"font:12px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;box-shadow:0 2px 4px rgba(0,0,0,.12),0 8px 24px rgba(0,0,0,.18);";
+		const margin = make("div", "layer margin");
+		const padding = make("div", "layer padding");
+		const outline = make("div", "layer outline");
+		const picked = make("div", "layer picked");
+		const badges = make("div");
+		const card = make("div", "card");
 		root.append(margin, padding, outline, picked, badges, card);
 		let on = false;
 		let hover: Element | null = null;
@@ -110,25 +136,22 @@ function inspector(cmd: InspectCommand, prefix: string): void {
 			el.style.height = `${Math.max(0, ht)}px`;
 			if (b) el.style.borderWidth = b.map((v) => `${Math.max(0, v)}px`).join(" ");
 		};
-		const span = (parent: HTMLElement, text: string, css: string) => {
-			const s = document.createElement("span");
-			s.textContent = text;
-			s.style.cssText = css;
-			parent.appendChild(s);
-			return s;
-		};
 		const row = (label: string, value: string, swatch?: string) => {
 			if (!value) return;
-			const r = document.createElement("div");
-			r.style.cssText = "display:flex;align-items:center;gap:8px;";
-			span(r, label, "color:#5f6368;min-width:74px;");
-			if (swatch) span(r, "", `display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid rgba(0,0,0,.15);background:${swatch};`);
-			span(r, value, "color:#202124;font-variant-numeric:tabular-nums;");
+			const r = make("div", "row");
+			r.append(make("span", "label", label));
+			if (swatch) {
+				const chip = make("span", "swatch");
+				chip.style.background = swatch;
+				r.append(chip);
+			}
+			r.append(make("span", "value", value));
 			card.appendChild(r);
 		};
 		const badge = (n: number, x: number, y: number) => {
 			if (n < 1) return;
-			const b = span(badges, num(n), "position:fixed;transform:translate(-50%,-50%);padding:0 5px;border-radius:4px;background:#5c9e46;color:#fff;font:600 11px/16px -apple-system,sans-serif;");
+			const b = make("span", "badge", num(n));
+			badges.append(b);
 			b.style.left = `${x}px`;
 			b.style.top = `${y}px`;
 		};
@@ -186,12 +209,12 @@ function inspector(cmd: InspectCommand, prefix: string): void {
 		const draw = () => {
 			const el = on ? hover : null;
 			badges.textContent = "";
-			for (const l of [margin, padding, outline, card]) l.style.display = el ? "block" : "none";
-			if (chosen && chosen.isConnected) {
+			for (const l of [margin, padding, outline, card]) l.classList.toggle("is-on", !!el);
+			picked.classList.toggle("is-on", !!chosen?.isConnected);
+			if (chosen?.isConnected) {
 				const r = chosen.getBoundingClientRect();
-				picked.style.display = "block";
 				place(picked, r.left - 2, r.top - 2, r.width + 4, r.height + 4);
-			} else picked.style.display = "none";
+			}
 			if (!el) return;
 			const cs = getComputedStyle(el);
 			const r = el.getBoundingClientRect();
@@ -210,22 +233,14 @@ function inspector(cmd: InspectCommand, prefix: string): void {
 
 			// The card: name and size, then what matters for a design.
 			card.textContent = "";
-			const head = document.createElement("div");
-			head.style.cssText = "display:flex;align-items:baseline;gap:10px;margin-bottom:4px;";
-			const name = document.createElement("div");
-			name.style.cssText = "font-weight:600;word-break:break-all;";
+			const head = make("div", "head");
+			const name = make("div", "name");
 			const n = label(el);
-			span(name, n.tag, "color:#881280;");
-			span(name, n.id, "color:#994500;");
-			span(name, n.cls, "color:#1a1aa6;");
-			head.appendChild(name);
-			span(head, `${num(r.width)} × ${num(r.height)}`, "margin-left:auto;color:#5f6368;white-space:nowrap;font-variant-numeric:tabular-nums;");
+			name.append(make("span", "tag", n.tag), make("span", "id", n.id), make("span", "cls", n.cls));
+			head.append(name, make("span", "size", `${num(r.width)} × ${num(r.height)}`));
 			card.appendChild(head);
 			for (const f of facts(el)) row(f.label, f.value, f.swatch);
-			const tip = document.createElement("div");
-			tip.style.cssText = "margin-top:6px;padding-top:6px;border-top:1px solid #e8eaed;color:#5f6368;";
-			tip.textContent = "Click to choose it for capture. Esc stops.";
-			card.appendChild(tip);
+			card.append(make("div", "tip", "Click to choose it for capture. Esc stops."));
 
 			// Above the element when there's room, else below; kept inside the window.
 			const cw = card.offsetWidth;
@@ -238,8 +253,8 @@ function inspector(cmd: InspectCommand, prefix: string): void {
 
 		let frame = 0;
 		const redraw = () => {
-			cancelAnimationFrame(frame);
-			frame = requestAnimationFrame(draw);
+			window.cancelAnimationFrame(frame);
+			frame = window.requestAnimationFrame(draw);
 		};
 		const over = (e: MouseEvent) => {
 			if (!on) return;
@@ -279,20 +294,20 @@ function inspector(cmd: InspectCommand, prefix: string): void {
 		let settle = 0;
 		addEventListener("resize", () => {
 			redraw();
-			clearTimeout(settle);
+			window.clearTimeout(settle);
 			settle = window.setTimeout(() => chosen?.isConnected && say({ changed: describe(chosen) }), 150);
 		});
 		const api: Api = {
 			start() {
 				on = true;
-				if (!root.isConnected) document.documentElement.appendChild(root);
-				document.documentElement.style.cursor = "crosshair";
+				if (!host.isConnected) document.documentElement.appendChild(host);
+				crosshair(true);
 				redraw();
 			},
 			stop() {
 				on = false;
 				hover = null;
-				document.documentElement.style.cursor = "";
+				crosshair(false);
 				redraw();
 			},
 			clear() {
@@ -308,7 +323,7 @@ function inspector(cmd: InspectCommand, prefix: string): void {
 				say({ changed: describe(up) });
 			},
 		};
-		document.documentElement.appendChild(root);
+		document.documentElement.appendChild(host);
 		w.__dcInspector = api;
 	}
 	w.__dcInspector[cmd]();

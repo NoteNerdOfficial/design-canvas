@@ -1,5 +1,5 @@
 import { HistoryView, VIEW_TYPE_HISTORY, openHistory } from "./view/HistoryView";
-import { Keymap, Menu, Notice, Platform, Plugin, TAbstractFile, WorkspaceLeaf, TFile, TFolder, normalizePath } from "obsidian";
+import { Keymap, Notice, Platform, Plugin, TAbstractFile, WorkspaceLeaf, TFile, TFolder, normalizePath } from "obsidian";
 import { setIconProvider } from "./engine/icons";
 import { NewDesignModal } from "./view/new-design-modal";
 import { inFontFolder, loadCustomFonts, unloadCustomFonts } from "./view/fonts";

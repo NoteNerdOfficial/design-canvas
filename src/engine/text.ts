@@ -1,3 +1,4 @@
+import { newCanvas } from "./canvas-el";
 import { drawWithFont, fontMeasureContext, needsFontCanvas } from "./font-canvas";
 import { casedText, axesCss, featureCss } from "./text-options";
 import { DNode, TextStyle } from "./types";
@@ -69,7 +70,7 @@ export class CanvasTextMeasurer implements TextMeasurer {
 			if (c) setFont(c, style);
 			return c;
 		}
-		if (!this.ctx) this.ctx = document.createElement("canvas").getContext("2d");
+		if (!this.ctx) this.ctx = newCanvas().getContext("2d");
 		const ctx = this.ctx;
 		if (!ctx) return null;
 		// Setting the font is slow, so only when it changes.

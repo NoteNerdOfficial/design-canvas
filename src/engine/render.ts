@@ -1,3 +1,4 @@
+import { newCanvas } from "./canvas-el";
 import { IconShape, iconFit, iconOf, iconStrokeWidth } from "./icons";
 import { Doc } from "./document";
 import { FrameCache } from "./frame-cache";
@@ -451,7 +452,7 @@ let maskDepth = 0;
 
 function layerCanvas(w: number, h: number): HTMLCanvasElement | OffscreenCanvas {
 	if (typeof OffscreenCanvas !== "undefined") return new OffscreenCanvas(w, h);
-	const c = document.createElement("canvas");
+	const c = newCanvas();
 	c.width = w;
 	c.height = h;
 	return c;
@@ -524,7 +525,7 @@ const effectLayers: { image: HTMLCanvasElement; backdrop: HTMLCanvasElement }[] 
 let effectDepth = 0;
 
 function pageCanvas(): HTMLCanvasElement {
-	return document.createElement("canvas");
+	return newCanvas();
 }
 
 function fitCanvas(c: HTMLCanvasElement, w: number, h: number): CanvasRenderingContext2D | null {

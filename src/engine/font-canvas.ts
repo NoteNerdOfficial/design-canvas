@@ -1,3 +1,4 @@
+import { newCanvas } from "./canvas-el";
 import { axesCss, featureCss } from "./text-options";
 import type { TextStyle } from "./types";
 
@@ -11,7 +12,7 @@ export function needsFontCanvas(style: TextStyle): boolean {
 }
 
 function hiddenCanvas(): CanvasRenderingContext2D | null {
-	const c = document.createElement("canvas");
+	const c = newCanvas();
 	c.width = c.height = 1;
 	// Hidden rather than not displayed: a canvas that isn't laid out has no styles to take.
 	c.className = "dc-font-canvas";

@@ -16,6 +16,7 @@ export interface Commit {
 }
 
 function run(cwd: string, args: string[]): Promise<string> {
+	if (!Platform.isDesktop) return Promise.reject(new Error("Version history needs the desktop app."));
 	// eslint-disable-next-line @typescript-eslint/no-require-imports -- Node modules come from Electron at run time and must be loaded with require() in Obsidian.
 	const { execFile } = require("child_process") as typeof import("child_process");
 	return new Promise((resolve, reject) => {
