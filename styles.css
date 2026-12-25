@@ -21,6 +21,16 @@ body.theme-light {
 	--background-modifier-form-field: var(--dc-well);
 }
 
+/* The app shows any label as a tooltip on hover. On something that holds others, or covers the canvas, that is
+   for screen readers only: as a tooltip it would sit over the toolbar. What is inside keeps its own. */
+:is(.dc-comment-capture, .dc-ask-capture, .dc-ask-input, .dc-history-panes, .dc-history-changes, [class*="dc-"]:is([role="toolbar"], [role="tablist"], [role="listbox"], [role="group"], [role="radiogroup"], [role="dialog"])) {
+	--no-tooltip: true;
+}
+
+:is(.dc-comment-capture, .dc-ask-capture, .dc-ask-input, .dc-history-panes, .dc-history-changes, [class*="dc-"]:is([role="toolbar"], [role="tablist"], [role="listbox"], [role="group"], [role="radiogroup"], [role="dialog"])) [aria-label]:not(:is(.dc-comment-capture, .dc-ask-capture, .dc-ask-input, .dc-history-panes, .dc-history-changes, [class*="dc-"]:is([role="toolbar"], [role="tablist"], [role="listbox"], [role="group"], [role="radiogroup"], [role="dialog"]))) {
+	--no-tooltip: false;
+}
+
 /* Design Canvas */
 
 .dc-view .view-content {

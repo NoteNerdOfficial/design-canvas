@@ -1065,9 +1065,15 @@ export class PropertiesPanel {
 		scale.el.toggleClass("is-disabled", PropertiesPanel.exportFormat === "svg");
 		const count = this.editor.topSelection().length || nodes.length;
 		// Several layers make one PDF, a page each; other formats save a file each.
-		const label = () => (count > 1 ? (PropertiesPanel.exportFormat === "pdf" ? `Export ${count} pages as one PDF` : `Export ${count} layers`) : `Export ${nodes[0]?.name ?? "layer"}`);
-		const b = body.createEl("button", { cls: "dc-btn dc-wide", text: label() });
-		relabel = () => b.setText(label());
+		// One layer's name is at the top of the panel and can be any length: the button says what comes out instead.
+		const b = body.createEl("button", { cls: "dc-btn dc-wide" });
+		relabel = () => {
+			const as = PropertiesPanel.exportFormat;
+			const kind = as === "webp" ? "WebP" : as.toUpperCase();
+			b.setText(count > 1 ? (as === "pdf" ? `Export ${count} pages as one PDF` : `Export ${count} layers as ${kind}`) : `Export as ${kind}`);
+			if (count === 1) setTooltip(b, `Export as ${kind}: ${nodes[0]?.name ?? "layer"}`);
+		};
+		relabel();
 		b.addEventListener("click", () => this.host.exportLayers(PropertiesPanel.exportScale, PropertiesPanel.exportFormat));
 	}
 
