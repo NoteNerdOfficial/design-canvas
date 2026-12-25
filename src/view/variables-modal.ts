@@ -1,3 +1,4 @@
+import { emptyState } from "./empty-state";
 import { App, Modal, setIcon, setTooltip } from "obsidian";
 import { Editor } from "../engine/editor";
 import { Variable, VariableCollection, VariableType } from "../engine/types";
@@ -171,9 +172,7 @@ export class VariablesModal extends Modal {
 		add("number", "Number");
 
 		if (!c || !c.variables.length) {
-			const empty = main.createDiv({ cls: "dc-tokens-empty" });
-			empty.createDiv({ cls: "dc-tokens-empty-title", text: "No tokens yet" });
-			empty.createDiv({ text: "Tokens are named colours and numbers you reuse across layers, with a value for each mode, such as Light and Dark. Add one above, or start from a design system in the Tokens section." });
+			emptyState(main, { art: "token", title: "No tokens yet", text: "Add a colour or a number above. Each can have a light and a dark value." });
 			return;
 		}
 

@@ -1,3 +1,4 @@
+import { emptyState } from "./empty-state";
 import { IconPicker } from "./icon-picker";
 import { layerIcon } from "./layers";
 import { IconSetsModal, importIcons, iconNames, iconSets, reloadIcons, renderIcon } from "./icon-library";
@@ -71,6 +72,8 @@ export interface PropertiesHost {
 	/** Hides the properties panel on its own. */
 	hideRight(): void;
 	openDesignSystems(): void;
+	/** Goes to Design with the frame tool ready. */
+	drawFrame(): void;
 	viewOptions(): ViewOptions;
 	setViewOptions(patch: Partial<ViewOptions>): void;
 	copyCode(format: CodeFormat): void;
@@ -1071,7 +1074,6 @@ export class PropertiesPanel {
 	private renderEmpty(): void {
 		const ed = this.editor;
 		this.renderPageHead();
-		this.el.createDiv({ cls: "dc-props-lede", text: "Nothing selected. Click a layer to edit it, or pick a tool to draw." });
 
 		// Page: its background, mode and snapping.
 		const page = this.section("Page");
@@ -1116,11 +1118,7 @@ export class PropertiesPanel {
 			iconButton(a, "square-pen", "Edit tokens", () => this.host.openVariables());
 		});
 		if (!cols.length) {
-			tokens.createDiv({ cls: "dc-props-note", text: "Named colours and sizes you can bind layers to and switch between light and dark." });
-			const start = tokens.createEl("button", { cls: "dc-btn dc-wide" });
-			setIcon(start.createSpan({ cls: "dc-btn-icon" }), "palette");
-			start.createSpan({ text: "Start from a design system" });
-			start.addEventListener("click", () => this.host.openDesignSystems());
+			emptyState(tokens, { text: "Named colours and sizes for light and dark.", action: { icon: "palette", label: "Add a design system", run: () => this.host.openDesignSystems() } });
 		}
 		for (const c of cols) {
 			const row = tokens.createEl("button", { cls: "dc-token-set" });
@@ -1689,7 +1687,7 @@ export class PropertiesPanel {
 	private renderInspectPage(): void {
 		const ed = this.editor;
 		this.renderPageHead();
-		this.el.createDiv({ cls: "dc-props-lede", text: "Click a layer to see its measurements, colours and CSS." });
+		this.el.createDiv({ cls: "dc-props-lede", text: "Click a layer to inspect it." });
 		const row = (parent: HTMLElement, label: string, value: string, tip: string, run: () => void, swatch?: (string | number)[]) => {
 			const r = parent.createEl("button", { cls: "dc-inspect-row" });
 			r.createSpan({ cls: "dc-inspect-label", text: label });
@@ -1736,10 +1734,26 @@ export class PropertiesPanel {
 		this.renderPageHead();
 		const frames = flowFrames(doc, ed.pageId);
 		if (!frames.length) {
-			this.el.createDiv({ cls: "dc-props-lede", text: "Add a frame to start a prototype. Each top-level frame is a screen." });
+			emptyState(this.el, { art: "frame", title: "No screens yet", text: "Each frame on the page is a screen.", action: { icon: "frame", label: "Draw a frame", run: () => this.host.drawFrame() } });
 			return;
 		}
-		this.el.createDiv({ cls: "dc-props-lede", text: "Select a layer, then drag the + on its edge to the screen it opens." });
+		const linked = frames.some((id) => [doc.must(id), ...doc.descendants(id)].some((n) => interactionsOf(n).length));
+		if (!linked) {
+			const first = doc.must(frames[0]);
+			emptyState(this.el, {
+				art: "link",
+				title: "Link your screens",
+				text: "Drag the + on a layer's edge to the screen it opens.",
+				action: {
+					icon: "mouse-pointer-2",
+					label: "Select the first screen",
+					run: () => {
+						ed.select([first.id]);
+						ed.zoomToSelection();
+					},
+				},
+			});
+		}
 		const flows = flowsOf(doc, ed.pageId);
 		const setFlows = (list: { frame: string; name: string }[]) => ed.updateNodes([ed.pageId], (p) => (list.length ? (p.flows = list) : delete p.flows), "flows", "Change flows");
 		const body = this.section("Flows", (h) => {
@@ -1748,7 +1762,7 @@ export class PropertiesPanel {
 				setFlows([...flows, { frame: free, name: `Flow ${flows.length + 1}` }]);
 			});
 		});
-		if (!flows.length) body.createDiv({ cls: "dc-hint", text: `Playing starts at ${doc.must(frames[0]).name}. Add a flow to name a starting point, or several for different journeys.` });
+		if (!flows.length) body.createDiv({ cls: "dc-hint", text: `Starts at ${doc.must(frames[0]).name}` });
 		flows.forEach((f, i) => {
 			const row = body.createDiv({ cls: "dc-proto-flow" });
 			setIcon(row.createSpan({ cls: "dc-proto-flow-icon" }), "play");
@@ -1763,9 +1777,13 @@ export class PropertiesPanel {
 			iconButton(row, "x", "Remove flow", () => setFlows(flows.filter((_, k) => k !== i)));
 		});
 		const issues = prototypeIssues(doc, ed.pageId);
-		const linked = frames.some((id) => [doc.must(id), ...doc.descendants(id)].some((n) => interactionsOf(n).length));
-		const check = this.section("Check");
-		if (!issues.length) check.createDiv({ cls: "dc-hint", text: linked ? "Every screen can be reached and left, and every link goes somewhere." : "Once screens are linked, anything that would trip someone up is listed here." });
+		// Before anything is linked there is nothing to check.
+		const check = linked || issues.length ? this.section("Check") : this.el;
+		if (linked && !issues.length) {
+			const ok = check.createDiv({ cls: "dc-proto-ok" });
+			setIcon(ok.createSpan({ cls: "dc-proto-ok-icon" }), "check");
+			ok.createSpan({ text: "Every link and screen works" });
+		}
 		const WHAT = { missing: ["unlink", "A link here goes nowhere"], unreachable: ["circle-off", "No flow reaches this screen"], "dead-end": ["octagon-x", "No way onward or back"] } as const;
 		for (const i of issues) {
 			const row = check.createEl("button", { cls: `dc-proto-issue is-${i.kind}` });
@@ -1782,8 +1800,8 @@ export class PropertiesPanel {
 		const bg = look.createDiv({ cls: "dc-prop-row" });
 		bg.createSpan({ cls: "dc-prop-label", text: "Background" });
 		this.add(colorField(bg, { get: () => ed.page.protoBackground ?? "#1e1e1e", set: (hex, live) => ed.updateNodes([ed.pageId], (p) => (p.protoBackground = hex), "proto-bg", live ? undefined : "Prototype background") }));
-		look.createDiv({ cls: "dc-hint", text: "Shown around the screens while the prototype plays." });
-		const tips = this.section("Tips");
+		setTooltip(bg, "Shown around the screens while the prototype plays");
+		const tips = this.section("Tips", undefined, { key: "proto-tips", open: false });
 		for (const t of ["Click a flow's label on the canvas to play it.", "⇧P shows every link on the page while designing.", "Click an arrow to pick it; drag its end to another screen, or off any screen to remove it.", "Layers with the same name glide between screens with Smart animate."]) tips.createDiv({ cls: "dc-hint", text: t });
 	}
 
@@ -1792,7 +1810,7 @@ export class PropertiesPanel {
 		const ed = this.editor;
 		const doc = ed.doc;
 		if (nodes.length !== 1) {
-			this.el.createDiv({ cls: "dc-props-lede", text: "Select one layer to edit what it does when the prototype plays." });
+			emptyState(this.el, { art: "link", text: "Select one layer to link it." });
 			return;
 		}
 		const n = nodes[0];
@@ -1843,7 +1861,19 @@ export class PropertiesPanel {
 				this.render();
 			});
 		});
-		if (!list.length) body.createDiv({ cls: "dc-hint", text: isScreen ? "A screen can act after a delay or on a key press. Add one, or select a layer inside to make it a button." : "Make this a button: add what a click, hover or press does, or drag the + on its edge to a screen." });
+		if (!list.length)
+			emptyState(body, {
+				art: "link",
+				text: isScreen ? "React to a delay or a key press." : "Drag the + on its edge to a screen.",
+				action: {
+					icon: "plus",
+					label: "Add an interaction",
+					run: () => {
+						addInteraction(ed, n.id);
+						this.render();
+					},
+				},
+			});
 		list.forEach((i, index) => this.interactionCard(body, n, i, index));
 		void page;
 	}

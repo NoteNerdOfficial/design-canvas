@@ -1,3 +1,4 @@
+import { emptyState } from "./empty-state";
 import { App, FuzzySuggestModal, Keymap, Menu, Notice, PaneType, TFile, TFolder, WorkspaceLeaf, normalizePath, setIcon, setTooltip } from "obsidian";
 import { DEFAULT_DECISION_TEMPLATE, type DecisionBody, fillDecisionBody, fillDecisionTemplate } from "../engine/decision-template";
 import type { Editor } from "../engine/editor";
@@ -200,16 +201,12 @@ export class NotesPanel {
 		return r.frameId ? `${verb} “${name(r.frameId)}”` : `${verb} the whole design`;
 	}
 
-	/** What to do when no note mentions the design yet: each tip says how, and the embed is ready to copy. */
+	/** What to do when no note mentions the design yet: an embed ready to copy. */
 	private renderEmpty(frame: string | null): void {
-		const box = this.el.createDiv({ cls: "dc-notes-empty" });
-		box.createDiv({ cls: "dc-notes-empty-title", text: "No notes yet" });
-		const ul = box.createEl("ul");
+		const box = emptyState(this.el, { art: "note", title: "No notes yet", text: frame ? "Paste this in a note to show the frame there." : "Paste this in a note to show a frame there." });
 		const design = this.file();
-		const embed = ul.createEl("li");
-		embed.createDiv({ text: frame ? "Embed this frame in a note:" : "Embed a frame in a note:" });
 		const code = `![[${design?.name ?? "Design.design"}#${frame ?? "Frame"}]]`;
-		const chip = embed.createEl("button", { cls: "dc-notes-embed", attr: { "aria-label": `Copy ${code}` } });
+		const chip = box.createEl("button", { cls: "dc-notes-embed", attr: { "aria-label": `Copy ${code}` } });
 		chip.createEl("code", { text: code });
 		const icon = chip.createSpan({ cls: "dc-notes-embed-icon" });
 		setIcon(icon, "copy");
@@ -219,9 +216,6 @@ export class NotesPanel {
 				window.setTimeout(() => setIcon(icon, "copy"), 1200);
 			});
 		});
-		ul.createEl("li", { text: "Link a layer to a brief or spec under Context, in the right panel." });
-		ul.createEl("li", { text: "Record why a frame looks the way it does with New decision." });
-		box.createDiv({ cls: "dc-notes-empty-foot", text: "Agents read these notes before they design." });
 	}
 }
 

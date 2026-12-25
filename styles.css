@@ -1109,6 +1109,66 @@ button.dc-swatch.is-mixed:not(.clickable-icon),
 
 /* ------------------------------------------------------------ nothing selected */
 
+/* Before there is anything to list: a small drawing, a short line and what to do next. */
+.dc-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	padding: 14px 12px 16px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	line-height: 1.45;
+	text-align: center;
+	text-wrap: balance;
+}
+.dc-empty-art {
+	width: 72px;
+	height: 44px;
+	margin-bottom: 10px;
+	fill: none;
+	stroke: color-mix(in srgb, var(--text-normal) 45%, transparent);
+	stroke-width: 1.25;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+.dc-empty-art .soft {
+	fill: color-mix(in srgb, var(--text-normal) 7%, transparent);
+}
+.dc-empty-art .solid {
+	fill: var(--background-primary);
+}
+.dc-empty-title {
+	margin-bottom: 2px;
+	color: var(--text-normal);
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-semibold);
+}
+button.dc-btn.dc-empty-action {
+	display: flex;
+	align-items: center;
+	flex: none;
+	gap: 6px;
+	margin-top: 10px;
+	padding: 0 12px;
+}
+.dc-empty .dc-notes-embed {
+	margin-top: 10px;
+}
+.dc-proto-ok {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+.dc-proto-ok-icon {
+	display: flex;
+	color: var(--text-success);
+}
+.dc-proto-ok-icon svg {
+	width: 14px;
+	height: 14px;
+}
 .dc-props-lede {
 	padding: 10px 12px;
 	font-size: var(--font-ui-smaller);
@@ -2292,24 +2352,6 @@ kbd.dc-kbd {
 	padding: 24px 8px;
 	color: var(--text-muted);
 	text-align: center;
-}
-
-.dc-tokens-empty {
-	display: flex;
-	flex-direction: column;
-	gap: 6px;
-	max-width: 44ch;
-	margin: 48px auto;
-	color: var(--text-muted);
-	font-size: var(--font-ui-small);
-	line-height: 1.5;
-	text-align: center;
-}
-
-.dc-tokens-empty-title {
-	color: var(--text-normal);
-	font-size: var(--font-ui-medium);
-	font-weight: var(--font-semibold);
 }
 
 /* Website capture */
@@ -5515,35 +5557,6 @@ button.dc-dropdown.dc-team-lean {
 	color: var(--text-normal);
 }
 
-.dc-notes-empty {
-	margin: 0 4px;
-	padding: 12px;
-	border-radius: var(--radius-m);
-	background: var(--background-modifier-hover);
-	font-size: var(--font-ui-small);
-	color: var(--text-muted);
-}
-
-.dc-notes-empty-title {
-	font-weight: var(--font-semibold);
-	color: var(--text-normal);
-	margin-bottom: 6px;
-}
-
-.dc-notes-empty ul {
-	margin: 0;
-	padding-inline-start: 16px;
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
-}
-
-.dc-notes-empty-foot {
-	margin-top: 8px;
-	color: var(--text-faint);
-	font-size: var(--font-ui-smaller);
-}
-
 /* Text from note, in the properties panel. */
 .dc-text-from-prop {
 	margin-top: 6px;
@@ -5961,22 +5974,23 @@ button.dc-section-toggle:hover .dc-section-title {
 /* The embed code in the Notes empty state, ready to copy. */
 button.dc-notes-embed {
 	display: flex;
-	align-items: flex-start;
+	align-items: center;
 	white-space: normal;
-	gap: 6px;
-	max-width: 100%;
+	gap: 8px;
+	width: 100%;
 	height: auto;
 	margin-top: 4px;
-	padding: 4px 6px;
-	border-radius: 6px;
-	background: var(--background-primary);
+	padding: 8px 10px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 8px;
+	background: var(--dc-well);
 	box-shadow: none;
 	color: var(--text-normal);
 	text-align: left;
 }
 
 button.dc-notes-embed:hover {
-	background: var(--background-modifier-active-hover, var(--background-modifier-hover));
+	background: var(--dc-well-hover);
 }
 
 .dc-notes-embed code {
@@ -5992,13 +6006,12 @@ button.dc-notes-embed:hover {
 .dc-notes-embed-icon {
 	display: flex;
 	flex: none;
-	margin-top: 2px;
-	color: var(--text-faint);
+	color: var(--text-muted);
 }
 
 .dc-notes-embed-icon svg {
-	width: 12px;
-	height: 12px;
+	width: 14px;
+	height: 14px;
 }
 
 /* One focus ring for the plugin's own controls, from the keyboard only. */
@@ -8980,20 +8993,6 @@ button.dc-mention:not(.clickable-icon):hover {
 	display: flex;
 	flex-direction: column;
 	min-height: 0;
-}
-
-.dc-agent-empty {
-	margin: 20px 8px;
-	text-align: center;
-	color: var(--text-muted);
-	font-size: var(--font-ui-small);
-	line-height: 1.5;
-}
-
-.dc-agent-empty-title {
-	color: var(--text-normal);
-	font-weight: 600;
-	margin-bottom: 4px;
 }
 
 .dc-agent-foot {

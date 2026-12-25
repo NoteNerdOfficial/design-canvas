@@ -1,8 +1,10 @@
+import { emptyState } from "./empty-state";
 import { App, Notice, setIcon } from "obsidian";
-import { applyStyle, deleteStyle, renameStyle, sharedStyles, styleUsers } from "../engine/styles";
+import { applyStyle, createStyle, deleteStyle, nextStyleName, renameStyle, sharedStyles, styleUsers } from "../engine/styles";
 import { PopMenu, dropdown } from "./popover";
 import { promptName } from "./prompt";
 import { assetMatches, componentAssets, tokenAssets } from "../engine/assets";
+import { instanceRootOf } from "../engine/components";
 import { Editor } from "../engine/editor";
 import { drawThumbnail } from "../engine/export";
 import { ImageSource } from "../engine/images";
@@ -130,10 +132,8 @@ export class AssetsPanel {
 
 		const compSec = this.section("Components", comps.length);
 		if (!comps.length) {
-			compSec.createDiv({
-				cls: "dc-hint",
-				text: q ? "No components match." : "Turn a frame into a component (⌥⌘K) to reuse it. Captured websites add their repeated parts here.",
-			});
+			if (q) compSec.createDiv({ cls: "dc-hint", text: "No components match." });
+			else emptyState(compSec, { art: "component", text: "Design it once, reuse it anywhere.", action: { icon: "component", label: "Create component", run: () => this.makeComponent() } });
 		}
 		const grid = compSec.createDiv({ cls: "dc-asset-grid" });
 		for (const c of comps) {
@@ -170,10 +170,8 @@ export class AssetsPanel {
 
 		const styleSec = this.section("Styles", styles.length);
 		if (!styles.length) {
-			styleSec.createDiv({
-				cls: "dc-hint",
-				text: q ? "No styles match." : "Save a text style or a set of effects to reuse: select a layer, open the style menu in Typography or Effects, and choose Create style.",
-			});
+			if (q) styleSec.createDiv({ cls: "dc-hint", text: "No styles match." });
+			else emptyState(styleSec, { art: "style", text: "Keep text and effects consistent.", action: { icon: "plus", label: "Create style", run: () => void this.makeStyle() } });
 		}
 		for (const st of styles) {
 			const row = styleSec.createDiv({ cls: "dc-token-row dc-style-asset is-clickable", attr: { "aria-label": `Apply ${st.name}` } });
@@ -218,16 +216,8 @@ export class AssetsPanel {
 			edit.addEventListener("click", () => this.host.openVariables(set && { set: set.id }));
 		});
 		if (!tokens.length) {
-			tokSec.createDiv({
-				cls: "dc-hint",
-				text: q ? "No tokens match." : "Tokens are named colours and sizes you can reuse and switch between modes. Start from a ready-made design system, capture a website, or add your own with the edit button.",
-			});
-			if (!q) {
-				const start = tokSec.createEl("button", { cls: "dc-btn dc-wide", text: "Add a design system" });
-				setIcon(start.createSpan({ cls: "dc-btn-icon" }), "palette");
-				start.prepend(start.lastChild as Node);
-				start.addEventListener("click", () => this.host.openDesignSystems());
-			}
+			if (q) tokSec.createDiv({ cls: "dc-hint", text: "No tokens match." });
+			else emptyState(tokSec, { art: "token", text: "Named colours and sizes for light and dark.", action: { icon: "palette", label: "Add a design system", run: () => this.host.openDesignSystems() } });
 		}
 		if (q.trim()) {
 			// Looking for a name: whole rows, from every set.
@@ -254,6 +244,28 @@ export class AssetsPanel {
 		}
 		const list = tokSec.createDiv({ cls: "dc-families" });
 		for (const f of tokenFamilies(set.variables)) this.familyRow(list, set, f);
+	}
+
+	/** Makes the selection a component, or says what to select first. */
+	private makeComponent(): void {
+		const ed = this.editor;
+		if (!ed.allowEdit()) return;
+		const nodes = ed.selectedNodes();
+		if (!nodes.length) return void new Notice("Select a frame or some layers first, then create the component.");
+		if (nodes.some((n) => n.isComponent || n.isComponentSet || n.instanceOf || instanceRootOf(ed.doc, n.id))) return void new Notice("This is already part of a component. Select something else.");
+		ed.createComponent();
+	}
+
+	/** Saves the selected layer's text style, or its effects, under a name. */
+	private async makeStyle(): Promise<void> {
+		const ed = this.editor;
+		if (!ed.allowEdit()) return;
+		const nodes = ed.selectedNodes();
+		const n = nodes.length === 1 ? nodes[0] : null;
+		if (!n || (n.type !== "text" && !n.effects.length)) return void new Notice("Select one text layer, or a layer with effects, then create the style.");
+		const kind = n.type === "text" ? "text" : "effect";
+		const name = await promptName(this.host.app, kind === "text" ? "New text style" : "New effect style", nextStyleName(ed.doc, kind), "Create");
+		if (name && ed.doc.get(n.id)) createStyle(ed, kind, n.id, name);
 	}
 
 	/** The token set last shown, kept while Obsidian runs. */

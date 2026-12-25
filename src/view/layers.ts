@@ -1,3 +1,4 @@
+import { emptyState } from "./empty-state";
 import { setIcon } from "obsidian";
 import { Editor } from "../engine/editor";
 import { DNode, isContainer } from "../engine/types";
@@ -47,6 +48,8 @@ type DropPlace = "above" | "below" | "inside";
 /** The left-hand panel: the layer tree, top of the stack first. */
 export class LayersPanel {
 	private readonly list: HTMLElement;
+	/** Goes to Design with the frame tool ready. */
+	drawFrame?: () => void;
 	private readonly expanded = new Set<string>();
 	/** A click's open or close of a row, held back a moment so a double-click (rename) can cancel it. */
 	private toggleTimer = 0;
@@ -143,7 +146,7 @@ export class LayersPanel {
 		this.list.empty();
 		const page = ed.page;
 		if (!page.children.length) {
-			this.list.createDiv({ cls: "dc-hint", text: "No layers yet. Press F to draw a frame." });
+			emptyState(this.list, { art: "frame", title: "No layers yet", action: this.drawFrame && { icon: "frame", label: "Draw a frame", run: this.drawFrame } });
 			return;
 		}
 		const sel = new Set(ed.selection);

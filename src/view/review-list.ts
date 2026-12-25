@@ -1,3 +1,4 @@
+import { emptyState } from "./empty-state";
 import { App, Component, Notice, TFile, setIcon, setTooltip } from "obsidian";
 import { deleteComment } from "../comments";
 import type { AgentRequest } from "../engine/agent-requests";
@@ -23,6 +24,9 @@ export interface ReviewListHost {
 	pinsHidden(): boolean;
 	showPins(): void;
 	hidePanel(): void;
+	/** Whether clicking a layer leaves a comment or a request now. */
+	commenting(): boolean;
+	startCommenting(): void;
 	/** The menu for a comment's note. */
 	noteMenu(ref: NoteRef, e: MouseEvent): void;
 }
@@ -223,14 +227,15 @@ export class ReviewList {
 	}
 
 	private empty(parent: HTMLElement, tab: ReviewTab): void {
-		const box = parent.createDiv({ cls: "dc-agent-empty" });
-		if (this.resolved) return void box.createDiv({ text: "Nothing resolved here yet." });
-		box.createDiv({ cls: "dc-agent-empty-title", text: tab === "agents" ? "Nothing with agents" : tab === "people" ? "No open comments" : "Nothing open" });
-		box.createDiv({
-			text:
-				tab === "agents"
-					? "Press C and click a layer to ask for a change. Send requests one by one, or gather a few and send them together."
-					: "Press C and click a layer to comment on it. Each comment is a note beside the design, so others can reply.",
+		if (this.resolved) return void emptyState(parent, { art: "comment", text: "Nothing resolved here yet." });
+		const ask = tab === "agents";
+		const ready = this.host.commenting();
+		emptyState(parent, {
+			art: "comment",
+			title: ask ? "Nothing with agents" : tab === "people" ? "No open comments" : "Nothing open",
+			text: ask ? "Click a layer to ask for a change." : "Click a layer to comment on it.",
+			// Already on, the next click on a layer does it.
+			action: ready ? undefined : { icon: "message-circle-plus", label: ask ? "Ask for a change" : "Add a comment", run: () => this.host.startCommenting() },
 		});
 	}
 

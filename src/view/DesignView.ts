@@ -680,6 +680,7 @@ export class DesignView extends TextFileView {
 		);
 		this.register(() => this.pagesSection?.dispose());
 		this.layers = new LayersPanel(listEl, this.editor);
+		this.layers.drawFrame = () => this.drawFrame();
 		this.layers.mention = (id) => !!this.requests?.mentioning && this.requests.mention(id);
 		this.props = new PropertiesPanel(propsEl, this.editor, {
 			app: this.app,
@@ -689,6 +690,7 @@ export class DesignView extends TextFileView {
 			viewOptions: () => this.plugin.settings.view,
 			setViewOptions: (patch) => void this.plugin.setViewOptions(patch),
 			openDesignSystems: () => this.openDesignSystems(),
+			drawFrame: () => this.drawFrame(),
 			copyCode: (format) => {
 				const id = this.codeTarget();
 				if (!id) return;
@@ -1411,6 +1413,12 @@ export class DesignView extends TextFileView {
 		if (!this.editor.canEdit) this.setPanelMode("design");
 	}
 
+	private drawFrame(): void {
+		this.toDesign();
+		this.editor.setTool("frame");
+		this.canvasEl?.focus({ preventScroll: true });
+	}
+
 	/** Says why a key or a drag did nothing, now and then rather than every time. */
 	private sayBlocked(): void {
 		if (Date.now() - this.blockedAt < 5000) return;
@@ -1735,6 +1743,8 @@ export class DesignView extends TextFileView {
 			},
 			showPins: () => this.showPins(),
 			hidePanel: () => this.setPanel("right", false),
+			commenting: () => !!this.comments?.active,
+			startCommenting: () => this.setCommenting(true),
 			noteMenu: (ref, e) => this.notes?.menu(ref, e),
 		});
 		this.register(() => this.review?.dispose());
