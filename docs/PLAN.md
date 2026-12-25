@@ -79,7 +79,7 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Copies of top-level frames get the next free number; layers inside frames keep their name
 - [x] Floating panels over a full-size canvas; properties in the usual order (alignment, position and size, auto layout, appearance, fill, stroke, effects, export)
 - [x] Toolbar: shapes menu (rectangle, ellipse, line, polygon, star, arrow), capture button, sticky notes, find, assets
-- [x] Left panel tabs: Layers and Assets (components with previews, tokens with values)
+- [x] Left panel tabs: Layers and Assets (components with previews; tokens one set at a time, a row for each family, in the mode the selection sees)
 - [x] Tokens from captured websites: repeated colours, type sizes, radii and spacing become variables bound to the layers
 - [x] Agent design guides: layout, spacing, type, colour, components and variables, checking work with screenshots, guides per kind of screen
 - [x] Pen tool: paths drawn point by point, with point editing

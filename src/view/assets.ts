@@ -1,6 +1,6 @@
-import { App, Notice, setIcon, setTooltip } from "obsidian";
+import { App, Notice, setIcon } from "obsidian";
 import { applyStyle, deleteStyle, renameStyle, sharedStyles, styleUsers } from "../engine/styles";
-import { PopMenu } from "./popover";
+import { PopMenu, dropdown } from "./popover";
 import { promptName } from "./prompt";
 import { assetMatches, componentAssets, tokenAssets } from "../engine/assets";
 import { Editor } from "../engine/editor";
@@ -9,8 +9,9 @@ import { ImageSource } from "../engine/images";
 import { TextMeasurer, fontString, lineHeightOf } from "../engine/text";
 import { textOptionsCss } from "../engine/text-options";
 import { TextStyle, Variable, VariableCollection } from "../engine/types";
-import { collections, variableGroups, variableLeaf } from "../engine/variables";
+import { collections, distinctValues, modeFor, modeValues, tokenFamilies, TokenFamily } from "../engine/variables";
 import { fitBackdrop } from "./thumb-contrast";
+import { modeSwatches, showValue } from "./token-swatch";
 
 /** Drag data type for placing a component from the assets list. */
 export const COMPONENT_DRAG_TYPE = "application/x-design-canvas-component";
@@ -19,7 +20,8 @@ export interface AssetsHost {
 	app: App;
 	measurer: TextMeasurer;
 	images: ImageSource | null;
-	openVariables(): void;
+	/** Opens the tokens window, at a set or one of its tokens. */
+	openVariables(at?: { set: string; find?: string }): void;
 	openDesignSystems(): void;
 }
 
@@ -33,6 +35,8 @@ export class AssetsPanel {
 	private readonly search: HTMLInputElement;
 	private readonly body: HTMLElement;
 	private signature = "";
+	/** The modes the tokens were last shown in, and which ones the selection used. */
+	private modes = "";
 	private frame = 0;
 	private visible = false;
 	private peekEl: HTMLElement | null = null;
@@ -55,6 +59,12 @@ export class AssetsPanel {
 		});
 		this.body = el.createDiv({ cls: "dc-assets-body" });
 		editor.on("doc", () => this.schedule());
+		// Tokens show their value in the mode the selection sees.
+		const follow = () => {
+			if (this.modesInUse() !== this.modes) this.schedule();
+		};
+		editor.on("selection", follow);
+		editor.on("page", follow);
 		// Previews are drawn at the size they show, so they stay sharp when the panel is widened.
 		let width = 0;
 		this.resize = new ResizeObserver(() => {
@@ -91,19 +101,31 @@ export class AssetsPanel {
 		});
 	}
 
+	/** The mode a token set is seen in: the selected layer's, or the page's with nothing selected. */
+	private modeOf(col: VariableCollection): string {
+		return modeFor(this.editor.doc, this.editor.selection[0] ?? this.editor.pageId, col);
+	}
+
+	private modesInUse(): string {
+		return [...collections(this.editor.doc).map((c) => this.modeOf(c)), ...this.usedTokens()].join();
+	}
+
 	private render(): void {
 		const ed = this.editor;
 		const q = this.search.value;
 		const comps = componentAssets(ed.doc).filter((c) => assetMatches(c.name, q));
 		const tokens = tokenAssets(ed.doc).filter((t) => assetMatches(`${t.collection.name} ${t.variable.name}`, q));
 		const styles = sharedStyles(ed.doc).filter((st) => assetMatches(st.name, q));
-		const sig = JSON.stringify([q, comps, tokens.map((t) => [t.variable.id, t.variable.name, t.variable.values, t.collection.modes]), styles]);
+		this.modes = this.modesInUse();
+		const sig = JSON.stringify([q, AssetsPanel.setId, this.modes, comps, tokens.map((t) => [t.variable.id, t.variable.name, t.variable.values, t.collection.modes]), styles]);
 		if (sig === this.signature) {
 			// Same list: only the previews may need redrawing.
 			this.redrawThumbs();
 			return;
 		}
 		this.signature = sig;
+		// What a preview is of is about to be rebuilt, so nothing would hide it.
+		this.hidePeek();
 		this.body.empty();
 
 		const compSec = this.section("Components", comps.length);
@@ -184,13 +206,16 @@ export class AssetsPanel {
 			});
 		}
 
-		const tokSec = this.section("Tokens", tokens.length, (head) => {
+		// One set at a time; a search looks through them all.
+		const sets = collections(ed.doc).filter((c) => c.variables.length);
+		const set = sets.find((c) => c.id === AssetsPanel.setId) ?? sets[0];
+		const tokSec = this.section("Tokens", q.trim() ? tokens.length : set?.variables.length ?? 0, (head) => {
 			const sys = head.createEl("button", { cls: "dc-asset-edit clickable-icon", attr: { "aria-label": "Add a design system" } });
 			setIcon(sys, "palette");
 			sys.addEventListener("click", () => this.host.openDesignSystems());
 			const edit = head.createEl("button", { cls: "dc-asset-edit clickable-icon", attr: { "aria-label": "Edit tokens" } });
 			setIcon(edit, "square-pen");
-			edit.addEventListener("click", () => this.host.openVariables());
+			edit.addEventListener("click", () => this.host.openVariables(set && { set: set.id }));
 		});
 		if (!tokens.length) {
 			tokSec.createDiv({
@@ -204,61 +229,135 @@ export class AssetsPanel {
 				start.addEventListener("click", () => this.host.openDesignSystems());
 			}
 		}
-		const multi = collections(ed.doc).length > 1;
-		for (const col of collections(ed.doc)) {
-			const vars = tokens.filter((t) => t.collection.id === col.id).map((t) => t.variable);
-			if (!vars.length) continue;
-			if (multi) tokSec.createDiv({ cls: "dc-asset-group", text: col.name });
-			const groups = variableGroups(vars);
-			for (const g of groups) {
-				const key = `${col.id}/${g.name}`;
-				// Searching opens every group, so matches are never hidden.
-				const open = !!q.trim() || groups.length === 1 || !AssetsPanel.closed.has(key);
-				const list = groups.length > 1 ? this.tokenGroup(tokSec, g.name || "Other", g.variables.length, key, open) : tokSec;
-				if (!open) continue;
-				for (const v of g.variables) this.tokenRow(list, col, v, g.name && v.name.includes("/") ? variableLeaf(v.name) : v.name);
+		if (q.trim()) {
+			// Looking for a name: whole rows, from every set.
+			for (const c of sets) {
+				const found = tokens.filter((t) => t.collection.id === c.id);
+				if (!found.length) continue;
+				if (sets.length > 1) tokSec.createDiv({ cls: "dc-asset-group", text: c.name });
+				for (const t of found) this.tokenRow(tokSec, c, t.variable);
 			}
+			return;
 		}
+		if (!set) return;
+		if (sets.length > 1) {
+			const pick = dropdown(
+				tokSec,
+				sets.map((c) => ({ value: c.id, label: c.name, hint: String(c.variables.length) })),
+				(id) => {
+					AssetsPanel.setId = id;
+					this.render();
+				},
+				{ cls: "dc-token-set-pick" },
+			);
+			pick.set(set.id);
+		}
+		const list = tokSec.createDiv({ cls: "dc-families" });
+		for (const f of tokenFamilies(set.variables)) this.familyRow(list, set, f);
 	}
 
-	/** Groups the user closed, kept while Obsidian runs. */
-	private static readonly closed = new Set<string>();
+	/** The token set last shown, kept while Obsidian runs. */
+	private static setId = "";
 
-	private tokenGroup(parent: HTMLElement, name: string, count: number, key: string, open: boolean): HTMLElement {
-		const head = parent.createEl("button", { cls: "dc-token-group", attr: { "aria-expanded": String(open) } });
-		setIcon(head.createSpan({ cls: "dc-token-group-chevron" }), open ? "chevron-down" : "chevron-right");
-		head.createSpan({ cls: "dc-token-group-name", text: name });
-		head.createSpan({ cls: "dc-token-group-count", text: String(count) });
-		head.addEventListener("click", () => {
-			if (open) AssetsPanel.closed.add(key);
-			else AssetsPanel.closed.delete(key);
-			this.signature = "";
-			this.render();
-		});
-		return parent.createDiv({ cls: "dc-token-group-body" });
+	/** Tokens that belong together on one row: colours as swatches, numbers as their values. */
+	private familyRow(parent: HTMLElement, col: VariableCollection, f: TokenFamily): void {
+		const row = parent.createDiv({ cls: "dc-family", attr: { role: "group", "aria-labelledby": `dc-family-${f.tokens[0].variable.id}` } });
+		row.dataset.type = f.type;
+		row.createSpan({ cls: "dc-family-name", text: f.name, attr: { id: `dc-family-${f.tokens[0].variable.id}` } });
+		const items = row.createDiv({ cls: "dc-family-items" });
+		const mode = this.modeOf(col);
+		const used = this.usedTokens();
+		for (const { variable: v, leaf } of f.tokens) {
+			const values = distinctValues(v, col, mode);
+			const now = values[0];
+			const b = items.createEl("button", { cls: v.type === "color" ? "dc-token-tile" : "dc-token-chip" });
+			b.toggleClass("is-used", used.has(v.id));
+			if (v.type === "color") {
+				// The corner is the colour of another mode, when there is one.
+				b.setCssProps({ "--dc-swatch": String(now ?? "transparent"), "--dc-other": String(values[1] ?? now ?? "transparent") });
+				b.toggleClass("has-modes", values.length > 1);
+				b.createSpan({ cls: "dc-sr", text: `${v.name} ${showValue(now)}` });
+			} else {
+				if (leaf && leaf !== String(now)) b.createSpan({ cls: "dc-token-chip-name", text: leaf });
+				b.createSpan({ text: showValue(now) });
+			}
+			this.tokenActions(b, col, v);
+		}
+		const only = f.tokens.length === 1 && f.type === "color" ? distinctValues(f.tokens[0].variable, col, mode)[0] : undefined;
+		if (only !== undefined) items.createSpan({ cls: "dc-family-value", text: showValue(only), attr: { "aria-hidden": "true" } });
 	}
 
-	private tokenRow(parent: HTMLElement, col: VariableCollection, v: Variable, label: string): void {
-		const show = (x: string | number | undefined) => (x === undefined ? "–" : typeof x === "number" ? String(x) : x.toUpperCase());
-		const value = v.values[col.modes[0]?.id ?? ""];
+	/** Tokens the selected layers use. */
+	private usedTokens(): Set<string> {
+		return new Set(this.editor.selectedNodes().flatMap((n) => Object.values(n.bindings ?? {})));
+	}
+
+	private tokenRow(parent: HTMLElement, col: VariableCollection, v: Variable): void {
+		const values = distinctValues(v, col, this.modeOf(col));
 		const row = parent.createEl("button", { cls: "dc-inspect-row dc-token-line" });
-		row.createSpan({ cls: "dc-inspect-label", text: label });
+		row.createSpan({ cls: "dc-inspect-label", text: v.name });
 		const val = row.createSpan({ cls: "dc-inspect-value" });
-		if (v.type === "color") val.createSpan({ cls: "dc-swatch" }).style.setProperty("--dc-swatch", String(value ?? "transparent"));
-		val.createSpan({ cls: "dc-inspect-text", text: show(value) });
+		if (v.type === "color") modeSwatches(row, val, values);
+		val.createSpan({ cls: "dc-inspect-text", text: showValue(values[0]) });
+		this.tokenActions(row, col, v);
+	}
+
+	/** What every token does: its name and values on hover, a click to use it, and a menu. */
+	private tokenActions(el: HTMLElement, col: VariableCollection, v: Variable): void {
+		const mode = this.modeOf(col);
+		const each = modeValues(v, col);
+		const values = distinctValues(v, col, mode);
+		const value = values[0];
+		if (col.modes.length > 1) el.setAttribute("aria-description", each.map((m) => `${m.name}: ${showValue(m.value)}`).join(", "));
 		// A size for type shows as type; anything else says its full name, and its value in each mode.
 		if (v.type === "number" && typeof value === "number" && this.isFontSize(v)) {
-			this.peekOnHover(row, () => this.showTypePeek(row, v.name, { fontFamily: this.mainFont(), fontSize: value, fontWeight: 400, lineHeight: null, letterSpacing: 0, align: "left" }, `${value} px`));
+			this.peekOnHover(el, () => this.showTypePeek(el, v.name, { fontFamily: this.mainFont(), fontSize: value, fontWeight: 400, lineHeight: null, letterSpacing: 0, align: "left" }, `${value} px`, values.length > 1 ? (peek) => this.modeList(peek, v, each, mode) : undefined));
 		} else {
-			const modes = col.modes.length > 1 ? `\n${col.modes.map((m) => `${m.name}: ${show(v.values[m.id])}`).join("\n")}` : "";
-			setTooltip(row, v.name + modes, { placement: "right", delay: 200 });
+			this.peekOnHover(el, () => {
+				if (!el.isConnected) return;
+				this.peekEl?.remove();
+				const peek = el.doc.body.createDiv({ cls: "dc-asset-peek dc-mode-peek", attr: { "aria-hidden": "true" } });
+				this.peekEl = peek;
+				peek.createDiv({ cls: "dc-mode-peek-name", text: v.name });
+				const same = each.length > 1 && values.length < 2;
+				this.modeList(peek, v, same ? [{ id: mode, name: "Every mode", value }] : each, each.length > 1 && !same ? mode : "");
+				this.placePeek(peek, el);
+			});
 		}
-		row.addEventListener("click", () => {
+		el.addEventListener("click", () => {
 			this.hidePeek();
 			if (v.type === "color") return this.applyColor(v.id, v.name);
 			if (this.isFontSize(v)) return this.applyFontSize(v.id, v.name);
 			new Notice(`Use ${v.name} from the diamond beside a number in the panel on the right.`);
 		});
+		el.addEventListener("contextmenu", (e) => {
+			e.preventDefault();
+			this.hidePeek();
+			const copy = (what: string) => {
+				void navigator.clipboard.writeText(what);
+				new Notice(`Copied ${what}`);
+			};
+			new PopMenu()
+				.addItem((i) => i.setTitle("Copy name").setIcon("copy").onClick(() => copy(v.name)))
+				.addItem((i) => i.setTitle("Copy value").setIcon("clipboard").setHint(showValue(value)).onClick(() => copy(showValue(value))))
+				.addSeparator()
+				.addItem((i) => i.setTitle("Edit token…").setIcon("square-pen").onClick(() => this.host.openVariables({ set: col.id, find: v.name })))
+				.showAtMouseEvent(e);
+		});
+	}
+
+	/** A token's value in each mode, the one in use ticked. */
+	private modeList(parent: HTMLElement, v: Variable, each: { id: string; name: string; value: string | number | undefined }[], mode: string): void {
+		const list = parent.createDiv({ cls: "dc-mode-list" });
+		for (const m of each) {
+			const line = list.createDiv({ cls: "dc-mode-line" });
+			line.toggleClass("is-current", m.id === mode);
+			if (v.type === "color") line.createSpan({ cls: "dc-swatch" }).setCssProps({ "--dc-swatch": String(m.value ?? "transparent") });
+			line.createSpan({ cls: "dc-mode-line-name", text: m.name });
+			line.createSpan({ cls: "dc-mode-line-value", text: showValue(m.value) });
+			const tick = line.createSpan({ cls: "dc-mode-line-tick" });
+			if (m.id === mode) setIcon(tick, "check");
+		}
 	}
 
 	/** Whether a number is for type: text uses it as its size, or it is named as one. */
@@ -338,10 +437,14 @@ export class AssetsPanel {
 			window.clearTimeout(this.peekTimer);
 			this.peekTimer = window.setTimeout(() => this.hidePeek(), 80);
 		});
+		el.addEventListener("focus", () => {
+			if (el.matches(":focus-visible")) show();
+		});
+		el.addEventListener("blur", () => this.hidePeek());
 	}
 
 	/** Type set in a style beside the panel, with its name and numbers. */
-	private showTypePeek(row: HTMLElement, name: string, style: TextStyle, detail?: string): void {
+	private showTypePeek(row: HTMLElement, name: string, style: TextStyle, detail?: string, more?: (peek: HTMLElement) => void): void {
 		if (!row.isConnected) return;
 		this.peekEl?.remove();
 		const peek = row.doc.body.createDiv({ cls: "dc-asset-peek dc-type-peek", attr: { "aria-hidden": "true" } });
@@ -357,6 +460,7 @@ export class AssetsPanel {
 		const meta = peek.createDiv({ cls: "dc-asset-peek-meta" });
 		meta.createSpan({ cls: "dc-asset-peek-name", text: name });
 		meta.createSpan({ cls: "dc-asset-peek-size", text: detail ?? `${style.fontFamily} · ${style.fontWeight} · ${style.fontSize}/${style.lineHeight ?? "auto"}` });
+		more?.(peek);
 		this.placePeek(peek, row);
 	}
 

@@ -1,3 +1,21 @@
+/* What fields, tracks and boxes are filled with. The app's own field colour is white in light mode, the same as
+   the panels, so there these are a step darker instead. On body, as menus and popups open outside the view. */
+body {
+	--dc-well: var(--background-modifier-form-field);
+	--dc-well-hover: color-mix(in srgb, var(--text-normal) 6%, var(--dc-well));
+	--dc-soft: var(--background-secondary);
+}
+
+body.theme-light {
+	--dc-well: color-mix(in srgb, var(--color-base-25, #efefef) 50%, var(--color-base-30, #e4e4e4));
+	--dc-soft: var(--color-base-25, #efefef);
+}
+
+/* Plain text fields in the panels and popups match. */
+.theme-light :is(.dc-float, .dc-floater, .dc-pop, .dc-paint-pop, .dc-ask-pop) {
+	--background-modifier-form-field: var(--dc-well);
+}
+
 /* Design Canvas */
 
 .dc-view .view-content {
@@ -225,7 +243,7 @@ body.dc-scrubbing * {
 	gap: 2px;
 	padding: 2px;
 	border-radius: 8px;
-	background: var(--background-modifier-hover);
+	background: var(--dc-well);
 }
 
 .dc-float-tabs .dc-float-tab.clickable-icon {
@@ -244,7 +262,7 @@ body.dc-scrubbing * {
 .dc-float-tab.clickable-icon.is-active:hover {
 	color: var(--interactive-accent);
 	background: var(--background-primary);
-	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+	box-shadow: none;
 }
 
 .dc-float-tab svg {
@@ -684,7 +702,7 @@ input.dc-props-name:hover {
 }
 
 input.dc-props-name:focus {
-	background: var(--background-modifier-form-field);
+	background: var(--dc-well);
 }
 
 .dc-props-make {
@@ -721,7 +739,7 @@ input.dc-props-name:focus {
 	min-height: 28px;
 	padding: 0 2px;
 	border-radius: 6px;
-	background: var(--background-modifier-form-field);
+	background: var(--dc-well);
 }
 
 .dc-segmented-wide {
@@ -902,12 +920,12 @@ button.dc-wide {
 	min-width: 0;
 	padding: 0 6px 0 0;
 	border-radius: 6px;
-	background: var(--background-modifier-form-field);
+	background: var(--dc-well);
 	border: 1px solid transparent;
 }
 
 .dc-num:hover {
-	border-color: var(--background-modifier-border);
+	border-color: var(--background-modifier-border-hover);
 }
 
 .dc-num:focus-within {
@@ -985,7 +1003,7 @@ button.dc-wide {
 	padding: 0 6px 0 4px;
 	min-width: 0;
 	border-radius: 6px;
-	background: var(--background-modifier-form-field);
+	background: var(--dc-well);
 }
 
 .dc-swatch,
@@ -1052,13 +1070,13 @@ button.dc-swatch.is-mixed:not(.clickable-icon),
 	display: flex;
 	padding: 2px;
 	border-radius: 6px;
-	background: var(--background-modifier-form-field);
+	background: var(--dc-well);
 }
 
 .dc-segmented .dc-icon-btn.is-active {
 	background: var(--background-primary);
 	color: var(--text-normal);
-	box-shadow: var(--shadow-xs, 0 1px 2px rgba(0, 0, 0, 0.12));
+	box-shadow: none;
 }
 
 .dc-text-input {
@@ -1219,7 +1237,7 @@ button.dc-token-set:focus-visible {
 	margin-top: 6px;
 	padding: 2px;
 	border-radius: 7px;
-	background: var(--background-modifier-hover);
+	background: var(--dc-well);
 }
 
 button.dc-key-tab {
@@ -1242,7 +1260,7 @@ button.dc-key-tab.is-active {
 	background: var(--background-primary);
 	color: var(--text-normal);
 	font-weight: var(--font-medium);
-	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+	box-shadow: none;
 }
 
 .dc-key-list {
@@ -1324,12 +1342,12 @@ kbd.dc-kbd {
 	height: 28px;
 	padding: 0 6px 0 4px;
 	border-radius: 6px;
-	background: var(--background-modifier-form-field);
+	background: var(--dc-well);
 	cursor: pointer;
 }
 
 .dc-image-fill:hover {
-	background: var(--background-modifier-hover);
+	background: var(--dc-well-hover);
 }
 
 .dc-image-thumb {
@@ -1409,7 +1427,7 @@ kbd.dc-kbd {
 	min-width: 0;
 	height: 28px;
 	border-radius: 6px;
-	background: var(--background-modifier-form-field);
+	background: var(--dc-well);
 }
 
 .dc-paint-field > .dc-color,
@@ -1482,7 +1500,7 @@ kbd.dc-kbd {
 	grid-template-rows: repeat(3, 20px);
 	padding: 3px;
 	border-radius: 6px;
-	background: var(--background-modifier-form-field);
+	background: var(--dc-well);
 }
 
 .dc-align-dot {
@@ -1801,7 +1819,7 @@ kbd.dc-kbd {
 	min-width: 28px;
 	padding: 1px 4px;
 	border-radius: 4px;
-	background: var(--background-modifier-form-field);
+	background: var(--dc-well);
 	color: var(--text-muted);
 	font-size: var(--font-ui-smaller);
 	font-variant-numeric: tabular-nums;
@@ -2028,7 +2046,7 @@ kbd.dc-kbd {
 	display: flex;
 	padding: 2px;
 	border-radius: var(--radius-s, 6px);
-	background: var(--background-modifier-form-field);
+	background: var(--dc-well);
 }
 
 .dc-tokens .dc-tokens-kinds button {
@@ -2044,7 +2062,7 @@ kbd.dc-kbd {
 
 .dc-tokens .dc-tokens-kinds button.is-active {
 	background: var(--background-primary);
-	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+	box-shadow: none;
 	color: var(--text-normal);
 }
 
@@ -2230,7 +2248,7 @@ kbd.dc-kbd {
 
 .dc-tokens-value .dc-color:hover,
 .dc-tokens-value .dc-color:focus-within {
-	background: var(--background-modifier-form-field);
+	background: var(--dc-well);
 }
 
 .dc-tokens-value input.dc-hex {
@@ -2335,7 +2353,7 @@ kbd.dc-kbd {
 	gap: 6px;
 	border-radius: 999px;
 	corner-shape: round;
-	background: var(--background-secondary);
+	background: var(--dc-soft);
 	border: 1px solid var(--background-modifier-border);
 	transition: border-color 120ms, box-shadow 120ms;
 }
@@ -2440,7 +2458,7 @@ kbd.dc-kbd {
 	gap: 2px;
 	padding: 2px;
 	border-radius: 10px;
-	background: var(--background-modifier-hover);
+	background: var(--dc-well);
 }
 
 button.dc-capture-size:not(.clickable-icon) {
@@ -2464,7 +2482,7 @@ button.dc-capture-size:not(.clickable-icon):hover {
 button.dc-capture-size.is-active:not(.clickable-icon) {
 	color: var(--text-normal);
 	background: var(--background-primary);
-	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+	box-shadow: none;
 }
 
 button.dc-capture-size.is-active:not(.is-previewing):not(.clickable-icon) {
@@ -2898,7 +2916,7 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
 	gap: 2px;
 	padding: 2px;
 	border-radius: var(--radius-s);
-	background: var(--background-modifier-hover);
+	background: var(--dc-well);
 }
 
 .dc-code-bar .dc-segmented button {
@@ -3070,7 +3088,7 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
 	margin: 10px 10px 6px;
 	padding: 0 8px;
 	border-radius: 6px;
-	background: var(--background-modifier-form-field);
+	background: var(--dc-well);
 	border: 1px solid var(--background-modifier-border);
 }
 
@@ -3160,7 +3178,7 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
 	width: 100%;
 	height: 88px;
 	border-radius: 6px;
-	background: var(--background-secondary);
+	background: var(--dc-soft);
 }
 
 /* Tokens in Assets: name, swatch, value, as in Dev. */
@@ -3172,6 +3190,96 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
 }
 
 /* A larger picture of a component, beside the panel while a card is hovered. */
+/* A colour that changes with the mode: the others sit behind it, to its left, so the one in use stays in line. */
+.dc-mode-swatches {
+	position: relative;
+	flex: none;
+	display: flex;
+}
+
+.dc-mode-swatches .dc-swatch {
+	z-index: 2;
+}
+
+.dc-mode-swatches .dc-swatch:not(:first-child) {
+	position: absolute;
+	top: 0;
+	left: -7px;
+	z-index: 1;
+}
+
+.dc-mode-swatches .dc-swatch:nth-child(3) {
+	left: -14px;
+	z-index: 0;
+}
+
+[data-colours]:not([data-colours="1"]) .dc-mode-swatches .dc-swatch {
+	box-shadow: 0 0 0 1.5px var(--background-primary), inset 0 0 0 1px rgba(127, 127, 127, 0.3);
+}
+
+.dc-inspect-row[data-colours="2"] .dc-inspect-label {
+	padding-right: 6px;
+}
+
+.dc-inspect-row[data-colours="3"] .dc-inspect-label {
+	padding-right: 13px;
+}
+
+.dc-mode-peek {
+	min-width: 190px;
+	max-width: 300px;
+}
+
+.dc-mode-peek-name {
+	padding: 3px 4px 4px;
+	overflow-wrap: anywhere;
+	font-size: var(--font-ui-smaller);
+	font-weight: var(--font-medium);
+}
+
+.dc-mode-list {
+	display: flex;
+	flex-direction: column;
+	padding: 0 4px 2px;
+	font-size: var(--font-ui-smaller);
+}
+
+.dc-mode-line {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 26px;
+	color: var(--text-muted);
+}
+
+.dc-mode-line.is-current {
+	color: var(--text-normal);
+}
+
+.dc-mode-line-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.dc-mode-line-value {
+	font-family: var(--font-monospace);
+}
+
+.dc-mode-line-tick {
+	flex: none;
+	display: flex;
+	width: 14px;
+	color: var(--interactive-accent);
+}
+
+.dc-mode-line-tick svg {
+	width: 14px;
+	height: 14px;
+}
+
 .dc-asset-peek {
 	position: fixed;
 	z-index: var(--layer-tooltip, 60);
@@ -3189,7 +3297,7 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
 .dc-asset-peek-canvas {
 	display: block;
 	border-radius: 6px;
-	background: var(--background-secondary);
+	background: var(--dc-soft);
 }
 
 /* A component that would be lost on the panel gets a backdrop that sets it off. */
@@ -3256,56 +3364,6 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
 	margin: 6px 4px 2px;
 	font-size: var(--font-ui-smaller);
 	color: var(--text-muted);
-}
-
-.dc-assets .dc-token-group {
-	display: flex;
-	align-items: center;
-	gap: 4px;
-	width: 100%;
-	height: 26px;
-	margin-top: 2px;
-	padding: 0 4px;
-	border: none;
-	border-radius: 4px;
-	background: transparent;
-	box-shadow: none;
-	color: var(--text-muted);
-	font-size: var(--font-ui-smaller);
-	font-weight: var(--font-medium);
-	text-align: left;
-}
-
-.dc-assets .dc-token-group:hover {
-	background: var(--background-modifier-hover);
-	color: var(--text-normal);
-}
-
-.dc-token-group-chevron {
-	display: flex;
-	color: var(--text-faint);
-}
-
-.dc-token-group-chevron svg {
-	width: 12px;
-	height: 12px;
-}
-
-.dc-token-group-name {
-	flex: 1;
-	min-width: 0;
-	overflow: hidden;
-	white-space: nowrap;
-	text-overflow: ellipsis;
-}
-
-.dc-token-group-count {
-	color: var(--text-faint);
-	font-variant-numeric: tabular-nums;
-}
-
-.dc-token-group-body {
-	padding-left: 8px;
 }
 
 .dc-token-row {
@@ -3486,7 +3544,7 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
 	height: 28px;
 	padding: 0 8px;
 	border-radius: 6px;
-	background: var(--background-modifier-form-field, var(--background-modifier-hover));
+	background: var(--dc-well);
 	box-shadow: none;
 	color: var(--text-normal);
 	font-size: var(--font-ui-small);
@@ -3495,7 +3553,7 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
 
 .dc-dropdown:hover,
 .dc-dropdown.is-open {
-	background: var(--background-modifier-hover);
+	background: var(--dc-well-hover);
 }
 
 .dc-dropdown-label {
@@ -4810,7 +4868,7 @@ button.dc-dropdown.dc-team-lean {
 	padding: 0 6px 0 4px;
 	border: none;
 	border-radius: 6px;
-	background: var(--background-modifier-form-field);
+	background: var(--dc-well);
 	box-shadow: none;
 	color: var(--text-normal);
 	text-align: left;
@@ -4819,7 +4877,7 @@ button.dc-dropdown.dc-team-lean {
 
 .dc-props .dc-paint-chip:hover,
 .dc-paint-row.is-editing .dc-paint-chip {
-	background: var(--background-modifier-hover);
+	background: var(--dc-well-hover);
 }
 
 .dc-paint-row.is-editing .dc-paint-chip-swatch {
@@ -4990,7 +5048,7 @@ button.dc-dropdown.dc-team-lean {
 	gap: 2px;
 	padding: 2px;
 	border-radius: 6px;
-	background: var(--background-modifier-form-field);
+	background: var(--dc-well);
 }
 
 .dc-paint-pop .dc-paint-kind-tab {
@@ -5019,7 +5077,7 @@ button.dc-dropdown.dc-team-lean {
 
 .dc-paint-pop .dc-paint-kind-tab.is-active {
 	background: var(--background-primary);
-	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+	box-shadow: none;
 	color: var(--text-normal);
 }
 
@@ -5080,7 +5138,7 @@ button.dc-dropdown.dc-team-lean {
 	padding: 0;
 	border: none;
 	border-radius: 6px;
-	background: var(--background-modifier-form-field);
+	background: var(--dc-well);
 	box-shadow: inset 0 0 0 1px var(--background-modifier-border);
 	overflow: hidden;
 	cursor: var(--cursor);
@@ -5227,7 +5285,7 @@ button.dc-dropdown.dc-team-lean {
 	height: 28px;
 	padding: 0 8px;
 	border-radius: 6px;
-	background: var(--background-modifier-form-field);
+	background: var(--dc-well);
 	color: var(--text-faint);
 	font-size: var(--font-ui-smaller);
 }
@@ -6751,7 +6809,7 @@ button.dc-inspect-row:hover {
 	margin: 0;
 	padding: 8px 10px;
 	border-radius: var(--radius-s);
-	background: var(--background-secondary);
+	background: var(--dc-soft);
 	font-size: var(--font-ui-smaller);
 	line-height: 1.5;
 	white-space: pre-wrap;
@@ -6986,7 +7044,7 @@ button.dc-inspect-row:hover {
 	padding: 2px 9px;
 	border: 1px solid var(--background-modifier-border);
 	border-radius: 6px;
-	background: var(--background-secondary);
+	background: var(--dc-soft);
 	color: var(--text-muted);
 	font-size: 11px;
 	font-weight: 550;
@@ -7051,7 +7109,7 @@ button.dc-co-pri {
 	border-radius: 50%;
 	corner-shape: round;
 	border: 1px solid var(--background-modifier-border);
-	background: var(--background-secondary);
+	background: var(--dc-soft);
 	color: var(--text-muted);
 	font-size: 11px;
 	font-weight: var(--font-semibold);
@@ -7116,7 +7174,7 @@ button.dc-co-pri {
 	gap: 2px;
 	padding: 2px;
 	border-radius: 8px;
-	background: var(--background-modifier-hover);
+	background: var(--dc-well);
 }
 
 .dc-co-panel button.dc-co-filter-opt {
@@ -7146,7 +7204,7 @@ button.dc-co-pri {
 .dc-co-panel button.dc-co-filter-opt.is-active:hover {
 	background: var(--background-primary);
 	color: var(--text-normal);
-	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 0 0 0.5px var(--background-modifier-border);
+	box-shadow: none;
 	font-weight: var(--font-medium);
 }
 
@@ -7460,7 +7518,7 @@ button.dc-co-pri {
 	gap: 2px;
 	padding: 2px;
 	border-radius: var(--radius-s);
-	background: var(--background-secondary);
+	background: var(--dc-well);
 }
 
 .dc-history-page + .dc-history-mode {
@@ -7482,7 +7540,7 @@ button.dc-co-pri {
 .dc-history-view .dc-history-mode-opt.clickable-icon.is-active {
 	background: var(--background-primary);
 	color: var(--text-normal);
-	box-shadow: var(--shadow-xs, 0 1px 2px rgba(0, 0, 0, 0.12));
+	box-shadow: none;
 }
 
 /* Where the panes are, with the way to the next and previous frame, and the zoom. */
@@ -8276,7 +8334,7 @@ body.dc-dragging-toolbar * {
 	padding: 0 10px;
 	border: 1px solid var(--background-modifier-border);
 	border-radius: var(--input-radius, var(--radius-s));
-	background: var(--background-modifier-form-field);
+	background: var(--dc-well);
 	transition: border-color 120ms ease-out, box-shadow 120ms ease-out;
 }
 
@@ -8647,7 +8705,7 @@ button.dc-agent-handle.is-open:not(.clickable-icon) {
 	display: flex;
 	flex-direction: column;
 	border-radius: 13px;
-	background: var(--background-secondary);
+	background: var(--dc-soft);
 	border: 1px solid var(--background-modifier-border);
 	transition: border-color 120ms, box-shadow 120ms;
 }
@@ -9235,8 +9293,8 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 	bottom: 3px;
 	border-radius: 999px;
 	corner-shape: round;
-	background: var(--background-modifier-hover);
-	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+	background: var(--dc-well);
+	box-shadow: none;
 	pointer-events: none;
 	transition: left 260ms cubic-bezier(0.22, 1, 0.36, 1), width 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -9499,7 +9557,7 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 .dc-ask-pop button.dc-co-filter-opt.is-active {
 	background: var(--background-primary);
 	color: var(--text-normal);
-	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 0 0 0.5px var(--background-modifier-border);
+	box-shadow: none;
 	font-weight: var(--font-medium);
 }
 
@@ -9568,7 +9626,7 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 	height: 28px;
 	padding: 0;
 	border-radius: 6px;
-	background: var(--background-modifier-form-field);
+	background: var(--dc-well);
 }
 
 .dc-type-row {
@@ -9608,7 +9666,7 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 	display: flex;
 	padding: 2px;
 	border-radius: 8px;
-	background: var(--background-modifier-hover);
+	background: var(--dc-well);
 }
 
 .dc-font-tabs button,
@@ -9629,7 +9687,7 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 
 .dc-font-tabs button.is-active {
 	background: var(--background-primary);
-	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+	box-shadow: none;
 	color: var(--text-normal);
 }
 
@@ -9724,7 +9782,7 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 	margin: 14px 14px 4px;
 	padding: 0 16px;
 	border-radius: 8px;
-	background: var(--background-secondary);
+	background: var(--dc-soft);
 	color: var(--text-normal);
 	overflow: hidden;
 }
@@ -9857,7 +9915,7 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 .dc-type-peek-text {
 	padding: 16px 14px;
 	border-radius: 6px;
-	background: var(--background-secondary);
+	background: var(--dc-soft);
 	color: var(--text-normal);
 	max-height: 220px;
 	overflow: hidden;
@@ -10083,7 +10141,7 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 }
 
 .dc-co-entry.is-mine {
-	background: var(--background-secondary);
+	background: var(--dc-soft);
 }
 
 .dc-co-meta > .dc-co-avatar {
@@ -10231,7 +10289,7 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 	flex-direction: column;
 	border: 1px solid var(--background-modifier-border);
 	border-radius: 13px;
-	background: var(--background-secondary);
+	background: var(--dc-soft);
 	transition: border-color 120ms;
 }
 
@@ -10356,4 +10414,123 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 .dc-ask-pop button.dc-ask-target:focus-visible {
 	outline: 2px solid var(--background-modifier-border-focus);
 	outline-offset: 1px;
+}
+
+/* ------------------------------------------------------------ tokens in Assets: a row for each family */
+
+.dc-assets .dc-token-set-pick {
+	width: 100%;
+	margin: 2px 0 8px;
+}
+
+.dc-families {
+	display: flex;
+	flex-direction: column;
+}
+
+.dc-family {
+	display: grid;
+	grid-template-columns: 88px minmax(0, 1fr);
+	gap: 8px;
+	padding: 3px 4px;
+}
+
+/* Numbers start a little below the colours. */
+.dc-family[data-type="color"] + .dc-family[data-type="number"] {
+	margin-top: 10px;
+}
+
+.dc-family-name {
+	min-width: 0;
+	overflow: hidden;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	line-height: 24px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.dc-family-items {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 3px;
+}
+
+.dc-assets button.dc-token-tile {
+	position: relative;
+	width: 24px;
+	height: 24px;
+	margin: 0;
+	padding: 0;
+	border: none;
+	border-radius: 6px;
+	background: var(--dc-swatch);
+	box-shadow: inset 0 0 0 1px rgba(127, 127, 127, 0.3);
+}
+
+.dc-assets button.dc-token-tile.has-modes {
+	background: linear-gradient(135deg, var(--dc-swatch) 64%, var(--dc-other) 64.5%);
+}
+
+.dc-assets button.dc-token-chip {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	max-width: 100%;
+	height: 24px;
+	margin: 0;
+	padding: 0 7px;
+	border: none;
+	border-radius: 6px;
+	background: var(--dc-well);
+	box-shadow: none;
+	color: var(--text-normal);
+	font-size: var(--font-ui-smaller);
+	font-variant-numeric: tabular-nums;
+}
+
+.dc-assets button.dc-token-chip:hover {
+	background: var(--dc-well-hover);
+}
+
+.dc-token-chip-name {
+	min-width: 0;
+	overflow: hidden;
+	color: var(--text-muted);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.dc-family-value {
+	margin-left: 5px;
+	color: var(--text-muted);
+	font-family: var(--font-monospace);
+	font-size: var(--font-ui-smaller);
+}
+
+.dc-assets button.dc-token-tile:hover {
+	box-shadow: inset 0 0 0 1px rgba(127, 127, 127, 0.3), 0 0 0 2px var(--background-primary), 0 0 0 3px var(--text-muted);
+	z-index: 1;
+}
+
+/* The selected layer uses it. */
+.dc-assets button.dc-token-tile.is-used,
+.dc-assets button.dc-token-tile:focus-visible {
+	box-shadow: inset 0 0 0 1px rgba(127, 127, 127, 0.3), 0 0 0 2px var(--background-primary), 0 0 0 3.5px var(--interactive-accent);
+	z-index: 1;
+}
+
+.dc-assets button.dc-token-chip.is-used,
+.dc-assets button.dc-token-chip:focus-visible {
+	box-shadow: inset 0 0 0 1.5px var(--interactive-accent);
+}
+
+.dc-sr {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
 }

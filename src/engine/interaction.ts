@@ -87,8 +87,8 @@ export interface InteractionHost {
 }
 
 /** A sticky note's card and writing. */
-const NOTE_COLOR = "#b1b9ce";
-const NOTE_INK = "#23283a";
+const NOTE_COLOR = "#fde68a";
+const NOTE_INK = "#3f3416";
 
 /** Turns pointer and wheel input on the canvas into editor commands. */
 export class Interaction {

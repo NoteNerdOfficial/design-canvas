@@ -21,8 +21,16 @@ export class VariablesModal extends Modal {
 	private query = "";
 	private searchFocused = false;
 
-	constructor(app: App, private readonly editor: Editor) {
+	constructor(app: App, private readonly editor: Editor, at?: { set: string; find?: string }) {
 		super(app);
+		if (at) {
+			if (at.set !== VariablesModal.collectionId || at.find) VariablesModal.group = null;
+			VariablesModal.collectionId = at.set;
+			if (at.find) {
+				VariablesModal.kind = "all";
+				this.query = at.find;
+			}
+		}
 		this.off = editor.on("doc", () => this.refresh());
 	}
 

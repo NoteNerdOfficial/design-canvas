@@ -41,6 +41,23 @@ export function resolveVariable(doc: Doc, nodeId: string, variableId: string): s
 	return found.variable.values[mode] ?? found.variable.values[found.collection.modes[0]?.id ?? ""];
 }
 
+/** A variable's value in each mode. A mode without one of its own uses the first mode's. */
+export function modeValues(v: Variable, collection: VariableCollection): { id: string; name: string; value: string | number | undefined }[] {
+	const base = v.values[collection.modes[0]?.id ?? ""];
+	return collection.modes.map((m) => ({ id: m.id, name: m.name, value: v.values[m.id] ?? base }));
+}
+
+/** The different values a variable has across its modes, the given mode's first. One value means it never changes. */
+export function distinctValues(v: Variable, collection: VariableCollection, modeId: string): (string | number)[] {
+	const all = modeValues(v, collection);
+	const out: (string | number)[] = [];
+	for (const { value } of [...all.filter((m) => m.id === modeId), ...all]) {
+		const same = (x: string | number) => String(x).toLowerCase() === String(value).toLowerCase();
+		if (value !== undefined && !out.some(same)) out.push(value);
+	}
+	return out;
+}
+
 type Obj = Record<string, unknown>;
 
 export function getPath(node: DNode, path: string): unknown {
@@ -166,4 +183,36 @@ export function variableMatches(v: Variable, query: string, mode: string): boole
 	if (v.name.toLowerCase().includes(q)) return true;
 	const value = v.values[mode];
 	return typeof value === "string" ? value.toLowerCase().replace("#", "").startsWith(q.replace("#", "")) : String(value) === q;
+}
+
+/** Tokens of one type that share the start of their names, such as every spacing step. */
+export interface TokenFamily {
+	/** What their names have in common, or the whole name of a token on its own. */
+	name: string;
+	type: Variable["type"];
+	/** Each token, with the rest of its name; empty when the name is the family's. */
+	tokens: { variable: Variable; leaf: string }[];
+}
+
+/** Tokens as families, a row each: colours first, then numbers, otherwise in the order they were made. */
+export function tokenFamilies(vars: Variable[]): TokenFamily[] {
+	const words = (name: string) => name.trim().split(/[\s\-_./]+/);
+	const byKey = new Map<string, Variable[]>();
+	for (const v of vars) {
+		const slash = v.name.lastIndexOf("/");
+		const key = `${v.type} ${slash > 0 ? v.name.slice(0, slash + 1) : words(v.name)[0].toLowerCase()}`;
+		byKey.set(key, [...(byKey.get(key) ?? []), v]);
+	}
+	const out = [...byKey.values()].map((list): TokenFamily => {
+		const first = list[0].name.trim();
+		if (list.length === 1) return { name: first, type: list[0].type, tokens: [{ variable: list[0], leaf: "" }] };
+		// As many whole words as every name starts with.
+		const split = list.map((v) => words(v.name).map((w) => w.toLowerCase()));
+		let n = 0;
+		while (split.every((w) => w[n] !== undefined && w[n] === split[0][n])) n++;
+		const start = new RegExp(`^(?:[^\\s\\-_./]+[\\s\\-_./]*){${n}}`);
+		const clean = (x: string) => x.replace(/^[\s\-_./]+|[\s\-_./]+$/g, "");
+		return { name: clean(start.exec(first)?.[0] ?? first), type: list[0].type, tokens: list.map((variable) => ({ variable, leaf: clean(variable.name.trim().replace(start, "")) })) };
+	});
+	return [...out.filter((f) => f.type === "color"), ...out.filter((f) => f.type !== "color")];
 }

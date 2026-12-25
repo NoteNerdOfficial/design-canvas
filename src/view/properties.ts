@@ -5,7 +5,7 @@ import { App, Notice, setIcon, setTooltip } from "obsidian";
 import { type CodeFormat, slug } from "../engine/code";
 import { Editor, type EditorMode, ViewOptions } from "../engine/editor";
 import { instanceRootOf, parseVariant, variantProperties } from "../engine/components";
-import { collections, findVariable, getPath, modeFor, variableLeaf } from "../engine/variables";
+import { collections, distinctValues, findVariable, getPath, modeFor, modeValues, variableLeaf } from "../engine/variables";
 import { openVariablePicker } from "./variable-picker";
 import { hasLayout, sizingOf } from "../engine/layout";
 import { apply } from "../engine/geometry";
@@ -29,6 +29,7 @@ import { topColors } from "../engine/color";
 import { defaultDash, isOpenOutline, parseDash, strokeAlign, strokeCap, strokeJoin } from "../engine/stroke";
 import { registerPanelIcons } from "./stroke-icons";
 import { PopMenu, dropdown } from "./popover";
+import { modeSwatches, showValue } from "./token-swatch";
 
 export type ExportFormat = "png" | "jpg" | "webp" | "svg" | "pdf";
 
@@ -423,7 +424,7 @@ export class PropertiesPanel {
 		}
 		if (mode === "inspect" && !nodes.length) {
 			const ed = this.editor;
-			return JSON.stringify(["inspect-page", ed.pageId, ed.page.name, collections(ed.doc), flowFrames(ed.doc, ed.pageId).map((id) => [id, ed.doc.must(id).name, ed.doc.must(id).width, ed.doc.must(id).height])]);
+			return JSON.stringify(["inspect-page", ed.pageId, ed.page.name, collections(ed.doc), ed.page.modes, flowFrames(ed.doc, ed.pageId).map((id) => [id, ed.doc.must(id).name, ed.doc.must(id).width, ed.doc.must(id).height])]);
 		}
 		// With nothing selected the panel shows the page and its tokens.
 		if (!nodes.length) {
@@ -1686,11 +1687,11 @@ export class PropertiesPanel {
 		const ed = this.editor;
 		this.renderPageHead();
 		this.el.createDiv({ cls: "dc-props-lede", text: "Click a layer to see its measurements, colours and CSS." });
-		const row = (parent: HTMLElement, label: string, value: string, tip: string, run: () => void, swatch?: string) => {
+		const row = (parent: HTMLElement, label: string, value: string, tip: string, run: () => void, swatch?: (string | number)[]) => {
 			const r = parent.createEl("button", { cls: "dc-inspect-row" });
 			r.createSpan({ cls: "dc-inspect-label", text: label });
 			const val = r.createSpan({ cls: "dc-inspect-value" });
-			if (swatch) val.createSpan({ cls: "dc-swatch" }).style.setProperty("--dc-swatch", swatch);
+			if (swatch) modeSwatches(r, val, swatch);
 			val.createSpan({ cls: "dc-inspect-text", text: value });
 			setTooltip(r, tip, { placement: "left" });
 			r.addEventListener("click", run);
@@ -1712,12 +1713,14 @@ export class PropertiesPanel {
 			const body = this.section(cols.length > 1 ? c.name : "Tokens", undefined, { key: `dev-tokens-${c.id}`, open: true });
 			body.addClass("dc-inspect-rows");
 			for (const v of c.variables) {
-				const value = v.values[c.modes[0]?.id ?? ""];
+				// In the mode the page shows, with the others on hover.
+				const values = distinctValues(v, c, modeFor(ed.doc, ed.pageId, c));
 				const use = `var(--${slug(v.name, "var")})`;
-				row(body, v.name, String(value ?? ""), `Copy ${use}`, () => {
+				const modes = values.length > 1 ? `\n${modeValues(v, c).map((m) => `${m.name}: ${showValue(m.value)}`).join("\n")}` : "";
+				row(body, v.name, String(values[0] ?? ""), `Copy ${use}${modes}`, () => {
 					void navigator.clipboard.writeText(use);
 					new Notice(`Copied ${use}`);
-				}, v.type === "color" ? String(value) : undefined);
+				}, v.type === "color" ? values : undefined);
 			}
 		}
 		if (!cols.length) this.section("Tokens").createDiv({ cls: "dc-hint", text: "This design has no tokens." });
