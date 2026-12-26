@@ -5,11 +5,14 @@ import { multiply } from "../engine/geometry";
 import { imagePathsIn } from "../engine/images";
 import { drawNode } from "../engine/render";
 import { CanvasTextMeasurer } from "../engine/text";
+import { ZOOM_WORTH, atRest, maxZoom } from "../engine/zoom";
 import { DESIGN_EXTENSION, parseFile } from "./DesignView";
 import { VaultImages } from "./images";
 import { Player, PlayModal, openPrototypeLink } from "./player";
 import { connections, topFrameOf } from "../engine/prototype";
-import { setIcon } from "obsidian";
+import { ZoomModal } from "./zoom-modal";
+import { ZoomSurface, barButton } from "./zoom-surface";
+import { Platform } from "obsidian";
 
 /** Finds what "#Frame name" means in a design: a top-level layer by name, then any layer by name or id. */
 export function findFrame(doc: Doc, subpath: string): string | null {
@@ -23,6 +26,8 @@ export function findFrame(doc: Doc, subpath: string): string | null {
 }
 
 const measurer = new CanvasTextMeasurer();
+/** The least height a zoomed embed takes, in CSS pixels. */
+const ZOOMED_HEIGHT = 224;
 
 /** A live picture of a design, or of one frame in it, inside a note. */
 export class DesignEmbed extends Component {
@@ -34,6 +39,12 @@ export class DesignEmbed extends Component {
 	/** Set when the embedded frame is part of a prototype: clicks on its buttons move between frames here. */
 	private player: Player | null = null;
 	private proto: HTMLElement | null = null;
+	/** Set once a design shown much smaller than it is has been pointed at. */
+	private zoom: ZoomSurface | null = null;
+	private zoomBar: HTMLElement | null = null;
+	private shownWidth = 0;
+	/** The design's size in the note, as a part of its own size. */
+	private fit = 1;
 	private observer: ResizeObserver | null = null;
 	private readonly redraw = debounce(() => this.draw(), 60, true);
 
@@ -69,12 +80,15 @@ export class DesignEmbed extends Component {
 			e.stopPropagation();
 			void this.app.workspace.openLinkText(`${this.file.path}${this.subpath}`, this.sourcePath, Keymap.isModEvent(e));
 		});
+		// Made when first wanted, so a note that is only rendered (to export or publish) has no buttons in it.
+		this.registerDomEvent(this.el, "pointerenter", () => this.offerZoom());
 		this.observer = new ResizeObserver(() => this.redraw());
 		this.observer.observe(this.el);
 	}
 
 	onunload(): void {
 		this.stopPrototype();
+		this.stopZoom();
 		this.observer?.disconnect();
 		this.images.dispose();
 	}
@@ -126,6 +140,7 @@ export class DesignEmbed extends Component {
 
 	/** Plays the embedded frame as a prototype, with back, full screen and open buttons over it. */
 	private async startPrototype(doc: Doc, id: string): Promise<void> {
+		this.stopZoom();
 		const start = this.player?.current ?? id;
 		this.proto?.remove();
 		this.canvas.hide();
@@ -136,16 +151,7 @@ export class DesignEmbed extends Component {
 		const player = new Player(doc, doc.get(start) ? start : id, proto, this.images, { openLink: open, onChange: () => tools.update(), maxScale: 1 });
 		this.player = player;
 		const bar = proto.createDiv({ cls: "dc-embed-tools" });
-		const button = (icon: string, label: string, run: () => void) => {
-			const b = bar.createEl("button", { cls: "clickable-icon", attr: { "aria-label": label } });
-			setIcon(b, icon);
-			b.addEventListener("click", (e) => {
-				e.preventDefault();
-				e.stopPropagation();
-				run();
-			});
-			return b;
-		};
+		const button = (icon: string, label: string, run: () => void) => barButton(bar, icon, label, run);
 		const back = button("undo-2", "Back", () => void player.back());
 		button("rotate-ccw", "Restart", () => player.restart(id));
 		button("maximize-2", "Play full screen", () => new PlayModal(this.app, doc, player.current, this.images, open).open());
@@ -166,8 +172,40 @@ export class DesignEmbed extends Component {
 		this.proto.setCssStyles({ width: `${w}px`, height: `${(b.height * w) / b.width}px` });
 	}
 
+	/** Adds zoom controls to a design that is shown much smaller than it is, such as a user flow. */
+	private offerZoom(): void {
+		if (this.zoom || this.player || !this.doc || !this.ids.length || !this.canvas.isShown() || this.fit * ZOOM_WORTH > 1) return;
+		this.el.addClass("can-zoom");
+		const zoom = (this.zoom = this.addChild(
+			new ZoomSurface({
+				stage: this.el,
+				canvas: this.canvas,
+				fullScreen: false,
+				max: () => maxZoom(this.fit),
+				draw: () => this.draw(),
+				onChange: () => this.el.toggleClass("is-zoomed", !!this.zoom && !atRest(this.zoom.view)),
+			}),
+		));
+		const bar = (this.zoomBar = this.el.createDiv({ cls: "dc-embed-tools" }));
+		barButton(bar, "plus", "Zoom in", () => zoom.in());
+		barButton(bar, "minus", "Zoom out", () => zoom.out());
+		barButton(bar, "rotate-ccw", "Reset zoom", () => zoom.reset());
+		barButton(bar, "maximize-2", "Open full screen", () => {
+			if (this.doc) new ZoomModal(this.app, this.doc, this.ids, (c, s, x, y) => this.paint(c, s, x, y)).open();
+		});
+	}
+
+	private stopZoom(): void {
+		if (this.zoom) this.removeChild(this.zoom);
+		this.zoom = null;
+		this.zoomBar?.remove();
+		this.zoomBar = null;
+		this.el.removeClasses(["can-zoom", "is-zoomed"]);
+	}
+
 	private show(msg: string): void {
 		this.stopPrototype();
+		this.stopZoom();
 		this.doc = null;
 		this.canvas.hide();
 		this.message.show();
@@ -191,18 +229,39 @@ export class DesignEmbed extends Component {
 		const cssWidth = Math.max(16, Math.min(Number.isFinite(asked) && asked > 0 ? asked : b.width, avail));
 		const cssScale = cssWidth / b.width;
 		const dpr = window.devicePixelRatio || 1;
+		this.fit = cssScale;
+		if (this.zoom && cssScale * ZOOM_WORTH > 1) this.stopZoom();
+		// Offsets are in the note's pixels, so they mean nothing at another width.
+		if (cssWidth !== this.shownWidth) this.zoom?.forget();
+		this.shownWidth = cssWidth;
+		const view = this.zoom?.view ?? { s: 1, x: 0, y: 0 };
+		// A long flow is a thin strip at the note's width: zoomed, it gets room to look around in.
+		const cssHeight = atRest(view) ? b.height * cssScale : Math.max(b.height * cssScale, ZOOMED_HEIGHT);
+		this.canvas.width = Math.max(1, Math.round(cssWidth * dpr));
+		this.canvas.height = Math.max(1, Math.round(cssHeight * dpr));
+		this.canvas.setCssStyles({ width: `${cssWidth}px`, height: `${cssHeight}px` });
+		this.paint(this.canvas, cssScale * view.s, view.x, view.y);
+		this.zoom?.drawn();
+		if (Platform.isMobile) this.offerZoom();
+	}
+
+	/** Draws the design with its top left at (x, y), at `cssScale` of its own size, onto a canvas already sized. */
+	private paint(canvas: HTMLCanvasElement, cssScale: number, x: number, y: number): void {
+		const doc = this.doc;
+		const ctx = canvas.getContext("2d");
+		if (!doc || !ctx) return;
+		const b = exportBounds(doc, this.ids);
+		const dpr = window.devicePixelRatio || 1;
 		const scale = cssScale * dpr;
-		this.canvas.width = Math.max(1, Math.round(b.width * scale));
-		this.canvas.height = Math.max(1, Math.round(b.height * scale));
-		this.canvas.setCssStyles({ width: `${cssWidth}px`, height: `${b.height * cssScale}px` });
-		const ctx = this.canvas.getContext("2d");
-		if (!ctx) return;
+		const ox = x * dpr - b.x * scale;
+		const oy = y * dpr - b.y * scale;
+		const cull = { x: -ox / scale, y: -oy / scale, width: canvas.width / scale, height: canvas.height / scale };
 		ctx.setTransform(1, 0, 0, 1, 0, 0);
-		ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+		ctx.clearRect(0, 0, canvas.width, canvas.height);
 		for (const id of this.ids) {
-			const m = multiply([scale, 0, 0, scale, -b.x * scale, -b.y * scale], doc.parentMatrix(id));
+			const m = multiply([scale, 0, 0, scale, ox, oy], doc.parentMatrix(id));
 			ctx.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
-			drawNode(ctx, doc, id, { measurer, scale, images: this.images });
+			drawNode(ctx, doc, id, { measurer, scale, images: this.images, cull });
 		}
 	}
 }

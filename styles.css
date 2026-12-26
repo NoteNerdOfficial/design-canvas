@@ -2954,6 +2954,56 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
 	outline-offset: 2px;
 }
 
+/* A design shown much smaller than it is: zoom controls over it. */
+.dc-embed.can-zoom {
+	position: relative;
+	touch-action: pan-x pan-y;
+}
+
+.dc-embed.is-zoomed {
+	cursor: grab;
+	touch-action: none;
+}
+
+.dc-embed.is-zoomed .dc-embed-canvas {
+	outline: 1px solid var(--background-modifier-border);
+	outline-offset: 0;
+}
+
+.dc-embed.is-panning,
+.dc-zoom-stage.is-panning {
+	cursor: grabbing;
+}
+
+.dc-zoom-modal .modal-bg {
+	background: var(--background-primary);
+	opacity: 1 !important;
+}
+
+.modal.dc-zoom {
+	width: 100vw;
+	height: 100vh;
+	max-width: none;
+	max-height: none;
+	padding: 0;
+	border: none;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
+}
+
+.dc-zoom-stage {
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+	cursor: grab;
+	touch-action: none;
+}
+
+.dc-zoom-stage canvas {
+	display: block;
+}
+
 .dc-embed-message {
 	padding: var(--size-4-3);
 	border: 1px dashed var(--background-modifier-border);
@@ -6749,6 +6799,9 @@ button.dc-gallery-card:focus-visible .dc-gallery-thumb {
 }
 
 .dc-embed:hover .dc-embed-tools,
+.dc-embed.is-zoomed .dc-embed-tools,
+.dc-zoom .dc-embed-tools,
+.is-mobile .dc-embed.can-zoom .dc-embed-tools,
 .dc-embed-tools:focus-within {
 	opacity: 1;
 }

@@ -182,6 +182,8 @@ Commit however you like: from here, from the terminal, or with a Git plugin that
 
 Put `![[Showcase.design#Agent scene]]` in a note and the frame shows there, effects and all. Change the design and the note follows. When the frame is part of a prototype, it plays right in the note: its buttons move between frames, and a small bar goes back, restarts, plays full screen or opens the design.
 
+A design much larger than the note, such as a user flow, gets zoom buttons when you point at it. Hold Ctrl or Cmd and scroll, or pinch, to zoom; drag to pan once zoomed; or open it full screen, where scrolling zooms by itself and `+`, `-` and `0` work too. It is drawn afresh at every zoom, so small text stays sharp.
+
 ![A note embedding a frame from a design: as the name, button colour and a shape change in the design, the picture in the note updates](docs/media/note-embed.gif)
 
 ### Capture a website
