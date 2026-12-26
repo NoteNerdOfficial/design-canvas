@@ -458,6 +458,29 @@ describe("components", () => {
 		expect(ed.doc.must(instLabel.id).text).toBe("Hey");
 	});
 
+	it("goes to the main component on the page it is on", () => {
+		const { ed, card, inst } = setup();
+		const first = ed.pageId;
+		const second = ed.addPage();
+		const far = ed.createInstanceOf(card.id, { x: 5000, y: 5000 }) as DNode;
+		// From the instance, and from a layer inside it.
+		for (const from of [far.id, ed.doc.must(far.id).children[0]]) {
+			ed.showPage(second);
+			ed.select([from]);
+			ed.goToMain();
+			expect(ed.pageId).toBe(first);
+			expect(ed.selection).toEqual([card.id]);
+			const mid = ed.worldToScreen({ x: 50, y: 30 });
+			expect(mid.x).toBeCloseTo(ed.visibleCenter().x);
+			expect(mid.y).toBeCloseTo(ed.visibleCenter().y);
+		}
+		// On the same page it only moves the view.
+		ed.select([inst.id]);
+		ed.goToMain();
+		expect(ed.pageId).toBe(first);
+		expect(ed.selection).toEqual([card.id]);
+	});
+
 	it("applies constraints when an instance is resized", () => {
 		const { ed, inst } = setup();
 		ed.select([inst.id]);

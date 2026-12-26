@@ -1554,11 +1554,13 @@ export class Editor {
 		this.transact("Reset instance", (tx) => roots.forEach((r) => resetInstance(tx, r)));
 	}
 
-	/** Selects the main component of the selected instance and brings it into view. */
+	/** Selects the main component of the selected instance, or of the instance the selected layer is in, and brings it into view on its own page. */
 	goToMain(): void {
 		const n = this.doc.get(this.selection[0]);
-		const mainId = n?.instanceOf ?? n?.sourceId;
-		if (!mainId || !this.doc.get(mainId)) return;
+		const mainId = n?.instanceOf ?? (n ? instanceRootOf(this.doc, n.id)?.instanceOf : null);
+		const page = mainId ? this.pageOf(mainId) : null;
+		if (!mainId || !page) return;
+		this.showPage(page);
 		this.select([mainId]);
 		this.zoomToSelection();
 	}

@@ -373,6 +373,8 @@ export class PropertiesPanel {
 	/** Padding shown per side even when opposite sides match. */
 	private padSides = false;
 	private signature = "";
+	/** The mode last drawn. */
+	private drawnMode: PanelMode | null = null;
 	private frame = 0;
 
 	constructor(private readonly el: HTMLElement, private readonly editor: Editor, private readonly host: PropertiesHost) {
@@ -435,8 +437,19 @@ export class PropertiesPanel {
 			return JSON.stringify(["page", ed.pageId, ed.page.name, collections(ed.doc).map((c) => [c.name, c.variables.length, c.modes.map((m) => m.name), c.variables.filter((v) => v.type === "color").slice(0, 4).map((v) => v.values[c.modes[0]?.id ?? ""])])]);
 		}
 		return JSON.stringify(
-			nodes.map((n) => [n.id, n.type, n.fills.map((f) => (f.type === "gradient" ? [f.kind, f.stops.length] : f.type === "shader" ? [f.shader, f.colors.length, this.editor.shaders?.get(f.shader)?.length ?? -1] : f.type === "image" ? [f.type, f.mode] : f.type)), n.layout?.direction, n.booleanOp ?? null, !!n.isMask, n.strokes.map((st) => st.style ?? "solid"), n.effects.map((e) => e.type), n.parent, !!n.layout, hasLayout(this.editor.doc.get(n.parent)), !!n.isComponent, !!n.isComponentSet, n.instanceOf, n.sourceId]),
+			nodes.map((n) => [n.id, n.type, n.fills.map((f) => (f.type === "gradient" ? [f.kind, f.stops.length] : f.type === "shader" ? [f.shader, f.colors.length, this.editor.shaders?.get(f.shader)?.length ?? -1] : f.type === "image" ? [f.type, f.mode] : f.type)), n.layout?.direction, n.booleanOp ?? null, !!n.isMask, n.strokes.map((st) => st.style ?? "solid"), n.effects.map((e) => e.type), n.parent, !!n.layout, hasLayout(this.editor.doc.get(n.parent)), !!n.isComponent, !!n.isComponentSet, n.instanceOf, n.sourceId, this.componentSignature(n)]),
 		);
+	}
+
+	/** What the component section shows from other layers: the main component's name and the variants to choose from. */
+	private componentSignature(n: DNode): unknown {
+		const doc = this.editor.doc;
+		const variants = (id: string) => [...variantProperties(doc, id)];
+		if (n.isComponentSet) return variants(n.id);
+		const main = doc.get((n.instanceOf ? n : n.sourceId ? instanceRootOf(doc, n.id) : null)?.instanceOf);
+		if (!main) return null;
+		const set = doc.get(main.parent);
+		return [main.name, set?.isComponentSet ? variants(set.id) : null];
 	}
 
 	private section(title: string, actions?: (header: HTMLElement) => void, fold?: { key: string; open: boolean }): HTMLElement {
@@ -481,7 +494,12 @@ export class PropertiesPanel {
 			this.rebuilding = false;
 			this.paintPop = null;
 		}
+		// Emptying the panel can drop its scroll to the top; an edit or another layer keeps the place, another mode starts at the top.
+		const mode = this.host.panelMode();
+		const top = mode === this.drawnMode ? this.el.scrollTop : 0;
+		this.drawnMode = mode;
 		this.renderPanel();
+		this.el.scrollTop = top;
 		if (!reopen || reopen.ids !== this.ids().join()) return;
 		const row = this.el.querySelector<HTMLElement>(`.dc-paint-row[data-fill="${reopen.index}"]`);
 		const anchor = row?.querySelector<HTMLElement>(".dc-swatch, .dc-paint-chip");
@@ -1289,8 +1307,13 @@ export class PropertiesPanel {
 			const body = this.section(inSet ? "Variant" : "Main component");
 			const row = body.createDiv({ cls: "dc-row" });
 			button(row, "Create instance", () => ed.createInstanceOf(one.id));
-			const count = [...doc.nodes.values()].filter((n) => n.instanceOf === one.id).length;
-			body.createDiv({ cls: "dc-hint", text: count === 1 ? "1 instance" : `${count} instances` });
+			const hint = body.createDiv({ cls: "dc-hint" });
+			const update = () => {
+				const count = [...doc.nodes.values()].filter((n) => n.instanceOf === one.id).length;
+				hint.setText(count === 1 ? "1 instance" : `${count} instances`);
+			};
+			update();
+			this.add({ el: hint, update });
 			return;
 		}
 		const root = one.instanceOf ? one : one.sourceId ? instanceRootOf(doc, one.id) : null;
@@ -1319,7 +1342,7 @@ export class PropertiesPanel {
 		const actions = body.createDiv({ cls: "dc-grid2" });
 		const reset = button(actions, "Reset", () => ed.resetSelection());
 		reset.title = "Drop overrides so the instance matches its main component";
-		if (!hasOverrides(root.id)) reset.addClass("is-disabled");
+		this.add({ el: reset, update: () => reset.toggleClass("is-disabled", !hasOverrides(root.id)) }).update();
 		if (one === root) button(actions, "Detach", () => ed.detachSelection()).title = "Turn the instance into plain layers";
 	}
 
