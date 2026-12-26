@@ -242,6 +242,9 @@ export function createInstance(tx: Transaction, mainId: string, parentId: string
 	root.children = [];
 	root.x = at.x;
 	root.y = at.y;
+	// A variant's own name lists its properties; what is placed is called after the set.
+	const set = tx.doc.get(main.parent);
+	if (set?.isComponentSet) root.name = set.name;
 	root.instanceOf = main.id;
 	root.sourceId = main.id;
 	delete root.isComponent;
@@ -356,6 +359,17 @@ export function variantName(props: Record<string, string>): string {
 	return Object.entries(props)
 		.map(([k, v]) => `${k}=${v}`)
 		.join(", ");
+}
+
+/** A property's name or value without the signs that separate them in a variant's name. */
+export function variantWord(text: string): string {
+	return text.replace(/[=,]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/** Whether two variants in a set have the same values, so an instance can only reach one of them. */
+export function variantsClash(doc: Doc, setId: string): boolean {
+	const seen = doc.must(setId).children.map((id) => doc.must(id)).filter((c) => c.isComponent).map((c) => JSON.stringify(Object.entries(parseVariant(c.name)).sort()));
+	return new Set(seen).size < seen.length;
 }
 
 /** Variant properties of a component set: each property with its values in order. */

@@ -8,6 +8,7 @@ import { TextMeasurer, layoutNodeText, lineLeft, paintText, textTop } from "./te
 import { ImageSource, imageRect } from "./images";
 import { Measure } from "./snap";
 import { swapHandles } from "./swap";
+import { variantButton } from "./variant-button";
 import { DNode, GradientPaint, ImagePaint, InnerShadow, Paint, PathPoint, ShaderEffect, ShaderPaint } from "./types";
 import { shapePath, tracePath } from "./shapes";
 import { cachedBooleanArea, traceArea } from "./boolean";
@@ -1094,6 +1095,34 @@ export class Renderer {
 	}
 
 	/** The dots that swap two selected layers and, while one is dragged, where its layer has got to. */
+	/** The + that adds a variant, under the component or its set. */
+	private drawVariantButton(): void {
+		const { ctx, editor, theme } = this;
+		const p = variantButton(editor);
+		if (!p) return;
+		ctx.save();
+		ctx.beginPath();
+		ctx.arc(p.x, p.y, editor.variantHover ? 10 : 9, 0, Math.PI * 2);
+		ctx.fillStyle = COMPONENT_COLOR;
+		ctx.fill();
+		ctx.strokeStyle = theme.handleFill;
+		ctx.lineWidth = 1.5;
+		ctx.lineCap = "round";
+		ctx.beginPath();
+		ctx.moveTo(p.x - 4, p.y);
+		ctx.lineTo(p.x + 4, p.y);
+		ctx.moveTo(p.x, p.y - 4);
+		ctx.lineTo(p.x, p.y + 4);
+		ctx.stroke();
+		ctx.restore();
+	}
+
+	/** What a layer is outlined in: components, their sets and instances have a colour of their own. */
+	private outlineColor(id: string): string {
+		const n = this.editor.doc.get(id);
+		return n && (n.isComponent || n.isComponentSet || n.instanceOf) ? COMPONENT_COLOR : this.theme.accent;
+	}
+
 	private drawSwap(): void {
 		const { ctx, editor, theme } = this;
 		const d = editor.swapDrag;
@@ -1420,7 +1449,7 @@ export class Renderer {
 			const selected = editor.selection.includes(id);
 			const hovered = editor.hover === id || editor.hoverLabel === id;
 			const isComponentish = n.isComponent || n.isComponentSet || !!n.instanceOf;
-			ctx.fillStyle = selected || hovered ? theme.accent : isComponentish ? COMPONENT_COLOR : theme.label;
+			ctx.fillStyle = isComponentish ? COMPONENT_COLOR : selected || hovered ? theme.accent : theme.label;
 			ctx.save();
 			ctx.beginPath();
 			ctx.rect(r.x, r.y - 2, r.width, r.height + 4);
@@ -1450,7 +1479,7 @@ export class Renderer {
 		if (inspected) this.drawLayoutPreview(inspected, true);
 		if (hover && hover !== inspected && editor.doc.nodes.has(hover) && !editor.marquee) this.drawLayoutPreview(hover);
 		if (hover && !editor.selection.includes(hover) && editor.doc.nodes.has(hover) && !editor.marquee) {
-			ctx.strokeStyle = theme.accent;
+			ctx.strokeStyle = this.outlineColor(hover);
 			ctx.lineWidth = 1.5;
 			const pts = this.nodeOutline(hover);
 			this.polygon(pts);
@@ -1465,9 +1494,14 @@ export class Renderer {
 		ctx.lineWidth = 1;
 		for (const id of editor.selection) {
 			if (!editor.doc.nodes.has(id)) continue;
+			ctx.strokeStyle = this.outlineColor(id);
 			this.polygon(this.nodeOutline(id));
 			ctx.stroke();
 		}
+		// Around several, and on the handles, the colour they share.
+		const outlines = new Set(editor.selection.map((id) => this.outlineColor(id)));
+		const outline = outlines.size === 1 ? [...outlines][0] : theme.accent;
+		ctx.strokeStyle = outline;
 
 		if (editor.pen) {
 			this.drawPen(editor.pen);
@@ -1489,7 +1523,7 @@ export class Renderer {
 					ctx.translate(h.p.x, h.p.y);
 					ctx.rotate((box.rotation * Math.PI) / 180);
 					ctx.fillStyle = theme.handleFill;
-					ctx.strokeStyle = theme.accent;
+					ctx.strokeStyle = outline;
 					ctx.lineWidth = 1;
 					if (h.kind === "end0" || h.kind === "end1") {
 						ctx.beginPath();
@@ -1505,6 +1539,7 @@ export class Renderer {
 			}
 			this.drawSizeBadge(box);
 			if (!editor.activeDrag || editor.swapDrag) this.drawSwap();
+			this.drawVariantButton();
 		}
 
 		// Smart guides.

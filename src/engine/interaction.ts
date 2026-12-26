@@ -6,6 +6,7 @@ import { Handle, Renderer, selectionBox, selectionHandles } from "./render";
 import { dropTarget, hasLayout, sizingOf } from "./layout";
 import { Edge, measureBetween, snapRect } from "./snap";
 import { inside, swapHandleAt } from "./swap";
+import { overVariantButton } from "./variant-button";
 import { PenController } from "./pen";
 import { CropController, imageFillOf } from "./crop";
 import { ProtoEditor } from "./proto-edit";
@@ -210,6 +211,7 @@ export class Interaction {
 		if (ed.spacePan || ed.tool === "hand") return this.setCursor("grab");
 		if (!selects(ed.tool)) return this.setCursor(ed.tool === "text" ? "text" : "crosshair");
 		if (this.pen.editId) return this.setCursor(this.pen.mode === "add" || this.pen.mode === "cut" ? "crosshair" : "default");
+		if (overVariantButton(ed, screen)) return this.setCursor("pointer");
 		const { handle, rotate } = this.handleAt(screen);
 		if (handle) return this.setCursor(handle.kind.startsWith("end") ? "crosshair" : this.resizeCursor(handle));
 		if (rotate) return this.setCursor(ROTATE_CURSOR);
@@ -350,6 +352,7 @@ export class Interaction {
 			return;
 		}
 
+		if (overVariantButton(ed, screen)) return ed.addVariant(ed.selection[0]);
 		const { handle, rotate } = this.handleAt(screen);
 		if (handle) return this.startResize(handle, world);
 		if (rotate) return this.startRotate(world);
@@ -544,7 +547,12 @@ export class Interaction {
 		}
 		let hover: string | null = null;
 		let label: string | null = null;
-		if (selects(ed.tool) && !ed.spacePan) {
+		const plus = !ed.spacePan && overVariantButton(ed, screen);
+		if (plus !== ed.variantHover) {
+			ed.variantHover = plus;
+			ed.emit("overlay");
+		}
+		if (selects(ed.tool) && !ed.spacePan && !plus) {
 			label = ed.labelAt(screen);
 			if (!label && !this.handleAt(screen).handle) {
 				hover = ed.resolveTarget(ed.hitPath(world), e.metaKey || e.ctrlKey)?.id ?? null;

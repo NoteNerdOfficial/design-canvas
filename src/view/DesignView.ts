@@ -6,7 +6,7 @@ import { FileSystemAdapter, Menu, Notice, Platform, Scope, TFile, TextFileView, 
 import { instanceRootOf } from "../engine/components";
 import { type Doc, emptyFile } from "../engine/document";
 import { linkOf } from "../engine/libraries";
-import { Camera, Editor, Tool } from "../engine/editor";
+import { Camera, Editor, Place, Tool } from "../engine/editor";
 import { exportPdf, exportPng, exportSvg, svgImageData } from "../engine/export";
 import { Point } from "../engine/geometry";
 import { Interaction } from "../engine/interaction";
@@ -169,6 +169,7 @@ export class DesignView extends TextFileView {
 	private shapeButton: { el: HTMLElement; show: (tool: Tool) => void } | null = null;
 	private findBox: FindBox | null = null;
 	private assets: AssetsPanel | null = null;
+	private libraryPanel: AssetsPanel | null = null;
 	private notes: NotesPanel | null = null;
 	private review: ReviewList | null = null;
 	/** New pins ask an agent, rather than leaving a comment for people. Follows Review's tab, and the switch in the box. */
@@ -224,9 +225,10 @@ export class DesignView extends TextFileView {
 			this.renderer?.schedule();
 		});
 		this.editor.images = this.images;
+		this.editor.leave = (to) => this.returnTo(to);
 		this.libraries = new Libraries(this.app, this.editor, () => this.file, { measurer: this.measurer, images: this.images }, () => {
-			this.assets?.refresh();
-			this.panelEls?.tabs.querySelector<HTMLElement>('[data-tab="assets"]')?.toggleClass("has-updates", this.libraries.updateCount > 0);
+			this.libraryPanel?.refresh();
+			this.panelEls?.tabs.querySelector<HTMLElement>('[data-tab="libraries"]')?.toggleClass("has-updates", this.libraries.updateCount > 0);
 		});
 		this.shaders = new VaultShaders(this.app, () => {
 			this.renderer?.cache.clear();
@@ -450,8 +452,8 @@ export class DesignView extends TextFileView {
 			if (!to) return;
 			const ed = this.editor;
 			// Another page goes by its name. An instance is often called what its main component is, which would say nothing here.
-			const name = to.page !== ed.pageId ? ed.doc.must(to.page).name : to.name;
-			label.setText(name === ed.doc.get(ed.selection[0])?.name ? "Back" : `Back to ${name}`);
+			const name = to.away || to.page === ed.pageId ? to.name : ed.doc.must(to.page).name;
+			label.setText(!to.away && name === ed.doc.get(ed.selection[0])?.name ? "Back" : `Back to ${name}`);
 		};
 		for (const ev of ["place", "page", "selection"] as const) this.register(this.editor.on(ev, update));
 	}
@@ -1032,6 +1034,7 @@ export class DesignView extends TextFileView {
 		this.renderer?.dispose();
 		this.layers?.dispose();
 		this.assets?.dispose();
+		this.libraryPanel?.dispose();
 		for (const { c } of this.companions.values()) c.dispose();
 		this.companions.clear();
 		closeMenus();
@@ -1051,6 +1054,7 @@ export class DesignView extends TextFileView {
 		if (!w || !h) return;
 		canvas.setCssStyles({ width: `${w}px`, height: `${h}px` });
 		this.renderer.resize(w, h, window.devicePixelRatio || 1);
+		if (!this.themed) this.applyTheme();
 		if (!this.placedCamera && this.file && this.loaded) this.placeCamera();
 		this.focusPendingFrame();
 	}
@@ -1058,19 +1062,46 @@ export class DesignView extends TextFileView {
 	/** Opening "file.design#Frame" (from a link or an embed) selects that frame and zooms to it. */
 	setEphemeralState(state: unknown): void {
 		super.setEphemeralState(state);
-		const subpath = (state as { subpath?: unknown } | null)?.subpath;
+		const { subpath, from, place } = (state ?? {}) as { subpath?: unknown; from?: Place; place?: Place };
+		if (from) this.pendingFrom = from;
+		if (place) this.pendingPlace = place;
 		if (typeof subpath === "string" && subpath.length > 1) {
 			this.pendingFrame = subpath;
-			this.focusPendingFrame();
 		}
+		this.focusPendingFrame();
+	}
+
+	/** Where the user was in the design they came here from, to go back to. */
+	private pendingFrom: Place | null = null;
+	/** A place in this design to return to, once it is open. */
+	private pendingPlace: Place | null = null;
+
+	/** Returns to a design the user left, where they were in it. */
+	private returnTo(to: Place): void {
+		const file = to.away && this.app.vault.getAbstractFileByPath(to.away.path);
+		if (!(file instanceof TFile)) return void new Notice(`${to.name} is no longer in this vault.`);
+		const open = this.app.workspace.getLeavesOfType(VIEW_TYPE_DESIGN).find((l) => l.view instanceof DesignView && l.view.file === file);
+		if (open) {
+			this.app.workspace.setActiveLeaf(open, { focus: true });
+			open.view.setEphemeralState({ place: to });
+		} else void this.app.workspace.getLeaf("tab").openFile(file, { eState: { place: to } });
 	}
 
 	private focusPendingFrame(): void {
 		const stage = this.canvasEl?.parentElement;
-		if (!this.pendingFrame || !this.loaded || !stage?.clientWidth || !stage.clientHeight) return;
-		const id = findFrame(this.editor.doc, this.pendingFrame);
-		this.pendingFrame = null;
-		if (!id) return;
+		if (!(this.pendingFrame || this.pendingFrom || this.pendingPlace) || !this.loaded || !stage?.clientWidth || !stage.clientHeight) return;
+		const { pendingFrom: from, pendingPlace: place } = this;
+		const id = this.pendingFrame ? findFrame(this.editor.doc, this.pendingFrame) : null;
+		this.pendingFrame = this.pendingFrom = this.pendingPlace = null;
+		if (place) {
+			this.placedCamera = true;
+			this.editor.showPlace(place);
+			this.canvasEl?.focus({ preventScroll: true });
+		}
+		if (!id) {
+			if (from) this.editor.cameFrom(from);
+			return;
+		}
 		this.placedCamera = true;
 		const go = () => {
 			const page = this.editor.pageOf(id);
@@ -1079,7 +1110,10 @@ export class DesignView extends TextFileView {
 			this.editor.zoomToSelection();
 		};
 		// A design just opened has nowhere to go back to.
-		if (this.arrived) this.editor.jump(go);
+		if (from) {
+			go();
+			this.editor.cameFrom(from);
+		} else if (this.arrived) this.editor.jump(go);
 		else go();
 		this.arrived = true;
 	}
@@ -1102,8 +1136,12 @@ export class DesignView extends TextFileView {
 		else this.editor.zoomToFit();
 	}
 
+	/** Whether the theme's colours were read. A view not in the window yet has none to read. */
+	private themed = false;
+
 	private applyTheme(): void {
 		if (!this.renderer) return;
+		this.themed = this.contentEl.isConnected;
 		const css = getComputedStyle(this.contentEl);
 		const v = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
 		const theme: Theme = {
@@ -1872,8 +1910,12 @@ export class DesignView extends TextFileView {
 		this.panelEls = { left, right, title, actions, tabs, bodies: new Map([["layers", layersEl]]), labels: new Map() };
 		this.addPanelTab("layers", "Layers", "layers");
 		const assetsEl = left.createDiv({ cls: "dc-float-body is-hidden" });
-		this.assets = new AssetsPanel(assetsEl, this.editor, { app: this.app, measurer: this.measurer, images: this.images, openVariables: (at) => this.openVariables(at), openDesignSystems: () => this.openDesignSystems(), libraries: this.libraries });
+		const assetsHost = { app: this.app, measurer: this.measurer, images: this.images, openVariables: (at?: { set: string; find?: string }) => this.openVariables(at), openDesignSystems: () => this.openDesignSystems(), libraries: this.libraries };
+		this.assets = new AssetsPanel(assetsEl, this.editor, assetsHost);
 		this.addPanelTab("assets", "Assets", "shapes", assetsEl);
+		const librariesEl = left.createDiv({ cls: "dc-float-body is-hidden" });
+		this.libraryPanel = new AssetsPanel(librariesEl, this.editor, assetsHost, true);
+		this.addPanelTab("libraries", "Libraries", "library", librariesEl);
 		const notesEl = left.createDiv({ cls: "dc-float-body is-hidden" });
 		this.notes = new NotesPanel(notesEl, this.app, this.editor, () => this.file, this, (frame) => this.file && startDecision(this.app, this.file, frame, this.plugin.decisionTemplateFolder()), () => this.plugin.decisionTemplateFolder());
 		this.addPanelTab("notes", "Notes", "notebook-text", notesEl);
@@ -2113,6 +2155,7 @@ export class DesignView extends TextFileView {
 		if (!p.bodies.has(id)) id = "layers";
 		for (const [k, el] of p.bodies) el.toggleClass("is-hidden", k !== id);
 		this.assets?.setVisible(id === "assets");
+		this.libraryPanel?.setVisible(id === "libraries");
 		this.notes?.setVisible(id === "notes");
 		this.currentTab = id;
 		this.updatePanelTitle();
@@ -2520,7 +2563,7 @@ export class DesignView extends TextFileView {
 			const one = nodes.length === 1 ? nodes[0] : null;
 			if (one?.isComponent) menu.addItem((i) => i.setTitle("Create instance").setIcon("diamond").onClick(() => ed.createInstanceOf(one.id)));
 			if (nodes.length > 1 && nodes.every((n) => n.isComponent)) menu.addItem((i) => i.setTitle("Combine as variants").setIcon("boxes").onClick(() => ed.combineAsVariants()));
-			if (one?.isComponentSet) menu.addItem((i) => i.setTitle("Add variant").setIcon("plus").onClick(() => ed.addVariant(one.id)));
+			if (one?.isComponentSet || one?.isComponent) menu.addItem((i) => i.setTitle("Add variant").setIcon("plus").onClick(() => ed.addVariant(one.id)));
 			if (one && (one.instanceOf || one.sourceId)) menu.addItem((i) => i.setTitle(linkOf(ed.doc, instanceRootOf(ed.doc, one.id)?.instanceOf) ? "Open main component in its library" : "Go to main component").setIcon("component").onClick(() => this.goToMain()));
 			if (ed.selectedInstances().length) menu.addItem((i) => i.setTitle("Swap instance…").setIcon("arrow-left-right").onClick(() => this.libraries.swap()));
 			if (ed.canPush()) menu.addItem((i) => i.setTitle("Push changes to main component").setIcon("arrow-up-from-line").onClick(() => this.pushToMain()));
@@ -2528,8 +2571,10 @@ export class DesignView extends TextFileView {
 			if (nodes.some((n) => n.instanceOf || n.sourceId)) menu.addItem((i) => i.setTitle("Reset instance").setIcon("rotate-ccw").onClick(() => ed.resetSelection()));
 			if (nodes.some((n) => n.instanceOf)) menu.addItem((i) => i.setTitle("Detach instance").setHint("⌥⌘B").setIcon("unlink").onClick(() => ed.detachSelection()));
 			if (!nodes.some((n) => n.isComponent || n.instanceOf || n.isComponentSet)) menu.addItem((i) => i.setTitle("Create component").setHint("⌥⌘K").setIcon("component").onClick(() => ed.createComponent()));
-						if (nodes.every((n) => n.type === "frame" && n.layout)) menu.addItem((i) => i.setTitle("Remove auto layout").setIcon("layout-template").onClick(() => ed.removeAutoLayout()));
-			else menu.addItem((i) => i.setTitle("Add auto layout").setHint("⇧A").setIcon("layout-template").onClick(() => ed.addAutoLayout()));
+			const laidOut = nodes.every((n) => n.type === "frame" && n.layout);
+			// Several layers can always be put in a new auto layout frame, whatever is set inside each.
+			if (laidOut) menu.addItem((i) => i.setTitle(nodes.length > 1 ? "Remove auto layout inside each" : "Remove auto layout").setIcon("layout-template").onClick(() => ed.removeAutoLayout()));
+			if (nodes.length > 1 || !laidOut) menu.addItem((i) => i.setTitle("Add auto layout").setHint("⇧A").setIcon("layout-template").onClick(() => ed.addAutoLayout()));
 			menu.addSeparator();
 			menu.addHeading("Layer");
 			const allVisible = nodes.every((n) => n.visible);

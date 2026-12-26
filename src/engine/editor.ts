@@ -16,7 +16,7 @@ import {
 } from "./geometry";
 import { Guide, Measure } from "./snap";
 import { copyLayer, restoreLayer } from "./history";
-import { type ComponentProperty, componentOf, createInstance, detachInstance, findVariant, instanceRootOf, isTopInstance, keepOrder, parseVariant, pushOverrides, resetInstance, settleComponents, swapInstance, syncInstance, variantName, wouldNest } from "./components";
+import { type ComponentProperty, componentOf, createInstance, detachInstance, findVariant, instanceRootOf, isTopInstance, keepOrder, parseVariant, pushOverrides, resetInstance, settleComponents, swapInstance, syncInstance, variantName, variantProperties, variantWord, wouldNest } from "./components";
 import { applyConstraints } from "./constraints";
 import { applyVariables, unbindEdited, collections, defaultCollection, findVariable, variableHolder } from "./variables";
 import { ImageSource } from "./images";
@@ -93,8 +93,10 @@ export interface Place {
 	page: string;
 	camera: Camera;
 	selection: string[];
-	/** What to call it: the selected layer, or the page. */
+	/** What to call it: the selected layer, the page, or the design when it is another one. */
 	name: string;
+	/** The file it is in, when that is not the design open here. */
+	away?: { readonly path: string };
 }
 
 /** What the view is for: drawing, linking screens, inspecting (Dev) or commenting and requests (Review). */
@@ -247,6 +249,8 @@ export class Editor {
 	activeDrag: string | null = null;
 	/** The swap dot under the pointer, and the swap being dragged. */
 	swapHover: string | null = null;
+	/** Whether the pointer is over the + that adds a variant. */
+	variantHover = false;
 	swapDrag: SwapDrag | null = null;
 	/** The pen's path and points while drawing or editing one, for the overlay. */
 	pen: PenOverlay | null = null;
@@ -554,9 +558,27 @@ export class Editor {
 		this.emit("place");
 	}
 
+	/** Opens a place in another design. Set by the view. */
+	leave: ((to: Place) => void) | null = null;
+
+	/** Remembers the design the user came here from, so going back returns to it. */
+	cameFrom(from: Place): void {
+		this.places.push(from);
+		this.emit("place");
+	}
+
+	/** Shows a place in this design again. */
+	showPlace(to: Place): void {
+		if (!this.doc.pages.includes(to.page)) return;
+		this.showPage(to.page);
+		this.select(to.selection.filter((id) => this.pageOf(id) === to.page));
+		this.setCamera(to.camera);
+	}
+
 	/** Where going back leads, if anywhere. Places on deleted pages are passed over. */
 	get lastPlace(): Place | null {
-		while (this.places.length && !this.doc.pages.includes(this.places[this.places.length - 1].page)) this.places.pop();
+		const gone = (p: Place) => !p.away && !this.doc.pages.includes(p.page);
+		while (this.places.length && gone(this.places[this.places.length - 1])) this.places.pop();
 		return this.places[this.places.length - 1] ?? null;
 	}
 
@@ -565,9 +587,8 @@ export class Editor {
 		const to = this.lastPlace;
 		if (!to) return false;
 		this.places.pop();
-		this.showPage(to.page);
-		this.select(to.selection.filter((id) => this.pageOf(id) === to.page));
-		this.setCamera(to.camera);
+		if (to.away) this.leave?.(to);
+		else this.showPlace(to);
 		this.emit("place");
 		return true;
 	}
@@ -1763,6 +1784,18 @@ export class Editor {
 		);
 	}
 
+	/** Renames a component property on every layer it covers, or takes it away with null. */
+	exposeAll(ids: string[], kind: "text" | "visible", name: string | null): void {
+		this.transact(name ? "Rename component property" : "Delete component property", (tx) => {
+			for (const id of ids)
+				tx.mutate(id, (m) => {
+					const next = { ...m.exposes, [kind]: name?.trim() || undefined };
+					if (next.text || next.visible) m.exposes = next;
+					else delete m.exposes;
+				});
+		});
+	}
+
 	/** Sets a component property on an instance, as its own change. */
 	setProperty(p: ComponentProperty, value: string | boolean, key?: string): void {
 		this.updateNodes(
@@ -1780,47 +1813,129 @@ export class Editor {
 		);
 	}
 
-	/** Puts selected main components side by side in a component set, as variants. */
+	/** Puts selected main components side by side in a component set, as variants. Names like "Button/Small" give the set's name and each variant's value. */
 	combineAsVariants(): void {
 		const comps = this.topSelection().map((id) => this.doc.must(id));
 		if (!comps.length || !comps.every((c) => c.isComponent) || new Set(comps.map((c) => c.parent)).size !== 1) return;
-		this.wrap("frame");
-		const set = this.selection[0];
-		if (!set) return;
-		this.transact("Combine as variants", (tx) => {
-			const kids = this.doc.must(set).children;
-			kids.forEach((id, i) => {
+		const paths = comps.map((c) => c.name.split("/").map((s) => s.trim()));
+		const shared = comps.length > 1 && paths.every((p) => p.length > 1 && p[0] && p[0] === paths[0][0]) ? paths[0][0] : null;
+		this.wrap("frame", "Combine as variants", (tx, set) => {
+			this.doc.must(set).children.forEach((id, i) => {
 				const c = this.doc.must(id);
-				if (!c.name.includes("=")) tx.update(id, { name: variantName({ Variant: c.name || `Variant ${i + 1}` }) });
+				if (Object.keys(parseVariant(c.name)).length) return;
+				const values = shared ? c.name.split("/").slice(1) : [c.name];
+				tx.update(id, { name: variantName(Object.fromEntries(values.map((v, k) => [`Property ${k + 1}`, variantWord(v) || `Variant ${i + 1}`]))) });
 			});
-			tx.update(set, {
-				isComponentSet: true,
-				name: this.nextName("Component set"),
-				fills: [],
-				strokes: [{ color: "#8b5cf6", opacity: 1, width: 1, visible: true }],
-				cornerRadius: 8,
-				layout: { direction: "horizontal", gap: 24, padding: { top: 24, right: 24, bottom: 24, left: 24 }, justify: "start", align: "start" },
-				sizing: { h: "hug", v: "hug" },
-			});
+			this.makeSet(tx, set, shared ?? this.nextName("Component set"), "horizontal");
 		});
-		this.history.mergeLast();
 	}
 
-	/** Adds a copy of a variant to its component set. */
-	addVariant(setId: string): void {
-		const set = this.doc.get(setId);
-		if (!set?.isComponentSet || !set.children.length) return;
-		this.transact("Add variant", (tx) => {
-			const last = set.children[set.children.length - 1];
-			const root = this.insertTree(tx, this.cloneTree(last), set.id);
-			const props = parseVariant(root.name);
-			const key = Object.keys(props)[0] ?? "Variant";
-			const existing = new Set(set.children.map((id) => parseVariant(this.doc.must(id).name)[key]));
-			let k = 2;
-			while (existing.has(`Variant ${k}`)) k++;
-			tx.update(root.id, { name: variantName({ ...props, [key]: `Variant ${k}` }) });
-			this.selection = [root.id];
+	/** Turns a frame around main components into their component set. */
+	private makeSet(tx: Transaction, id: string, name: string, direction: "horizontal" | "vertical"): void {
+		const set = this.doc.must(id);
+		// The padding goes around the components, which stay where they were.
+		const free = !hasLayout(this.doc.get(set.parent));
+		tx.update(id, {
+			isComponentSet: true,
+			name,
+			...(free ? { x: set.x - 24, y: set.y - 24 } : {}),
+			fills: [],
+			strokes: [{ color: "#8b5cf6", opacity: 1, width: 1, visible: true, style: "dashed", dash: [6, 4] }],
+			cornerRadius: 8,
+			layout: { direction, gap: 24, padding: { top: 24, right: 24, bottom: 24, left: 24 }, justify: "start", align: "start" },
+			sizing: { h: "hug", v: "hug" },
 		});
+	}
+
+	/** Adds a variant: a copy of the given one, or of a set's last. A component on its own gets a set around it first. */
+	addVariant(id: string): void {
+		const n = this.doc.get(id);
+		if (!n || !(n.isComponent || n.isComponentSet)) return;
+		const parent = this.doc.get(n.parent);
+		const set = n.isComponentSet ? n : parent?.isComponentSet ? parent : null;
+		const mains = (s: DNode) => s.children.filter((c) => this.doc.must(c).isComponent);
+		const copy = (tx: Transaction, setId: string, from: string): string => {
+			const s = this.doc.must(setId);
+			const root = this.insertTree(tx, this.cloneTree(from), setId);
+			const props = parseVariant(root.name);
+			const key = Object.keys(props)[0] ?? "Property 1";
+			const taken = new Set(mains(s).map((c) => parseVariant(this.doc.must(c).name)[key]));
+			let k = 2;
+			while (taken.has(`Variant ${k}`)) k++;
+			tx.update(root.id, { name: variantName({ ...props, [key]: `Variant ${k}` }) });
+			return root.id;
+		};
+		if (set) {
+			const from = n.isComponent ? n.id : mains(set).pop();
+			if (from) this.transact("Add variant", (tx) => (this.selection = [copy(tx, set.id, from)]));
+			return;
+		}
+		let made = "";
+		this.selection = [n.id];
+		this.wrap("frame", "Add variant", (tx, wrapper) => {
+			const name = n.name;
+			tx.update(n.id, { name: variantName({ "Property 1": "Default" }) });
+			this.makeSet(tx, wrapper, name, this.roomForVariant(n, wrapper));
+			made = copy(tx, wrapper, n.id);
+		});
+		if (made) this.select([made]);
+	}
+
+	/** Which way a new set grows: down for wide components and across for tall ones, unless only the other way is free of what is beside it. */
+	private roomForVariant(n: DNode, wrapper: string): "horizontal" | "vertical" {
+		const b = this.doc.worldBounds(n.id);
+		const beside = (this.doc.get(this.doc.must(wrapper).parent)?.children ?? []).filter((id) => id !== wrapper).map((id) => this.doc.worldBounds(id));
+		const free = (way: "horizontal" | "vertical") => {
+			const w = b.width * (way === "horizontal" ? 2 : 1) + (way === "horizontal" ? 72 : 48);
+			const h = b.height * (way === "vertical" ? 2 : 1) + (way === "vertical" ? 72 : 48);
+			return !beside.some((o) => o.x < b.x - 24 + w && o.x + o.width > b.x - 24 && o.y < b.y - 24 + h && o.y + o.height > b.y - 24);
+		};
+		const [first, other] = n.width > n.height ? (["vertical", "horizontal"] as const) : (["horizontal", "vertical"] as const);
+		return !free(first) && free(other) ? other : first;
+	}
+
+	/** Rewrites the properties of every variant in a set. */
+	private editVariants(setId: string, label: string, fn: (props: [string, string][]) => [string, string][]): void {
+		const set = this.doc.get(setId);
+		if (!set?.isComponentSet) return;
+		this.transact(label, (tx) => {
+			for (const id of set.children) {
+				const c = this.doc.must(id);
+				if (c.isComponent) tx.update(id, { name: variantName(Object.fromEntries(fn(Object.entries(parseVariant(c.name))))) });
+			}
+		});
+	}
+
+	/** Gives a set one more variant property, the same on every variant to begin with. */
+	addVariantProperty(setId: string): void {
+		if (!this.doc.get(setId)?.isComponentSet) return;
+		const has = variantProperties(this.doc, setId);
+		let k = has.size + 1;
+		while (has.has(`Property ${k}`)) k++;
+		this.editVariants(setId, "Add variant property", (props) => [...props, [`Property ${k}`, "Default"]]);
+	}
+
+	/** Renames a variant property. False when the name is empty or taken. */
+	renameVariantProperty(setId: string, from: string, to: string): boolean {
+		const name = variantWord(to);
+		if (!name || name === from || variantProperties(this.doc, setId).has(name)) return false;
+		this.editVariants(setId, "Rename variant property", (props) => props.map(([k, v]) => [k === from ? name : k, v]));
+		return true;
+	}
+
+	/** Takes a variant property away. A set keeps at least one. */
+	removeVariantProperty(setId: string, name: string): void {
+		if (variantProperties(this.doc, setId).size < 2) return;
+		this.editVariants(setId, "Delete variant property", (props) => props.filter(([k]) => k !== name));
+	}
+
+	/** Sets what a variant is for one of its set's properties. */
+	setVariantValue(variantId: string, prop: string, value: string): boolean {
+		const c = this.doc.get(variantId);
+		const word = variantWord(value);
+		if (!c?.isComponent || !word || parseVariant(c.name)[prop] === word) return false;
+		this.transact("Variant value", (tx) => tx.update(variantId, { name: variantName({ ...parseVariant(c.name), [prop]: word }) }));
+		return true;
 	}
 
 	/** Switches an instance to the variant with one property changed. */

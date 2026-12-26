@@ -178,7 +178,11 @@ class Taker {
 		const s = sharedStyles(this.from).find((x) => x.id === id);
 		if (c) this.takeCollection(c);
 		else if (s) this.takeStyle(s);
-		else this.takeComponent(id);
+		else {
+			this.takeComponent(id);
+			// What is in a set now goes with the set.
+			for (const n of this.from.descendants(id)) delete this.seen[n.id];
+		}
 		this.seen[id] = print;
 	}
 
@@ -241,6 +245,9 @@ class Taker {
 		const children = new Map(next.map((n) => [n.id, n.children]));
 		for (const n of next) {
 			n.children = [];
+			// A component that was on its own here moves into its set.
+			const before = doc.get(n.id)?.parent;
+			if (before && before !== n.parent && !stay.has(before)) tx.mutate(before, (m) => (m.children = m.children.filter((c) => c !== n.id)));
 			if (!doc.get(n.id)) tx.insert(n, n.parent as string);
 			else
 				tx.mutate(n.id, (m) => {
@@ -343,7 +350,7 @@ export function moveLibrary(ed: Editor, linkId: string, path: string, name: stri
 function bring(ed: Editor, link: LibraryLink, from: Doc, mainId: string): { id: string; taken: boolean } {
 	const id = localId(link.id, mainId);
 	const root = itemRootOf(from, mainId);
-	if (ed.doc.get(id) && usedItems(ed.doc).has(localId(link.id, root))) return { id, taken: false };
+	if (ed.doc.get(id) && usedItems(ed.doc).has(itemRootOf(ed.doc, id))) return { id, taken: false };
 	if (ed.doc.get(id) && link.seen[root] === fingerprint(from, root)) return { id, taken: false };
 	unselected(ed, `Add from ${link.name}`, (tx) => {
 		const taker = new Taker(ed, tx, link, from);
@@ -383,6 +390,8 @@ export interface LibraryUpdate {
 	name: string;
 	/** What changed, one short phrase each. */
 	details: string[];
+	/** The component's copy here now, when it goes into a set the design doesn't have yet. */
+	was?: string;
 }
 
 /** What the library has that the design hasn't taken yet: changes to what it uses, and new tokens and styles. */
@@ -393,9 +402,18 @@ export function libraryUpdates(doc: Doc, linkId: string, from: Doc): LibraryUpda
 	const out: LibraryUpdate[] = [];
 	for (const [id, seen] of Object.entries(link.seen)) {
 		if (seen === KEPT) continue;
-		const now = fingerprint(from, id);
-		if (now === seen) continue;
 		const local = localId(link.id, id);
+		// A component that was put in a set since: the set is what there is to take.
+		const root = from.get(id)?.isComponent ? itemRootOf(from, id) : id;
+		if (root !== id) {
+			if (!used.has(local) || out.some((u) => u.id === root)) continue;
+			const set = from.must(root);
+			const variants = set.children.filter((c) => from.get(c)?.isComponent).length;
+			out.push({ id: root, kind: "component", change: "changed", name: set.name, details: [`Now a component set with ${variants} ${variants === 1 ? "variant" : "variants"} to choose from`], was: local });
+			continue;
+		}
+		const now = fingerprint(from, id);
+		if (now === seen || out.some((u) => u.id === id)) continue;
 		const c = collections(doc).find((x) => x.id === local);
 		const s = sharedStyles(doc).find((x) => x.id === local);
 		const n = doc.get(local);

@@ -1642,15 +1642,64 @@ kbd.dc-kbd {
 	color: #a78bfa;
 }
 
-.dc-instance-main {
-	display: flex;
+.dc-props button.dc-instance-main {
+	width: 100%;
+	margin-bottom: 6px;
+	color: #8b5cf6;
+}
+
+.dc-instance-main .dc-dropdown-label {
+	flex: 1;
+	min-width: 0;
+	text-align: left;
+}
+
+/* A component's property: its kind, name, and what it covers. */
+.dc-prop-line {
+	display: grid;
+	grid-template-columns: 16px minmax(0, 1fr) minmax(0, 1fr) 22px;
 	align-items: center;
 	gap: 6px;
-	justify-content: flex-start;
+	margin-bottom: 6px;
+}
+
+.dc-prop-line-icon {
+	display: inline-flex;
 	color: #8b5cf6;
+}
+
+.dc-prop-line-icon svg {
+	width: 14px;
+	height: 14px;
+}
+
+.dc-props .dc-prop-line input.dc-text-input {
+	width: 100%;
+	min-width: 0;
+}
+
+.dc-prop-line-value {
 	overflow: hidden;
-	white-space: nowrap;
 	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+}
+
+.dc-props button.dc-prop-line-value {
+	display: block;
+	height: auto;
+	padding: 0;
+	border: none;
+	background: transparent;
+	box-shadow: none;
+	text-align: left;
+	cursor: pointer;
+}
+
+.dc-props button.dc-prop-line-value:hover {
+	color: var(--text-normal);
+	text-decoration: underline;
 }
 
 .dc-instance-icon {
@@ -1663,20 +1712,11 @@ kbd.dc-kbd {
 	height: 14px;
 }
 
-.dc-variant-row {
-	gap: 8px;
-	font-size: var(--font-ui-smaller);
-}
-
 .dc-variant-key {
 	flex: none;
 	min-width: 56px;
 	color: var(--text-muted);
 	font-size: var(--font-ui-smaller);
-}
-
-.dc-variant-values {
-	color: var(--text-normal);
 }
 
 .dc-variant-pick {
@@ -11266,25 +11306,18 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 	background: var(--interactive-accent);
 }
 
-.dc-lib-head {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	min-height: 28px;
-	margin-top: 4px;
-	padding: 0 4px;
+.dc-lib-section + .dc-lib-section {
+	border-top: 1px solid var(--background-modifier-border);
 }
 
-.dc-lib-title {
+.dc-lib-section .dc-asset-title {
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font-size: var(--font-ui-smaller);
-	color: var(--text-muted);
 }
 
-.dc-lib-head button.dc-lib-badge {
+.dc-asset-head button.dc-lib-badge {
 	flex: none;
 	height: 20px;
 	padding: 0 8px;

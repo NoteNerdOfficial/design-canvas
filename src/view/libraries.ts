@@ -227,7 +227,7 @@ export class Libraries {
 	/** Reviews the first library with something new. */
 	async reviewAny(): Promise<void> {
 		await this.refresh();
-		if (!this.list.length) return void new Notice("This design has no linked libraries. Link one from Assets.");
+		if (!this.list.length) return void new Notice("This design has no linked libraries. Link one from the Libraries tab.");
 		const s = this.list.find((x) => x.updates.length);
 		if (s) this.review(s.link.id);
 		else new Notice(this.list.find((x) => x.problem)?.problem ?? "Everything from your libraries is up to date.");
@@ -238,13 +238,16 @@ export class Libraries {
 		const f = this.app.vault.getAbstractFileByPath(link.path);
 		if (!(f instanceof TFile)) return void new Notice(`${link.name} is missing. The copy in this design still works.`);
 		const at = id ? libraryId(link.id, id) : null;
+		// Going back from there returns here, to the same page, view and selection.
+		const here = this.file();
+		const eState = { ...(at ? { subpath: `#${at}` } : {}), ...(here ? { from: { ...this.editor.here(), name: here.basename, away: here } } : {}) };
 		const open = this.app.workspace.getLeavesOfType(VIEW_TYPE_DESIGN).find((l) => l.view instanceof DesignView && l.view.file === f);
 		if (open) {
 			this.app.workspace.setActiveLeaf(open, { focus: true });
-			if (at) open.view.setEphemeralState({ subpath: `#${at}` });
+			open.view.setEphemeralState(eState);
 			return;
 		}
-		void this.app.workspace.getLeaf("tab").openFile(f, at ? { eState: { subpath: `#${at}` } } : undefined);
+		void this.app.workspace.getLeaf("tab").openFile(f, { eState });
 	}
 
 	/** Opens the library a component came from. False when it is the design's own. */
@@ -383,7 +386,7 @@ class UpdatesModal extends Modal {
 			for (const d of u.details) text.createDiv({ cls: "dc-lib-detail", text: d });
 			if (u.kind !== "component") continue;
 			const pics = row.createDiv({ cls: "dc-lib-pics" });
-			thumb(pics, this.here, localId(link.id, u.id), 84, 60, this.draw);
+			thumb(pics, this.here, u.was ?? localId(link.id, u.id), 84, 60, this.draw);
 			if (u.change === "removed" || !doc) continue;
 			setIcon(pics.createSpan({ cls: "dc-lib-arrow", attr: { "aria-label": "becomes" } }), "arrow-right");
 			thumb(pics, doc, u.id, 84, 60, this.draw);

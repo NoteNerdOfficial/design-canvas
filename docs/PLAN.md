@@ -119,7 +119,8 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Going back after a jump (⌥⌘←): page, view and selection
 - [x] Instances: swap, push changes to the main component, select all
 - [x] Component properties: words, and whether a layer shows
-- [x] Linked libraries: components, tokens and styles from another design, copied in, with updates to review and take
+- [x] Variants: added from the canvas or the panel, with properties to name and set
+- [x] Linked libraries: components, tokens and styles from another design, copied in, with updates to review and take, in a tab of their own
 - [x] Comments as notes
 - [x] Visual history and compare
 - [x] Review: agents, people and all in one list, one comment tool, pins that say whose turn it is, hand a comment to an agent

@@ -522,12 +522,12 @@ describe("components", () => {
 		ed.combineAsVariants();
 		const set = ed.doc.must(ed.selection[0]);
 		expect(set.isComponentSet).toBe(true);
-		expect(ed.doc.must(a.id).name).toBe("Variant=Default");
+		expect(ed.doc.must(a.id).name).toBe("Property 1=Default");
 		const inst = ed.createInstanceOf(a.id, { x: 0, y: 200 }) as DNode;
 		const label = kids(ed, inst.id)[0];
 		ed.select([label.id]);
 		ed.updateNodes([label.id], (n) => (n.text = "Buy"));
-		ed.setVariant(inst.id, "Variant", "Hover");
+		ed.setVariant(inst.id, "Property 1", "Hover");
 		const swapped = ed.doc.must(inst.id);
 		expect(swapped.instanceOf).toBe(b.id);
 		expect(swapped.fills[0]).toMatchObject({ color: "#00ff00" });
