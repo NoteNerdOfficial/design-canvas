@@ -26,6 +26,40 @@ describe("pages", () => {
 		expect(ed.page.children).toHaveLength(1);
 	});
 
+	it("stops a glide when the page changes or the view is moved", () => {
+		const ed = editor();
+		const first = ed.pageId;
+		const second = ed.addPage();
+		ed.showPage(first);
+		// Frames run by hand; a cancelled one never runs.
+		const queue = new Map<number, (now: number) => void>();
+		let next = 1;
+		const clock = { request: (cb: (now: number) => void) => (queue.set(next, cb), next++), cancel: (id: number) => void queue.delete(id) };
+		const run = (now: number) => {
+			const due = [...queue.values()];
+			queue.clear();
+			for (const cb of due) cb(now);
+		};
+		const box = { x: 2000, y: 2000, width: 50, height: 50 };
+		ed.glideToRect(box, 64, 1, clock);
+		run(0);
+		run(100);
+		ed.showPage(second);
+		const there = { ...ed.camera };
+		run(400);
+		expect(ed.camera).toEqual(there);
+		ed.glideToRect(box, 64, 1, clock);
+		run(0);
+		ed.setCamera({ x: 1, y: 2, zoom: 1 });
+		run(400);
+		expect(ed.camera).toEqual({ x: 1, y: 2, zoom: 1 });
+		// Left alone, it arrives.
+		ed.glideToRect(box, 64, 1, clock);
+		run(0);
+		run(400);
+		expect(ed.camera).toEqual(ed.cameraFor(box, 64, 1));
+	});
+
 	it("undo and redo bring pages back and away, and show the page they touch", () => {
 		const ed = editor();
 		const first = ed.pageId;

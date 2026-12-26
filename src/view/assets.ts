@@ -43,6 +43,8 @@ export class AssetsPanel {
 	private visible = false;
 	private peekEl: HTMLElement | null = null;
 	private peekTimer = 0;
+	/** A jump to another page, waiting to see whether the click becomes a double-click. */
+	private jumpTimer = 0;
 	private readonly resize: ResizeObserver;
 
 	constructor(private readonly el: HTMLElement, private readonly editor: Editor, private readonly host: AssetsHost) {
@@ -87,6 +89,7 @@ export class AssetsPanel {
 	dispose(): void {
 		if (this.frame) window.cancelAnimationFrame(this.frame);
 		this.resize.disconnect();
+		window.clearTimeout(this.jumpTimer);
 		this.hidePeek();
 	}
 
@@ -151,6 +154,8 @@ export class AssetsPanel {
 			// Resting on a card shows it larger beside the panel, where details too small for the card can be seen.
 			this.peekOnHover(item, () => this.showPeek(item, c.mainId, c.name));
 			item.addEventListener("dblclick", () => {
+				// The instance goes on the page in view, not the component's own.
+				window.clearTimeout(this.jumpTimer);
 				if (!ed.allowEdit()) return;
 				// Centred in view, on the canvas rather than inside whatever frame is there.
 				const main = ed.doc.get(c.mainId);
@@ -495,13 +500,18 @@ export class AssetsPanel {
 		this.peekEl = null;
 	}
 
-	/** Selects a component and brings it into view. */
+	/** Selects a component and brings it into view, on its own page. */
 	private reveal(id: string, pageId: string): void {
+		window.clearTimeout(this.jumpTimer);
+		if (pageId === this.editor.pageId) return this.show(id);
+		this.jumpTimer = window.setTimeout(() => this.show(id), 250);
+	}
+
+	private show(id: string): void {
 		const ed = this.editor;
-		if (pageId !== ed.pageId) {
-			new Notice("That component is on another page.");
-			return;
-		}
+		const page = ed.pageOf(id);
+		if (!page) return;
+		ed.showPage(page);
 		ed.select([id]);
 		const box = ed.selectionBounds();
 		if (box) ed.zoomToRect(box, 96, 2);

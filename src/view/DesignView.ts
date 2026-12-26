@@ -963,9 +963,9 @@ export class DesignView extends TextFileView {
 		const id = findFrame(this.editor.doc, this.pendingFrame);
 		this.pendingFrame = null;
 		if (!id) return;
-		const page = this.editor.doc.ancestors(id).find((a) => a.type === "page");
-		if (page && page.id !== this.editor.pageId) this.editor.pageId = page.id;
 		this.placedCamera = true;
+		const page = this.editor.pageOf(id);
+		if (page) this.editor.showPage(page);
 		this.editor.select([id]);
 		this.editor.zoomToSelection();
 	}

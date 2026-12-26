@@ -13,6 +13,8 @@ type Kind = "all" | VariableType;
  */
 export class VariablesModal extends Modal {
 	private shape = "";
+	/** The list last shown: its collection, group, kind and search. */
+	private shown = "";
 	private readonly off: () => void;
 	private updaters: (() => void)[] = [];
 	/** Kept while Obsidian runs, so the dialog reopens where it was. */
@@ -71,6 +73,7 @@ export class VariablesModal extends Modal {
 	private render(): void {
 		const ed = this.editor;
 		const el = this.contentEl;
+		const top = el.querySelector(".dc-tokens-scroll")?.scrollTop ?? 0;
 		el.empty();
 		el.addClass("dc-tokens");
 		this.updaters = [];
@@ -229,6 +232,10 @@ export class VariablesModal extends Modal {
 				}
 			});
 		}
+		// The same list keeps its place when a token is added, renamed or deleted.
+		const shown = JSON.stringify([c.id, VariablesModal.group, kind, this.query]);
+		if (shown === this.shown) scroll.scrollTop = top;
+		this.shown = shown;
 		if (this.searchFocused) {
 			search.focus();
 			search.setSelectionRange(search.value.length, search.value.length);

@@ -436,9 +436,12 @@ export class PropertiesPanel {
 			const ed = this.editor;
 			return JSON.stringify(["page", ed.pageId, ed.page.name, collections(ed.doc).map((c) => [c.name, c.variables.length, c.modes.map((m) => m.name), c.variables.filter((v) => v.type === "color").slice(0, 4).map((v) => v.values[c.modes[0]?.id ?? ""])])]);
 		}
-		return JSON.stringify(
+		return JSON.stringify([
+			// The mode picker, and whether two layers can swap.
+			collections(this.editor.doc)[0]?.modes,
+			this.editor.swapBlocked(),
 			nodes.map((n) => [n.id, n.type, n.fills.map((f) => (f.type === "gradient" ? [f.kind, f.stops.length] : f.type === "shader" ? [f.shader, f.colors.length, this.editor.shaders?.get(f.shader)?.length ?? -1] : f.type === "image" ? [f.type, f.mode] : f.type)), n.layout?.direction, n.booleanOp ?? null, !!n.isMask, n.strokes.map((st) => st.style ?? "solid"), n.effects.map((e) => e.type), n.parent, !!n.layout, hasLayout(this.editor.doc.get(n.parent)), !!n.isComponent, !!n.isComponentSet, n.instanceOf, n.sourceId, this.componentSignature(n)]),
-		);
+		]);
 	}
 
 	/** What the component section shows from other layers: the main component's name and the variants to choose from. */

@@ -33,6 +33,8 @@ export class FindBox {
 				this.choose(this.active, !e.shiftKey);
 			}
 		});
+		// Matches are from the page in view: another page has its own. The canvas keeps its selection until the user picks one.
+		editor.on("page", () => this.isOpen && this.search(false));
 		this.input.addEventListener("blur", () => window.setTimeout(() => {
 			if (!this.el.contains(document.activeElement)) this.close();
 		}, 150));
@@ -55,7 +57,7 @@ export class FindBox {
 		this.onClose();
 	}
 
-	private search(): void {
+	private search(select = true): void {
 		this.results = findLayers(this.editor.doc, this.editor.pageId, this.input.value);
 		this.list.empty();
 		const q = this.input.value.trim();
@@ -71,14 +73,15 @@ export class FindBox {
 			row.addEventListener("click", () => this.choose(i, true));
 			row.addEventListener("mouseenter", () => this.setActive(i));
 		});
-		this.setActive(0);
+		this.setActive(0, select);
 	}
 
-	private setActive(i: number): void {
+	private setActive(i: number, select = true): void {
 		if (!this.results.length) return;
 		this.active = (i + this.results.length) % this.results.length;
 		Array.from(this.list.children).forEach((c, k) => c.toggleClass("is-active", k === this.active));
 		(this.list.children[this.active] as HTMLElement | undefined)?.scrollIntoView({ block: "nearest" });
+		if (!select) return;
 		// Show each match on the canvas while moving through the list.
 		const r = this.results[this.active];
 		this.editor.select([r.node.id]);

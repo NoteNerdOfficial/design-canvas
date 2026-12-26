@@ -658,7 +658,18 @@ export class Editor {
 		return { x: p.x * this.camera.zoom + this.camera.x, y: p.y * this.camera.zoom + this.camera.y };
 	}
 
+	/** Moves the view at once. A glide still under way stops, so it can't pull the view back. */
 	setCamera(cam: Camera): void {
+		this.stopGlide();
+		this.placeCamera(cam);
+	}
+
+	private stopGlide(): void {
+		if (this.glide) this.glideClock?.cancel(this.glide);
+		this.glide = 0;
+	}
+
+	private placeCamera(cam: Camera): void {
 		this.camera = { ...cam, zoom: Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, cam.zoom)) };
 		this.emit("camera");
 	}
@@ -706,8 +717,7 @@ export class Editor {
 	 */
 	glideToRect(r: Rect, padding = 64, maxZoom = 1, frames?: FrameClock): void {
 		const to = this.cameraFor(r, padding, maxZoom);
-		if (this.glide) this.glideClock?.cancel(this.glide);
-		this.glide = 0;
+		this.stopGlide();
 		this.glideClock = frames;
 		if (!frames) return this.setCamera(to);
 		const raf = (cb: (now: number) => void) => frames.request(cb);
@@ -725,7 +735,7 @@ export class Editor {
 			const zoom = Math.exp(Math.log(from.zoom) + (Math.log(to.zoom) - Math.log(from.zoom)) * e);
 			const wx = wFrom.x + (wTo.x - wFrom.x) * e;
 			const wy = wFrom.y + (wTo.y - wFrom.y) * e;
-			this.setCamera({ zoom, x: c.x - wx * zoom, y: c.y - wy * zoom });
+			this.placeCamera({ zoom, x: c.x - wx * zoom, y: c.y - wy * zoom });
 			this.glide = t < 1 ? raf(step) : 0;
 		};
 		this.glide = raf(step);
