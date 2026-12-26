@@ -359,6 +359,11 @@ export class DesignView extends TextFileView {
 	}
 
 	/** Opens a layer's link in a new tab, so the design stays open; split opens it beside the design. */
+	/** Draws the properties panel again when it shows the page, which is where news about the plugin is. */
+	redrawPanel(): void {
+		if (!this.editor?.selection.length) this.props?.render();
+	}
+
 	openLink(link: string, split: boolean): void {
 		const { path, subpath } = splitLink(link);
 		if (/^[a-z][a-z0-9+.-]*:\/\//i.test(link)) {
@@ -860,6 +865,8 @@ export class DesignView extends TextFileView {
 			},
 			panelMode: () => this.panelMode(),
 			version: this.plugin.manifest.version,
+			newVersion: () => this.plugin.updates.available,
+			openReleaseNotes: (v) => this.plugin.updates.openNotes(v),
 			openPluginPage: () => this.plugin.openPluginPage(),
 			play: (from) => this.play(from),
 			startCrop: (id) => this.interaction?.crop.start(id),

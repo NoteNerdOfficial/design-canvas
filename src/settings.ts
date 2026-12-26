@@ -35,6 +35,10 @@ export interface DesignCanvasSettings {
 	view: ViewOptions;
 	/** Agents started for a job in Terminus, each with its own token. */
 	agents: StoredAgent[];
+	/** Look once a day for a later version. */
+	checkUpdates: boolean;
+	/** The latest version there was, and when that was looked up. */
+	latestRelease?: { version: string; checked: number };
 	/** The welcome design was offered once, after install. */
 	welcomeOffered: boolean;
 	/** Model for agents started in Terminus, as a Claude Code alias; empty uses Claude Code's own default. */
@@ -82,6 +86,7 @@ export const DEFAULT_SETTINGS: DesignCanvasSettings = {
 	decisionTemplateFolder: "",
 	panels: { left: true, right: true, tab: "layers" },
 	agentCompanion: true,
+	checkUpdates: true,
 	view: DEFAULT_VIEW_OPTIONS,
 	iconFolder: "Design icons",
 	fontFolder: "Design fonts",
@@ -141,8 +146,20 @@ export class DesignCanvasSettingTab extends PluginSettingTab {
 		// Which version this is. Updates come through Community plugins, which checks for them itself.
 		new Setting(containerEl)
 			.setName(`Design Canvas ${this.plugin.manifest.version}`)
-			.setDesc("Obsidian checks for updates in Community plugins.")
-			.addButton((b) => b.setButtonText("Check for updates").onClick(() => this.plugin.openPluginPage()));
+			.setDesc(this.plugin.updates.available ? `Version ${this.plugin.updates.available} is available.` : "Obsidian installs updates from Community plugins.")
+			.addButton((b) => b.setButtonText(this.plugin.updates.available ? "Update" : "Check for updates").onClick(() => this.plugin.openPluginPage()));
+
+		new Setting(containerEl)
+			.setName("Tell me about new versions")
+			.setDesc("Looks up the latest version on GitHub once a day, and says so at the bottom of the properties panel. Nothing about you or your designs is sent.")
+			.addToggle((t) =>
+				t.setValue(s.checkUpdates).onChange(async (v) => {
+					s.checkUpdates = v;
+					await this.plugin.saveSettings();
+					this.plugin.redrawDesigns();
+					void this.plugin.updates.check();
+				}),
+			);
 
 		new Setting(containerEl)
 			.setName("Welcome design")

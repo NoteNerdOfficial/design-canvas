@@ -1,5 +1,6 @@
 import { HistoryView, VIEW_TYPE_HISTORY, openHistory } from "./view/HistoryView";
 import { Keymap, Notice, Platform, Plugin, TAbstractFile, WorkspaceLeaf, TFile, TFolder, normalizePath } from "obsidian";
+import { Updates } from "./updates";
 import { setIconProvider } from "./engine/icons";
 import { NewDesignModal } from "./view/new-design-modal";
 import { inFontFolder, loadCustomFonts, unloadCustomFonts } from "./view/fonts";
@@ -39,6 +40,8 @@ export default class DesignCanvasPlugin extends Plugin {
 		void openHistory(this, file);
 	}
 
+	readonly updates = new Updates(this, () => this.redrawDesigns());
+
 	async onload(): Promise<void> {
 		// Icon layers draw from the app's icon library.
 		setIconProvider(iconSvg);
@@ -64,6 +67,7 @@ export default class DesignCanvasPlugin extends Plugin {
 		}
 		this.addSettingTab(new DesignCanvasSettingTab(this.app, this));
 		this.app.workspace.onLayoutReady(() => {
+			this.updates.start();
 			void this.restartMcp();
 			void this.reloadIcons();
 			void this.reloadFonts();
@@ -337,6 +341,11 @@ export default class DesignCanvasPlugin extends Plugin {
 		const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_GALLERY)[0] ?? this.app.workspace.getLeaf("tab");
 		if (leaf.view.getViewType() !== VIEW_TYPE_GALLERY) await leaf.setViewState({ type: VIEW_TYPE_GALLERY, active: true });
 		this.app.workspace.setActiveLeaf(leaf, { focus: true });
+	}
+
+	/** Draws the open designs' panels again. */
+	redrawDesigns(): void {
+		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DESIGN)) if (leaf.view instanceof DesignView) leaf.view.redrawPanel();
 	}
 
 	/** Opens Design Canvas in Community plugins, where Obsidian checks for and installs updates. */

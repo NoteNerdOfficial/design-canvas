@@ -68,6 +68,9 @@ export interface PropertiesHost extends ComponentHost {
 	setFolded(key: string, folded: boolean): void;
 	/** The installed version of the plugin. */
 	readonly version: string;
+	/** A later version that is out, or null. */
+	newVersion(): string | null;
+	openReleaseNotes(version: string): void;
 	/** Opens Design Canvas in Community plugins, to update it. */
 	openPluginPage(): void;
 	/** Starts cropping a layer's image on the canvas. */
@@ -1310,8 +1313,19 @@ export class PropertiesPanel {
 		}
 		show(SHORTCUTS[PropertiesPanel.shortcutGroup] ? PropertiesPanel.shortcutGroup : "Tools");
 
-		// Which version this is, and the way to updates: Community plugins, which checks for them itself.
+		// Which version this is, and the way to updates: Community plugins, which installs them.
 		const about = this.el.createDiv({ cls: "dc-about" });
+		const newer = this.host.newVersion();
+		if (newer) {
+			about.addClass("has-update");
+			about.createSpan({ cls: "dc-about-name", text: `${newer} is out`, title: `Version ${newer} is available` });
+			const notes = about.createEl("button", { cls: "dc-about-check", text: "What's new" });
+			notes.addEventListener("click", () => this.host.openReleaseNotes(newer));
+			const update = about.createEl("button", { cls: "mod-cta dc-about-update", text: "Update" });
+			setTooltip(update, `You have ${this.host.version}. Opens Design Canvas in Community plugins.`);
+			update.addEventListener("click", () => this.host.openPluginPage());
+			return;
+		}
 		about.createSpan({ cls: "dc-about-name", text: `Design Canvas ${this.host.version}` });
 		const check = about.createEl("button", { cls: "dc-about-check", text: "Check for updates" });
 		setTooltip(check, "Opens Design Canvas in Community plugins");

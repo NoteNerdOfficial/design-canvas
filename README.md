@@ -308,8 +308,9 @@ With nothing selected, the properties panel lists every shortcut.
 
 ## Privacy and network use
 
-Your designs are plain files in your vault, and nothing is sent anywhere unless you ask:
+Your designs are plain files in your vault, and nothing in them is sent anywhere unless you ask:
 
+- **New versions:** once a day the plugin asks GitHub (`api.github.com`) for the number of its latest release, and shows it at the bottom of the properties panel when it is later than yours. Nothing about you or your designs is sent. Turn it off with **Tell me about new versions** in the settings.
 - **Agent server:** off until you turn it on. It listens only on `127.0.0.1` and needs a token you can change at any time.
 - **Website capture:** loads the address you enter and saves that page's images into your vault. HTML files on your computer are read from disk.
 - **Skills:** to list the skills you can add to a request, the plugin reads their names and descriptions from `~/.claude` (your skills, and those of the Claude Code plugins you turned on) and from `.claude/skills` in your vault and codebase folder. Desktop only.

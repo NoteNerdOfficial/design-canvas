@@ -6462,6 +6462,30 @@ button.dc-dropdown.dc-team-lean {
 	text-overflow: ellipsis;
 }
 
+/* A later version is out: a dot, what it is, and the way to it. */
+.dc-about.has-update .dc-about-name {
+	flex: 1;
+	color: var(--text-normal);
+}
+
+.dc-about.has-update .dc-about-name::before {
+	content: "";
+	display: inline-block;
+	width: 6px;
+	height: 6px;
+	margin-right: 6px;
+	border-radius: 50%;
+	background: var(--interactive-accent);
+	vertical-align: middle;
+}
+
+.dc-about button.dc-about-update {
+	flex: none;
+	height: 22px;
+	padding: 0 8px;
+	font-size: var(--font-ui-smaller);
+}
+
 .dc-about button.dc-about-check {
 	flex: none;
 	height: auto;
