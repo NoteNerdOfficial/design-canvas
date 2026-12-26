@@ -1,5 +1,5 @@
 import { setIcon } from "obsidian";
-import { Editor } from "../engine/editor";
+import type { Editor, Place } from "../engine/editor";
 import { FindResult, findLayers } from "../engine/find";
 
 const ICONS: Record<string, string> = { frame: "frame", group: "group", rect: "square", ellipse: "circle", polygon: "triangle", line: "minus", text: "type" };
@@ -11,6 +11,8 @@ export class FindBox {
 	private readonly list: HTMLElement;
 	private results: FindResult[] = [];
 	private active = 0;
+	/** Where the user was when the box opened: moving through matches changes the selection. */
+	private from: Place | null = null;
 
 	constructor(parent: HTMLElement, private readonly editor: Editor, private readonly onClose: () => void) {
 		this.el = parent.createDiv({ cls: "dc-find is-hidden" });
@@ -45,6 +47,7 @@ export class FindBox {
 	}
 
 	open(): void {
+		if (!this.isOpen) this.from = this.editor.here();
 		this.el.removeClass("is-hidden");
 		this.input.focus();
 		this.input.select();
@@ -92,10 +95,13 @@ export class FindBox {
 		const r = this.results[i];
 		if (!r) return;
 		const ed = this.editor;
-		ed.select([r.node.id]);
-		// Close enough to see it in context, never closer than 200%.
-		const box = ed.selectionBounds();
-		if (box) ed.zoomToRect(box, 96, 2);
+		ed.jump(() => {
+			ed.select([r.node.id]);
+			// Close enough to see it in context, never closer than 200%.
+			const box = ed.selectionBounds();
+			if (box) ed.zoomToRect(box, 96, 2);
+		}, this.from ?? undefined);
+		this.from = ed.here();
 		if (close) this.close();
 	}
 }

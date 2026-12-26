@@ -27,7 +27,9 @@ export function diffDocs(older: Doc, newer: Doc): DocDiff {
 		else if (own(was) !== own(n)) changed.push(id);
 	}
 	for (const [id, n] of older.nodes) if (n.type !== "page" && !newer.get(id)) removed.push(id);
-	return { added, removed, changed };
+	// Copies of a library's components aren't on a page anyone sees.
+	const seen = (doc: Doc) => (id: string) => !doc.pageOf(id)?.libraryOf;
+	return { added: added.filter(seen(newer)), removed: removed.filter(seen(older)), changed: changed.filter(seen(newer)) };
 }
 
 /**

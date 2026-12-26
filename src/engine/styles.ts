@@ -98,7 +98,7 @@ export function updateStyleFrom(ed: Editor, fromId: string, kind: StyleKind): vo
 	const doc = ed.doc;
 	const src = doc.must(fromId);
 	const style = findStyle(doc, styleIdOf(src, kind));
-	if (!style) return;
+	if (!style || style.library) return;
 	ed.transact(`Update ${style.name}`, (tx) => {
 		const holder = variableHolder(doc)!;
 		const next: SharedStyle = { ...style, ...(kind === "text" ? { text: clone(src.textStyle) } : { effects: clone(src.effects) }) };
@@ -130,14 +130,14 @@ export function detachStyle(ed: Editor, ids: string[], kind: StyleKind): void {
 
 export function renameStyle(ed: Editor, styleId: string, name: string): void {
 	const holder = variableHolder(ed.doc);
-	if (!holder || !name.trim()) return;
+	if (!holder || !name.trim() || findStyle(ed.doc, styleId)?.library) return;
 	ed.transact("Rename style", (tx) => tx.mutate(holder.id, (h) => (h.styles = (h.styles ?? []).map((s) => (s.id === styleId ? { ...s, name: name.trim() } : s)))));
 }
 
 /** Removes a style; the layers using it keep how they look. */
 export function deleteStyle(ed: Editor, styleId: string): void {
 	const holder = variableHolder(ed.doc);
-	if (!holder) return;
+	if (!holder || findStyle(ed.doc, styleId)?.library) return;
 	ed.transact("Delete style", (tx) => {
 		for (const n of styleUsers(ed.doc, styleId)) tx.mutate(n.id, (m) => (m.textStyleId === styleId ? delete m.textStyleId : delete m.effectStyleId));
 		tx.mutate(holder.id, (h) => (h.styles = (h.styles ?? []).filter((s) => s.id !== styleId)));

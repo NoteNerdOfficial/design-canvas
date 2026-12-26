@@ -41,8 +41,27 @@ export function componentOf(doc: Doc, id: string): DNode | null {
 	return null;
 }
 
+/** Whether placing a component inside another would put that one inside itself, straight away or further down. */
+export function wouldNest(doc: Doc, hostId: string, mainId: string): boolean {
+	const seen = new Set<string>();
+	const holds = (id: string): boolean => {
+		if (id === hostId) return true;
+		if (seen.has(id) || !doc.get(id)) return false;
+		seen.add(id);
+		return doc.descendants(id).some((n) => !!n.instanceOf && holds(n.instanceOf));
+	};
+	return holds(mainId);
+}
+
+/** The outermost component or set a layer is in (itself included): what a library is taken in units of. */
+export function itemRootOf(doc: Doc, id: string): string {
+	let out = id;
+	for (const a of doc.ancestors(id)) if (a.isComponent || a.isComponentSet) out = a.id;
+	return out;
+}
+
 /** True when no ancestor is an instance: the instance is synced on its own. */
-function isTopInstance(doc: Doc, n: DNode): boolean {
+export function isTopInstance(doc: Doc, n: DNode): boolean {
 	return !!n.instanceOf && !doc.ancestors(n.id).some((a) => !!a.instanceOf);
 }
 
@@ -255,6 +274,70 @@ export function resetInstance(tx: Transaction, id: string): void {
 	};
 	visit(id);
 	syncInstance(tx, id);
+}
+
+/**
+ * Takes what was changed in an instance into its main component, so every
+ * other instance follows. Returns the ids of the layers changed in the main.
+ */
+export function pushOverrides(tx: Transaction, instanceId: string): string[] {
+	const doc = tx.doc;
+	const out: string[] = [];
+	const visit = (id: string) => {
+		const n = doc.must(id);
+		const source = doc.get(n.sourceId);
+		const keys = n.overrides ?? [];
+		if (source && keys.length) {
+			const from = n as unknown as Props;
+			tx.mutate(source.id, (m) => {
+				const to = m as unknown as Props;
+				for (const key of keys) {
+					if (key === "children") {
+						const order = n.children.map((c) => doc.get(c)?.sourceId).filter((c): c is string => !!c && m.children.includes(c));
+						if (order.length === m.children.length) m.children = order;
+					} else if (from[key] === undefined) delete to[key];
+					else to[key] = clone(from[key]);
+				}
+			});
+			tx.update(id, { overrides: undefined });
+			out.push(source.id);
+		}
+		for (const c of doc.must(id).children) visit(c);
+	};
+	visit(instanceId);
+	return out;
+}
+
+// ------------------------------------------------- component properties
+
+/** Something an instance can set from the panel: words, or whether a layer shows. */
+export interface ComponentProperty {
+	name: string;
+	kind: "text" | "visible";
+	/** The layers it sets: more than one when they share the name. */
+	ids: string[];
+}
+
+/** The properties of a component or an instance, in layer order. Those of components nested inside are theirs, not listed here. */
+export function componentProperties(doc: Doc, rootId: string): ComponentProperty[] {
+	const out: ComponentProperty[] = [];
+	const visit = (id: string) => {
+		const n = doc.get(id);
+		if (!n) return;
+		if (id !== rootId) {
+			for (const kind of ["visible", "text"] as const) {
+				const name = n.exposes?.[kind];
+				if (!name || (kind === "text" && n.type !== "text")) continue;
+				const same = out.find((p) => p.name === name && p.kind === kind);
+				if (same) same.ids.push(id);
+				else out.push({ name, kind, ids: [id] });
+			}
+			if (n.instanceOf) return;
+		}
+		n.children.forEach(visit);
+	};
+	visit(rootId);
+	return out;
 }
 
 // ------------------------------------------------------------- variants

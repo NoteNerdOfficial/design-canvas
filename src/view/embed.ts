@@ -21,8 +21,11 @@ export function findFrame(doc: Doc, subpath: string): string | null {
 	for (const page of doc.pages) {
 		for (const id of doc.must(page).children) if (doc.must(id).name.trim().toLowerCase() === name) return id;
 	}
-	for (const n of doc.nodes.values()) if (n.type !== "page" && n.name.trim().toLowerCase() === name) return n.id;
-	return doc.nodes.has(subpath.replace(/^#/, "")) ? subpath.replace(/^#/, "") : null;
+	// Copies of a library's components aren't on any page to show.
+	const shown = (id: string) => !doc.pageOf(id)?.libraryOf;
+	for (const n of doc.nodes.values()) if (n.type !== "page" && n.name.trim().toLowerCase() === name && shown(n.id)) return n.id;
+	const id = subpath.replace(/^#/, "");
+	return doc.nodes.has(id) && shown(id) ? id : null;
 }
 
 const measurer = new CanvasTextMeasurer();

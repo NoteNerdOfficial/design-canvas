@@ -155,6 +155,13 @@ export default class DesignCanvasPlugin extends Plugin {
 		this.addCommand({ id: "paste-replace", name: "Paste to replace selected layers", checkCallback: (checking) => this.withView(checking, (v) => void v.pasteReplace()) });
 		this.addCommand({ id: "copy-properties", name: "Copy properties of selected layer", checkCallback: (checking) => this.withView(checking, (v) => v.copyProperties()) });
 		this.addCommand({ id: "paste-properties", name: "Paste properties to selected layers", checkCallback: (checking) => this.withView(checking, (v) => v.pasteProperties()) });
+		this.addCommand({ id: "go-back", name: "Go back to where you were in the design", checkCallback: (checking) => this.withView(checking, (v) => v.goBack()) });
+		this.addCommand({ id: "go-to-main-component", name: "Go to main component", checkCallback: (checking) => this.withView(checking, (v) => v.goToMain()) });
+		this.addCommand({ id: "swap-instance", name: "Swap selected instance", checkCallback: (checking) => this.withView(checking, (v) => v.libraries.swap(), true) });
+		this.addCommand({ id: "push-to-main-component", name: "Push instance changes to main component", checkCallback: (checking) => this.withView(checking, (v) => v.pushToMain(), true) });
+		this.addCommand({ id: "select-instances", name: "Select all instances of a component", checkCallback: (checking) => this.withView(checking, (v) => v.selectInstances()) });
+		this.addCommand({ id: "link-library", name: "Link a library", checkCallback: (checking) => this.withView(checking, (v) => v.libraries.link(), true) });
+		this.addCommand({ id: "review-library-updates", name: "Review library updates", checkCallback: (checking) => this.withView(checking, (v) => void v.libraries.reviewAny(), true) });
 		this.addCommand({ id: "toggle-comment-pins", name: "Show or hide pins on the canvas", checkCallback: (checking) => this.withView(checking, (v) => v.togglePins()) });
 		this.addCommand({ id: "version-history", name: "Show version history", checkCallback: (checking) => this.withView(checking, (v) => v.showHistory()) });
 		this.addCommand({ id: "rename-layers", name: "Rename selected layers", checkCallback: (checking) => this.withView(checking, (v) => v.renameLayers()) });

@@ -275,7 +275,7 @@ export class AgentRequests {
 	edit(id: string): void {
 		const r = this.list().find((x) => x.id === id && !x.sent);
 		if (!r) return;
-		if (r.page !== this.editor.pageId && this.editor.doc.get(r.page)) this.editor.showPage(r.page, false);
+		if (r.page !== this.editor.pageId && this.editor.doc.get(r.page)) this.editor.jump(() => this.editor.showPage(r.page, false));
 		this.compose(r.about, r.pin, r);
 	}
 

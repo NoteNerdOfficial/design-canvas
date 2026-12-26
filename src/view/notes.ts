@@ -2,7 +2,8 @@ import { App, FuzzySuggestModal, Notice, TFile, TFolder, normalizePath } from "o
 import { NoteImage, noteToNodes, parseNote } from "../engine/note";
 import { linkMeant, splitLink } from "../engine/references";
 import { BUILT_IN_TEMPLATES, copyWithNewIds } from "../engine/templates";
-import { DesignFile, IMAGE_EXTENSIONS } from "../engine/types";
+import { libraryLinks, moveLibrary } from "../engine/libraries";
+import { DesignFile, IMAGE_EXTENSIONS, type LibraryLink } from "../engine/types";
 import { designViewFor } from "../mcp/tools";
 import { DESIGN_EXTENSION, DesignView, VIEW_TYPE_DESIGN, parseFile } from "./DesignView";
 import { VaultImages, naturalSize } from "./images";
@@ -160,12 +161,19 @@ export async function updateReferences(app: App, file: TFile | TFolder, oldPath:
 			return path.startsWith(`${oldPath}/`) ? file.path + path.slice(oldPath.length) + subpath : null;
 		},
 	});
+	// A library is called what its file is called.
+	const nameOf = (path: string) => (path.split("/").pop() ?? path).replace(/\.[^.]+$/, "");
+	const renamed = (l: LibraryLink, path: string) => (l.name === nameOf(l.path) ? nameOf(path) : l.name);
 	const open = new Set<string>();
 	for (const leaf of app.workspace.getLeavesOfType(VIEW_TYPE_DESIGN)) {
 		const view = leaf.view;
 		if (!(view instanceof DesignView) || !view.file || !view.isLoaded) continue;
 		open.add(view.file.path);
 		view.editor.applyReferenceFix(fixFor(view.file.path));
+		for (const l of [...libraryLinks(view.editor.doc)]) {
+			const p = moved(l.path);
+			if (p) moveLibrary(view.editor, l.id, p, renamed(l, p));
+		}
 	}
 	const needle = (oldPath.split("/").pop() ?? oldPath).replace(/\.md$/, "");
 	for (const design of app.vault.getFiles()) {
@@ -182,6 +190,13 @@ export async function updateReferences(app: App, file: TFile | TFolder, oldPath:
 			const fix = fixFor(design.path);
 			let changed = false;
 			for (const n of Object.values(parsed.nodes)) {
+				for (const l of n.libraries ?? []) {
+					const p = moved(l.path);
+					if (!p) continue;
+					l.name = renamed(l, p);
+					l.path = p;
+					changed = true;
+				}
 				for (const f of n.fills) {
 					if (f.type !== "image") continue;
 					const p = fix.image(f.path);

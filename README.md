@@ -42,6 +42,10 @@ Build a part once and reuse it: edit the main component and every instance follo
 ![The same card in light and dark modes using shared tokens, beside a Button component and three instances labelled Save, Share and Continue](docs/media/components-tokens.png)
 
 - Components, instances with overrides, and variants. The **Assets** tab shows each one as a preview card; rest on a card to see it larger, then drag it onto the canvas to place an instance
+- **Linked libraries**: use another design's components, tokens and styles. Link it from **Assets**, then place its components like your own. When the library changes, a badge says so; look through what is new, with before and after pictures, and take what you want. Instances keep their own changes. Your design keeps a copy of what it uses, so it still opens, exports and embeds if the library is moved or deleted
+- **Component properties**: select a layer in a main component and let instances reword it or hide it. The setting then shows in the panel on the right for every instance, with no digging through layers
+- **Swap** an instance for another component and keep your changes, **push** an instance's changes to its main component, or **select all instances** of a component (right-click, or the panel on the right)
+- **Back**: after going to a main component, a search result or a comment, one click (or `⌥ ⌘ ←`) returns you to the page, view and selection you left
 - Variables and tokens with light and dark modes, and dozens of starter design systems. Assets shows one set at a time, colours as swatches and numbers as values, in the mode your selection sees; the ones it uses are outlined
 - Bind a token from the diamond inside a field, with a searchable list that previews each value
 - **Agents' answers where you can see them**: Review shows each answer in full, formatted, under what you asked; a new one shows beside its pin, or as a notice when you are elsewhere. Reply to a new agent or to any Claude session open in Terminus
@@ -295,7 +299,7 @@ The agents start as Claude Code sessions in a new Terminus group. Each gets a co
 | Pen | `P` | Find | `⌘ F` | Hide agent character | `⇧ ⌘ \` |
 | Comment | `C` | Paste to replace | `⇧ ⌘ R` | Page map | `⇧ M` |
 | Design mode | `⌥ 1` | Review mode | `⌥ 2` | Show all links | `⇧ P` |
-| Copy properties | `⌥ ⌘ C` | Paste properties | `⌥ ⌘ V` | | |
+| Copy properties | `⌥ ⌘ C` | Paste properties | `⌥ ⌘ V` | Go back | `⌥ ⌘ ←` |
 | Prototype mode | `⌥ 3` | Dev mode | `⌥ 4` | Show or hide pins | `⇧ C` |
 
 With nothing selected, the properties panel lists every shortcut.

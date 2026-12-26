@@ -195,7 +195,11 @@ class Writer {
 		if (!id) return value;
 		const found = findVariable(this.doc, id);
 		if (!found) return value;
-		const name = slug(found.variable.name, "var");
+		// Two sets can each have a token of one name, as a design and its library do: the second says which set it is from.
+		const taken = (x: string) => [...this.vars].some(([other, v]) => other !== id && v.name === x);
+		let name = this.vars.get(id)?.name ?? slug(found.variable.name, "var");
+		if (taken(name)) name = `${slug(found.collection.name, "set")}-${name}`;
+		for (let k = 2, base = name; taken(name); k++) name = `${base}-${k}`;
 		this.vars.set(id, { name, collection: found.collection });
 		return `var(--${name})`;
 	}

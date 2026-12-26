@@ -16,7 +16,7 @@ import {
 } from "./geometry";
 import { Guide, Measure } from "./snap";
 import { copyLayer, restoreLayer } from "./history";
-import { createInstance, detachInstance, findVariant, instanceRootOf, keepOrder, parseVariant, resetInstance, settleComponents, swapInstance, syncInstance, variantName } from "./components";
+import { type ComponentProperty, componentOf, createInstance, detachInstance, findVariant, instanceRootOf, isTopInstance, keepOrder, parseVariant, pushOverrides, resetInstance, settleComponents, swapInstance, syncInstance, variantName, wouldNest } from "./components";
 import { applyConstraints } from "./constraints";
 import { applyVariables, unbindEdited, collections, defaultCollection, findVariable, variableHolder } from "./variables";
 import { ImageSource } from "./images";
@@ -85,8 +85,17 @@ export interface Camera {
 	zoom: number;
 }
 
-/** "blocked" says an edit was tried in a mode that doesn't allow it. */
-export type EditorEvent = "doc" | "selection" | "camera" | "tool" | "overlay" | "page" | "blocked";
+/** "blocked" says an edit was tried in a mode that doesn't allow it; "place" that there is somewhere to go back to, or no longer. */
+export type EditorEvent = "doc" | "selection" | "camera" | "tool" | "overlay" | "page" | "blocked" | "place";
+
+/** Where the user was: the page, the view and the selection. */
+export interface Place {
+	page: string;
+	camera: Camera;
+	selection: string[];
+	/** What to call it: the selected layer, or the page. */
+	name: string;
+}
 
 /** What the view is for: drawing, linking screens, inspecting (Dev) or commenting and requests (Review). */
 export type EditorMode = "design" | "prototype" | "inspect" | "agent";
@@ -379,6 +388,11 @@ export class Editor {
 		this.emit("selection");
 	}
 
+	/** Marks a layer as already where it belongs in the running edit, so constraints leave it alone. */
+	markPlaced(id: string): void {
+		this.placed.add(id);
+	}
+
 	/** Marks a layer as changed on purpose in the running edit, so an instance keeps the change. */
 	markEdited(id: string): void {
 		this.named.add(id);
@@ -468,10 +482,15 @@ export class Editor {
 
 	/** After undo or redo, shows the page the change happened on. */
 	private followChange(c: Change): void {
-		let page = this.selection.length ? this.pageOf(this.selection[0]) : null;
+		// Copies of a library's components are on a page nobody sees.
+		const seen = (id: string) => {
+			const p = this.pageOf(id);
+			return p && this.doc.pages.includes(p) ? p : null;
+		};
+		let page = this.selection.length ? seen(this.selection[0]) : null;
 		if (!page) {
 			for (const id of c.nodes.keys()) {
-				page = this.pageOf(id);
+				page = seen(id);
 				if (page) break;
 			}
 		}
@@ -512,6 +531,52 @@ export class Editor {
 		this.emit("page");
 		this.emit("doc", { live: false });
 		this.emit("selection");
+	}
+
+	// ---------------------------------------------------------------- places
+
+	/** Where jumps started from, the latest last. */
+	private places: Place[] = [];
+
+	/** Where the user is now. */
+	here(): Place {
+		const one = this.selection.length === 1 ? this.doc.get(this.selection[0]) : null;
+		return { page: this.pageId, camera: { ...this.camera }, selection: [...this.selection], name: (one ?? this.page).name };
+	}
+
+	/** Runs something that takes the user elsewhere, and remembers where they were so they can go back. */
+	jump(go: () => void, from: Place = this.here()): void {
+		go();
+		const c = this.camera;
+		if (from.page === this.pageId && Math.abs(from.camera.x - c.x) < 1 && Math.abs(from.camera.y - c.y) < 1 && Math.abs(from.camera.zoom - c.zoom) < 0.001) return;
+		this.places.push(from);
+		if (this.places.length > 20) this.places.shift();
+		this.emit("place");
+	}
+
+	/** Where going back leads, if anywhere. Places on deleted pages are passed over. */
+	get lastPlace(): Place | null {
+		while (this.places.length && !this.doc.pages.includes(this.places[this.places.length - 1].page)) this.places.pop();
+		return this.places[this.places.length - 1] ?? null;
+	}
+
+	/** Returns to where the last jump started. False when there is nowhere to go back to. */
+	goBack(): boolean {
+		const to = this.lastPlace;
+		if (!to) return false;
+		this.places.pop();
+		this.showPage(to.page);
+		this.select(to.selection.filter((id) => this.pageOf(id) === to.page));
+		this.setCamera(to.camera);
+		this.emit("place");
+		return true;
+	}
+
+	/** Forgets where jumps started, as when another design is opened. */
+	forgetPlaces(): void {
+		if (!this.places.length) return;
+		this.places = [];
+		this.emit("place");
 	}
 
 	/** A page name not used yet: "Page 2", "Page 3" ... */
@@ -567,15 +632,16 @@ export class Editor {
 		for (let k = 2; ; k++) if (!names.has(`${base} ${k}`)) return `${base} ${k}`;
 	}
 
-	/** Deletes a page and its layers (never the last one). Variables move to the new first page. */
+	/** Deletes a page and its layers (never the last one). Variables, styles and linked libraries move to the new first page. */
 	deletePage(id: string): void {
 		if (this.doc.pages.length <= 1 || !this.doc.pages.includes(id)) return;
 		const index = this.doc.pages.indexOf(id);
 		const wasCurrent = id === this.pageId;
 		this.transact("Delete page", (tx) => {
-			const vars = id === this.doc.pages[0] ? this.doc.must(id).variables : undefined;
+			const first = id === this.doc.pages[0] ? this.doc.must(id) : null;
+			const { variables, styles, libraries } = first ?? {};
 			tx.removePage(id);
-			if (vars) tx.update(this.doc.pages[0], { variables: vars });
+			if (first) tx.update(this.doc.pages[0], { variables, styles, libraries });
 		});
 		if (wasCurrent) this.showPage(this.doc.pages[Math.max(0, index - 1)]);
 		this.emit("page");
@@ -586,12 +652,12 @@ export class Editor {
 		this.transact("Move page", (tx) => {
 			const first = this.doc.pages[0];
 			tx.movePage(id, index);
-			// Variables live on the first page; they follow when another page takes its place.
+			// Variables, styles and linked libraries live on the first page; they follow when another page takes its place.
 			const now = this.doc.pages[0];
 			if (now !== first) {
-				const vars = this.doc.must(first).variables;
-				tx.update(first, { variables: undefined });
-				tx.update(now, { variables: vars });
+				const { variables, styles, libraries } = this.doc.must(first);
+				tx.update(first, { variables: undefined, styles: undefined, libraries: undefined });
+				tx.update(now, { variables, styles, libraries });
 			}
 		});
 		this.emit("page");
@@ -1362,8 +1428,12 @@ export class Editor {
 			label,
 			(tx) =>
 				tx.mutate(holder.id, (n) => {
-					if (!n.variables?.length) n.variables = [defaultCollection()];
-					fn(n.variables);
+					// A linked library's tokens are changed in the library: they aren't offered, and come after the design's own.
+					const linked = (n.variables ?? []).filter((c) => c.library);
+					const own = (n.variables ?? []).filter((c) => !c.library);
+					if (!own.length) own.push(defaultCollection());
+					fn(own);
+					n.variables = [...own, ...linked];
 				}),
 			key,
 		);
@@ -1398,7 +1468,13 @@ export class Editor {
 		return id;
 	}
 
+	/** Whether a token, set or mode comes from a linked library, which is where it is changed. */
+	isLinked(id: string): boolean {
+		return collections(this.doc).some((c) => !!c.library && (c.id === id || c.modes.some((m) => m.id === id) || c.variables.some((v) => v.id === id)));
+	}
+
 	setVariableValue(variableId: string, modeId: string, value: string | number, key?: string): void {
+		if (this.isLinked(variableId)) return;
 		this.editVariables(
 			"Variable value",
 			(cols) => {
@@ -1412,6 +1488,7 @@ export class Editor {
 	}
 
 	renameVariable(variableId: string, name: string): void {
+		if (this.isLinked(variableId)) return;
 		this.editVariables("Rename variable", (cols) => {
 			for (const c of cols) {
 				const v = c.variables.find((x) => x.id === variableId);
@@ -1423,7 +1500,7 @@ export class Editor {
 	/** Deletes a variable; layers bound to it keep their current values. */
 	deleteVariable(variableId: string): void {
 		const holder = variableHolder(this.doc);
-		if (!holder) return;
+		if (!holder || this.isLinked(variableId)) return;
 		this.transact("Delete variable", (tx) => {
 			tx.mutate(holder.id, (n) => {
 				for (const c of n.variables ?? []) c.variables = c.variables.filter((v) => v.id !== variableId);
@@ -1439,6 +1516,7 @@ export class Editor {
 	}
 
 	addMode(name?: string, collectionId?: string): void {
+		if (collectionId && this.isLinked(collectionId)) return;
 		this.editVariables("Add mode", (cols) => {
 			const c = cols.find((x) => x.id === collectionId) ?? cols[0];
 			const mode = { id: newId(), name: name ?? `Mode ${c.modes.length + 1}` };
@@ -1449,6 +1527,7 @@ export class Editor {
 	}
 
 	renameCollection(collectionId: string, name: string): void {
+		if (this.isLinked(collectionId)) return;
 		this.editVariables("Rename collection", (cols) => {
 			const c = cols.find((x) => x.id === collectionId);
 			if (c) c.name = name;
@@ -1456,6 +1535,7 @@ export class Editor {
 	}
 
 	renameMode(modeId: string, name: string): void {
+		if (this.isLinked(modeId)) return;
 		this.editVariables("Rename mode", (cols) => {
 			for (const c of cols) {
 				const m = c.modes.find((x) => x.id === modeId);
@@ -1465,6 +1545,7 @@ export class Editor {
 	}
 
 	removeMode(modeId: string): void {
+		if (this.isLinked(modeId)) return;
 		this.editVariables("Remove mode", (cols) => {
 			for (const c of cols) {
 				if (c.modes.length < 2 || !c.modes.some((m) => m.id === modeId)) continue;
@@ -1489,9 +1570,10 @@ export class Editor {
 		});
 	}
 
-	/** Picks the mode a frame or page shows its variables in; null goes back to inheriting. */
-	setMode(ids: string[], modeId: string | null): void {
-		const c = collections(this.doc)[0];
+	/** Picks the mode a frame or page shows a set of variables in; null goes back to inheriting. The set is the mode's, or the first. */
+	setMode(ids: string[], modeId: string | null, collectionId?: string): void {
+		const all = collections(this.doc);
+		const c = all.find((x) => (modeId ? x.modes.some((m) => m.id === modeId) : x.id === collectionId)) ?? all[0];
 		if (!c) return;
 		this.transact("Variable mode", (tx) => {
 			for (const id of ids) {
@@ -1541,8 +1623,12 @@ export class Editor {
 			const b = this.doc.worldBounds(main.id);
 			const world = at ?? { x: b.x + b.width + 40, y: b.y };
 			// Never inside its own component (it would contain itself), another instance or a component set.
+			const nests = (n: DNode) => {
+				const host = componentOf(this.doc, n.id);
+				return !!host && wouldNest(this.doc, host.id, main.id);
+			};
 			let parent = (onPage ? null : this.frameAt(world)) ?? this.page;
-			while (parent.type !== "page" && (parent.id === main.id || this.doc.isAncestor(main.id, parent.id) || instanceRootOf(this.doc, parent.id) || parent.isComponentSet)) {
+			while (parent.type !== "page" && (nests(parent) || parent.id === main.id || this.doc.isAncestor(main.id, parent.id) || instanceRootOf(this.doc, parent.id) || parent.isComponentSet)) {
 				parent = this.doc.get(parent.parent) ?? this.page;
 			}
 			const local = parent.type === "page" ? world : this.doc.toLocal(parent.id, world);
@@ -1569,10 +1655,129 @@ export class Editor {
 		const n = this.doc.get(this.selection[0]);
 		const mainId = n?.instanceOf ?? (n ? instanceRootOf(this.doc, n.id)?.instanceOf : null);
 		const page = mainId ? this.pageOf(mainId) : null;
-		if (!mainId || !page) return;
-		this.showPage(page);
-		this.select([mainId]);
-		this.zoomToSelection();
+		if (!mainId || !page || !this.doc.pages.includes(page)) return;
+		this.jump(() => {
+			this.showPage(page);
+			this.select([mainId]);
+			this.zoomToSelection();
+		});
+	}
+
+	/** The selected instances that can be swapped, reset to the main or pushed to it: not those nested in another. */
+	selectedInstances(): DNode[] {
+		return this.selectedNodes().filter((n) => isTopInstance(this.doc, n));
+	}
+
+	/** Why a component can't take the place of the selected instances, or null when it can. */
+	swapRefused(mainId: string): string | null {
+		for (const n of this.selectedInstances()) {
+			const host = componentOf(this.doc, n.id);
+			if (host && wouldNest(this.doc, host.id, mainId)) return "A component can't be placed inside itself.";
+		}
+		return null;
+	}
+
+	/** Turns the selected instances into instances of another component. Changes stay on layers both have by the same name. */
+	swapInstances(mainId: string): boolean {
+		const main = this.doc.get(mainId);
+		const list = this.selectedInstances().filter((n) => n.instanceOf !== mainId);
+		if (!main?.isComponent || !list.length || this.swapRefused(mainId)) return false;
+		const label = (id: string | undefined) => {
+			const m = this.doc.get(id);
+			const set = this.doc.get(m?.parent);
+			return set?.isComponentSet ? set.name : m?.name;
+		};
+		this.transact("Swap instance", (tx) => {
+			for (const n of list) {
+				// An instance still called after its component takes the new one's name.
+				const named = [this.doc.get(n.instanceOf)?.name, label(n.instanceOf)].includes(n.name);
+				swapInstance(tx, n.id, mainId);
+				if (named) tx.update(n.id, { name: label(mainId) ?? main.name });
+			}
+			this.refitGroups(tx, list.map((n) => n.id));
+		});
+		return true;
+	}
+
+	/** Instances of a component, or of any variant of a set, by the page they are on. Those inside other instances are left out. */
+	instancesOf(id: string): Map<string, string[]> {
+		const n = this.doc.get(id);
+		const mains = new Set(n?.isComponentSet ? n.children : [id]);
+		const out = new Map<string, string[]>();
+		for (const p of this.doc.pages) {
+			const found = this.doc.descendants(p).filter((x) => x.instanceOf && mains.has(x.instanceOf) && isTopInstance(this.doc, x)).map((x) => x.id);
+			if (found.length) out.set(p, found);
+		}
+		return out;
+	}
+
+	/** Selects a component's instances on this page, or on the first page that has any. Returns how many there are on other pages, or null when there are none at all. */
+	selectInstances(id: string): number | null {
+		const all = this.instancesOf(id);
+		if (!all.size) return null;
+		const page = all.has(this.pageId) ? this.pageId : [...all.keys()][0];
+		const ids = all.get(page) as string[];
+		if (page === this.pageId) this.select(ids);
+		else
+			this.jump(() => {
+				this.showPage(page);
+				this.select(ids);
+				this.zoomToSelection();
+			});
+		return [...all.values()].reduce((sum, x) => sum + x.length, 0) - ids.length;
+	}
+
+	/** Whether the selected instance has changes its main component could take. */
+	canPush(): boolean {
+		const list = this.selectedInstances();
+		if (list.length !== 1 || !this.doc.get(list[0].instanceOf)?.isComponent || this.doc.pageOf(list[0].instanceOf as string)?.libraryOf) return false;
+		return [list[0], ...this.doc.descendants(list[0].id)].some((n) => !!n.overrides?.length);
+	}
+
+	/** Takes the selected instance's changes into its main component; other instances follow, except where they were changed themselves. */
+	pushToMain(): boolean {
+		if (!this.canPush()) return false;
+		const inst = this.selectedInstances()[0];
+		this.transact("Push changes to main component", (tx) => {
+			for (const id of pushOverrides(tx, inst.id)) {
+				// What sits in a component nested in the main is an override there.
+				this.markEdited(id);
+				this.markPlaced(id);
+				this.fitText(tx, id);
+			}
+			for (const n of this.doc.descendants(inst.instanceOf as string)) this.markPlaced(n.id);
+		});
+		return true;
+	}
+
+	/** Lets instances set a layer's words or whether it shows, under a name; null stops it. */
+	expose(id: string, kind: "text" | "visible", name: string | null): void {
+		const n = this.doc.get(id);
+		if (!n || (n.exposes?.[kind] ?? null) === (name?.trim() || null)) return;
+		this.transact(name ? "Component property" : "Remove component property", (tx) =>
+			tx.mutate(id, (m) => {
+				const next = { ...m.exposes, [kind]: name?.trim() || undefined };
+				if (next.text || next.visible) m.exposes = next;
+				else delete m.exposes;
+			}),
+		);
+	}
+
+	/** Sets a component property on an instance, as its own change. */
+	setProperty(p: ComponentProperty, value: string | boolean, key?: string): void {
+		this.updateNodes(
+			p.ids,
+			(n) => {
+				this.markEdited(n.id);
+				if (p.kind === "text") {
+					n.text = String(value);
+					// Words from a note would come back over these.
+					delete n.textFrom;
+				} else n.visible = !!value;
+			},
+			key,
+			"Component property",
+		);
 	}
 
 	/** Puts selected main components side by side in a component set, as variants. */

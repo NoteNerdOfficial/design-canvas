@@ -802,7 +802,12 @@ export class CommentsLayer {
 	private bringIntoView(ref: NoteRef): void {
 		const ed = this.editor;
 		if (!ref.layerId) return;
-		const page = this.pageOf(ref.layerId);
+		ed.jump(() => this.panTo(ref));
+	}
+
+	private panTo(ref: NoteRef): void {
+		const ed = this.editor;
+		const page = ref.layerId ? this.pageOf(ref.layerId) : null;
 		if (page && page !== ed.pageId) ed.showPage(page);
 		const w = this.worldOf(ref);
 		if (!w) return;

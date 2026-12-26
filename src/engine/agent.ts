@@ -339,9 +339,10 @@ export function applyAgentOps(ed: Editor, ops: AgentOp[]): AgentResult {
 		if (!real) throw new OpError(`${where}: no layer or variable created with ref ${id}`);
 		return real;
 	};
-	const node = (id: string | undefined, where: string): DNode => {
+	const node = (id: string | undefined, where: string, linked = false): DNode => {
 		const n = doc.get(resolve(id, where));
 		if (!n) throw new OpError(`${where}: no layer ${id}`);
+		if (doc.pageOf(n.id)?.libraryOf && !linked) throw new OpError(`${where}: ${n.name} is in a linked library; change it in the library's design`);
 		return n;
 	};
 	const modeId = (name: string, where: string): string => {
@@ -359,11 +360,11 @@ export function applyAgentOps(ed: Editor, ops: AgentOp[]): AgentResult {
 			const raw = id.slice(1);
 			const lid = raw.startsWith("$") ? refs.get(raw.slice(1)) : raw;
 			if (lid && doc.get(lid)) return lid;
-			const named = [...doc.nodes.values()].find((n) => n.name.trim().toLowerCase() === raw.toLowerCase());
+			const named = [...doc.nodes.values()].find((n) => n.name.trim().toLowerCase() === raw.toLowerCase() && !doc.pageOf(n.id)?.libraryOf);
 			if (!named) throw new OpError(`no layer ${raw} to scroll to`);
 			return named.id;
 		}
-		const named = [...doc.nodes.values()].find((n) => n.type === "frame" && n.name.trim().toLowerCase() === target.toLowerCase() && doc.get(n.parent)?.type === "page");
+		const named = [...doc.nodes.values()].find((n) => n.type === "frame" && n.name.trim().toLowerCase() === target.toLowerCase() && doc.get(n.parent)?.type === "page" && !doc.get(n.parent)?.libraryOf);
 		if (!named) throw new OpError(`no frame ${target} to go to`);
 		return named.id;
 	};
@@ -373,7 +374,8 @@ export function applyAgentOps(ed: Editor, ops: AgentOp[]): AgentResult {
 		const withVariables = (fn: (n: DNode) => void) => {
 			if (!holder) throw new OpError("the design has no page");
 			tx.mutate(holder.id, (h) => {
-				if (!h.variables?.length) h.variables = [defaultCollection()];
+				// The first set is the design's own; a linked library's are changed in the library.
+				if (!h.variables?.length || h.variables[0].library) h.variables = [defaultCollection(), ...(h.variables ?? [])];
 				fn(h);
 			});
 		};
@@ -455,7 +457,7 @@ export function applyAgentOps(ed: Editor, ops: AgentOp[]): AgentResult {
 					break;
 				}
 				case "create_instance": {
-					const main = node(op.main, where);
+					const main = node(op.main, where, true);
 					if (!main.isComponent) throw new OpError(`${where}: ${main.name} is not a component`);
 					const parent = op.parent ? node(op.parent, where) : ed.page;
 					const inst = createInstance(tx, main.id, parent.id, { x: op.x ?? 0, y: op.y ?? 0 });
@@ -483,6 +485,7 @@ export function applyAgentOps(ed: Editor, ops: AgentOp[]): AgentResult {
 					const id = resolve(op.id, where);
 					const found = findVariable(doc, id);
 					if (!found) throw new OpError(`${where}: no variable ${op.id}`);
+					if (found.collection.library) throw new OpError(`${where}: ${found.variable.name} comes from a linked library; change it in the library's design`);
 					withVariables((h) => {
 						const v = (h.variables ?? []).flatMap((c) => c.variables).find((x) => x.id === id);
 						if (!v) return;

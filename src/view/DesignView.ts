@@ -1,10 +1,11 @@
 import { handleSpot } from "../engine/handle-spot";
 import { cssOf } from "../engine/inspect";
 import { addInteraction } from "../engine/proto-edit";
-import { componentAssets } from "../engine/assets";
 import { DEFAULT_PANEL_WIDTH, PANEL_WIDTH_LIMITS, type ToolbarDock } from "../settings";
 import { FileSystemAdapter, Menu, Notice, Platform, Scope, TFile, TextFileView, WorkspaceLeaf, normalizePath, setIcon, setTooltip } from "obsidian";
+import { instanceRootOf } from "../engine/components";
 import { type Doc, emptyFile } from "../engine/document";
+import { linkOf } from "../engine/libraries";
 import { Camera, Editor, Tool } from "../engine/editor";
 import { exportPdf, exportPng, exportSvg, svgImageData } from "../engine/export";
 import { Point } from "../engine/geometry";
@@ -51,6 +52,7 @@ function agentName(): string {
 import { plainWords } from "../engine/comment-text";
 import type { LastWord } from "../engine/review";
 import { AssetsPanel, COMPONENT_DRAG_TYPE } from "./assets";
+import { Libraries } from "./libraries";
 import { LinkSuggest } from "./link-suggest";
 import { VaultImages, isImageFile, naturalSize, pickImage, saveAttachment } from "./images";
 import { VaultShaders } from "./shaders";
@@ -222,6 +224,10 @@ export class DesignView extends TextFileView {
 			this.renderer?.schedule();
 		});
 		this.editor.images = this.images;
+		this.libraries = new Libraries(this.app, this.editor, () => this.file, { measurer: this.measurer, images: this.images }, () => {
+			this.assets?.refresh();
+			this.panelEls?.tabs.querySelector<HTMLElement>('[data-tab="assets"]')?.toggleClass("has-updates", this.libraries.updateCount > 0);
+		});
 		this.shaders = new VaultShaders(this.app, () => {
 			this.renderer?.cache.clear();
 			this.renderer?.schedule();
@@ -379,6 +385,75 @@ export class DesignView extends TextFileView {
 		this.variablesModal?.close();
 		this.variablesModal = new VariablesModal(this.app, this.editor, at);
 		this.variablesModal.open();
+	}
+
+	/** The designs this one uses as libraries. */
+	readonly libraries: Libraries;
+
+	/** Goes to the selected instance's main component: on its page, or in the library it comes from. */
+	goToMain(): void {
+		const ed = this.editor;
+		const n = ed.doc.get(ed.selection[0]);
+		const main = n && (n.instanceOf ?? instanceRootOf(ed.doc, n.id)?.instanceOf);
+		if (!main) return void new Notice("Select an instance to go to its main component.");
+		if (!this.libraries.openMain(main)) ed.goToMain();
+	}
+
+	/** Goes back to where the last jump started. */
+	goBack(): void {
+		if (!this.editor.goBack()) new Notice("There is nowhere to go back to.");
+		this.canvasEl?.focus({ preventScroll: true });
+	}
+
+	/** Selects every instance of the selected component, or of the selected instance's. */
+	selectInstances(): void {
+		const ed = this.editor;
+		const n = ed.doc.get(ed.selection[0]);
+		const id = n && (n.isComponent || n.isComponentSet ? n.id : n.instanceOf);
+		if (!id) return void new Notice("Select a component or an instance first.");
+		const more = ed.selectInstances(id);
+		if (more === null) new Notice("This component has no instances to select.");
+		else {
+			const here = ed.selection.length;
+			new Notice(`Selected ${here} ${here === 1 ? "instance" : "instances"}${more ? `. ${more} more on other pages` : ""}.`);
+		}
+	}
+
+	/** Takes the selected instance's changes into its main component. */
+	pushToMain(): void {
+		const ed = this.editor;
+		if (!ed.allowEdit()) return;
+		const one = ed.selectedInstances();
+		if (one.length === 1 && linkOf(ed.doc, one[0].instanceOf)) return void new Notice("This component comes from a library. Change it in the library's design.");
+		const name = ed.doc.get(one[0]?.instanceOf)?.name;
+		if (ed.pushToMain()) new Notice(`Updated ${name}. Its other instances follow, except where you changed them.`);
+		else new Notice("Select one instance you have made changes to.");
+	}
+
+	/** Under the mode switch after a jump: a way back to where it started. */
+	private buildBackBar(stage: HTMLElement): void {
+		const bar = stage.createDiv({ cls: "dc-back is-hidden" });
+		const go = bar.createEl("button", { cls: "dc-back-go" });
+		setIcon(go.createSpan({ cls: "dc-back-icon" }), "arrow-left");
+		const label = go.createSpan({ cls: "dc-back-label" });
+		go.addEventListener("click", () => this.goBack());
+		setTooltip(go, "Go back to where you were (⌥⌘←)", { placement: "bottom" });
+		const close = bar.createEl("button", { cls: "dc-back-close", attr: { "aria-label": "Stay here" } });
+		setIcon(close, "x");
+		close.addEventListener("click", () => {
+			this.editor.forgetPlaces();
+			this.canvasEl?.focus({ preventScroll: true });
+		});
+		const update = () => {
+			const to = this.editor.lastPlace;
+			bar.toggleClass("is-hidden", !to);
+			if (!to) return;
+			const ed = this.editor;
+			// Another page goes by its name. An instance is often called what its main component is, which would say nothing here.
+			const name = to.page !== ed.pageId ? ed.doc.must(to.page).name : to.name;
+			label.setText(name === ed.doc.get(ed.selection[0])?.name ? "Back" : `Back to ${name}`);
+		};
+		for (const ev of ["place", "page", "selection"] as const) this.register(this.editor.on(ev, update));
 	}
 
 	/** The look last copied, shared by every open design. The clipboard keeps what it holds. */
@@ -586,10 +661,10 @@ export class DesignView extends TextFileView {
 			if (component) {
 				e.preventDefault();
 				this.toDesign();
-				const main = this.editor.doc.get(component);
+				const main = this.libraries.main(component);
 				// Centre it on the pointer.
 				const p = at && main ? { x: at.x - main.width / 2, y: at.y - main.height / 2 } : at;
-				this.editor.createInstanceOf(component, p);
+				this.libraries.place(component, p);
 				this.canvasEl?.focus();
 				return;
 			}
@@ -750,6 +825,10 @@ export class DesignView extends TextFileView {
 			},
 			exportLayers: (scale, format) => void this.exportLayers(scale, format),
 			openVariables: () => this.openVariables(),
+			goToMain: () => this.goToMain(),
+			swapInstance: () => this.libraries.swap(),
+			pushToMain: () => this.pushToMain(),
+			selectInstances: () => this.selectInstances(),
 			editPath: (id) => {
 				this.interaction?.pen.edit(id);
 				this.canvasEl?.focus({ preventScroll: true });
@@ -790,6 +869,7 @@ export class DesignView extends TextFileView {
 
 		this.buildToolbar(stage);
 		this.buildModeSwitch(stage);
+		this.buildBackBar(stage);
 		this.buildPointBar(stage);
 		this.buildAgentHandle(stage);
 		this.setupDrop(stage);
@@ -881,7 +961,12 @@ export class DesignView extends TextFileView {
 			if (info?.live) return;
 			if ([...this.editor.doc.nodes.values()].some((n) => n.textFrom)) this.noteText.schedule();
 			this.updateDecisions(false);
+			this.libraries.schedule();
 		}));
+		// A library saved, moved or deleted elsewhere: what is new in it shows here, and waits to be taken.
+		this.register(() => this.libraries.dispose());
+		for (const ev of ["modify", "create", "delete"] as const) this.registerEvent(this.app.vault.on(ev as "modify", (f) => void (this.libraries.uses(f.path) && this.libraries.schedule())));
+		this.registerEvent(this.app.vault.on("rename", () => this.libraries.schedule()));
 		this.registerEvent(
 			this.app.vault.on("modify", (file) => {
 				if (file instanceof TFile && isImageFile(file) && this.images.get(file.path)) {
@@ -987,11 +1072,21 @@ export class DesignView extends TextFileView {
 		this.pendingFrame = null;
 		if (!id) return;
 		this.placedCamera = true;
-		const page = this.editor.pageOf(id);
-		if (page) this.editor.showPage(page);
-		this.editor.select([id]);
-		this.editor.zoomToSelection();
+		const go = () => {
+			const page = this.editor.pageOf(id);
+			if (page) this.editor.showPage(page);
+			this.editor.select([id]);
+			this.editor.zoomToSelection();
+		};
+		// A design just opened has nowhere to go back to.
+		if (this.arrived) this.editor.jump(go);
+		else go();
+		this.arrived = true;
 	}
+
+	/** Whether the design open now has been shown somewhere. */
+	private arrived = false;
+	private arriving = 0;
 
 	/** Restores the last camera for this file, or fits the content. */
 	private placeCamera(): void {
@@ -999,6 +1094,9 @@ export class DesignView extends TextFileView {
 		const stage = this.canvasEl?.parentElement;
 		if (!this.file || !stage || !stage.clientWidth || !stage.clientHeight) return;
 		this.placedCamera = true;
+		// The frame to open at, if any, is given just after the file: that isn't a jump.
+		window.clearTimeout(this.arriving);
+		this.arriving = window.setTimeout(() => (this.arrived = true), 500);
 		const saved: Camera | undefined = this.plugin.cameras.get(this.file.path);
 		if (saved) this.editor.setCamera(saved);
 		else this.editor.zoomToFit();
@@ -1049,6 +1147,7 @@ export class DesignView extends TextFileView {
 			if (!this.viewer) this.noteText.schedule();
 			this.updateDecisions();
 			this.comments?.refresh();
+			void this.libraries.refresh();
 		} catch (err) {
 			this.loadError = err instanceof Error ? err.message : String(err);
 			this.contentEl.addClass("is-load-error");
@@ -1056,6 +1155,9 @@ export class DesignView extends TextFileView {
 		}
 		if (clear) {
 			this.placedCamera = false;
+			window.clearTimeout(this.arriving);
+			this.arrived = false;
+			this.editor.forgetPlaces();
 			this.editor.select([]);
 		}
 		if (!this.placedCamera) this.placeCamera();
@@ -1563,18 +1665,15 @@ export class DesignView extends TextFileView {
 
 	/** The design's components, to place one in the middle of the view. */
 	private componentMenu(): PopMenu {
-		const ed = this.editor;
 		const menu = new PopMenu();
-		const all = componentAssets(ed.doc);
+		const all = this.libraries.choices();
 		if (all.length) menu.addHeading("Place an instance");
 		else menu.addItem((i) => i.setTitle("No components yet").setDescription("Select a frame and press ⌥⌘K to make one").setIcon("component").setDisabled(true));
 		for (const c of all.slice(0, 12))
 			menu.addItem((i) =>
-				i.setTitle(c.name).setIcon("component").onClick(() => {
-					const main = ed.doc.get(c.mainId);
-					const mid = ed.screenToWorld(ed.visibleCenter());
+				i.setTitle(c.name).setHint(c.from).setIcon("component").onClick(() => {
 					this.endPlacing();
-					ed.createInstanceOf(c.mainId, main ? { x: mid.x - main.width / 2, y: mid.y - main.height / 2 } : mid, true);
+					this.libraries.placeInView(c.id);
 					this.canvasEl?.focus();
 				}),
 			);
@@ -1773,7 +1872,7 @@ export class DesignView extends TextFileView {
 		this.panelEls = { left, right, title, actions, tabs, bodies: new Map([["layers", layersEl]]), labels: new Map() };
 		this.addPanelTab("layers", "Layers", "layers");
 		const assetsEl = left.createDiv({ cls: "dc-float-body is-hidden" });
-		this.assets = new AssetsPanel(assetsEl, this.editor, { app: this.app, measurer: this.measurer, images: this.images, openVariables: (at) => this.openVariables(at), openDesignSystems: () => this.openDesignSystems() });
+		this.assets = new AssetsPanel(assetsEl, this.editor, { app: this.app, measurer: this.measurer, images: this.images, openVariables: (at) => this.openVariables(at), openDesignSystems: () => this.openDesignSystems(), libraries: this.libraries });
 		this.addPanelTab("assets", "Assets", "shapes", assetsEl);
 		const notesEl = left.createDiv({ cls: "dc-float-body is-hidden" });
 		this.notes = new NotesPanel(notesEl, this.app, this.editor, () => this.file, this, (frame) => this.file && startDecision(this.app, this.file, frame, this.plugin.decisionTemplateFolder()), () => this.plugin.decisionTemplateFolder());
@@ -2422,7 +2521,10 @@ export class DesignView extends TextFileView {
 			if (one?.isComponent) menu.addItem((i) => i.setTitle("Create instance").setIcon("diamond").onClick(() => ed.createInstanceOf(one.id)));
 			if (nodes.length > 1 && nodes.every((n) => n.isComponent)) menu.addItem((i) => i.setTitle("Combine as variants").setIcon("boxes").onClick(() => ed.combineAsVariants()));
 			if (one?.isComponentSet) menu.addItem((i) => i.setTitle("Add variant").setIcon("plus").onClick(() => ed.addVariant(one.id)));
-			if (one && (one.instanceOf || one.sourceId)) menu.addItem((i) => i.setTitle("Go to main component").setIcon("component").onClick(() => ed.goToMain()));
+			if (one && (one.instanceOf || one.sourceId)) menu.addItem((i) => i.setTitle(linkOf(ed.doc, instanceRootOf(ed.doc, one.id)?.instanceOf) ? "Open main component in its library" : "Go to main component").setIcon("component").onClick(() => this.goToMain()));
+			if (ed.selectedInstances().length) menu.addItem((i) => i.setTitle("Swap instance…").setIcon("arrow-left-right").onClick(() => this.libraries.swap()));
+			if (ed.canPush()) menu.addItem((i) => i.setTitle("Push changes to main component").setIcon("arrow-up-from-line").onClick(() => this.pushToMain()));
+			if (one && (one.isComponent || one.isComponentSet || one.instanceOf)) menu.addItem((i) => i.setTitle("Select all instances").setIcon("mouse-pointer-2").onClick(() => this.selectInstances()));
 			if (nodes.some((n) => n.instanceOf || n.sourceId)) menu.addItem((i) => i.setTitle("Reset instance").setIcon("rotate-ccw").onClick(() => ed.resetSelection()));
 			if (nodes.some((n) => n.instanceOf)) menu.addItem((i) => i.setTitle("Detach instance").setHint("⌥⌘B").setIcon("unlink").onClick(() => ed.detachSelection()));
 			if (!nodes.some((n) => n.isComponent || n.instanceOf || n.isComponentSet)) menu.addItem((i) => i.setTitle("Create component").setHint("⌥⌘K").setIcon("component").onClick(() => ed.createComponent()));

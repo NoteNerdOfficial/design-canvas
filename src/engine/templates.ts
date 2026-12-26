@@ -39,7 +39,10 @@ export function copyWithNewIds(file: DesignFile): DesignFile {
 	const ids = new Map<string, string>();
 	let n = 0;
 	const stamp = Date.now().toString(36);
-	for (const id of Object.keys(file.nodes)) ids.set(id, `${stamp}-${(n++).toString(36)}`);
+	// Copies of a library's components keep theirs, which is how they are matched to the library.
+	const copied = new Set(Object.values(file.nodes).filter((x) => x.libraryOf).map((x) => x.id));
+	const linked = (id: string | null | undefined): boolean => !!id && (copied.has(id) || linked(file.nodes[id]?.parent));
+	for (const id of Object.keys(file.nodes)) if (!linked(id)) ids.set(id, `${stamp}-${(n++).toString(36)}`);
 	const map = (id: string | null | undefined) => (id ? ids.get(id) ?? id : id);
 	const nodes: Record<string, DNode> = {};
 	for (const node of Object.values(file.nodes)) {

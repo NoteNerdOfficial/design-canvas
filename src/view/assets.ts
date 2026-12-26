@@ -12,6 +12,7 @@ import { TextMeasurer, fontString, lineHeightOf } from "../engine/text";
 import { textOptionsCss } from "../engine/text-options";
 import { TextStyle, Variable, VariableCollection } from "../engine/types";
 import { collections, distinctValues, modeFor, modeValues, tokenFamilies, TokenFamily } from "../engine/variables";
+import { type ComponentChoice, type Libraries, updatesButton } from "./libraries";
 import { fitBackdrop } from "./thumb-contrast";
 import { modeSwatches, showValue } from "./token-swatch";
 
@@ -25,6 +26,7 @@ export interface AssetsHost {
 	/** Opens the tokens window, at a set or one of its tokens. */
 	openVariables(at?: { set: string; find?: string }): void;
 	openDesignSystems(): void;
+	libraries: Libraries;
 }
 
 /** A card's preview height, in CSS pixels; its width is the card's. */
@@ -37,6 +39,8 @@ export class AssetsPanel {
 	private readonly search: HTMLInputElement;
 	private readonly body: HTMLElement;
 	private signature = "";
+	/** Library components in the list, by the id their previews carry. */
+	private drawn = new Map<string, ComponentChoice>();
 	/** The modes the tokens were last shown in, and which ones the selection used. */
 	private modes = "";
 	private frame = 0;
@@ -97,6 +101,11 @@ export class AssetsPanel {
 		this.body.querySelectorAll<HTMLCanvasElement>("canvas[data-id]").forEach((c) => this.drawThumb(c, c.dataset.id ?? ""));
 	}
 
+	/** Shows the libraries again after something in them changed. */
+	refresh(): void {
+		this.schedule();
+	}
+
 	private schedule(): void {
 		if (!this.visible || this.frame) return;
 		this.frame = window.requestAnimationFrame(() => {
@@ -121,8 +130,10 @@ export class AssetsPanel {
 		const comps = componentAssets(ed.doc).filter((c) => assetMatches(c.name, q));
 		const tokens = tokenAssets(ed.doc).filter((t) => assetMatches(`${t.collection.name} ${t.variable.name}`, q));
 		const styles = sharedStyles(ed.doc).filter((st) => assetMatches(st.name, q));
+		const libs = this.host.libraries.states.map((s) => ({ s, list: this.host.libraries.components(s).filter((c) => assetMatches(c.name, q)) }));
 		this.modes = this.modesInUse();
-		const sig = JSON.stringify([q, AssetsPanel.setId, this.modes, comps, tokens.map((t) => [t.variable.id, t.variable.name, t.variable.values, t.collection.modes]), styles]);
+		this.drawn = new Map(libs.flatMap(({ list }) => list.map((c) => [c.id, c])));
+		const sig = JSON.stringify([q, AssetsPanel.setId, this.modes, comps, tokens.map((t) => [t.variable.id, t.variable.name, t.variable.values, t.collection.modes]), styles, libs.map(({ s, list }) => [s.link.id, s.link.name, s.problem, s.updates.length, list.map((c) => [c.id, c.name, c.variants])])]);
 		if (sig === this.signature) {
 			// Same list: only the previews may need redrawing.
 			this.redrawThumbs();
@@ -170,6 +181,30 @@ export class AssetsPanel {
 			});
 		}
 
+		const libSec = this.section("Libraries", libs.length, (head) => {
+			const add = head.createEl("button", { cls: "dc-asset-edit clickable-icon", attr: { "aria-label": "Link a library" } });
+			setIcon(add, "plus");
+			add.addEventListener("click", () => this.host.libraries.link());
+		});
+		if (!libs.length) libSec.createDiv({ cls: "dc-hint", text: "Link another design to use its components, tokens and styles here." });
+		for (const { s, list } of libs) {
+			const head = libSec.createDiv({ cls: "dc-lib-head" });
+			head.createSpan({ cls: "dc-lib-title", text: s.link.name });
+			head.createSpan({ cls: "dc-grow" });
+			updatesButton(head, s, () => this.host.libraries.review(s.link.id));
+			const more = head.createEl("button", { cls: "dc-asset-edit clickable-icon", attr: { "aria-label": `More for ${s.link.name}` } });
+			setIcon(more, "ellipsis");
+			more.addEventListener("click", (e) => this.host.libraries.menu(s, e));
+			head.addEventListener("contextmenu", (e) => {
+				e.preventDefault();
+				this.host.libraries.menu(s, e);
+			});
+			if (s.problem) libSec.createDiv({ cls: "dc-hint", text: s.problem });
+			if (!list.length && !s.problem) libSec.createDiv({ cls: "dc-hint", text: q ? "No components match." : "This library has no components." });
+			const cards = libSec.createDiv({ cls: "dc-asset-grid" });
+			for (const c of list) this.libraryCard(cards, c);
+		}
+
 		// Drawn once the cards are laid out, at their real size.
 		window.requestAnimationFrame(() => this.redrawThumbs());
 
@@ -185,6 +220,8 @@ export class AssetsPanel {
 				sample.setCssStyles({ fontFamily: st.text.fontFamily, fontWeight: String(st.text.fontWeight) });
 			} else setIcon(row.createSpan({ cls: "dc-token-icon" }), "sparkles");
 			row.createSpan({ cls: "dc-token-name", text: st.name });
+			const lib = st.library && libs.find((l) => l.s.link.id === st.library)?.s.link.name;
+			if (lib) row.createSpan({ cls: "dc-lib-from", text: lib });
 			row.createSpan({ cls: "dc-token-value", text: st.text ? `${st.text.fontFamily} ${st.text.fontSize}` : `${st.effects?.length ?? 0} effect${st.effects?.length === 1 ? "" : "s"}` });
 			const ts = st.text;
 			if (ts) this.peekOnHover(row, () => this.showTypePeek(row, st.name, ts));
@@ -198,7 +235,8 @@ export class AssetsPanel {
 				e.preventDefault();
 				const menu = new PopMenu();
 				menu.addItem((i) => i.setTitle("Select layers using it").setIcon("mouse-pointer-2").onClick(() => ed.select(styleUsers(ed.doc, st.id).filter((n) => ed.doc.pageOf(n.id)?.id === ed.pageId).map((n) => n.id))));
-				if (!ed.canEdit) return menu.showAtMouseEvent(e);
+				// A library's style is changed in the library.
+				if (!ed.canEdit || st.library) return menu.showAtMouseEvent(e);
 				menu.addItem((i) =>
 					i.setTitle("Rename…").setIcon("pencil").onClick(() => {
 						void promptName(this.host.app, "Rename style", st.name, "Rename").then((name) => name && renameStyle(ed, st.id, name));
@@ -229,7 +267,7 @@ export class AssetsPanel {
 			for (const c of sets) {
 				const found = tokens.filter((t) => t.collection.id === c.id);
 				if (!found.length) continue;
-				if (sets.length > 1) tokSec.createDiv({ cls: "dc-asset-group", text: c.name });
+				if (sets.length > 1) tokSec.createDiv({ cls: "dc-asset-group", text: this.setName(c) });
 				for (const t of found) this.tokenRow(tokSec, c, t.variable);
 			}
 			return;
@@ -238,7 +276,7 @@ export class AssetsPanel {
 		if (sets.length > 1) {
 			const pick = dropdown(
 				tokSec,
-				sets.map((c) => ({ value: c.id, label: c.name, hint: String(c.variables.length) })),
+				sets.map((c) => ({ value: c.id, label: this.setName(c), hint: String(c.variables.length) })),
 				(id) => {
 					AssetsPanel.setId = id;
 					this.render();
@@ -249,6 +287,45 @@ export class AssetsPanel {
 		}
 		const list = tokSec.createDiv({ cls: "dc-families" });
 		for (const f of tokenFamilies(set.variables)) this.familyRow(list, set, f);
+	}
+
+	/** A token set's name, with the library it is from. */
+	private setName(c: VariableCollection): string {
+		const lib = c.library && this.host.libraries.states.find((s) => s.link.id === c.library)?.link.name;
+		return lib ? `${c.name} · ${lib}` : c.name;
+	}
+
+	/** A library's component: drag or double-click to place it. */
+	private libraryCard(grid: HTMLElement, c: ComponentChoice): void {
+		const ed = this.editor;
+		const libs = this.host.libraries;
+		const item = grid.createDiv({ cls: "dc-asset-card", attr: { draggable: "true", "aria-label": `${c.name}, from ${c.from}` } });
+		const canvas = item.createEl("canvas", { cls: "dc-asset-thumb" });
+		canvas.dataset.id = c.id;
+		const label = item.createDiv({ cls: "dc-asset-name" });
+		label.createSpan({ text: c.name });
+		if (c.variants) label.createSpan({ cls: "dc-asset-count", text: `${c.variants}` });
+		item.title = `${c.name}${c.variants ? ` (${c.variants} variants)` : ""}\nDrag onto the canvas, or double-click, to place an instance.`;
+		this.peekOnHover(item, () => this.showPeek(item, c.id, c.name));
+		item.addEventListener("dblclick", () => {
+			this.hidePeek();
+			if (ed.allowEdit()) libs.placeInView(c.id);
+		});
+		item.addEventListener("dragstart", (e) => {
+			this.hidePeek();
+			if (!ed.allowEdit()) return e.preventDefault();
+			e.dataTransfer?.setData(COMPONENT_DRAG_TYPE, c.id);
+			if (e.dataTransfer) e.dataTransfer.effectAllowed = "copy";
+		});
+		item.addEventListener("contextmenu", (e) => {
+			e.preventDefault();
+			this.hidePeek();
+			const s = libs.states.find((x) => x.link.name === c.from && libs.components(x).some((y) => y.id === c.id));
+			const menu = new PopMenu();
+			menu.addItem((i) => i.setTitle("Place an instance").setIcon("diamond").onClick(() => ed.allowEdit() && libs.placeInView(c.id)));
+			if (s) menu.addItem((i) => i.setTitle(`Open in ${s.link.name}`).setIcon("arrow-up-right").onClick(() => libs.open(s.link, c.id)));
+			menu.showAtMouseEvent(e);
+		});
 	}
 
 	/** Makes the selection a component, or says what to select first. */
@@ -416,13 +493,16 @@ export class AssetsPanel {
 		const h = canvas.clientHeight || THUMB;
 		canvas.width = Math.round(w * dpr);
 		canvas.height = Math.round(h * dpr);
-		drawThumbnail(canvas, this.editor.doc, id, this.host.measurer, this.host.images, 8 * dpr, this.editor.shaders);
+		const lib = this.drawn.get(id);
+		drawThumbnail(canvas, lib?.doc ?? this.editor.doc, lib?.drawId ?? id, this.host.measurer, this.host.images, 8 * dpr, this.editor.shaders);
 		fitBackdrop(canvas);
 	}
 
 	/** A larger picture of a component beside the panel, with its name and size. */
 	private showPeek(card: HTMLElement, id: string, name: string): void {
-		const main = this.editor.doc.get(id);
+		const lib = this.drawn.get(id);
+		const from = lib?.doc ?? this.editor.doc;
+		const main = from.get(lib?.drawId ?? id);
 		if (!main || !card.isConnected) return;
 		this.peekEl?.remove();
 		const doc = card.doc;
@@ -436,7 +516,7 @@ export class AssetsPanel {
 		const dpr = window.devicePixelRatio || 1;
 		canvas.width = Math.round(w * dpr);
 		canvas.height = Math.round(h * dpr);
-		drawThumbnail(canvas, this.editor.doc, id, this.host.measurer, this.host.images, 12 * dpr, this.editor.shaders);
+		drawThumbnail(canvas, from, main.id, this.host.measurer, this.host.images, 12 * dpr, this.editor.shaders);
 		fitBackdrop(canvas);
 		const meta = peek.createDiv({ cls: "dc-asset-peek-meta" });
 		meta.createSpan({ cls: "dc-asset-peek-name", text: name });
@@ -511,10 +591,12 @@ export class AssetsPanel {
 		const ed = this.editor;
 		const page = ed.pageOf(id);
 		if (!page) return;
-		ed.showPage(page);
-		ed.select([id]);
-		const box = ed.selectionBounds();
-		if (box) ed.zoomToRect(box, 96, 2);
+		ed.jump(() => {
+			ed.showPage(page);
+			ed.select([id]);
+			const box = ed.selectionBounds();
+			if (box) ed.zoomToRect(box, 96, 2);
+		});
 	}
 
 	/** Binds the selection's fill (text colour for text) to a colour token. */

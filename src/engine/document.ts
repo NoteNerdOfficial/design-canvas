@@ -171,6 +171,7 @@ export class Doc {
 			n.children.forEach(visit);
 		};
 		this.pages.forEach(visit);
+		for (const n of this.nodes.values()) if (n.type === "page" && n.libraryOf) visit(n.id);
 		return { format: "design-canvas", version: 1, pages: [...this.pages], nodes };
 	}
 
@@ -329,6 +330,26 @@ export class Transaction {
 		this.doc.pages = [...this.doc.pages];
 		this.doc.pages.splice(Math.max(0, Math.min(index, this.doc.pages.length)), 0, page.id);
 		return page;
+	}
+
+	/** Adds a page that isn't in the page list, to keep a library's components on. */
+	addHolder(page: DNode): DNode {
+		this.touch(page.id);
+		page.parent = null;
+		this.doc.nodes.set(page.id, page);
+		return page;
+	}
+
+	/** Takes such a page away with everything on it, or lists it as a page of its own. */
+	releaseHolder(id: string, keep: boolean): void {
+		const n = this.doc.get(id);
+		if (!n?.libraryOf) return;
+		if (!keep) for (const c of [...n.children]) this.remove(c);
+		this.touch(id);
+		if (keep) {
+			delete n.libraryOf;
+			this.doc.pages = [...this.doc.pages, id];
+		} else this.doc.nodes.delete(id);
 	}
 
 	/** Removes a page and everything on it; the last page stays. */

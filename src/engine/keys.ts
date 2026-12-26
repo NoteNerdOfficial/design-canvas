@@ -113,6 +113,8 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 			interaction.pen.finish();
 			interaction.releaseDrag();
 		}
+		// With nowhere to go back to in the design, the key is left to the app, which goes back a file.
+		if (code === "ArrowLeft" && e.altKey && !e.shiftKey && editor.lastPlace) return run(() => void editor.goBack());
 		if (key === "z" && !e.shiftKey) return run(() => editor.undo());
 		if ((key === "z" && e.shiftKey) || key === "y") return run(() => editor.redo());
 		if (code === "KeyC" && e.altKey && !e.shiftKey && host.copyProperties) return run(() => host.copyProperties?.());

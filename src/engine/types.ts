@@ -330,6 +330,18 @@ export interface SharedStyle {
 	kind: "text" | "effect";
 	text?: TextStyle;
 	effects?: Effect[];
+	/** The linked library it comes from, which is where it is changed. */
+	library?: string;
+}
+
+/** A design this one takes components, tokens and styles from. */
+export interface LibraryLink {
+	id: string;
+	/** Vault path of the library's design. */
+	path: string;
+	name: string;
+	/** What was taken, by its id in the library, with a fingerprint of it as it was then: a difference is an update. */
+	seen: Record<string, string>;
 }
 
 export interface DNode {
@@ -381,6 +393,12 @@ export interface DNode {
 	sourceId?: string;
 	/** Nodes in an instance: properties changed here, which the main no longer updates. */
 	overrides?: string[];
+	/** Layers in a main component: what its instances can set from the panel, by the name shown there. */
+	exposes?: { text?: string; visible?: string };
+	/** Pages only (the first page): the designs whose components, tokens and styles this one uses. */
+	libraries?: LibraryLink[];
+	/** A page outside the page list: it holds this design's copies of a library's components. */
+	libraryOf?: string;
 	/** Pages only (the first page): the file's variables. */
 	variables?: VariableCollection[];
 	/** Property paths (like "fills.0.color") that take their value from a variable id. */
@@ -454,6 +472,8 @@ export interface VariableCollection {
 	name: string;
 	modes: VariableMode[];
 	variables: Variable[];
+	/** The linked library it comes from, which is where it is changed. */
+	library?: string;
 }
 
 export interface DesignFile {

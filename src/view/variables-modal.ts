@@ -1,3 +1,4 @@
+import { findLink } from "../engine/libraries";
 import { emptyState } from "./empty-state";
 import { App, Modal, setIcon, setTooltip } from "obsidian";
 import { Editor } from "../engine/editor";
@@ -90,12 +91,17 @@ export class VariablesModal extends Modal {
 			const b = side.createEl("button", { cls: "dc-tokens-nav" });
 			if (col === c) b.addClass("is-active");
 			b.createSpan({ cls: "dc-tokens-nav-name", text: col.name });
+			if (col.library) setIcon(b.createSpan({ cls: "dc-lib-mark", attr: { "aria-label": "From a library" } }), "library");
 			b.createSpan({ cls: "dc-tokens-nav-count", text: String(col.variables.length) });
 			b.addEventListener("click", () => {
 				VariablesModal.collectionId = col.id;
 				VariablesModal.group = null;
 				this.render();
 			});
+			if (col.library) {
+				setTooltip(b, `From ${findLink(ed.doc, col.library)?.name ?? "a library"}`);
+				continue;
+			}
 			// Double-click to rename.
 			b.addEventListener("dblclick", () => {
 				const input = createEl("input", { type: "text", cls: "dc-tokens-rename", value: col.name });
@@ -169,7 +175,14 @@ export class VariablesModal extends Modal {
 			// Inside a slash group, new tokens go in it.
 			const g = VariablesModal.group;
 			const inGroup = g && c?.variables.some((v) => v.name.startsWith(`${g}/`)) ? `${g}/` : undefined;
-			b.addEventListener("click", () => ed.addVariable(type, inGroup, c?.id));
+			b.addEventListener("click", () => {
+				if (!c?.library) return void ed.addVariable(type, inGroup, c?.id);
+				// A library's set can't be added to: the token goes in the design's own.
+				ed.addVariable(type);
+				VariablesModal.collectionId = collections(ed.doc)[0].id;
+				VariablesModal.group = null;
+				this.render();
+			});
 		};
 		add("color", "Colour");
 		add("number", "Number");
@@ -185,8 +198,12 @@ export class VariablesModal extends Modal {
 		let groups = variableGroups(visible);
 		if (VariablesModal.group !== null) groups = groups.filter((g) => g.name === VariablesModal.group);
 
+		if (c.library) main.createDiv({ cls: "dc-hint dc-tokens-linked", text: `These come from ${findLink(ed.doc, c.library)?.name ?? "a library"}. Change them in the library's design, then take the update from Assets.` });
 		const scroll = main.createDiv({ cls: "dc-tokens-scroll" });
 		const table = scroll.createEl("table", { cls: "dc-tokens-table" });
+		// Shown to look up, not to change.
+		table.inert = !!c.library;
+		table.toggleClass("is-linked", !!c.library);
 		const head = table.createEl("thead").createEl("tr");
 		head.createEl("th", { cls: "dc-tokens-th-name", text: "Name" });
 		for (const m of c.modes) {

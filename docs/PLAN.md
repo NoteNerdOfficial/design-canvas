@@ -116,6 +116,10 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Inspect for developers: read-only facts with tokens, own CSS, hover distances
 - [x] Image crop, paste to replace, page map
 - [x] Copy and paste properties (⌥⌘C, ⌥⌘V), to any number of layers
+- [x] Going back after a jump (⌥⌘←): page, view and selection
+- [x] Instances: swap, push changes to the main component, select all
+- [x] Component properties: words, and whether a layer shows
+- [x] Linked libraries: components, tokens and styles from another design, copied in, with updates to review and take
 - [x] Comments as notes
 - [x] Visual history and compare
 - [x] Review: agents, people and all in one list, one comment tool, pins that say whose turn it is, hand a comment to an agent

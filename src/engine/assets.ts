@@ -17,12 +17,13 @@ export interface TokenAsset {
 	variable: Variable;
 }
 
-/** Components in the design, one entry per component set, sorted by name. */
-export function componentAssets(doc: Doc): ComponentAsset[] {
+/** Components in the design, one entry per component set, sorted by name; or, given a link, its copies of that library's components. */
+export function componentAssets(doc: Doc, linkId?: string): ComponentAsset[] {
 	const out: ComponentAsset[] = [];
 	for (const n of doc.nodes.values()) {
 		const page = doc.pageOf(n.id);
-		if (!page) continue;
+		// Copies of a library's components are listed with the library.
+		if (!page || page.libraryOf !== linkId) continue;
 		if (n.isComponentSet) {
 			const variants = n.children.filter((c) => doc.get(c)?.isComponent);
 			if (variants.length) out.push({ id: n.id, name: n.name, mainId: variants[0], variants: variants.length, pageId: page.id });
