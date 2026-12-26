@@ -16,10 +16,12 @@ import {
 } from "./geometry";
 import { Guide, Measure } from "./snap";
 import { copyLayer, restoreLayer } from "./history";
+import { canKeepAspect, keepsAspect, scaleKeepingAspect } from "./aspect";
 import { type Axis, gapMoves, gapOf, spacedGroups } from "./gaps";
 import { type ComponentProperty, type PropertyKind, componentOf, createInstance, detachInstance, findVariant, instanceRootOf, isTopInstance, keepOrder, parseVariant, pushOverrides, resetInstance, settleComponents, swapInstance, syncInstance, variantName, variantProperties, variantWord, wouldNest } from "./components";
 import { applyConstraints } from "./constraints";
-import { applyVariables, unbindEdited, collections, defaultCollection, findVariable, variableHolder } from "./variables";
+import { applyVariables, unbindEdited, collections, defaultCollection, findVariable, resolveVariable, setPath, variableHolder } from "./variables";
+import { type ColorUse, canBind, leadingUses } from "./selection-colors";
 import { ImageSource } from "./images";
 import { ShaderSource } from "./shader";
 import type { SwapDrag } from "./swap";
@@ -1592,6 +1594,31 @@ export class Editor {
 		});
 	}
 
+	/** Gives colours in the selection another colour, or a variable to follow; a null variable keeps the colour and lets go. */
+	recolor(uses: ColorUse[], to: { color: string } | { variable: string | null }, key?: string): void {
+		const list = leadingUses(this.doc, uses);
+		if (!list.length) return;
+		this.transact(
+			"Selection colour",
+			(tx) => {
+				for (const { id, path } of list) {
+					const variable = "variable" in to ? to.variable : null;
+					// What can't follow a variable takes its colour.
+					const color = "color" in to ? to.color : variable && !canBind(path) ? resolveVariable(this.doc, id, variable) : undefined;
+					tx.mutate(id, (n) => {
+						const { [path]: _, ...rest } = n.bindings ?? {};
+						if (variable && canBind(path)) n.bindings = { ...rest, [path]: variable };
+						else if (Object.keys(rest).length) n.bindings = rest;
+						else delete n.bindings;
+						if (color !== undefined) setPath(n, path, color);
+					});
+					this.markEdited(id);
+				}
+			},
+			key,
+		);
+	}
+
 	/** Picks the mode a frame or page shows a set of variables in; null goes back to inheriting. The set is the mode's, or the first. */
 	setMode(ids: string[], modeId: string | null, collectionId?: string): void {
 		const all = collections(this.doc);
@@ -2274,11 +2301,25 @@ export class Editor {
 		this.updateNodes([id], (n) => (n.name = trimmed), undefined, "Rename");
 	}
 
+	/** Locks these layers' proportions, or frees them. */
+	setAspectLock(ids: string[], on: boolean): void {
+		this.updateNodes(ids, (n) => {
+			if (on && canKeepAspect(n)) n.lockAspect = true;
+			else delete n.lockAspect;
+		}, undefined, on ? "Lock proportions" : "Unlock proportions");
+	}
+
 	/** Sets the size of a node from the properties panel, keeping text modes sensible. */
 	resizeTo(ids: string[], width: number | null, height: number | null, coalesceKey?: string): void {
 		this.updateNodes(
 			ids,
 			(n) => {
+				if (keepsAspect(n) && (width === null) !== (height === null)) {
+					const k = scaleKeepingAspect(n.width, n.height, width !== null ? width / n.width : (height as number) / n.height);
+					n.width *= k;
+					n.height *= k;
+					return;
+				}
 				if (width !== null) n.width = Math.max(n.type === "line" ? 0 : 1, width);
 				if (height !== null && n.type !== "line") n.height = Math.max(1, height);
 				if (n.type === "text") {

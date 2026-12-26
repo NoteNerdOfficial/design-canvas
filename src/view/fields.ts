@@ -1,3 +1,4 @@
+import type { Floater } from "./floater";
 import { setIcon, setTooltip } from "obsidian";
 import { Editor } from "../engine/editor";
 import { ColorPickerOptions, openColorPicker } from "./color-picker";
@@ -185,6 +186,8 @@ export interface ColorFieldOptions {
 	open?: (swatch: HTMLElement) => void;
 	/** Accessible name of the swatch. */
 	label?: string;
+	/** The colour picker was opened. */
+	opened?: (picker: Floater) => void;
 }
 
 /** Colours every picker offers as swatches; set by the panel for the open design. */
@@ -226,6 +229,7 @@ export function colorField(parent: HTMLElement, o: ColorFieldOptions): Field {
 			swatches: colorFieldDefaults.swatches,
 		});
 		picker.floater.onClosed(() => swatch.removeClass("is-open"));
+		o.opened?.(picker.floater);
 	});
 	const commit = () => {
 		const c = parseHex(hex.value);

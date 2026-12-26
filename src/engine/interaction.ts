@@ -1,3 +1,4 @@
+import { keepsAspect, scaleKeepingAspect } from "./aspect";
 import { canEditAsPath } from "./path-edit";
 import { makeNode } from "./document";
 import { Editor, Tool, selects, toolLayerType } from "./editor";
@@ -628,7 +629,8 @@ export class Interaction {
 		const alt = e.altKey;
 		// Scaling keeps proportions.
 		const scaling = !!this.scaleFrom;
-		const shift = e.shiftKey || scaling;
+		const kept = !scaling && (d.single ? [d.single] : (d.multi?.items ?? [])).some((it) => keepsAspect(ed.doc.must(it.id)));
+		const shift = e.shiftKey || scaling || kept;
 		const fit = (w0: number, h0: number, dl: Point) => {
 			let W = hx !== 0 ? w0 + hx * dl.x * (alt ? 2 : 1) : w0;
 			let H = hy !== 0 ? h0 + hy * dl.y * (alt ? 2 : 1) : h0;
@@ -649,7 +651,14 @@ export class Interaction {
 				const { id, s, world: m, aligned } = d.single;
 				const dl = applyVector(invert(m), { x: world.x - d.start.x, y: world.y - d.start.y });
 				let { W, H } = fit(s.w, s.h, dl);
-				if (aligned && ed.snapStep) {
+				if (kept) {
+					// Only the side that is dragged lands on the grid: rounding both would bend the proportions.
+					const across = hx !== 0;
+					const to = across ? W : H;
+					const k = scaleKeepingAspect(s.w, s.h, (aligned && ed.snapStep ? Math.max(ed.snapStep, ed.snapValue(to)) : to) / (across ? s.w : s.h));
+					W = s.w * k;
+					H = s.h * k;
+				} else if (aligned && ed.snapStep) {
 					W = Math.max(ed.snapStep, ed.snapValue(W));
 					H = Math.max(ed.snapStep, ed.snapValue(H));
 				}

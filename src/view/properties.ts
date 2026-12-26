@@ -7,7 +7,9 @@ import { type CodeFormat, slug } from "../engine/code";
 import { Editor, type EditorMode, ViewOptions } from "../engine/editor";
 import { type ComponentProperty, type PropertyKind, canSet, componentOf, componentProperties, instanceRootOf, isTopInstance, parseVariant, sameInVariants, variantProperties, variantsClash } from "../engine/components";
 import type { Doc } from "../engine/document";
+import { canKeepAspect } from "../engine/aspect";
 import { linkOf } from "../engine/libraries";
+import { type SelectionColor, selectionColors } from "../engine/selection-colors";
 import type { VariableCollection } from "../engine/types";
 import { collections, distinctValues, findVariable, getPath, modeFor, modeValues, variableLeaf } from "../engine/variables";
 import { openVariablePicker } from "./variable-picker";
@@ -480,6 +482,7 @@ export class PropertiesPanel {
 			collections(this.editor.doc).map((c) => [c.id, c.name, c.modes, !!c.variables.length]),
 			this.editor.swapBlocked(),
 			nodes.length > 1 ? Object.keys(this.editor.selectionGaps()) : null,
+			this.colorsSignature(nodes),
 			nodes.map((n) => [n.id, n.type, n.fills.map((f) => (f.type === "gradient" ? [f.kind, f.stops.length] : f.type === "shader" ? [f.shader, f.colors.length, this.editor.shaders?.get(f.shader)?.length ?? -1] : f.type === "image" ? [f.type, f.mode] : f.type)), n.layout?.direction, n.booleanOp ?? null, !!n.isMask, n.strokes.map((st) => st.style ?? "solid"), n.effects.map((e) => e.type), n.parent, !!n.layout, hasLayout(this.editor.doc.get(n.parent)), !!n.isComponent, !!n.isComponentSet, n.instanceOf, n.sourceId, this.componentSignature(n)]),
 		]);
 	}
@@ -652,6 +655,7 @@ export class PropertiesPanel {
 		if (nodes.every((n) => (n.type !== "group" || n.booleanOp) && n.type !== "line")) this.renderFills(nodes);
 		if (nodes.every((n) => (n.type !== "group" || n.booleanOp) && n.type !== "icon")) this.renderStrokes(nodes);
 		this.renderEffects(nodes);
+		this.renderSelectionColors(nodes);
 		this.renderExport(nodes);
 	}
 
@@ -971,10 +975,26 @@ export class PropertiesPanel {
 		const ed = this.editor;
 		const ids = () => this.ids();
 		body.createDiv({ cls: "dc-sub-label", text: "Dimensions" });
-		const grid = body.createDiv({ cls: "dc-grid2" });
+		const lockable = nodes.every(canKeepAspect);
+		const grid = body.createDiv({ cls: `dc-grid2${lockable ? " dc-dims" : ""}` });
 		this.add(numberField(grid, ed, { label: "W", min: 0, get: () => common(this.nodes(), (n) => n.width), set: (v) => ed.resizeTo(ids(), v, null, "w") }));
 		if (!nodes.every((n) => n.type === "line")) {
 			this.add(numberField(grid, ed, { label: "H", min: 1, get: () => common(this.nodes(), (n) => n.height), set: (v) => ed.resizeTo(ids(), null, v, "h") }));
+		}
+		if (lockable) {
+			const locked = () => this.nodes().every((n) => !!n.lockAspect);
+			const b = iconButton(grid, "unlink-2", "Lock aspect ratio", () => ed.setAspectLock(ids(), !locked()), "dc-aspect");
+			this.add({
+				el: b,
+				update: () => {
+					const on = locked();
+					const tip = on ? "Unlock aspect ratio" : "Lock aspect ratio";
+					setIcon(b, on ? "link-2" : "unlink-2");
+					b.toggleClass("is-active", on);
+					b.setAttrs({ "aria-label": tip, "aria-pressed": String(on) });
+					setTooltip(b, tip);
+				},
+			}).update();
 		}
 		const parentLayout = nodes.every((n) => hasLayout(ed.doc.get(n.parent)) && !n.absolute);
 		const canHug = nodes.every((n) => hasLayout(n) || n.type === "text");
@@ -1343,6 +1363,20 @@ export class PropertiesPanel {
 	 */
 	private bindButton(row: HTMLElement, path: string, type: VariableType): void {
 		const ed = this.editor;
+		this.variableControl(row, type, {
+			bound: () => ed.boundVariable(this.ids(), path),
+			bind: (id) => ed.bindVariable(this.ids(), path, id),
+			layer: () => this.nodes()[0],
+			value: () => {
+				const first = this.nodes()[0];
+				return first ? getPath(first, path) : undefined;
+			},
+		});
+	}
+
+	/** The variable control for anything that can follow one. */
+	private variableControl(row: HTMLElement, type: VariableType, on: { bound: () => string | null; bind: (id: string | null) => void; layer: () => DNode | undefined; value: () => unknown }): void {
+		const ed = this.editor;
 		const fields = row.querySelectorAll<HTMLElement>(type === "color" ? ".dc-color" : ".dc-num");
 		const host = fields[fields.length - 1] ?? row;
 		host.addClass("dc-bindable-field");
@@ -1353,25 +1387,25 @@ export class PropertiesPanel {
 		else host.appendChild(name);
 		const b = host.createEl("button", { cls: "dc-bind" });
 		const bound = () => {
-			const id = ed.boundVariable(this.ids(), path);
+			const id = on.bound();
 			return id ? findVariable(ed.doc, id)?.variable ?? null : null;
 		};
 		const open = () => {
 			const cur = bound();
-			const first = this.nodes()[0];
+			const first = on.layer();
 			openVariablePicker(host, {
 				collections: collections(ed.doc),
 				type,
 				current: cur?.id ?? null,
 				modeOf: (c) => (first ? modeFor(ed.doc, first.id, c) : c.modes[0]?.id ?? ""),
-				pick: (id) => ed.bindVariable(this.ids(), path, id),
-				detach: () => ed.bindVariable(this.ids(), path, null),
+				pick: (id) => on.bind(id),
+				detach: () => on.bind(null),
 				create: () => {
-					const value = first ? getPath(first, path) : undefined;
+					const value = on.value();
 					const id = ed.addVariable(type);
 					const col = collections(ed.doc)[0];
 					if (value !== undefined) for (const m of col.modes) ed.setVariableValue(id, m.id, value as string | number);
-					ed.bindVariable(this.ids(), path, id);
+					on.bind(id);
 				},
 				edit: () => this.host.openVariables(),
 			});
@@ -1456,7 +1490,7 @@ export class PropertiesPanel {
 			iconButton(a, "mouse-pointer-2", "Select all instances", () => this.host.selectInstances());
 			if (variant) iconButton(a, "boxes", "Go to the component set", () => ed.select([owner.id]));
 			iconButton(a, "diamond-plus", set ? "Add variant" : "Add variant, such as Small or Hover", () => ed.addVariant(one.id));
-			const config = iconButton(a, "sliders-vertical", "Component configuration", () => this.toggleWindow(config, () => openConfiguration(config, ed, this.host, owner.id)));
+			const config = iconButton(a, "dc-sliders", "Component configuration", () => this.toggleWindow(config, () => openConfiguration(config, ed, this.host, owner.id)));
 			config.dataset.window = configKey(owner.id);
 		});
 		this.describeRow(body, owner.id, () => this.rowOf(configKey(owner.id))?.click());
@@ -1572,7 +1606,7 @@ export class PropertiesPanel {
 		const words = row.createSpan({ cls: "dc-prop-line-value" });
 		this.add({ el: row, update: () => words.setText(value()) }).update();
 		row.addEventListener("click", () => this.toggleWindow(row, () => open(row)));
-		iconButton(line, "sliders-vertical", "Edit property", () => row.click(), "dc-prop-line-edit");
+		iconButton(line, "dc-sliders", "Edit property", () => row.click(), "dc-prop-line-edit");
 		if (remove) iconButton(line, "minus", "Delete property", () => this.editor.allowEdit() && remove(), "dc-prop-line-delete");
 	}
 
@@ -2647,7 +2681,7 @@ export class PropertiesPanel {
 			),
 		);
 		let type: TypePanel | null = null;
-		const more = iconButton(align, "sliders-vertical", "Type settings", () => {
+		const more = iconButton(align, "dc-sliders", "Type settings", () => {
 			if (type?.floater.isOpen) return type.floater.close();
 			more.addClass("is-open");
 			type = new TypePanel(more, {
@@ -2756,6 +2790,76 @@ export class PropertiesPanel {
 			this.add(numberField(paint, ed, { label: "", tooltip: "Fill opacity", suffix: "%", scale: 100, min: 0, max: 1, precision: 0, get: () => common(this.nodes(), (n) => n.fills[i]?.opacity ?? null), set: (v) => this.edit((n) => n.fills[i] && (n.fills[i].opacity = v), `fill-op-${i}`) })).el.addClass("dc-paint-opacity");
 			this.visibilityToggle(row, () => common(this.nodes(), (n) => n.fills[i]?.visible ?? true), (v) => this.edit((n) => n.fills[i] && (n.fills[i].visible = v), `fill-vis-${i}`));
 			iconButton(row, "minus", "Remove fill", () => this.edit((n) => n.fills.splice(i, 1), "remove-fill"));
+		}
+	}
+
+	/** Every colour of the selection was asked for, rather than the first few. */
+	private allColors = false;
+	/** What the panel was drawn for when a selection colour's picker opened: it stays as it is until that closes. */
+	private colorsHeld: string | null = null;
+	private colorVisit = 0;
+
+	/** The colours worth listing: more than the Fill and Stroke sections already show for a layer on its own. */
+	private colorsShown(nodes: DNode[]): SelectionColor[] {
+		if (nodes.length < 2 && !nodes[0]?.children.length) return [];
+		const own = new Set(nodes.map((n) => n.id));
+		const all = selectionColors(this.editor.doc, [...own]);
+		return all.length > 1 || all.some((c) => c.uses.some((u) => !own.has(u.id))) ? all : [];
+	}
+
+	private colorsSignature(nodes: DNode[]): string {
+		return this.colorsHeld ?? this.colorsShown(nodes).map((c) => `${c.key} ${c.uses.length}`).join();
+	}
+
+	/** Every colour in the selection, to change wherever it is used. */
+	private renderSelectionColors(nodes: DNode[]): void {
+		const ed = this.editor;
+		const all = this.colorsShown(nodes);
+		if (!all.length) return;
+		const body = this.section("Selection colours");
+		const few = 8;
+		for (const c of this.allColors ? all : all.slice(0, few)) {
+			const row = body.createDiv({ cls: "dc-paint-row dc-selection-color" });
+			const paint = row.createDiv({ cls: "dc-paint-field dc-grow" });
+			// The places it is in now: they stay together while the colour is dragged over one another row has.
+			const first = c.uses[0];
+			const now = () => {
+				const n = ed.doc.get(first.id);
+				const v = n && getPath(n, first.path);
+				return typeof v === "string" ? v : null;
+			};
+			let visit = "";
+			this.add(
+				colorField(paint, {
+					get: now,
+					set: (color) => ed.recolor(c.uses, { color }, visit || undefined),
+					label: "Change this colour everywhere in the selection",
+					opened: (picker) => {
+						visit = `selection-color-${++this.colorVisit}`;
+						this.colorsHeld = this.colorsSignature(this.nodes());
+						picker.onClosed(() => {
+							visit = "";
+							this.colorsHeld = null;
+							this.schedule();
+						});
+					},
+				}),
+			);
+			this.variableControl(paint, "color", {
+				bound: () => ed.doc.get(first.id)?.bindings?.[first.path] ?? null,
+				bind: (variable) => ed.recolor(c.uses, { variable }),
+				layer: () => ed.doc.get(first.id),
+				value: now,
+			});
+			const layers = [...new Set(c.uses.map((u) => u.id))];
+			iconButton(row, "locate", `Select the ${layers.length === 1 ? "layer" : `${layers.length} layers`} with this colour`, () => ed.select(layers));
+		}
+		if (all.length > few) {
+			const more = body.createEl("button", { cls: "dc-btn dc-wide", text: this.allColors ? "Show fewer" : `Show all ${all.length} colours` });
+			more.addEventListener("click", () => {
+				this.allColors = !this.allColors;
+				this.render();
+			});
 		}
 	}
 

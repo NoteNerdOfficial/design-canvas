@@ -370,6 +370,8 @@ export interface DNode {
 	effects: Effect[];
 	cornerRadius: number;
 	clipsContent?: boolean;
+	/** Resizing one side by hand changes the other with it. */
+	lockAspect?: boolean;
 	text?: string;
 	textStyle?: TextStyle;
 	textResize?: TextResize;

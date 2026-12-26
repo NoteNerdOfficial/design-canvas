@@ -43,7 +43,7 @@ To bring in a drawing or a design from another app, read guide with topic "conve
 
 To build the design in code, read guide topic "code", then call get_handoff on the frame: it returns the picture, notes, tokens, components and reference code in one go. get_code returns just the HTML or JSX with CSS.
 
-props: name, x, y, width, height, rotation, opacity (0-1), visible, cornerRadius, cornerRadii ([top-left, top-right, bottom-right, bottom-left] or null), clipsContent,
+props: name, x, y, width, height, rotation, opacity (0-1), visible, cornerRadius, cornerRadii ([top-left, top-right, bottom-right, bottom-left] or null), clipsContent, lockAspect (true keeps the proportions when a person resizes it),
 ellipse arcs: arcStart (degrees from 3 o'clock, clockwise), arcSweep (360 is a whole ellipse), arcInner (0-1, the hole's size: rings and donut charts),
 fill ("#rrggbb" shorthand) or fills, bottom paint first: solid {"type":"solid","color":"#rrggbb","opacity":1}; gradient {"type":"gradient","kind":"linear"|"radial"|"angular","angle":180,"stops":[{"offset":0,"color":"#7c5cff"},{"offset":1,"color":"#22d3ee","opacity":0.5}]} (angle in degrees: 0 runs upward, 90 to the right, 180 downward; angular starts its sweep there); image {"type":"image","path":"vault/path.png","mode":"fill"|"fit"}; shader {"type":"shader","shader":"mesh","colors":["#..",...up to 4],"params":{"speed":0.5,"seed":0,...},"play":"loop"|"once"} (read guide topic "shaders"),
 stroke ({"color":"#rrggbb","width":1}) or strokes,

@@ -1,4 +1,4 @@
-import { setIcon } from "obsidian";
+import { setIcon, setTooltip } from "obsidian";
 import type { Variable, VariableCollection, VariableType } from "../engine/types";
 import { variableGroups, variableLeaf, variableMatches } from "../engine/variables";
 import { formatNumber } from "./fields";
@@ -39,16 +39,18 @@ export function openVariablePicker(anchor: HTMLElement, o: VariablePickerOptions
 			const action = (icon: string, text: string, fn: () => void, cls = "") => {
 				const b = foot.createEl("button", { cls: `dc-vp-action ${cls}`.trim() });
 				setIcon(b.createSpan({ cls: "dc-vp-action-icon" }), icon);
-				b.createSpan({ text });
+				if (text) b.createSpan({ text });
 				b.addEventListener("click", () => {
 					floater.close();
 					fn();
 				});
 				return b;
 			};
-			action("plus", `New ${noun} variable`, o.create);
+			action("plus", "New variable", o.create);
 			if (o.current) action("unlink", "Detach", o.detach);
-			action("settings-2", "Edit", o.edit, "dc-vp-edit");
+			const edit = action("dc-sliders", "", o.edit, "dc-vp-edit");
+			edit.setAttr("aria-label", "Edit variables");
+			setTooltip(edit, "Edit variables");
 
 			let rows: { el: HTMLElement; id: string }[] = [];
 			let focus = -1;
@@ -72,7 +74,7 @@ export function openVariablePicker(anchor: HTMLElement, o: VariablePickerOptions
 				const cols = o.collections.map((c) => ({ c, vars: c.variables.filter((v) => v.type === o.type && variableMatches(v, q, o.modeOf(c))) })).filter((x) => x.vars.length);
 				if (!cols.length) {
 					const empty = list.createDiv({ cls: "dc-vp-empty" });
-					empty.setText(q.trim() ? `No ${noun} variables match “${q.trim()}”.` : `No ${noun} variables yet. Make one from this value with “New ${noun} variable”.`);
+					empty.setText(q.trim() ? `No ${noun} variables match “${q.trim()}”.` : `No ${noun} variables yet. Make one from this value with “New variable”.`);
 					return;
 				}
 				for (const { c, vars } of cols) {

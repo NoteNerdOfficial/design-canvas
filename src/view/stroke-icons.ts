@@ -29,6 +29,8 @@ const ICONS: Record<string, string> = {
 	"dc-trim-none": '<g fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 12 H82"/><path d="M18 88 H82"/><path d="M34 66 50 34 66 66"/><path d="M40 55 H60"/></g>',
 	"dc-trim-cap": '<g fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 24 H82"/><path d="M18 76 H82"/><path d="M34 76 50 24 66 76"/><path d="M40 58 H60"/></g>',
 	"dc-styles": '<g fill="none" stroke="currentColor" stroke-width="8"><circle cx="30" cy="30" r="12"/><circle cx="70" cy="30" r="12"/><circle cx="30" cy="70" r="12"/><circle cx="70" cy="70" r="12"/></g>',
+	// Settings: two upright sliders, one set low and one high.
+	"dc-sliders": '<g fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round"><path d="M31 14 V56"/><circle cx="31" cy="70" r="14"/><circle cx="69" cy="30" r="14"/><path d="M69 44 V86"/></g>',
 	// Tile: four repeats of one square.
 	"dc-tile": '<g fill="none" stroke="currentColor" stroke-width="8"><rect x="16" y="16" width="30" height="30" rx="4"/><rect x="54" y="16" width="30" height="30" rx="4"/><rect x="16" y="54" width="30" height="30" rx="4"/><rect x="54" y="54" width="30" height="30" rx="4"/></g>',
 };

@@ -55,7 +55,7 @@ export interface AgentResult {
 
 const ALLOWED = new Set([
 	"name", "x", "y", "width", "height", "rotation", "visible", "locked", "opacity", "fills", "strokes", "effects", "cornerRadius",
-	"clipsContent", "text", "textResize", "sizing", "absolute", "constraints", "bindings", "link", "pointCount", "innerRadius", "lineStart", "lineEnd", "points", "closed", "cornerRadii", "arcStart", "arcSweep", "arcInner", "icon", "iconSet", "iconStroke",
+	"clipsContent", "lockAspect", "text", "textResize", "sizing", "absolute", "constraints", "bindings", "link", "pointCount", "innerRadius", "lineStart", "lineEnd", "points", "closed", "cornerRadii", "arcStart", "arcSweep", "arcInner", "icon", "iconSet", "iconStroke",
 	"blendMode", "isMask", "booleanOp", "interaction", "interactions", "protoScroll", "scrollFixed", "flows", "protoBackground",
 ]);
 function checkPoints(value: unknown, at: string): void {
@@ -608,6 +608,7 @@ export function summarize(ed: Editor, id: string, depth: number): Record<string,
 		if (n.constraints) out.constraints = n.constraints;
 		if (n.isComponent) out.component = true;
 		if (n.isComponentSet) out.componentSet = true;
+		if (n.lockAspect) out.lockAspect = true;
 		if (n.description) out.description = n.description;
 		if (n.docs) out.docs = n.docs;
 		if (n.instanceOf) out.instanceOf = n.instanceOf;

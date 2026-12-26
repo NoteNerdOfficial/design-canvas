@@ -909,6 +909,12 @@ button.dc-wide {
 	gap: 6px;
 }
 
+/* Width and height, with the lock that ties them together. */
+.dc-grid2.dc-dims {
+	grid-template-columns: 1fr 1fr auto;
+	align-items: center;
+}
+
 .dc-row {
 	display: flex;
 	align-items: center;
@@ -1503,6 +1509,26 @@ kbd.dc-kbd {
 }
 
 /* Colour and opacity share one field, split by a hairline. */
+/* No opacity beside it, so it ends the field. */
+.dc-props .dc-selection-color .dc-paint-field > .dc-color.is-bound {
+	border-radius: 6px;
+}
+
+/* Finding the layers comes second to changing the colour. */
+.dc-selection-color > .dc-icon-btn {
+	opacity: 0;
+}
+
+.dc-selection-color:is(:hover, :focus-within) > .dc-icon-btn {
+	opacity: 1;
+}
+
+@media (hover: none) {
+	.dc-selection-color > .dc-icon-btn {
+		opacity: 1;
+	}
+}
+
 .dc-paint-field {
 	display: flex;
 	align-items: center;

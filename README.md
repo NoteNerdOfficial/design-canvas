@@ -49,6 +49,8 @@ Build a part once and reuse it: edit the main component and every instance follo
 - **Swap** an instance for another component and keep your changes, **push** an instance's changes to its main component, or **select all instances** of a component (right-click, or the ⋯ menu in the panel on the right)
 - **Back**: after going to a main component, a search result or a comment, one click (or `⌥ ⌘ ←`) returns you to the page, view and selection you left
 - Variables and tokens with light and dark modes, and dozens of starter design systems. Assets shows one set at a time, colours as swatches and numbers as values, in the mode your selection sees; the ones it uses are outlined
+- **Lock aspect ratio**: the link icon beside W and H keeps a layer's proportions, whether you type a size or drag a handle
+- **Selection colours**: select a frame or several layers to see every colour in them, tokens by name. Change one, or swap it for a token, and it changes everywhere in the selection
 - Bind a token from the diamond inside a field, with a searchable list that previews each value
 - **Agents' answers where you can see them**: Review shows each answer in full, formatted, under what you asked; a new one shows beside its pin, or as a notice when you are elsewhere. Reply to a new agent or to any Claude session open in Terminus
 - **Typography**: search every font on your computer, or add your own font files to the vault; set case, decoration, lists, paragraph spacing, truncation, vertical trim and balanced lines; turn on the features a font has, such as tabular numbers and stylistic sets, by name; and move a variable font's axes
