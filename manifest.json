@@ -1,7 +1,7 @@
 {
   "id": "design-canvas",
   "name": "Design Canvas",
-  "version": "0.5.2",
+  "version": "0.5.31",
   "minAppVersion": "1.5.7",
   "description": "Design interfaces on an infinite canvas: frames, auto layout, components, tokens, effects and shader fills, saved as plain files in your vault, with coding agents that can design alongside you.",
   "author": "NoteNerd",
