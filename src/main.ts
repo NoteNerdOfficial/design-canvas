@@ -153,6 +153,8 @@ export default class DesignCanvasPlugin extends Plugin {
 			callback: () => void this.createDesign(),
 		});
 		this.addCommand({ id: "paste-replace", name: "Paste to replace selected layers", checkCallback: (checking) => this.withView(checking, (v) => void v.pasteReplace()) });
+		this.addCommand({ id: "copy-properties", name: "Copy properties of selected layer", checkCallback: (checking) => this.withView(checking, (v) => v.copyProperties()) });
+		this.addCommand({ id: "paste-properties", name: "Paste properties to selected layers", checkCallback: (checking) => this.withView(checking, (v) => v.pasteProperties()) });
 		this.addCommand({ id: "toggle-comment-pins", name: "Show or hide pins on the canvas", checkCallback: (checking) => this.withView(checking, (v) => v.togglePins()) });
 		this.addCommand({ id: "version-history", name: "Show version history", checkCallback: (checking) => this.withView(checking, (v) => v.showHistory()) });
 		this.addCommand({ id: "rename-layers", name: "Rename selected layers", checkCallback: (checking) => this.withView(checking, (v) => v.renameLayers()) });

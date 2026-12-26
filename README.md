@@ -56,6 +56,7 @@ Build a part once and reuse it: edit the main component and every instance follo
 - A colour picker with an eyedropper and the colours the design already uses
 - Strokes inside, centred on or outside the outline, with joins, ends and solid, dashed or custom dash patterns
 - **Paste to replace** (⇧⌘R) swaps the selected layers for the one you copied, in the same place
+- **Copy and paste properties** (⌥⌘C, ⌥⌘V) gives one layer's fills, strokes, corners, effects, opacity and text style to every layer you select, tokens and shared styles included. Size, position and words stay as they are
 - A page map (⇧M, or from the zoom menu) to see the whole page and jump around it
 - Image crop: double-click an image (or choose Crop on its fill) to drag it inside its shape and scale it by the corners
 - Boolean shapes (union, subtract, intersect, exclude) that stay editable
@@ -294,6 +295,7 @@ The agents start as Claude Code sessions in a new Terminus group. Each gets a co
 | Pen | `P` | Find | `⌘ F` | Hide agent character | `⇧ ⌘ \` |
 | Comment | `C` | Paste to replace | `⇧ ⌘ R` | Page map | `⇧ M` |
 | Design mode | `⌥ 1` | Review mode | `⌥ 2` | Show all links | `⇧ P` |
+| Copy properties | `⌥ ⌘ C` | Paste properties | `⌥ ⌘ V` | | |
 | Prototype mode | `⌥ 3` | Dev mode | `⌥ 4` | Show or hide pins | `⇧ C` |
 
 With nothing selected, the properties panel lists every shortcut.

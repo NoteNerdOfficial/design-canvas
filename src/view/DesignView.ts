@@ -58,6 +58,7 @@ import { STARTER_SHADER, isShaderFile, replayShaders } from "../engine/shader";
 import type { BooleanOp } from "../engine/types";
 import { LayersPanel } from "./layers";
 import { NotesPanel, startDecision } from "./notes-panel";
+import { type CopiedProperties, copyProperties, pasteProperties } from "../engine/copy-properties";
 import { chooseCopy, draggedCopyLink, linkFrameText } from "./copy-link";
 import { StartCard, type StartAction } from "./start-card";
 import { PlayModal, openPrototypeLink } from "./player";
@@ -278,6 +279,8 @@ export class DesignView extends TextFileView {
 		copy: (text: string) => void navigator.clipboard.writeText(text),
 		paste: () => this.paste(),
 		pasteReplace: () => this.pasteReplace(),
+		copyProperties: () => this.copyProperties(),
+		pasteProperties: () => this.pasteProperties(),
 		toggleMinimap: () => this.toggleMinimap(),
 		toggleLinks: () => {
 			this.editor.showLinks = !this.editor.showLinks;
@@ -378,7 +381,26 @@ export class DesignView extends TextFileView {
 		this.variablesModal.open();
 	}
 
-	/** Pastes layers copied from a design, else an image, else plain text. */
+	/** The look last copied, shared by every open design. The clipboard keeps what it holds. */
+	private static copiedProperties: CopiedProperties | null = null;
+
+	/** Takes the selected layer's look, to give to others. */
+	copyProperties(): void {
+		const sel = this.editor.selection;
+		if (sel.length !== 1) return void new Notice(sel.length ? "Select one layer to copy its properties." : "Select a layer to copy its properties.");
+		DesignView.copiedProperties = copyProperties(this.editor.doc, sel[0]);
+		new Notice("Properties copied");
+	}
+
+	/** Gives the copied look to every selected layer. */
+	pasteProperties(): void {
+		const look = DesignView.copiedProperties;
+		if (!look) return void new Notice("Copy a layer's properties first (⌥⌘C).");
+		if (!this.editor.selection.length) return void new Notice("Select the layers to give the properties to.");
+		this.toDesign();
+		pasteProperties(this.editor, [...this.editor.selection], look);
+	}
+
 	/** Swaps the selected layers for the copied one. */
 	async pasteReplace(): Promise<void> {
 		let text = "";
@@ -393,6 +415,7 @@ export class DesignView extends TextFileView {
 		this.editor.pasteReplace(text);
 	}
 
+	/** Pastes layers copied from a design, else an image, else plain text. */
 	async paste(): Promise<void> {
 		let text = "";
 		try {
@@ -2344,6 +2367,8 @@ export class DesignView extends TextFileView {
 			i.setTitle("Paste").setHint("⌘V").setIcon("clipboard-paste").onClick(() => void this.paste()),
 		);
 		if (has) menu.addItem((i) => i.setTitle("Paste to replace").setHint("⇧⌘R").setIcon("replace").onClick(() => void this.pasteReplace()));
+		if (nodes.length === 1) menu.addItem((i) => i.setTitle("Copy properties").setHint("⌥⌘C").setIcon("pipette").onClick(() => this.copyProperties()));
+		if (has && DesignView.copiedProperties) menu.addItem((i) => i.setTitle("Paste properties").setHint("⌥⌘V").setIcon("paintbrush").onClick(() => this.pasteProperties()));
 		menu.addItem((i) => i.setTitle("Place image…").setIcon("image").onClick(() => void this.placeImage(this.worldAt(e))));
 		if (!has) {
 			menu.addSeparator();

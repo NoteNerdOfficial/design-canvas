@@ -7,6 +7,10 @@ export interface KeyHost {
 	paste(): Promise<void>;
 	/** Swaps the selection for what was copied. */
 	pasteReplace?(): Promise<void>;
+	/** Takes the selected layer's look: fills, strokes, effects, text style. */
+	copyProperties?(): void;
+	/** Gives the look last taken to every selected layer. */
+	pasteProperties?(): void;
 	exportSelection?(format: "png" | "svg"): void;
 	placeImage?(): void;
 	togglePanels?(): void;
@@ -53,6 +57,8 @@ function changesLayers(e: KeyboardEvent, editor: Editor, key: string): boolean {
 	if (e.metaKey || e.ctrlKey) {
 		if (key === "z" || key === "y") return !editor.canLink;
 		if (key === "x" || key === "v" || key === "d" || code === "KeyG") return true;
+		// With Option held, a Mac types another letter, so the key itself is read.
+		if (code === "KeyV") return e.altKey;
 		if (code === "KeyR" || code === "KeyH" || code === "KeyL") return e.shiftKey;
 		if (code === "KeyK") return e.shiftKey || e.altKey;
 		if (code === "KeyB") return e.altKey;
@@ -109,6 +115,8 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 		}
 		if (key === "z" && !e.shiftKey) return run(() => editor.undo());
 		if ((key === "z" && e.shiftKey) || key === "y") return run(() => editor.redo());
+		if (code === "KeyC" && e.altKey && !e.shiftKey && host.copyProperties) return run(() => host.copyProperties?.());
+		if (code === "KeyV" && e.altKey && !e.shiftKey && host.pasteProperties) return run(() => host.pasteProperties?.());
 		if (key === "c" && !e.shiftKey && !e.altKey) {
 			const text = editor.copySelection();
 			if (text) host.copy(text);

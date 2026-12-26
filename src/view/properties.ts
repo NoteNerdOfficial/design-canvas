@@ -330,6 +330,8 @@ const SHORTCUTS: Record<string, [string, string[], string?][]> = {
 		["Flip", ["⇧ H", "⇧ V"]],
 		["Swap positions", ["⌥ X"], "Two selected layers trade places. Or drag the dot in the middle of one onto the other."],
 		["Paste to replace", ["⇧ ⌘ R"]],
+		["Copy properties", ["⌥ ⌘ C"], "Fills, strokes, corners, effects, opacity and text style, with their tokens and shared styles."],
+		["Paste properties", ["⌥ ⌘ V"], "To every selected layer. Each takes what fits its kind."],
 		["Crop image", ["double-click"], "Drag the image inside its shape, scale it by the corners, Enter to finish."],
 	],
 	Select: [
