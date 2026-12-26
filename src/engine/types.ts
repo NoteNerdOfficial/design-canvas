@@ -394,7 +394,11 @@ export interface DNode {
 	/** Nodes in an instance: properties changed here, which the main no longer updates. */
 	overrides?: string[];
 	/** Layers in a main component: what its instances can set from the panel, by the name shown there. */
-	exposes?: { text?: string; visible?: string };
+	exposes?: { text?: string; visible?: string; swap?: string };
+	/** Main components and component sets: what it is for and how to use it, as Markdown. */
+	description?: string;
+	/** Main components and component sets: where it is documented, a web address or link text to a note. */
+	docs?: string;
 	/** Pages only (the first page): the designs whose components, tokens and styles this one uses. */
 	libraries?: LibraryLink[];
 	/** A page outside the page list: it holds this design's copies of a library's components. */

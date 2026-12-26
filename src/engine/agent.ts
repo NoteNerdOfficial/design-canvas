@@ -608,6 +608,8 @@ export function summarize(ed: Editor, id: string, depth: number): Record<string,
 		if (n.constraints) out.constraints = n.constraints;
 		if (n.isComponent) out.component = true;
 		if (n.isComponentSet) out.componentSet = true;
+		if (n.description) out.description = n.description;
+		if (n.docs) out.docs = n.docs;
 		if (n.instanceOf) out.instanceOf = n.instanceOf;
 		if (n.overrides?.length) out.overrides = n.overrides;
 		if (n.bindings) out.bindings = Object.fromEntries(Object.entries(n.bindings).map(([p, v]) => [p, findVariable(doc, v)?.variable.name ?? v]));

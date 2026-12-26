@@ -118,7 +118,8 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Copy and paste properties (⌥⌘C, ⌥⌘V), to any number of layers
 - [x] Going back after a jump (⌥⌘←): page, view and selection
 - [x] Instances: swap, push changes to the main component, select all
-- [x] Component properties: words, and whether a layer shows
+- [x] Component properties: words, whether a layer shows, and which component an instance inside is
+- [x] Component configuration: a description and a link to documentation, shown on instances
 - [x] Variants: added from the canvas or the panel, with properties to name and set
 - [x] Linked libraries: components, tokens and styles from another design, copied in, with updates to review and take, in a tab of their own
 - [x] Comments as notes

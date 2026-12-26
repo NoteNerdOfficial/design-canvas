@@ -13,6 +13,7 @@ import { Interaction } from "../engine/interaction";
 import { ViewerInput } from "../engine/viewer-input";
 import { handleKeyDown, handleKeyUp } from "../engine/keys";
 import { Floater } from "./floater";
+import { renderWords } from "./reply-text";
 import { Renderer, Theme } from "../engine/render";
 import { CanvasTextMeasurer } from "../engine/text";
 import { splitLink } from "../engine/references";
@@ -828,7 +829,10 @@ export class DesignView extends TextFileView {
 			exportLayers: (scale, format) => void this.exportLayers(scale, format),
 			openVariables: () => this.openVariables(),
 			goToMain: () => this.goToMain(),
-			swapInstance: () => this.libraries.swap(),
+			componentChoices: () => this.libraries.choices(),
+			componentPicture: (el, c, w, h) => this.libraries.picture(el, c, w, h),
+			swapTo: (ids, id) => this.libraries.swapTo(ids, id),
+			renderMarkdown: (el, text) => renderWords(this.app, el, text, this.file?.path ?? "", this, this.editor),
 			pushToMain: () => this.pushToMain(),
 			selectInstances: () => this.selectInstances(),
 			editPath: (id) => {

@@ -22,9 +22,9 @@ export class Floater {
 	 * when there is room (so the panel stays in view), otherwise below it.
 	 */
 	constructor(
-		anchor: HTMLElement,
+		private anchor: HTMLElement,
 		build: (el: HTMLElement, floater: Floater) => void,
-		private readonly opts: { cls?: string; label: string; onClose?: () => void; side?: "left" | "below"; quiet?: boolean },
+		private readonly opts: { cls?: string; label: string; onClose?: () => void; side?: "left" | "below"; quiet?: boolean; commit?: boolean },
 	) {
 		this.parent = Floater.all.find((f) => f.el.contains(anchor)) ?? null;
 		for (const f of [...Floater.all]) if (f !== this.parent && !f.isAncestorOf(this.parent)) f.close();
@@ -40,7 +40,7 @@ export class Floater {
 		const down = (e: PointerEvent) => {
 			const t = e.target as HTMLElement;
 			// Menus, its own child panels and the anchor (which toggles it) don't count as outside.
-			if (this.el.contains(t) || t.closest?.(".dc-pop") || anchor.contains(t)) return;
+			if (this.el.contains(t) || t.closest?.(".dc-pop, .suggestion-container") || this.anchor.contains(t)) return;
 			const inside = Floater.all.find((f) => f.el.contains(t));
 			if (inside && this.isAncestorOf(inside)) return;
 			this.close();
@@ -50,8 +50,8 @@ export class Floater {
 			if (e.key !== "Escape" || PopMenu.open || Floater.open !== this) return;
 			e.preventDefault();
 			e.stopImmediatePropagation();
-			this.close();
-			if (anchor.isConnected) anchor.focus();
+			this.close(false);
+			if (this.anchor.isConnected) this.anchor.focus();
 		};
 		const gone = () => this.close();
 		doc.addEventListener("pointerdown", down, true);
@@ -66,10 +66,15 @@ export class Floater {
 		);
 		// The anchor leaving the page (the panel rebuilt) closes it.
 		const watch = new MutationObserver(() => {
-			if (!anchor.isConnected) this.close();
+			if (!this.anchor.isConnected) this.close();
 		});
 		watch.observe(doc.body, { childList: true, subtree: true });
 		this.cleanup.push(() => watch.disconnect());
+	}
+
+	/** Goes on from another element, when the panel it was opened from was rebuilt. */
+	reanchor(anchor: HTMLElement): void {
+		this.anchor = anchor;
 	}
 
 	/** Moves it back into place, for example after its content changed size. */
@@ -105,7 +110,14 @@ export class Floater {
 		else this.closers.push(fn);
 	}
 
-	close(): void {
+	/** Closes it. What is typed in one that commits is saved first, unless it was cancelled. */
+	close(save = true): void {
+		if (this.closed) return;
+		const typing = this.el.ownerDocument.activeElement;
+		if (this.opts.commit && save && typing && this.el.contains(typing)) (typing as HTMLElement).blur();
+		// Taking a field off the page while it is typed in reports a change, which cancelling drops.
+		if (!save) this.el.addEventListener("change", (e) => e.stopImmediatePropagation(), true);
+		// Saving can close it already.
 		if (this.closed) return;
 		this.closed = true;
 		for (const f of Floater.all.filter((x) => x.parent === this)) f.close();

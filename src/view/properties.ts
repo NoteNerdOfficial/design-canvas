@@ -5,7 +5,7 @@ import { IconSetsModal, importIcons, iconNames, iconSets, reloadIcons, renderIco
 import { App, Notice, setIcon, setTooltip } from "obsidian";
 import { type CodeFormat, slug } from "../engine/code";
 import { Editor, type EditorMode, ViewOptions } from "../engine/editor";
-import { type ComponentProperty, componentOf, componentProperties, instanceRootOf, isTopInstance, parseVariant, variantProperties, variantsClash } from "../engine/components";
+import { type ComponentProperty, type PropertyKind, canSet, componentOf, componentProperties, instanceRootOf, isTopInstance, parseVariant, sameInVariants, variantProperties, variantsClash } from "../engine/components";
 import type { Doc } from "../engine/document";
 import { linkOf } from "../engine/libraries";
 import type { VariableCollection } from "../engine/types";
@@ -23,6 +23,7 @@ import { inspect, ownCss, spacing } from "../engine/inspect";
 import { gradientCss, shaderFallbackCss, sortedStops } from "../engine/paint";
 import { BUILTIN_EFFECTS, BUILTIN_SHADERS, builtinEffect, builtinShader, defaultEffect, defaultShader, isShaderFile, shaderBody, shaderParams, shaderRunner } from "../engine/shader";
 import { Field, colorField, colorFieldDefaults, formatNumber, iconButton, numberField, segmented } from "./fields";
+import { type ComponentHost, PROPERTY_ICON, type PanelWindow, type RowKind, componentName, configKey, nameInput, openChooser, openConfiguration, openProperty, openVariantProperty, plainWords, rowKey, swapButton, variantValue, wordsInput } from "./component-windows";
 import { Floater } from "./floater";
 import { openFontPicker } from "./font-picker";
 import { familyFaces } from "./fonts";
@@ -37,8 +38,9 @@ import { modeSwatches, showValue } from "./token-swatch";
 
 export type ExportFormat = "png" | "jpg" | "webp" | "svg" | "pdf";
 
-export interface PropertiesHost {
-	readonly app: App;
+export interface PropertiesHost extends ComponentHost {
+	/** Shows Markdown as formatted text. */
+	renderMarkdown(el: HTMLElement, text: string): void;
 	exportSelection(format: "png" | "svg" | "code"): void;
 	/** Lets the user choose a vault image; resolves to its path. */
 	chooseImage(): Promise<string | null>;
@@ -47,14 +49,10 @@ export interface PropertiesHost {
 	openVariables(): void;
 	/** Goes to the selected instance's main component, in its library when it comes from one. */
 	goToMain(): void;
-	swapInstance(): void;
 	pushToMain(): void;
 	selectInstances(): void;
 	/** Starts editing a path layer's points on the canvas. */
 	editPath(id: string): void;
-	/** Suggests notes as the user types a link; calls back with the chosen link text. */
-	attachLinkSuggest(input: HTMLInputElement, onChoose: (link: string) => void): void;
-	openLink(link: string, split: boolean): void;
 	/** True when link text points at a file that exists. */
 	linkResolves(link: string): boolean;
 	/** The words a note gives a text layer now, or null when the note or its part isn't there. */
@@ -313,6 +311,18 @@ function canExpose(doc: Doc, n: DNode): boolean {
 	return !!componentOf(doc, n.id) && !(n.parent && instanceRootOf(doc, n.parent));
 }
 
+type Dir = "none" | LayoutDirection;
+/** Which way auto layout runs. */
+const FLOWS: { value: Dir; icon: string; tooltip: string }[] = [
+	{ value: "none", icon: "square-dashed", tooltip: "No auto layout: place layers freely" },
+	{ value: "vertical", icon: "arrow-down", tooltip: "Vertical" },
+	{ value: "horizontal", icon: "arrow-right", tooltip: "Horizontal" },
+	{ value: "grid", icon: "layout-grid", tooltip: "Grid: rows of equal columns" },
+];
+
+/** What a new property is called, after the layer it sets. */
+const propertyName = (n: DNode, kind: PropertyKind) => (kind === "visible" ? `Show ${n.name}` : n.name);
+
 /** A variant property that is a yes or no: its two values, the "on" one first. */
 function switchValues(values: string[]): [string, string] | null {
 	if (values.length !== 2) return null;
@@ -432,6 +442,7 @@ export class PropertiesPanel {
 		const sig = this.signatureOf(nodes);
 		if (sig !== this.signature) this.render();
 		else this.fields.forEach((f) => f.update());
+		this.propWindow?.update();
 	}
 
 	private ids(): string[] {
@@ -465,6 +476,7 @@ export class PropertiesPanel {
 			// The mode picker, and whether two layers can swap.
 			collections(this.editor.doc).map((c) => [c.id, c.name, c.modes, !!c.variables.length]),
 			this.editor.swapBlocked(),
+			nodes.length > 1 ? Object.keys(this.editor.selectionGaps()) : null,
 			nodes.map((n) => [n.id, n.type, n.fills.map((f) => (f.type === "gradient" ? [f.kind, f.stops.length] : f.type === "shader" ? [f.shader, f.colors.length, this.editor.shaders?.get(f.shader)?.length ?? -1] : f.type === "image" ? [f.type, f.mode] : f.type)), n.layout?.direction, n.booleanOp ?? null, !!n.isMask, n.strokes.map((st) => st.style ?? "solid"), n.effects.map((e) => e.type), n.parent, !!n.layout, hasLayout(this.editor.doc.get(n.parent)), !!n.isComponent, !!n.isComponentSet, n.instanceOf, n.sourceId, this.componentSignature(n)]),
 		]);
 	}
@@ -476,13 +488,13 @@ export class PropertiesPanel {
 		if (n.isComponentSet || n.isComponent) {
 			const parent = doc.get(n.parent);
 			const set = n.isComponentSet ? n : parent?.isComponentSet ? parent : null;
-			return [set && variants(set.id), n.isComponent && set ? n.name : null, !!set && variantsClash(doc, set.id), componentProperties(doc, n.id).map((p) => [p, p.ids.map((id) => doc.get(id)?.name)])];
+			return [set?.description ?? n.description, set?.docs ?? n.docs, set && variants(set.id), n.isComponent && set ? n.name : null, !!set && variantsClash(doc, set.id), componentProperties(doc, n.id).map((p) => [p, p.ids.map((id) => doc.get(id)?.name)])];
 		}
 		if (canExpose(doc, n)) return ["layer", n.exposes ?? null];
 		const main = doc.get((n.instanceOf ? n : n.sourceId ? instanceRootOf(doc, n.id) : null)?.instanceOf);
 		if (!main) return null;
 		const set = doc.get(main.parent);
-		return [main.name, linkOf(doc, main.id)?.name, set?.isComponentSet ? [set.name, variants(set.id)] : null, n.instanceOf ? componentProperties(doc, n.id) : null];
+		return [main.name, (set?.isComponentSet ? set : main).description, (set?.isComponentSet ? set : main).docs, linkOf(doc, main.id)?.name, set?.isComponentSet ? [set.name, variants(set.id)] : null, n.instanceOf ? componentProperties(doc, n.id) : null];
 	}
 
 	private section(title: string, actions?: (header: HTMLElement) => void, fold?: { key: string; open: boolean }): HTMLElement {
@@ -533,10 +545,52 @@ export class PropertiesPanel {
 		this.drawnMode = mode;
 		this.renderPanel();
 		this.el.scrollTop = top;
+		this.keepWindow();
 		if (!reopen || reopen.ids !== this.ids().join()) return;
 		const row = this.el.querySelector<HTMLElement>(`.dc-paint-row[data-fill="${reopen.index}"]`);
 		const anchor = row?.querySelector<HTMLElement>(".dc-swatch, .dc-paint-chip");
 		if (anchor) this.openPaintEditor(reopen.index, anchor, true);
+	}
+
+	/** The window open for a component's property or its configuration. */
+	private propWindow: PanelWindow | null = null;
+
+	/** Finds the row a window belongs to, by its key. */
+	private rowOf(key: string): HTMLElement | null {
+		return Array.from(this.el.querySelectorAll<HTMLElement>("[data-window]")).find((e) => e.dataset.window === key) ?? null;
+	}
+
+	/** After a rebuild: an open window goes on from the new row, or closes when there is none. */
+	private keepWindow(): void {
+		const w = this.propWindow;
+		if (!w?.floater.isOpen) return;
+		const row = this.rowOf(w.key);
+		if (!row) return w.floater.close();
+		w.floater.reanchor(row);
+		row.addClass("is-open");
+	}
+
+	/** Opens a window from its row, or closes it when it is open already. */
+	private toggleWindow(row: HTMLElement, open: () => PanelWindow): void {
+		const key = row.dataset.window;
+		if (this.propWindow?.floater.isOpen && this.propWindow.key === key) return this.propWindow.floater.close();
+		if (!this.editor.allowEdit()) return;
+		const w = open();
+		this.propWindow = w;
+		row.addClass("is-open");
+		w.floater.onClosed(() => {
+			this.rowOf(w.key)?.removeClass("is-open");
+			if (this.propWindow === w) this.propWindow = null;
+		});
+	}
+
+	/** Shows a property that was just made: its row, and its window with the name ready to type over. */
+	private showNew(key: string): void {
+		this.render();
+		this.rowOf(key)?.click();
+		const input = this.propWindow?.floater.el.querySelector("input");
+		input?.focus();
+		input?.select();
 	}
 
 	/** The colours this design uses most, offered as swatches in colour pickers. */
@@ -582,8 +636,7 @@ export class PropertiesPanel {
 		if (mode === "prototype") return this.renderProto(nodes);
 		this.renderContext(nodes);
 		this.renderComponent(nodes);
-		this.renderAlignment();
-		this.renderPosition(nodes);
+		this.renderPosition(this.renderAlignment());
 		this.renderLayoutSection(nodes);
 		if (nodes.every((n) => { const p = this.editor.doc.get(n.parent); return p?.type === "frame" && !p.layout; })) this.renderConstraints();
 		this.renderAppearance(nodes);
@@ -646,9 +699,10 @@ export class PropertiesPanel {
 		}
 	}
 
-	private renderAlignment(): void {
+	private renderAlignment(): HTMLElement {
 		const ed = this.editor;
-		const body = this.section("Alignment");
+		const body = this.section("Position");
+		body.createDiv({ cls: "dc-sub-label", text: "Alignment" });
 		const row = body.createDiv({ cls: "dc-align-row" });
 		const canAlign = ed.topSelection().length > 1 || this.nodes().some((n) => ed.doc.get(n.parent)?.type !== "page");
 		const group = (items: [Parameters<Editor["align"]>[0], string, string][]) => {
@@ -683,12 +737,13 @@ export class PropertiesPanel {
 			iconButton(g, "align-horizontal-distribute-center", "Distribute horizontally", () => ed.distribute("x"));
 			iconButton(g, "align-vertical-distribute-center", "Distribute vertically", () => ed.distribute("y"));
 		}
+		return body;
 	}
 
 	/** Place, angle, quarter turns and flips. */
-	private renderPosition(nodes: DNode[]): void {
+	private renderPosition(body: HTMLElement): void {
 		const ed = this.editor;
-		const body = this.section("Position");
+		body.createDiv({ cls: "dc-sub-label", text: "Position" });
 		const ids = () => this.ids();
 		const rel = (n: DNode) => {
 			const parent = ed.doc.get(n.parent);
@@ -699,13 +754,13 @@ export class PropertiesPanel {
 		const grid = body.createDiv({ cls: "dc-grid2" });
 		this.add(numberField(grid, ed, { label: "X", get: () => common(this.nodes(), (n) => Math.round(rel(n).x * 100) / 100), set: (v) => ed.setWorldPosition(ids(), v, null, "x") }));
 		this.add(numberField(grid, ed, { label: "Y", get: () => common(this.nodes(), (n) => Math.round(rel(n).y * 100) / 100), set: (v) => ed.setWorldPosition(ids(), null, v, "y") }));
+		body.createDiv({ cls: "dc-sub-label", text: "Rotation" });
 		const grid2 = body.createDiv({ cls: "dc-grid2" });
 		this.add(numberField(grid2, ed, { label: "icon:rotate-cw", tooltip: "Rotation", suffix: "°", precision: 1, get: () => common(this.nodes(), (n) => n.rotation), set: (v) => ed.setRotation(ids(), v, "rot") }));
 		const turns = grid2.createDiv({ cls: "dc-button-group" });
 		iconButton(turns, "rotate-cw-square", "Rotate 90° clockwise", () => ed.rotateSelectionBy(90));
 		iconButton(turns, "flip-horizontal-2", "Flip horizontal (⇧H)", () => ed.flipSelection("x"));
 		iconButton(turns, "flip-vertical-2", "Flip vertical (⇧V)", () => ed.flipSelection("y"));
-		void nodes;
 	}
 
 	/**
@@ -718,9 +773,11 @@ export class PropertiesPanel {
 		const on = frames && nodes.every((n) => hasLayout(n));
 		// Several layers aren't laid out together, whatever is set inside each: the button puts them in a new frame that does it.
 		if (nodes.length > 1) {
-			const body = this.section("Layout");
-			this.wideButton(body, "layout-panel-left", "Add auto layout", `Put the ${nodes.length} selected layers in one auto layout frame (⇧A)`, () => ed.addAutoLayout());
+			const body = this.section("Layout", (actions) => iconButton(actions, "layout-panel-left", `Add auto layout: puts the ${nodes.length} selected layers in one frame (⇧A)`, () => ed.addAutoLayout()));
+			// Shown for what it will offer, but there is no frame to set it on yet.
+			this.flowPreview(body);
 			this.renderDimensions(body, nodes);
+			this.renderSpacing(body);
 			if (frames) this.modeRow(body, () => this.ids());
 			if (!on) return;
 			const inside = this.section("Inside each frame", undefined, { key: "layout-inside", open: false });
@@ -728,7 +785,7 @@ export class PropertiesPanel {
 			this.renderAutoLayoutBody(inside);
 			return;
 		}
-		const body = this.section(frames ? "Auto layout" : "Layout", (actions) => {
+		const body = this.section("Layout", (actions) => {
 			if (!frames) return;
 			const b = iconButton(actions, "layout-panel-left", on ? "Remove auto layout" : "Add auto layout (⇧A)", () => (on ? ed.removeAutoLayout() : ed.addAutoLayout()));
 			b.toggleClass("is-active", on);
@@ -741,20 +798,36 @@ export class PropertiesPanel {
 		if (frames) this.modeRow(body, () => this.ids());
 	}
 
+	/** The space between selected layers that are placed freely: changing it moves them. */
+	private renderSpacing(body: HTMLElement): void {
+		const ed = this.editor;
+		const gaps = ed.selectionGaps();
+		if (!Object.keys(gaps).length) return;
+		body.createDiv({ cls: "dc-sub-label", text: "Spacing" });
+		const grid = body.createDiv({ cls: "dc-grid2" });
+		for (const [axis, icon, tooltip] of [["x", "align-horizontal-space-around", "Horizontal space between the selected layers"], ["y", "align-vertical-space-around", "Vertical space between the selected layers"]] as const) {
+			if (gaps[axis] === undefined) continue;
+			this.add(numberField(grid, ed, { label: `icon:${icon}`, tooltip, get: () => ed.selectionGaps()[axis] ?? null, set: (v) => ed.setSelectionGap(axis, v, `gap-${axis}`) }));
+		}
+	}
+
+	/** The choice of flow, greyed out. */
+	private flowPreview(body: HTMLElement): void {
+		body.createDiv({ cls: "dc-sub-label", text: "Flow" });
+		const box = body.createDiv({ cls: "dc-flow-off", attr: { "aria-disabled": "true" } });
+		segmentedWide<Dir>(box, FLOWS, () => "none", () => undefined);
+		box.inert = true;
+	}
+
 	/** Which way auto layout runs in the selected frames, or none. */
 	private directionRow(body: HTMLElement): void {
+		body.createDiv({ cls: "dc-sub-label", text: "Flow" });
 		const ed = this.editor;
 		const dir = body.createDiv({ cls: "dc-row" });
-		type Dir = "none" | LayoutDirection;
 		this.add(
 			segmentedWide<Dir>(
 				dir,
-				[
-					{ value: "none", icon: "square-dashed", tooltip: "No auto layout: place layers freely" },
-					{ value: "vertical", icon: "arrow-down", tooltip: "Vertical" },
-					{ value: "horizontal", icon: "arrow-right", tooltip: "Horizontal" },
-					{ value: "grid", icon: "layout-grid", tooltip: "Grid: rows of equal columns" },
-				],
+				FLOWS,
 				() => common<Dir>(this.nodes(), (n) => n.layout?.direction ?? "none"),
 				(v) => {
 					if (v === "none") return ed.removeAutoLayout();
@@ -940,6 +1013,16 @@ export class PropertiesPanel {
 			f.update();
 			this.add(f);
 		}
+		if (nodes.every((n) => n.type === "frame")) {
+			const row = body.createDiv({ cls: "dc-row dc-check-row" });
+			const cb = row.createEl("input", { type: "checkbox" });
+			cb.id = "dc-clip";
+			row.createEl("label", { text: "Clip content", attr: { for: "dc-clip" } });
+			const f: Field = { el: row, update: () => (cb.checked = common(this.nodes(), (n) => !!n.clipsContent) ?? false) };
+			cb.addEventListener("change", () => this.edit((n) => (n.clipsContent = cb.checked), "clip"));
+			f.update();
+			this.add(f);
+		}
 	}
 
 	/** Opacity, corner radius (one or per corner), visibility and clipping. */
@@ -1019,16 +1102,6 @@ export class PropertiesPanel {
 			setTooltip(lbl, "The layers above this one in its group show only where it is opaque (⌃⌘M)");
 			const f: Field = { el: row, update: () => (cb.checked = common(this.nodes(), (n) => !!n.isMask) ?? false) };
 			cb.addEventListener("change", () => this.edit((n) => (cb.checked ? (n.isMask = true) : delete n.isMask), "mask"));
-			f.update();
-			this.add(f);
-		}
-		if (nodes.every((n) => n.type === "frame")) {
-			const row = body.createDiv({ cls: "dc-row dc-check-row" });
-			const cb = row.createEl("input", { type: "checkbox" });
-			cb.id = "dc-clip";
-			row.createEl("label", { text: "Clip content", attr: { for: "dc-clip" } });
-			const f: Field = { el: row, update: () => (cb.checked = common(this.nodes(), (n) => !!n.clipsContent) ?? false) };
-			cb.addEventListener("change", () => this.edit((n) => (n.clipsContent = cb.checked), "clip"));
 			f.update();
 			this.add(f);
 		}
@@ -1357,109 +1430,136 @@ export class PropertiesPanel {
 		b.addEventListener("click", run);
 	}
 
-	/** A main component, a variant or a component set: its variants, and the properties its instances get. */
+	/** A main component or component set with its properties, or a variant with what it is in its set. */
 	private renderMain(one: DNode): void {
 		const ed = this.editor;
 		const doc = ed.doc;
 		const parent = doc.get(one.parent);
 		const set = one.isComponentSet ? one : parent?.isComponentSet ? parent : null;
-		const props = set ? variantProperties(doc, set.id) : new Map<string, string[]>();
-		if (set && one !== set) {
-			const body = this.section("Current variant");
-			const mine = parseVariant(one.name);
-			for (const [name, values] of props) {
+		const owner = set ?? one;
+		const variant = !!set && set !== one;
+		const body = this.section(variant ? "Variant" : set ? "Component set" : "Component", (a) => {
+			iconButton(a, "mouse-pointer-2", "Select all instances", () => this.host.selectInstances());
+			if (variant) iconButton(a, "boxes", "Go to the component set", () => ed.select([owner.id]));
+			iconButton(a, "diamond-plus", set ? "Add variant" : "Add variant, such as Small or Hover", () => ed.addVariant(one.id));
+			const config = iconButton(a, "sliders-vertical", "Component configuration", () => this.toggleWindow(config, () => openConfiguration(config, ed, this.host, owner.id)));
+			config.dataset.window = configKey(owner.id);
+		});
+		this.describeRow(body, owner.id, () => this.rowOf(configKey(owner.id))?.click());
+		if (variant) {
+			body.createDiv({ cls: "dc-sub-label", text: "Current variant" });
+			for (const [name, values] of variantProperties(doc, owner.id)) {
 				const row = body.createDiv({ cls: "dc-sizing-field dc-variant-pick" });
 				row.createSpan({ cls: "dc-variant-key", text: name, title: name });
-				const input = this.nameInput(row, mine[name] ?? "", `Value of ${name}`, (v) => ed.setVariantValue(one.id, name, v));
-				// The values other variants have, to pick from.
-				const list = row.createEl("datalist", { attr: { id: `dc-values-${one.id}-${name.replace(/\W+/g, "-")}` } });
-				for (const v of values) list.createEl("option", { value: v });
-				input.setAttr("list", list.id);
+				const other = "\u0000new";
+				const dd = dropdown<string>(row, [...values.map((v) => ({ value: v, label: v })), { value: other, label: "New value…", icon: "plus", sep: true }], (v) => {
+					if (v !== other) return void ed.setVariantValue(one.id, name, v);
+					void promptName(this.host.app, `New value for ${name}`, "", "Add").then((x) => (x ? ed.setVariantValue(one.id, name, x) : this.render()));
+				}, { title: name, cls: "dc-grow" });
+				dd.set(parseVariant(one.name)[name] ?? null);
 			}
+		} else {
+			const head = body.createDiv({ cls: "dc-sub-head" });
+			head.createSpan({ cls: "dc-sub-label", text: "Properties" });
+			iconButton(head, "plus", "Create property", (e) => this.propertyMenu(one, set, e));
+			const list = body.createDiv({ cls: "dc-prop-list" });
+			if (set) {
+				const props = variantProperties(doc, set.id);
+				for (const [name, values] of props) {
+					this.propertyLine(list, set.id, "variant", name, () => values.join(", "), (row) => openVariantProperty(row, ed, set.id, name), props.size > 1 ? () => ed.removeVariantProperty(set.id, name) : null);
+				}
+			}
+			for (const p of componentProperties(doc, one.id)) {
+				const layer = () => ed.doc.get(p.ids[0]);
+				const value = () => (p.kind === "text" ? (layer()?.text ?? "") : p.kind === "visible" ? (layer()?.visible ? "True" : "False") : componentName(ed.doc, layer()?.instanceOf));
+				this.propertyLine(list, one.id, p.kind, p.name, value, (row) => openProperty(row, ed, this.host, one.id, p), () => ed.expose(p.ids, p.kind, null));
+			}
+			if (!list.childElementCount) list.createDiv({ cls: "dc-hint", text: "What can change on each instance: its variant, a text, whether a layer shows, or an instance inside it. Press + to add one." });
 		}
-		const body = this.section("Properties", (a) => iconButton(a, "plus", "Add a property", (e) => this.propertyMenu(one, set, e)));
-		for (const [name, values] of props) {
-			const setId = (set as DNode).id;
-			this.propertyLine(body, {
-				icon: "boxes",
-				kind: "Variant property",
-				name,
-				value: values.join(", "),
-				rename: (v) => ed.renameVariantProperty(setId, name, v),
-				remove: props.size > 1 ? () => ed.removeVariantProperty(setId, name) : undefined,
-			});
-		}
-		for (const p of componentProperties(doc, one.id)) {
-			const layers = p.ids.map((id) => doc.must(id).name);
-			const each = (name: string | null) => ed.exposeAll(p.ids, p.kind, name);
-			this.propertyLine(body, {
-				icon: p.kind === "text" ? "type" : "toggle-right",
-				kind: p.kind === "text" ? "Text property" : "Boolean property",
-				name: p.name,
-				value: [...new Set(layers)].join(", "),
-				open: () => ed.select(p.ids),
-				rename: (v) => each(v),
-				remove: () => each(null),
-			});
-		}
-		if (!body.childElementCount) body.createDiv({ cls: "dc-hint", text: "What can change on each instance: its variant, a text, or whether a layer shows. Press + to add one." });
 		if (set && variantsClash(doc, set.id)) body.createDiv({ cls: "dc-hint", text: "Some variants have the same values. Give each its own." });
-		this.wideButton(body, "plus", "Add variant", set ? "Copy this variant beside the others" : "Copy this component as a variant, such as Small or Hover, in a set with it", () => ed.addVariant(one.id));
 	}
 
-	/** What + offers: a variant property, or a text or boolean one for a layer in the component. */
+	/** The start of a component's description, and the way to its documentation. */
+	private describeRow(body: HTMLElement, id: string, open: (row: HTMLElement) => void): void {
+		const { description, docs } = this.editor.doc.get(id) ?? {};
+		if (description) {
+			const b = body.createEl("button", { cls: "dc-describe-words" });
+			b.setText(plainWords(description));
+			b.addEventListener("click", () => open(b));
+		}
+		if (docs) {
+			const b = body.createEl("button", { cls: "dc-describe-link" });
+			setIcon(b.createSpan({ cls: "dc-btn-icon" }), "book-open");
+			b.createSpan({ text: "Documentation" });
+			setTooltip(b, docs);
+			b.addEventListener("click", (e) => this.host.openLink(docs, e.metaKey || e.ctrlKey));
+		}
+	}
+
+	/** What + offers: a variant property, or one that sets a layer in the component. */
 	private propertyMenu(one: DNode, set: DNode | null, e: MouseEvent): void {
 		const ed = this.editor;
+		if (!ed.allowEdit()) return;
 		const menu = new PopMenu();
-		menu.addItem((i) => i.setTitle("Variant").setDescription(set ? "One more thing variants differ in, such as State" : "Versions to choose between, such as sizes").setIcon("boxes").onClick(() => (set ? ed.addVariantProperty(set.id) : ed.addVariant(one.id))));
+		menu.addHeading("Create property");
+		menu.addItem((i) =>
+			i.setTitle("Variant").setIcon(PROPERTY_ICON.variant).onClick(() => {
+				if (!set) return ed.addVariant(one.id);
+				const had = new Set(variantProperties(ed.doc, set.id).keys());
+				ed.addVariantProperty(set.id);
+				const made = [...variantProperties(ed.doc, set.id).keys()].find((k) => !had.has(k));
+				if (made) this.showNew(rowKey(set.id, "variant", made));
+			}),
+		);
 		const at = { x: e.clientX, y: e.clientY };
-		const layers = ed.doc.descendants(one.id).filter((n) => canExpose(ed.doc, n));
-		const pick = (kind: "text" | "visible", title: string, description: string, icon: string) => {
-			const free = layers.filter((n) => !n.exposes?.[kind] && (kind === "visible" || n.type === "text"));
-			menu.addItem((i) =>
-				i.setTitle(title).setDescription(free.length ? description : kind === "text" ? "There is no text layer left to use" : "There is no layer left to use").setIcon(icon).setDisabled(!free.length).onClick(() => {
+		// In a set, the layers with one name in its variants are one choice, and one property.
+		const layers = new Map<string, DNode[]>();
+		for (const n of ed.doc.descendants(one.id)) {
+			if (!canExpose(ed.doc, n)) continue;
+			const key = set ? `${n.type}|${!!n.instanceOf}|${n.name}` : n.id;
+			layers.set(key, [...(layers.get(key) ?? []), n]);
+		}
+		const names: [PropertyKind, string, string, string][] = [
+			["text", "Text", "Words of which layer?", "There is no text layer left to use"],
+			["visible", "Boolean", "Show or hide which layer?", "There is no layer left to use"],
+			["swap", "Instance swap", "Swap which instance?", "There is no instance inside it left to use"],
+		];
+		for (const [kind, title, ask, none] of names) {
+			const free = [...layers.values()].filter((l) => canSet(l[0], kind) && !l[0].exposes?.[kind]);
+			menu.addItem((i) => {
+				i.setTitle(title).setIcon(PROPERTY_ICON[kind]).setDisabled(!free.length).onClick(() => {
 					const list = new PopMenu();
-					list.addHeading(kind === "text" ? "Words of which layer?" : "Show or hide which layer?");
-					for (const n of free.slice(0, 20)) {
-						const variant = one.isComponentSet ? componentOf(ed.doc, n.id)?.name : "";
-						list.addItem((x) => x.setTitle(n.name).setHint(variant ? Object.values(parseVariant(variant)).join(", ") : "").setIcon(layerIcon(n)).onClick(() => ed.expose(n.id, kind, kind === "text" ? n.name : `Show ${n.name}`)));
+					list.addHeading(ask);
+					for (const l of free.slice(0, 30)) {
+						list.addItem((x) =>
+							x.setTitle(l[0].name).setIcon(layerIcon(l[0])).onClick(() => {
+								const name = propertyName(l[0], kind);
+								ed.expose(l.map((n) => n.id), kind, name);
+								this.showNew(rowKey(one.id, kind, name));
+							}),
+						);
 					}
 					// After this menu has closed.
 					window.setTimeout(() => list.showAtPosition(at, this.el.doc));
-				}),
-			);
-		};
-		pick("text", "Text", "Each instance can have its own words", "type");
-		pick("visible", "Boolean", "Each instance can show or hide a layer", "toggle-right");
+				});
+				if (!free.length) i.setDescription(none);
+			});
+		}
 		menu.showAtMouseEvent(e);
 	}
 
-	/** A property of a component: what kind it is, its name to edit, and what it covers. */
-	private propertyLine(body: HTMLElement, p: { icon: string; kind: string; name: string; value: string; open?: () => void; rename: (name: string) => unknown; remove?: () => void }): void {
-		const row = body.createDiv({ cls: "dc-prop-line" });
-		const icon = row.createSpan({ cls: "dc-prop-line-icon" });
-		setIcon(icon, p.icon);
-		setTooltip(icon, p.kind);
-		this.nameInput(row, p.name, `Name of the ${p.kind.toLowerCase()}`, p.rename);
-		const value = p.open ? row.createEl("button", { cls: "dc-prop-line-value is-link", text: p.value, attr: { "aria-label": `Select ${p.value}` } }) : row.createSpan({ cls: "dc-prop-line-value", text: p.value });
-		value.title = p.value;
-		if (p.open) value.addEventListener("click", p.open);
-		if (p.remove) iconButton(row, "minus", `Delete ${p.name}`, p.remove);
-	}
-
-	/** A text field that is saved with Enter or on leaving it, and put back when what it says can't be used. */
-	private nameInput(parent: HTMLElement, value: string, label: string, save: (v: string) => unknown): HTMLInputElement {
-		const input = parent.createEl("input", { type: "text", cls: "dc-text-input dc-grow", value, attr: { "aria-label": label, spellcheck: "false" } });
-		input.addEventListener("change", () => {
-			const v = input.value.trim();
-			if (!v || v === value || save(v) === false) input.value = value;
-		});
-		input.addEventListener("keydown", (e) => {
-			e.stopPropagation();
-			if (e.key === "Escape") input.value = value;
-			if (e.key === "Enter" || e.key === "Escape") input.blur();
-		});
-		return input;
+	/** A property of a component: its kind, name and value, with its window and a way to delete it on hover. */
+	private propertyLine(list: HTMLElement, rootId: string, kind: RowKind, name: string, value: () => string, open: (row: HTMLElement) => PanelWindow, remove: (() => void) | null): void {
+		const line = list.createDiv({ cls: "dc-prop-line" });
+		const row = line.createEl("button", { cls: "dc-prop-line-main" });
+		row.dataset.window = rowKey(rootId, kind, name);
+		setIcon(row.createSpan({ cls: "dc-prop-line-icon" }), PROPERTY_ICON[kind]);
+		row.createSpan({ cls: "dc-prop-line-name", text: name });
+		const words = row.createSpan({ cls: "dc-prop-line-value" });
+		this.add({ el: row, update: () => words.setText(value()) }).update();
+		row.addEventListener("click", () => this.toggleWindow(row, () => open(row)));
+		iconButton(line, "sliders-vertical", "Edit property", () => row.click(), "dc-prop-line-edit");
+		if (remove) iconButton(line, "minus", "Delete property", () => this.editor.allowEdit() && remove(), "dc-prop-line-delete");
 	}
 
 	/** An instance, or a layer inside one: which component it is, its properties, and the rest in a menu. */
@@ -1471,11 +1571,10 @@ export class PropertiesPanel {
 		const goLabel = library ? `Open it in ${library.name}` : "Go to main component";
 		const top = one === root && isTopInstance(doc, one);
 		const changed = () => [root, ...doc.descendants(root.id)].some((n) => !!n.overrides?.length);
-		const body = this.section(one === root ? "Component" : "Inside a component", (a) => {
+		const body = this.section(one === root ? "Instance" : "Inside an instance", (a) => {
 			if (main) iconButton(a, "component", goLabel, () => this.host.goToMain());
 			iconButton(a, "ellipsis", "More for this instance", (e) => {
 				const menu = new PopMenu();
-				if (top) menu.addItem((i) => i.setTitle("Swap instance…").setIcon("arrow-left-right").onClick(() => this.host.swapInstance()));
 				if (top && !library) menu.addItem((i) => i.setTitle("Push changes to main component").setDescription("Every other instance gets them too").setIcon("arrow-up-from-line").setDisabled(!ed.canPush()).onClick(() => this.host.pushToMain()));
 				menu.addItem((i) => i.setTitle("Reset all changes").setIcon("rotate-ccw").setDisabled(!changed()).onClick(() => ed.resetSelection()));
 				if (one === root) {
@@ -1492,86 +1591,71 @@ export class PropertiesPanel {
 		setIcon(pick.createSpan({ cls: "dc-instance-icon" }), "diamond");
 		pick.createSpan({ cls: "dc-dropdown-label", text: main ? (set ?? main).name : "Main component missing" });
 		if (library) pick.createSpan({ cls: "dc-lib-from", text: library.name });
-		if (top) setIcon(pick.createSpan({ cls: "dc-dropdown-chevron" }), "chevron-down");
-		setTooltip(pick, top ? "Swap it for another component" : goLabel);
-		if (top) pick.addEventListener("click", () => this.host.swapInstance());
+		if (one === root) setIcon(pick.createSpan({ cls: "dc-dropdown-chevron" }), "chevron-down");
+		setTooltip(pick, one === root ? "Swap it for another component" : goLabel);
+		if (one === root) pick.addEventListener("click", () => openChooser(pick, ed, this.host, [root.id]));
 		else if (main) pick.addEventListener("click", () => this.host.goToMain());
 		else pick.addClass("is-disabled");
 		if (one !== root) return;
+		const owner = set ?? main;
+		if (owner) {
+			this.describeRow(body, owner.id, (row) => {
+				const full = body.createDiv({ cls: "dc-describe-full" });
+				row.replaceWith(full);
+				this.host.renderMarkdown(full, owner.description ?? "");
+			});
+		}
 		if (main && set) {
-			const current = parseVariant(main.name);
 			for (const [k, vals] of variantProperties(doc, set.id)) {
 				const on = switchValues(vals);
 				if (on) {
-					this.switchRow(body, k, k, () => parseVariant(doc.get(doc.get(root.id)?.instanceOf)?.name ?? "")[k] === on[0], (v) => ed.setVariant(root.id, k, v ? on[0] : on[1]));
+					this.switchRow(body, k, k, () => variantValue(ed.doc, root.id, k) === on[0], (v) => ed.setVariant(root.id, k, v ? on[0] : on[1]));
 					continue;
 				}
 				const row = body.createDiv({ cls: "dc-sizing-field dc-variant-pick" });
 				row.createSpan({ cls: "dc-variant-key", text: k, title: k });
 				const dd = dropdown<string>(row, vals.map((v) => ({ value: v, label: v })), (v) => ed.setVariant(root.id, k, v), { title: k, cls: "dc-grow" });
-				dd.set(current[k] ?? null);
+				dd.set(parseVariant(main.name)[k] ?? null);
 			}
 		}
 		for (const p of componentProperties(doc, root.id)) this.propertyRow(body, root.id, p);
 	}
 
-	/** One thing an instance can set: its words, or whether a layer shows. */
+	/** One thing an instance can set: its words, whether a layer shows, or an instance inside it. */
 	private propertyRow(body: HTMLElement, rootId: string, first: ComponentProperty): void {
 		const ed = this.editor;
+		// Swapping an instance or variant gives its layers new ids.
 		const now = () => componentProperties(ed.doc, rootId).find((p) => p.name === first.name && p.kind === first.kind) ?? first;
 		const layer = () => ed.doc.get(now().ids[0]);
 		if (first.kind === "visible") return this.switchRow(body, first.name, "Show or hide it in this instance", () => !!layer()?.visible, (v) => ed.setProperty(now(), v));
 		const row = body.createDiv({ cls: "dc-sizing-field dc-variant-pick" });
 		row.createSpan({ cls: "dc-variant-key", text: first.name, title: first.name });
-		const input = row.createEl("textarea", { cls: "dc-text-input dc-grow dc-prop-words", attr: { rows: "1", "aria-label": first.name } });
-		const fit = () => {
-			input.setCssStyles({ height: "auto" });
-			input.setCssStyles({ height: `${Math.min(120, input.scrollHeight + 2)}px` });
-		};
-		const f: Field = {
-			el: row,
-			update: () => {
-				if (input.ownerDocument.activeElement !== input) input.value = layer()?.text ?? "";
-			},
-		};
-		// Each visit to the field is one step to undo.
-		let visit = 0;
-		input.addEventListener("focus", () => visit++);
-		input.addEventListener("input", () => {
-			ed.setProperty(now(), input.value, `property-${rootId}-${first.name}-${visit}`);
-			fit();
-		});
-		input.addEventListener("blur", () => f.update());
-		input.addEventListener("keydown", (e) => {
-			e.stopPropagation();
-			if (e.key === "Escape") input.blur();
-		});
-		f.update();
-		this.add(f);
-		window.requestAnimationFrame(fit);
+		const { update } =
+			first.kind === "swap"
+				? swapButton(row, ed, this.host, () => now().ids)
+				: wordsInput(row, first.name, () => layer()?.text ?? "", (v, visit) => ed.setProperty(now(), v, `property-${rootId}-${first.name}-${visit}`));
+		this.add({ el: row, update });
 	}
 
 	/** For a layer in a main component: what its instances can set about it from this panel. */
 	private renderExposed(one: DNode): void {
 		const ed = this.editor;
 		const body = this.section("Component properties");
-		const kinds: ["text" | "visible", string, string][] = [["visible", "Boolean", "Each instance gets a switch to show or hide this layer"]];
-		if (one.type === "text") kinds.unshift(["text", "Text", "Each instance gets a field for this layer's words"]);
+		const kinds: [PropertyKind, string, string][] = [
+			["text", "Text", "Each instance gets a field for this layer's words"],
+			["visible", "Boolean", "Each instance gets a switch to show or hide this layer"],
+			["swap", "Instance swap", "Each instance can have another component here"],
+		];
 		for (const [kind, label, tip] of kinds) {
+			if (!canSet(one, kind)) continue;
 			const name = () => ed.doc.get(one.id)?.exposes?.[kind];
-			this.switchRow(body, label, tip, () => !!name(), (v) => ed.expose(one.id, kind, v ? (kind === "text" ? one.name : `Show ${one.name}`) : null));
+			// The same layer in each variant goes along.
+			const ids = () => sameInVariants(ed.doc, one.id);
+			this.switchRow(body, label, tip, () => !!name(), (v) => ed.expose(ids(), kind, v ? propertyName(one, kind) : null));
 			if (!name()) continue;
 			const row = body.createDiv({ cls: "dc-sizing-field dc-variant-pick" });
 			row.createSpan({ cls: "dc-variant-key", text: "Name" });
-			const input = row.createEl("input", { type: "text", cls: "dc-text-input dc-grow", value: name() ?? "", attr: { "aria-label": `Name of the property: ${label}`, spellcheck: "false" } });
-			input.addEventListener("change", () => {
-				if (input.value.trim()) ed.expose(one.id, kind, input.value);
-				else input.value = name() ?? "";
-			});
-			input.addEventListener("keydown", (e) => {
-				e.stopPropagation();
-				if (e.key === "Enter" || e.key === "Escape") input.blur();
-			});
+			nameInput(row, name() ?? "", `Name of the property: ${label}`, (v) => ed.expose(ids(), kind, v));
 		}
 	}
 

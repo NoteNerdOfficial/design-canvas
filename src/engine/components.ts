@@ -12,9 +12,9 @@ function derived(n: DNode): Set<string> {
 }
 
 /** Properties an instance root keeps for itself. */
-const ROOT_OWN = new Set(["id", "parent", "children", "x", "y", "rotation", "name", "constraints", "sizing", "absolute", "locked", "visible", "instanceOf", "sourceId", "overrides", "isComponent", "isComponentSet", "modes"]);
+const ROOT_OWN = new Set(["id", "parent", "children", "x", "y", "rotation", "name", "constraints", "sizing", "absolute", "locked", "visible", "instanceOf", "sourceId", "overrides", "isComponent", "isComponentSet", "modes", "exposes", "description", "docs"]);
 /** Properties a node inside an instance keeps for itself. */
-const CHILD_OWN = new Set(["id", "parent", "children", "locked", "instanceOf", "sourceId", "overrides", "isComponent", "isComponentSet"]);
+const CHILD_OWN = new Set(["id", "parent", "children", "locked", "instanceOf", "sourceId", "overrides", "isComponent", "isComponentSet", "description", "docs"]);
 const GEOMETRY = ["x", "y", "width", "height"] as const;
 
 type Props = Record<string, unknown>;
@@ -65,6 +65,29 @@ export function isTopInstance(doc: Doc, n: DNode): boolean {
 	return !!n.instanceOf && !doc.ancestors(n.id).some((a) => !!a.instanceOf);
 }
 
+/** What a swapped instance takes from the layer it stands in for; the rest is the component's it was swapped to. */
+const PLACED = ["x", "y", "rotation", "name", "constraints", "sizing", "absolute", "visible", "modes", "exposes"] as const;
+
+/** The component an instance inside another was swapped to there, or null when it is the one the outer component has. */
+function swappedTo(doc: Doc, n: DNode, source: DNode): DNode | null {
+	if (!n.instanceOf || !source.instanceOf || n.instanceOf === source.instanceOf) return null;
+	const main = doc.get(n.instanceOf);
+	return main?.isComponent ? main : null;
+}
+
+/** What an instance node follows: its source or, once swapped, the other component in the source's place. */
+function follows(doc: Doc, n: DNode, source: DNode): DNode {
+	const main = isTopInstance(doc, n) ? null : swappedTo(doc, n, source);
+	if (!main) return source;
+	const out = { ...main } as unknown as Props;
+	for (const k of PLACED) {
+		const v = (source as unknown as Props)[k];
+		if (v === undefined) delete out[k];
+		else out[k] = v;
+	}
+	return { ...(out as unknown as DNode), parent: source.parent };
+}
+
 /** Where an instance child should sit: its source's geometry, following constraints when the parent's size differs. */
 function expectedGeometry(source: DNode, sourceParent: DNode | null, parent: DNode | null): Record<(typeof GEOMETRY)[number], number> {
 	const g = { x: source.x, y: source.y, width: source.width, height: source.height };
@@ -93,9 +116,11 @@ export function keepOrder(tx: Transaction, id: string | null): void {
 
 /** Properties of an instance node that differ from its source: its overrides. */
 export function differingKeys(doc: Doc, n: DNode): string[] {
-	const source = doc.get(n.sourceId);
-	if (!source) return [];
-	const isRoot = !!n.instanceOf;
+	const mirrored = doc.get(n.sourceId);
+	if (!mirrored) return [];
+	const source = follows(doc, n, mirrored);
+	// An instance inside another is a layer of that one, which decides where it is and whether it shows.
+	const isRoot = isTopInstance(doc, n);
 	const own = isRoot ? ROOT_OWN : CHILD_OWN;
 	const out: string[] = [];
 	const a = n as unknown as Props;
@@ -105,6 +130,7 @@ export function differingKeys(doc: Doc, n: DNode): string[] {
 		if (!same(a[key], b[key])) out.push(key);
 	}
 	if (reordered(doc, n, source)) out.push("children");
+	if (!isRoot && swappedTo(doc, n, mirrored)) out.push("instanceOf");
 	if (isRoot) {
 		if (n.width !== source.width) out.push("width");
 		if (n.height !== source.height) out.push("height");
@@ -127,6 +153,8 @@ function cloneLinked(tx: Transaction, sourceId: string, parentId: string, index:
 	delete copy.overrides;
 	delete copy.isComponent;
 	delete copy.isComponentSet;
+	delete copy.description;
+	delete copy.docs;
 	// A nested instance copied into an instance is synced through its outer instance.
 	tx.insert(copy, parentId, index);
 	for (const c of src.children) cloneLinked(tx, c, copy.id, copy.children.length);
@@ -180,8 +208,12 @@ function syncNode(tx: Transaction, inst: DNode, source: DNode, isRoot: boolean, 
 	const parent = doc.must(inst.id);
 	for (const id of order) {
 		const c = doc.must(id);
-		const s = doc.get(c.sourceId);
-		if (!s) continue;
+		const from = doc.get(c.sourceId);
+		if (!from) continue;
+		// An instance in here follows a swap in the component, unless it was swapped here.
+		const kept = c.overrides?.includes("instanceOf") && !!swappedTo(doc, c, from);
+		if (!kept && from.instanceOf && c.instanceOf !== from.instanceOf) tx.update(id, { instanceOf: from.instanceOf });
+		const s = follows(doc, doc.must(id), from);
 		// Geometry follows the source, adjusted by constraints when this level is a different size.
 		const exp = expectedGeometry(s, source, parent);
 		const keep = new Set([...(c.overrides ?? []), ...derived(c)]);
@@ -229,7 +261,9 @@ export function settleComponents(tx: Transaction, edited: ReadonlySet<string>, m
 	}
 	if (!mains.size && !instances.size) return;
 	// Instances inside main components first, so instances of those components see the result.
-	const all = [...doc.nodes.values()].filter((n) => isTopInstance(doc, n) && (mains.has(n.instanceOf as string) || instances.has(n.id)));
+	// With those that hold a changed component further in.
+	for (const n of doc.nodes.values()) if (n.instanceOf && mains.has(n.instanceOf)) instances.add((instanceRootOf(doc, n.id) as DNode).id);
+	const all = [...doc.nodes.values()].filter((n) => instances.has(n.id) && isTopInstance(doc, n));
 	all.sort((a, b) => Number(!componentOf(doc, a.id)) - Number(!componentOf(doc, b.id)));
 	for (const n of all) syncInstance(tx, n.id, measurer);
 }
@@ -251,6 +285,8 @@ export function createInstance(tx: Transaction, mainId: string, parentId: string
 	delete root.isComponentSet;
 	delete root.overrides;
 	delete root.constraints;
+	delete root.description;
+	delete root.docs;
 	tx.insert(root, parentId);
 	syncInstance(tx, root.id);
 	return root;
@@ -286,11 +322,16 @@ export function resetInstance(tx: Transaction, id: string): void {
 export function pushOverrides(tx: Transaction, instanceId: string): string[] {
 	const doc = tx.doc;
 	const out: string[] = [];
-	const visit = (id: string) => {
+	const visit = (id: string, target?: string) => {
 		const n = doc.must(id);
-		const source = doc.get(n.sourceId);
-		const keys = n.overrides ?? [];
-		if (source && keys.length) {
+		const source = doc.get(target ?? n.sourceId);
+		const swap = !!source && n.instanceOf !== undefined && !!n.overrides?.includes("instanceOf");
+		const keys = (n.overrides ?? []).filter((k) => k !== "instanceOf");
+		if (source && swap) {
+			swapInstance(tx, source.id, n.instanceOf as string);
+			out.push(source.id);
+		}
+		if (source && (keys.length || swap)) {
 			const from = n as unknown as Props;
 			tx.mutate(source.id, (m) => {
 				const to = m as unknown as Props;
@@ -305,7 +346,11 @@ export function pushOverrides(tx: Transaction, instanceId: string): string[] {
 			tx.update(id, { overrides: undefined });
 			out.push(source.id);
 		}
-		for (const c of doc.must(id).children) visit(c);
+		for (const c of [...doc.must(id).children]) {
+			// What is in a swapped instance mirrors the other component, which stays as it is: changes go to the same layer in the outer one.
+			const same = swap || target ? doc.get(source?.id)?.children.find((x) => doc.get(x)?.sourceId === doc.get(c)?.sourceId) : undefined;
+			if (same || !(swap || target)) visit(c, same);
+		}
 	};
 	visit(instanceId);
 	return out;
@@ -313,12 +358,30 @@ export function pushOverrides(tx: Transaction, instanceId: string): string[] {
 
 // ------------------------------------------------- component properties
 
-/** Something an instance can set from the panel: words, or whether a layer shows. */
+/** What a property sets: a text layer's words, whether a layer shows, or which component an instance is of. */
+export type PropertyKind = "text" | "visible" | "swap";
+
+/** Something an instance can set from the panel. */
 export interface ComponentProperty {
 	name: string;
-	kind: "text" | "visible";
+	kind: PropertyKind;
 	/** The layers it sets: more than one when they share the name. */
 	ids: string[];
+}
+
+/** Whether a layer has what a kind of property sets. */
+export function canSet(n: DNode, kind: PropertyKind): boolean {
+	return kind === "text" ? n.type === "text" : kind === "swap" ? !!n.instanceOf : true;
+}
+
+/** The layers that are the same one in each variant of a set, by name; just the layer itself outside a set. */
+export function sameInVariants(doc: Doc, id: string): string[] {
+	const n = doc.get(id);
+	const main = componentOf(doc, id);
+	const set = main ? doc.get(main.parent) : null;
+	if (!n || !set?.isComponentSet) return n ? [id] : [];
+	const nested = (x: DNode) => doc.ancestors(x.id).some((a) => !!a.instanceOf);
+	return doc.descendants(set.id).filter((x) => x.id === id || (x.name === n.name && x.type === n.type && !x.isComponent && !!x.instanceOf === !!n.instanceOf && !nested(x))).map((x) => x.id);
 }
 
 /** The properties of a component or an instance, in layer order. Those of components nested inside are theirs, not listed here. */
@@ -328,9 +391,9 @@ export function componentProperties(doc: Doc, rootId: string): ComponentProperty
 		const n = doc.get(id);
 		if (!n) return;
 		if (id !== rootId) {
-			for (const kind of ["visible", "text"] as const) {
+			for (const kind of ["visible", "swap", "text"] as const) {
 				const name = n.exposes?.[kind];
-				if (!name || (kind === "text" && n.type !== "text")) continue;
+				if (!name || !canSet(n, kind)) continue;
 				const same = out.find((p) => p.name === name && p.kind === kind);
 				if (same) same.ids.push(id);
 				else out.push({ name, kind, ids: [id] });
@@ -425,9 +488,13 @@ export function swapInstance(tx: Transaction, instanceId: string, mainId: string
 	};
 	collect(instanceId, "");
 	for (const c of [...doc.must(instanceId).children]) tx.remove(c);
-	const own = doc.must(instanceId).overrides?.filter((k) => k !== "children");
-	tx.update(instanceId, { instanceOf: mainId, sourceId: mainId, overrides: own?.length ? own : undefined });
-	syncInstance(tx, instanceId);
+	const inst = doc.must(instanceId);
+	const own = (inst.overrides ?? []).filter((k) => k !== "children" && k !== "instanceOf");
+	// Inside another instance it goes on standing in for the same layer of that one, with the swap as a change of its own.
+	const nested = !isTopInstance(doc, inst);
+	if (nested && doc.get(inst.sourceId)?.instanceOf !== mainId) own.push("instanceOf");
+	tx.update(instanceId, { instanceOf: mainId, sourceId: nested ? inst.sourceId : mainId, overrides: own.length ? own : undefined });
+	syncInstance(tx, nested ? (instanceRootOf(doc, instanceId) as DNode).id : instanceId);
 	const restore = (id: string, path: string) => {
 		const vals = kept.get(path);
 		if (vals && Object.keys(vals).length) tx.update(id, { ...(vals as Partial<DNode>), overrides: Object.keys(vals) });

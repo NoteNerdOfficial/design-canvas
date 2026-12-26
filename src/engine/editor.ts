@@ -16,7 +16,8 @@ import {
 } from "./geometry";
 import { Guide, Measure } from "./snap";
 import { copyLayer, restoreLayer } from "./history";
-import { type ComponentProperty, componentOf, createInstance, detachInstance, findVariant, instanceRootOf, isTopInstance, keepOrder, parseVariant, pushOverrides, resetInstance, settleComponents, swapInstance, syncInstance, variantName, variantProperties, variantWord, wouldNest } from "./components";
+import { type Axis, gapMoves, gapOf, spacedGroups } from "./gaps";
+import { type ComponentProperty, type PropertyKind, componentOf, createInstance, detachInstance, findVariant, instanceRootOf, isTopInstance, keepOrder, parseVariant, pushOverrides, resetInstance, settleComponents, swapInstance, syncInstance, variantName, variantProperties, variantWord, wouldNest } from "./components";
 import { applyConstraints } from "./constraints";
 import { applyVariables, unbindEdited, collections, defaultCollection, findVariable, variableHolder } from "./variables";
 import { ImageSource } from "./images";
@@ -1771,33 +1772,24 @@ export class Editor {
 		return true;
 	}
 
-	/** Lets instances set a layer's words or whether it shows, under a name; null stops it. */
-	expose(id: string, kind: "text" | "visible", name: string | null): void {
-		const n = this.doc.get(id);
-		if (!n || (n.exposes?.[kind] ?? null) === (name?.trim() || null)) return;
-		this.transact(name ? "Component property" : "Remove component property", (tx) =>
-			tx.mutate(id, (m) => {
-				const next = { ...m.exposes, [kind]: name?.trim() || undefined };
-				if (next.text || next.visible) m.exposes = next;
-				else delete m.exposes;
-			}),
-		);
-	}
-
-	/** Renames a component property on every layer it covers, or takes it away with null. */
-	exposeAll(ids: string[], kind: "text" | "visible", name: string | null): void {
-		this.transact(name ? "Rename component property" : "Delete component property", (tx) => {
-			for (const id of ids)
+	/** Gives instances a property that sets these layers' words, whether they show or what component they are, under a name; null takes it away. */
+	expose(ids: string[], kind: PropertyKind, name: string | null): void {
+		const word = name?.trim() || undefined;
+		const list = ids.filter((id) => this.doc.get(id) && this.doc.must(id).exposes?.[kind] !== word);
+		if (!list.length) return;
+		this.transact(word ? "Component property" : "Delete component property", (tx) => {
+			for (const id of list)
 				tx.mutate(id, (m) => {
-					const next = { ...m.exposes, [kind]: name?.trim() || undefined };
-					if (next.text || next.visible) m.exposes = next;
+					const next = { ...m.exposes, [kind]: word };
+					if (next.text || next.visible || next.swap) m.exposes = next;
 					else delete m.exposes;
 				});
 		});
 	}
 
-	/** Sets a component property on an instance, as its own change. */
+	/** Sets a component property: on an instance as its own change, or in the main component as what instances start with. */
 	setProperty(p: ComponentProperty, value: string | boolean, key?: string): void {
+		if (p.kind === "swap") return void this.swapNested(p.ids, String(value));
 		this.updateNodes(
 			p.ids,
 			(n) => {
@@ -1811,6 +1803,37 @@ export class Editor {
 			key,
 			"Component property",
 		);
+	}
+
+	/** Why a component can't take the place of these instances, or null when it can. */
+	nestedSwapRefused(ids: string[], mainId: string): string | null {
+		for (const id of ids) {
+			const hosts = [componentOf(this.doc, id)?.id, ...this.doc.ancestors(id).map((a) => a.instanceOf)].filter((x): x is string => !!x);
+			if (hosts.some((h) => wouldNest(this.doc, h, mainId))) return "A component can't be placed inside itself.";
+		}
+		return null;
+	}
+
+	/** Turns instances inside a component, or inside another instance, into instances of another component. */
+	swapNested(ids: string[], mainId: string): boolean {
+		const main = this.doc.get(mainId);
+		const list = ids.map((id) => this.doc.get(id)).filter((n): n is DNode => !!n?.instanceOf && n.instanceOf !== mainId);
+		if (!main?.isComponent || !list.length || this.nestedSwapRefused(ids, mainId)) return false;
+		this.transact("Swap instance", (tx) => {
+			for (const n of list) swapInstance(tx, n.id, mainId);
+		});
+		return true;
+	}
+
+	/** Says what a component or set is for, and where it is documented. Empty takes it away. */
+	describe(id: string, patch: { description?: string; docs?: string }, key?: string): void {
+		this.updateNodes([id], (n) => {
+			for (const k of ["description", "docs"] as const) {
+				if (patch[k] === undefined) continue;
+				if (patch[k]?.trim()) n[k] = patch[k];
+				else delete n[k];
+			}
+		}, key, "Describe component");
 	}
 
 	/** Puts selected main components side by side in a component set, as variants. Names like "Button/Small" give the set's name and each variant's value. */
@@ -1874,7 +1897,14 @@ export class Editor {
 		this.selection = [n.id];
 		this.wrap("frame", "Add variant", (tx, wrapper) => {
 			const name = n.name;
-			tx.update(n.id, { name: variantName({ "Property 1": "Default" }) });
+			const { description, docs } = n;
+			tx.mutate(n.id, (m) => {
+				m.name = variantName({ "Property 1": "Default" });
+				// What it is for goes for all its variants.
+				delete m.description;
+				delete m.docs;
+			});
+			if (description || docs) tx.update(wrapper, { ...(description ? { description } : {}), ...(docs ? { docs } : {}) });
 			this.makeSet(tx, wrapper, name, this.roomForVariant(n, wrapper));
 			made = copy(tx, wrapper, n.id);
 		});
@@ -1920,6 +1950,14 @@ export class Editor {
 		const name = variantWord(to);
 		if (!name || name === from || variantProperties(this.doc, setId).has(name)) return false;
 		this.editVariants(setId, "Rename variant property", (props) => props.map(([k, v]) => [k === from ? name : k, v]));
+		return true;
+	}
+
+	/** Renames one value of a variant property on every variant that has it. */
+	renameVariantValue(setId: string, prop: string, from: string, to: string): boolean {
+		const word = variantWord(to);
+		if (!word || word === from) return false;
+		this.editVariants(setId, "Rename variant value", (props) => props.map(([k, v]) => [k, k === prop && v === from ? word : v]));
 		return true;
 	}
 
@@ -2156,6 +2194,36 @@ export class Editor {
 			}
 			this.refitGroups(tx, ids);
 		});
+	}
+
+	/** The selected layers' boxes, and what has space between it. Nothing when auto layout places any of them. */
+	private spaced(): { ids: string[]; boxes: Rect[]; groups: Partial<Record<Axis, number[][]>> } {
+		const ids = this.topSelection();
+		const boxes = ids.map((id) => this.doc.worldBounds(id));
+		const placed = ids.some((id) => !this.doc.must(id).absolute && hasLayout(this.doc.get(this.doc.must(id).parent)));
+		return { ids, boxes, groups: placed ? {} : spacedGroups(boxes) };
+	}
+
+	/** The space between the selected layers, across and down: null where it differs, left out where there is none to set. */
+	selectionGaps(): Partial<Record<Axis, number | null>> {
+		const { boxes, groups } = this.spaced();
+		return { ...(groups.x ? { x: gapOf(boxes, groups.x, "x") } : {}), ...(groups.y ? { y: gapOf(boxes, groups.y, "y") } : {}) };
+	}
+
+	/** Moves the selected layers to be this far apart. The first one stays. */
+	setSelectionGap(axis: Axis, gap: number, key?: string): void {
+		const { ids, boxes, groups } = this.spaced();
+		const along = groups[axis];
+		if (!along) return;
+		const moves = gapMoves(boxes, along, axis, gap);
+		this.transact(
+			"Spacing",
+			(tx) => {
+				ids.forEach((id, i) => moves[i] && this.moveBy(tx, [id], axis === "x" ? { x: moves[i], y: 0 } : { x: 0, y: moves[i] }));
+				this.refitGroups(tx, ids);
+			},
+			key,
+		);
 	}
 
 	nudge(dx: number, dy: number): void {

@@ -4,12 +4,13 @@ import { Doc } from "../engine/document";
 import type { Editor } from "../engine/editor";
 import { drawThumbnail } from "../engine/export";
 import type { Point } from "../engine/geometry";
-import { type LibraryUpdate, applyUpdates, findLink, libraryId, libraryLinks, libraryUpdates, linkLibrary, linkOf, localId, moveLibrary, placeFromLibrary, swapFromLibrary, unlinkLibrary } from "../engine/libraries";
+import { type LibraryUpdate, applyUpdates, findLink, libraryId, libraryLinks, libraryUpdates, linkLibrary, linkOf, localId, moveLibrary, placeFromLibrary, swapFromLibrary, unlinkLibrary, useFromLibrary } from "../engine/libraries";
 import type { TextMeasurer } from "../engine/text";
 import type { DNode, LibraryLink } from "../engine/types";
 import { DESIGN_EXTENSION, DesignView, VIEW_TYPE_DESIGN, parseFile } from "./DesignView";
 import type { VaultImages } from "./images";
 import { PopMenu } from "./popover";
+import { fitBackdrop } from "./thumb-contrast";
 
 /** A component to place or swap in, the design's own or a library's. */
 export interface ComponentChoice {
@@ -185,6 +186,23 @@ export class Libraries {
 		}).open();
 	}
 
+	/** Turns some instances into instances of a component, the design's own or a library's. */
+	swapTo(ids: string[], componentId: string): void {
+		const ed = this.editor;
+		if (!ed.allowEdit()) return;
+		const picked = ed.selectedInstances().map((n) => n.id);
+		// The selected ones take the new component's name too; those inside others keep theirs.
+		const use = (id: string) => (ids.length === picked.length && ids.every((x) => picked.includes(x)) ? ed.swapInstances(id) : ed.swapNested(ids, id));
+		const s = this.source(componentId);
+		if (s) useFromLibrary(ed, s.link.id, s.doc, s.mainId, use);
+		else use(componentId);
+	}
+
+	/** Draws a component's picture, on a backdrop it shows up against. */
+	picture(parent: HTMLElement, c: ComponentChoice, w: number, h: number): void {
+		fitBackdrop(thumb(parent, c.doc, c.drawId, w, h, this.draw));
+	}
+
 	// ----------------------------------------------------------------- links
 
 	/** Asks for a design to use as a library, and links it. */
@@ -289,13 +307,14 @@ export class Libraries {
 }
 
 /** Draws a component into a canvas of a set size. */
-function thumb(parent: HTMLElement, doc: Doc, id: string, w: number, h: number, draw: { measurer: TextMeasurer; images: VaultImages }): void {
+function thumb(parent: HTMLElement, doc: Doc, id: string, w: number, h: number, draw: { measurer: TextMeasurer; images: VaultImages }): HTMLCanvasElement {
 	const canvas = parent.createEl("canvas", { cls: "dc-lib-thumb", attr: { "aria-hidden": "true" } });
 	const dpr = Math.max(1, window.devicePixelRatio || 1);
 	canvas.width = Math.round(w * dpr);
 	canvas.height = Math.round(h * dpr);
 	canvas.setCssStyles({ width: `${w}px`, height: `${h}px` });
 	drawThumbnail(canvas, doc, id, draw.measurer, draw.images, 6 * dpr);
+	return canvas;
 }
 
 class DesignModal extends FuzzySuggestModal<TFile> {

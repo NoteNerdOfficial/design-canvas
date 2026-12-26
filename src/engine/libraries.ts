@@ -360,6 +360,16 @@ function bring(ed: Editor, link: LibraryLink, from: Doc, mainId: string): { id: 
 	return { id, taken: true };
 }
 
+/** Brings a library's component into the design and does something with it, as one step to undo. */
+export function useFromLibrary(ed: Editor, linkId: string, from: Doc, mainId: string, use: (id: string) => boolean): boolean {
+	const link = findLink(ed.doc, linkId);
+	if (!link || !from.get(mainId)?.isComponent) return false;
+	const { id, taken } = bring(ed, link, from, mainId);
+	const done = use(id);
+	if (done && taken) ed.history.mergeLast();
+	return done;
+}
+
 /** Places an instance of a library's component, as one step to undo. */
 export function placeFromLibrary(ed: Editor, linkId: string, from: Doc, mainId: string, at: Point, onPage = false): DNode | null {
 	const link = findLink(ed.doc, linkId);
@@ -372,12 +382,7 @@ export function placeFromLibrary(ed: Editor, linkId: string, from: Doc, mainId: 
 
 /** Turns the selected instances into instances of a library's component, as one step to undo. */
 export function swapFromLibrary(ed: Editor, linkId: string, from: Doc, mainId: string): boolean {
-	const link = findLink(ed.doc, linkId);
-	if (!link || !from.get(mainId)?.isComponent || !ed.selectedInstances().length) return false;
-	const { id, taken } = bring(ed, link, from, mainId);
-	const done = ed.swapInstances(id);
-	if (done && taken) ed.history.mergeLast();
-	return done;
+	return !!ed.selectedInstances().length && useFromLibrary(ed, linkId, from, mainId, (id) => ed.swapInstances(id));
 }
 
 // ----------------------------------------------------------------- updates

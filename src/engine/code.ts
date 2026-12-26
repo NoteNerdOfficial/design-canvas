@@ -551,8 +551,8 @@ class Writer {
 	private useComponent(n: DNode, parent: DNode | null, pad: string, listItem: boolean): string | null {
 		const main = this.doc.get(n.instanceOf);
 		if (!main?.isComponent) return null;
-		// The component can't be told an order, so an instance with its own is written out in full.
-		if ([n, ...this.doc.descendants(n.id)].some((d) => d.overrides?.includes("children"))) return null;
+		// The component can't be told an order, or another component inside, so an instance with its own is written out in full.
+		if ([n, ...this.doc.descendants(n.id)].some((d) => d.overrides?.includes("children") || (d !== n && d.overrides?.includes("instanceOf")))) return null;
 		const set = main.parent ? this.doc.get(main.parent) : null;
 		const def = this.defineComponent(set?.isComponentSet ? set : main);
 		// An instance that kept its component's name is named after the component, not the variant.

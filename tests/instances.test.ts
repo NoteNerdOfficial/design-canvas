@@ -142,8 +142,8 @@ describe("component properties", () => {
 	it("are set on an instance as its own change, and follow the main otherwise", () => {
 		const { ed, card, place, layer, say } = setup();
 		const id = place(card.id);
-		ed.expose(layer(card.id, "Label").id, "text", "Title");
-		ed.expose(layer(card.id, "Icon").id, "visible", "Show icon");
+		ed.expose([layer(card.id, "Label").id], "text", "Title");
+		ed.expose([layer(card.id, "Icon").id], "visible", "Show icon");
 		const props = componentProperties(ed.doc, id);
 		expect(props.map((p) => [p.name, p.kind])).toEqual([["Title", "text"], ["Show icon", "visible"]]);
 		ed.setProperty(props[0], "Hello");
@@ -152,7 +152,7 @@ describe("component properties", () => {
 		expect(layer(card.id, "Label").text).toBe("Card words");
 		say(layer(card.id, "Label").id, "Changed");
 		expect(layer(id, "Label").text).toBe("Hello");
-		ed.expose(layer(card.id, "Label").id, "text", null);
+		ed.expose([layer(card.id, "Label").id], "text", null);
 		expect(componentProperties(ed.doc, id).map((p) => p.name)).toEqual(["Show icon"]);
 	});
 });

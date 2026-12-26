@@ -1654,18 +1654,51 @@ kbd.dc-kbd {
 	text-align: left;
 }
 
-/* A component's property: its kind, name, and what it covers. */
-.dc-prop-line {
-	display: grid;
-	grid-template-columns: 16px minmax(0, 1fr) minmax(0, 1fr) 22px;
-	align-items: center;
+/* Auto layout's settings before there is a frame to set them on. */
+.dc-flow-off {
+	opacity: 0.45;
+}
+
+/* A component's property: its kind, name and value in one row, with what can be done to it on hover. */
+.dc-prop-list {
+	display: flex;
+	flex-direction: column;
 	gap: 6px;
-	margin-bottom: 6px;
+}
+
+.dc-prop-line {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+}
+
+.dc-props button.dc-prop-line-main {
+	flex: 1;
+	display: flex;
+	align-items: center;
+	justify-content: flex-start;
+	gap: 6px;
+	min-width: 0;
+	height: 28px;
+	padding: 0 8px;
+	border: none;
+	border-radius: var(--radius-s, 4px);
+	background: var(--background-modifier-hover);
+	box-shadow: none;
+	color: var(--text-normal);
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-normal);
+}
+
+.dc-props button.dc-prop-line-main:hover,
+.dc-props button.dc-prop-line-main.is-open {
+	background: var(--background-modifier-active-hover);
 }
 
 .dc-prop-line-icon {
+	flex: none;
 	display: inline-flex;
-	color: #8b5cf6;
+	color: var(--text-muted);
 }
 
 .dc-prop-line-icon svg {
@@ -1673,33 +1706,292 @@ kbd.dc-kbd {
 	height: 14px;
 }
 
-.dc-props .dc-prop-line input.dc-text-input {
-	width: 100%;
-	min-width: 0;
-}
-
-.dc-prop-line-value {
+.dc-prop-line-name {
+	flex: 0 1 auto;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font-size: var(--font-ui-smaller);
+}
+
+.dc-prop-line-value {
+	flex: 1 1 0;
+	min-width: 32px;
+	overflow: hidden;
+	text-align: left;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 	color: var(--text-muted);
 }
 
-.dc-props button.dc-prop-line-value {
-	display: block;
+.dc-prop-line-value:not(:empty)::before {
+	content: "·";
+	margin-right: 6px;
+}
+
+/* Out of the way until the row is pointed at, reached with the keyboard or open. */
+.dc-prop-line .dc-icon-btn {
+	display: none;
+}
+
+.dc-prop-line:is(:hover, :focus-within, :has(.is-open)) .dc-icon-btn {
+	display: flex;
+}
+
+.dc-prop-line:has(.is-open) .dc-prop-line-edit,
+.dc-props .dc-icon-btn.is-open {
+	color: var(--interactive-accent);
+	background: var(--background-modifier-hover);
+}
+
+@media (hover: none) {
+	.dc-prop-line .dc-icon-btn {
+		display: flex;
+	}
+}
+
+/* The start of a component's description: two lines, the rest in its window. */
+.dc-props button.dc-describe-words {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	width: 100%;
 	height: auto;
+	padding: 0;
+	overflow: hidden;
+	border: none;
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-normal);
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-normal);
+	line-height: 1.45;
+	text-align: left;
+	white-space: normal;
+}
+
+.dc-describe-full {
+	font-size: var(--font-ui-small);
+	line-height: 1.45;
+}
+
+.dc-props button.dc-describe-link {
+	align-self: flex-start;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	height: 24px;
 	padding: 0;
 	border: none;
 	background: transparent;
 	box-shadow: none;
-	text-align: left;
-	cursor: pointer;
+	color: var(--text-accent);
+	font-size: var(--font-ui-small);
 }
 
-.dc-props button.dc-prop-line-value:hover {
+/* -------------------------------------------------- component windows */
+
+.dc-floater.dc-win {
+	width: 300px;
+}
+
+.dc-win-head {
+	flex: none;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 8px 8px 8px 14px;
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.dc-win-title {
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-semibold);
+}
+
+.dc-win-body {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-height: 0;
+	padding: 12px 14px 14px;
+	overflow-y: auto;
+}
+
+.dc-win-row {
+	display: grid;
+	grid-template-columns: 84px minmax(0, 1fr);
+	align-items: center;
+	gap: 8px;
+	min-height: 28px;
+	font-size: var(--font-ui-small);
+}
+
+.dc-win-control {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+
+.dc-win .dc-text-input {
+	width: 100%;
+	min-width: 0;
+	font-size: var(--font-ui-small);
+}
+
+.dc-win-sub {
+	margin-top: 4px;
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-medium);
+}
+
+.dc-win-values {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.dc-win-word {
+	color: var(--text-muted);
+}
+
+.dc-floater button.dc-win-link {
+	display: block;
+	max-width: 100%;
+	height: auto;
+	padding: 0;
+	overflow: hidden;
+	border: none;
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-accent);
+	font-size: var(--font-ui-small);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.dc-swap-pick .dc-dropdown-label {
+	flex: 1;
+	min-width: 0;
+	text-align: left;
+}
+
+.dc-describe {
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-s, 4px);
+	overflow: hidden;
+}
+
+.dc-describe:focus-within {
+	border-color: var(--interactive-accent);
+}
+
+.dc-describe textarea {
+	display: block;
+	width: 100%;
+	min-height: 96px;
+	padding: 8px 10px;
+	border: none;
+	border-radius: 0;
+	box-shadow: none;
+	resize: vertical;
+	font-size: var(--font-ui-small);
+	line-height: 1.5;
+}
+
+.dc-describe textarea:is(:focus, :hover) {
+	border: none;
+	box-shadow: none;
+}
+
+.dc-describe-bar {
+	display: flex;
+	justify-content: space-between;
+	padding: 4px;
+	border-top: 1px solid var(--background-modifier-border);
+}
+
+.dc-choose-top {
+	flex: none;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 8px;
+	padding: 10px 12px;
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.dc-choose-search {
+	position: relative;
+	width: 100%;
+}
+
+.dc-choose-search-icon {
+	position: absolute;
+	top: 7px;
+	left: 8px;
+	display: flex;
+	color: var(--text-faint);
+	pointer-events: none;
+}
+
+.dc-choose-search-icon svg {
+	width: 14px;
+	height: 14px;
+}
+
+.dc-floater .dc-choose-search input.dc-text-input {
+	padding-left: 28px;
+}
+
+.dc-choose-list {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-height: 120px;
+	padding: 8px;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.dc-floater button.dc-choose-item {
+	flex: none;
+	display: flex;
+	align-items: center;
+	justify-content: flex-start;
+	gap: 10px;
+	width: 100%;
+	height: auto;
+	padding: 4px;
+	border: none;
+	background: transparent;
+	box-shadow: none;
 	color: var(--text-normal);
-	text-decoration: underline;
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-normal);
+}
+
+.dc-floater button.dc-choose-item:is(:hover, :focus-visible) {
+	background: var(--background-modifier-hover);
+}
+
+.dc-choose-pic {
+	flex: none;
+	width: 44px;
+	height: 44px;
+	border-radius: 6px;
+	background: var(--background-modifier-hover);
+}
+
+.dc-choose-item.is-current .dc-choose-pic {
+	outline: 2px solid var(--interactive-accent);
+	outline-offset: 1px;
+}
+
+.dc-choose-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 .dc-instance-icon {
