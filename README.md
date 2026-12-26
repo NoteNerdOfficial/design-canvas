@@ -233,7 +233,7 @@ Choose what wins where the design and your code differ:
 
 Anything you write in Instructions wins over either choice.
 
-With Terminus the agent starts there, and it asks before it changes your code. Without Terminus, copy the prompt and give it to an agent of your own that has the design tools connected.
+With Terminus, choose who builds it: a new agent on the model you pick, which asks before it changes your code, or a Claude session already open there, which keeps its own permissions and needs the design tools connected. Without Terminus, copy the prompt and give it to an agent of your own that has the design tools connected.
 
 ### Also in your vault
 

@@ -45,7 +45,6 @@ export function handoffText(o: { design: string; node: DNode; code: CodeResult; 
 	return lines.join("\n");
 }
 
-/** The first message for an agent building a frame in a codebase. */
 /** Which look wins where the design and the codebase differ. */
 export type CodeMatch = "codebase" | "design";
 
@@ -61,9 +60,11 @@ const MATCH_RULES: Record<CodeMatch, string[]> = {
 	],
 };
 
-export function codeBrief(o: { design: string; frameId: string; frameName: string; folder: string; extra?: string; match?: CodeMatch }): string {
+/** The message for an agent building a frame in a codebase: its first, or (existing) one sent to a session already running. */
+export function codeBrief(o: { design: string; frameId: string; frameName: string; folder: string; extra?: string; match?: CodeMatch; existing?: boolean }): string {
 	const match = o.match ?? "codebase";
 	const lines = [
+		...(o.existing ? ["From Design Canvas in Obsidian. This needs the design-canvas MCP tools; if you don't have them, say so and stop.", ""] : []),
 		`Build the frame "${o.frameName}" from the design ${o.design} in the codebase at ${o.folder}. The design is in Obsidian; read it through the design-canvas tools.`,
 		"",
 		`1. Look around the codebase first: its framework, how it styles things, its components and its theme or tokens.`,

@@ -3,7 +3,6 @@ import type { Editor } from "../engine/editor";
 import { apply, invert, unionRects } from "../engine/geometry";
 import { type AgentRequest, type Attachment, type PromptItem, type RequestPart, type RequestTarget, cleanParts, fromWords, modelOf, requestText, requestsPrompt, startsAgent, toWords } from "../engine/agent-requests";
 import { makeComment, markForAgent, readComment, replyToComment } from "../comments";
-import { TEAM_MODELS } from "../mcp/team-brief";
 import type { NoteRef } from "../notes-context";
 import type { RunningAgent } from "../terminus-sessions";
 import { draggable, frameSides, placeBeside, titleBar } from "./ask-box";
@@ -11,6 +10,7 @@ import { audienceSwitch, drawPin } from "./comments-layer";
 import { Composer, type LayerPicker, type Skill } from "./composer";
 import { chip } from "./layer-chip";
 import { type DropdownOption, dropdown } from "./popover";
+import { targetLabel, terminusTargets } from "./send-targets";
 
 /** What the requests need from the design view and the plugin. */
 export interface AgentRequestsHost {
@@ -469,19 +469,7 @@ export class AgentRequests {
 	 * each Claude session open there, whichever group it is in, and a copied prompt.
 	 */
 	private targetOptions(): DropdownOption<RequestTarget>[] {
-		const running = this.host.runningAgents();
-		return [
-			...TEAM_MODELS.map((m, i): DropdownOption<RequestTarget> => ({
-				value: m.value ? `terminus:${m.value}` : "terminus",
-				label: m.value ? m.label : "Default model",
-				short: m.value ? `New agent · ${m.label}` : "New agent",
-				icon: "square-terminal",
-				sep: i === 0,
-				heading: i === 0 ? "New agent in Terminus" : undefined,
-			})),
-			...running.map((a, i): DropdownOption<RequestTarget> => ({ value: `agent:${a.id}`, label: a.name, icon: "bot", hint: [a.group, a.status].filter(Boolean).join(" · "), sep: i === 0, heading: i === 0 ? "Open in Terminus" : undefined })),
-			{ value: "copy", label: "Copy prompt for any agent", icon: "copy", sep: true },
-		];
+		return [...terminusTargets(this.host.runningAgents()), { value: "copy", label: "Copy prompt for any agent", icon: "copy", sep: true }];
 	}
 
 	/** The chosen target; a session that has ended falls back to a new agent. */
@@ -492,13 +480,7 @@ export class AgentRequests {
 	}
 
 	private targetLabel(t: RequestTarget = this.target()): string {
-		if (t === "copy") return "copies it as a prompt";
-		if (startsAgent(t)) {
-			const model = TEAM_MODELS.find((m) => m.value && m.value === modelOf(t));
-			return `starts a new agent in Terminus${model ? ` on ${model.label}` : ""}`;
-		}
-		const a = this.host.runningAgents().find((x) => `agent:${x.id}` === t);
-		return `sends it to ${a?.name ?? "the session"}${a?.group ? ` (${a.group})` : ""} in Terminus`;
+		return targetLabel(t, this.host.runningAgents());
 	}
 
 	clearDrafts(): void {

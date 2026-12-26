@@ -12,6 +12,8 @@ export interface RunningAgent {
 	name: string;
 	group: string | null;
 	status: string;
+	/** The folder it runs in, where Terminus says. */
+	cwd?: string | null;
 }
 
 interface TerminalView {

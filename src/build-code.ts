@@ -3,8 +3,11 @@ import { exportPng } from "./engine/export";
 import type { DesignView } from "./view/DesignView";
 import type { Editor } from "./engine/editor";
 import { type CodeMatch, codeBrief } from "./mcp/handoff";
+import { type RequestTarget, modelOf, startsAgent } from "./engine/agent-requests";
 import { TEAM_MODELS } from "./mcp/team-brief";
+import { type RunningAgent, listSessions, sendToSession } from "./terminus-sessions";
 import { dropdown } from "./view/popover";
+import { sessionOf, targetLabel, terminusTargets } from "./view/send-targets";
 import { TERMINUS_FIX, type TeamHost, fixTerminus, launchAgents, terminusApi, terminusState, whenTerminusReady } from "./team";
 
 /** True when the path is a folder on this computer. */
@@ -45,12 +48,14 @@ const MATCHES: { value: CodeMatch; label: string; desc: string }[] = [
 /**
  * Builds a frame in the user's codebase: asks for the codebase folder and
  * anything to add, then starts an agent in Terminus with that folder open
- * to it, or copies the prompt to give an agent of the user's own.
+ * to it, sends it to a Claude session already open there, or copies the
+ * prompt to give an agent of the user's own.
  */
 export class BuildCodeModal extends Modal {
 	private folder: string;
 	private extra = "";
-	private model: string;
+	/** A new agent on a model, or a session open in Terminus. */
+	private target: RequestTarget;
 	private match: CodeMatch;
 	private starting = false;
 	private preview: string | null = null;
@@ -63,7 +68,7 @@ export class BuildCodeModal extends Modal {
 		super(host.app);
 		this.folder = host.codeFolder;
 		this.match = host.codeMatch === "design" ? "design" : "codebase";
-		this.model = TEAM_MODELS.some((m) => m.value === host.model) ? host.model : "";
+		this.target = host.model && TEAM_MODELS.some((m) => m.value === host.model) ? `terminus:${host.model}` : "terminus";
 	}
 
 	private get ed(): Editor {
@@ -104,9 +109,14 @@ export class BuildCodeModal extends Modal {
 		}
 	}
 
-	private prompt(): string {
+	/** The session chosen, while it is still running. */
+	private session(): RunningAgent | undefined {
+		return startsAgent(this.target) ? undefined : sessionOf(this.target, listSessions(this.app));
+	}
+
+	private prompt(existing = false): string {
 		const n = this.ed.doc.must(this.frameId);
-		return codeBrief({ design: this.view.file?.path ?? "", frameId: n.id, frameName: n.name, folder: cleanFolder(this.folder) || "(the codebase's folder)", extra: this.extra, match: this.match });
+		return codeBrief({ design: this.view.file?.path ?? "", frameId: n.id, frameName: n.name, folder: cleanFolder(this.folder) || "(the codebase's folder)", extra: this.extra, match: this.match, existing });
 	}
 
 	private render(): void {
@@ -115,6 +125,8 @@ export class BuildCodeModal extends Modal {
 		contentEl.addClass("dc-build");
 		const n = this.ed.doc.must(this.frameId);
 		const api = terminusApi(this.app);
+		// A session that has ended falls back to a new agent.
+		if (!startsAgent(this.target) && !this.session()) this.target = "terminus";
 
 		// The frame, as a picture with its name.
 		const head = contentEl.createDiv({ cls: "dc-build-frame" });
@@ -148,7 +160,11 @@ export class BuildCodeModal extends Modal {
 			box.toggleClass("is-error", !!p && !ok);
 			state.empty();
 			if (p) setIcon(state, ok ? "check" : "circle-alert");
-			hint.setText(!p ? "The folder of the app to build it in." : !ok ? "There's no folder at that path on this computer." : api ? "The first time, Claude Code asks you to trust this folder." : "");
+			const session = this.session();
+			const cwd = session?.cwd ? cleanFolder(session.cwd) : "";
+			const elsewhere = !!cwd && p !== cwd && !p.startsWith(`${cwd}/`);
+			const ready = !api ? "" : !session ? "The first time, Claude Code asks you to trust this folder." : elsewhere ? `${session.name} runs in another folder (${cwd}), so it may ask before working in this one.` : "";
+			hint.setText(!p ? "The folder of the app to build it in." : !ok ? "There's no folder at that path on this computer." : ready);
 			return ok;
 		};
 
@@ -183,20 +199,33 @@ export class BuildCodeModal extends Modal {
 		extra.value = this.extra;
 		extra.addEventListener("input", () => (this.extra = extra.value));
 
-		// How: Terminus and its model, or the prompt to copy.
+		// How: a new agent on a model or a session open in Terminus, or the prompt to copy.
 		const bar = well.createDiv({ cls: "dc-ask-bar" });
+		const goLabel = () => (startsAgent(this.target) ? (this.starting ? "Starting…" : "Start building") : this.starting ? "Sending…" : "Send to session");
+		let go: HTMLButtonElement | null = null;
+		let showTarget = () => {};
 		if (api) {
-			const model = dropdown<string>(
+			const target = dropdown<RequestTarget>(
 				bar,
-				TEAM_MODELS.map((m) => ({ value: m.value, label: m.value ? m.label : "Default model", short: m.value ? `New agent · ${m.label}` : "New agent" })),
+				() => terminusTargets(listSessions(this.app)),
 				(v) => {
-					this.model = v;
-					void this.host.setModel(v);
+					this.target = v;
+					if (startsAgent(v)) void this.host.setModel(modelOf(v));
+					// With no folder given yet, the one the session runs in is the likely codebase.
+					const cwd = this.session()?.cwd;
+					if (cwd && !this.folder.trim()) folder.value = this.folder = cwd;
+					showTarget();
+					check();
+					sync();
 				},
-				{ title: "Model for the agent", cls: "dc-ask-target" },
+				{ title: "Build with", cls: "dc-ask-target" },
 			);
-			model.set(this.model);
-			setTooltip(model.el, "Runs as a Claude Code session in Terminus. Design tools run without asking; changes to your code ask first.");
+			target.set(this.target);
+			showTarget = () => {
+				const how = targetLabel(this.target, listSessions(this.app)).replace(/^./, (c) => c.toUpperCase());
+				setTooltip(target.el, startsAgent(this.target) ? `${how}. Design tools run without asking; changes to your code ask first.` : `${how}. It picks it up as soon as it's free, with that session's own permissions.`);
+				go?.setText(goLabel());
+			};
 		} else {
 			// Without Terminus: say so, offer the one step that fixes it, and carry on once it's ready.
 			const state = terminusState(this.app);
@@ -219,7 +248,8 @@ export class BuildCodeModal extends Modal {
 			if (cleanFolder(this.folder)) void this.host.setCodeFolder(cleanFolder(this.folder));
 			void navigator.clipboard.writeText(this.prompt()).then(() => new Notice("Prompt copied. Give it to an agent that has the design-canvas tools connected."));
 		});
-		const go = api ? bar.createEl("button", { cls: "dc-co-pill is-main", text: this.starting ? "Starting…" : "Start building" }) : null;
+		if (api) go = bar.createEl("button", { cls: "dc-co-pill is-main", text: goLabel() });
+		showTarget();
 		const sync = () => {
 			if (go) go.disabled = this.starting || !isFolder(cleanFolder(this.folder));
 		};
@@ -232,21 +262,29 @@ export class BuildCodeModal extends Modal {
 			if (!go || this.starting || !check()) return;
 			this.starting = true;
 			go.disabled = true;
-			go.setText("Starting…");
+			go.setText(goLabel());
+			const fresh = startsAgent(this.target);
 			try {
 				const dir = cleanFolder(this.folder);
 				await this.host.setCodeFolder(dir);
 				if (!(await this.host.ensureServer())) throw new Error("The agent server couldn't start. Check its port in settings.");
+				if (!fresh) {
+					const session = this.session();
+					if (!session || !(await sendToSession(this.app, session.id, this.prompt(true)))) throw new Error("That session isn't running any more. Choose where to send it.");
+					new Notice(`Sent ${n.name} to ${session.name} in Terminus. It picks it up as soon as it's free.`);
+					this.close();
+					return;
+				}
 				const file = this.view.file;
 				if (!file) throw new Error("The design has no file.");
 				// Started in the codebase (Terminus 1.0.68 and up), Claude Code reads its CLAUDE.md and settings.
 				// The folder is opened to it as well, for a Terminus that can't start it there.
 				const cwd = (terminusApi(this.app)?.version ?? 0) >= 3 ? { cwd: dir } : {};
-				await launchAgents(this.host, file, `Build ${n.name}`, [{ name: `Build ${n.name}`, frames: [n.id], prompt: this.prompt(), args: ["--add-dir", dir], ...cwd }], this.model);
+				await launchAgents(this.host, file, `Build ${n.name}`, [{ name: `Build ${n.name}`, frames: [n.id], prompt: this.prompt(), args: ["--add-dir", dir], ...cwd }], modelOf(this.target));
 				new Notice(`Started an agent in Terminus to build ${n.name}.`);
 				this.close();
 			} catch (err) {
-				new Notice(`Couldn't start the agent: ${err instanceof Error ? err.message : String(err)}`);
+				new Notice(`Couldn't ${fresh ? "start the agent" : "send it"}: ${err instanceof Error ? err.message : String(err)}`);
 				this.starting = false;
 				this.render();
 			}

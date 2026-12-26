@@ -42,6 +42,12 @@ describe("handoff", () => {
 		expect(brief).toContain("the codebase wins");
 	});
 
+	it("tells a session already running where the message is from and what it needs", () => {
+		const o = { design: "App.design", frameId: "abc", frameName: "Profile", folder: "/code/app" };
+		expect(codeBrief({ ...o, existing: true })).toMatch(/^From Design Canvas in Obsidian\. This needs the design-canvas MCP tools/);
+		expect(codeBrief({ ...o, existing: true })).toContain(codeBrief(o));
+	});
+
 	it("lets the design win when asked to match it exactly", () => {
 		const brief = codeBrief({ design: "App.design", frameId: "abc", frameName: "Profile", folder: "/code/app", match: "design" });
 		expect(brief).toContain("the design wins");
