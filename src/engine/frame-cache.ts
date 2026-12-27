@@ -12,16 +12,20 @@ const MAX_SIDE = 4096;
 const MAX_AREA = 8_000_000;
 /** Layers with fewer descendants than this are cheap to draw directly. */
 const MIN_DESCENDANTS = 4;
+/** A moving frame that takes less than this many ms is drawn anew every time. */
+const CHEAP = 4;
 
 interface Entry {
 	/** The top-level layer's own properties apart from its position. */
 	key: string;
 	/** Visual bounds relative to the layer's position, including shadows. */
 	offset: Rect;
-	/** Holds a moving shader: drawn directly every frame instead. */
+	/** Holds a moving shader: its bitmaps are only good for a moment. */
 	animated?: boolean;
+	/** How long it last took to draw, in ms. */
+	cost: number;
 	/** Bitmaps by zoom step. */
-	bitmaps: Map<number, { canvas: HTMLCanvasElement | OffscreenCanvas; used: number }>;
+	bitmaps: Map<number, { canvas: HTMLCanvasElement | OffscreenCanvas; used: number; at: number }>;
 }
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -132,6 +136,7 @@ export class FrameCache {
 		e = {
 			key: this.keyOf(n),
 			offset: { x: vb.x - reach - n.x, y: vb.y - reach - n.y, width: vb.width + reach * 2, height: vb.height + reach * 2 },
+			cost: 0,
 			bitmaps: new Map(),
 		};
 		this.entries.set(n.id, e);
@@ -147,22 +152,30 @@ export class FrameCache {
 	/**
 	 * Draws a top-level layer from its bitmap (made if needed) with the canvas
 	 * in world space. When fresh is false and the layer has a bitmap at another
-	 * zoom, that one is stretched instead, for smooth zooming. Returns false if
-	 * the layer is too big to cache, so the caller draws it directly.
+	 * zoom, that one is stretched instead, for smooth zooming. busy says someone
+	 * is panning, dragging or editing. Returns "direct" if the layer is too big
+	 * to cache, so the caller draws it directly.
 	 */
-	draw(ctx: Ctx2D, doc: Doc, n: DNode, scale: number, opts: DrawOptions, fresh: boolean): "cached" | "stale" | "direct" {
+	draw(ctx: Ctx2D, doc: Doc, n: DNode, scale: number, opts: DrawOptions, fresh: boolean, busy = false): "cached" | "stale" | "direct" {
 		const e = this.entryFor(doc, n);
-		if (e.animated && opts.time !== undefined) {
-			// Drawn directly while it moves; once a play-once shader has finished, it goes back to a bitmap.
-			let moving = false;
-			drawNode(ctx as CanvasRenderingContext2D, doc, n.id, { ...opts, onAnimated: () => { moving = true; opts.onAnimated?.(); } });
-			if (!moving) e.animated = false;
-			return "cached";
-		}
+		// With motion switched off, bitmaps from while it moved are out of date.
+		if (e.animated && opts.time === undefined) this.settle(e);
 		const step = zoomStep(scale);
 		const w = Math.ceil(e.offset.width * step);
 		const h = Math.ceil(e.offset.height * step);
-		if (w > MAX_SIDE || h > MAX_SIDE || w * h > MAX_AREA || w < 1 || h < 1) return "direct";
+		const tooBig = w > MAX_SIDE || h > MAX_SIDE || w * h > MAX_AREA;
+		// Too big for a bitmap of its own, but one at a nearby zoom still does while zooming.
+		if (w < 1 || h < 1 || (tooBig && (fresh || ![...e.bitmaps.keys()].some((s) => s >= step / 3)))) return "direct";
+		if (e.animated && e.cost < CHEAP && !tooBig) {
+			// Quick to draw, so drawn directly while it moves; once a play-once shader has finished, it goes back to a bitmap.
+			let moving = false;
+			const from = performance.now();
+			drawNode(ctx as CanvasRenderingContext2D, doc, n.id, { ...opts, onAnimated: () => (moving = true) });
+			e.cost = performance.now() - from;
+			if (moving) opts.onAnimated?.();
+			else this.settle(e);
+			return "cached";
+		}
 		let bmp = e.bitmaps.get(step);
 		let result: "cached" | "stale" = "cached";
 		if (!bmp && !fresh && e.bitmaps.size) {
@@ -172,26 +185,46 @@ export class FrameCache {
 			bmp = e.bitmaps.get(best as number);
 			result = "stale";
 		}
-		if (!bmp) {
-			const canvas = newCanvas(w, h);
+		// A slow moving frame keeps its last picture for a while, longer while someone is working, so that it never holds up the canvas.
+		const rest = Math.max(30, e.cost * (busy ? 4 : 1));
+		if (!bmp || (e.animated && !tooBig && performance.now() - bmp.at >= rest)) {
+			const old = e.bitmaps.get(step);
+			const canvas = old?.canvas ?? newCanvas(w, h);
 			const c = canvas.getContext("2d");
 			if (!c) return "direct";
+			if (old) {
+				c.setTransform(1, 0, 0, 1, 0, 0);
+				c.clearRect(0, 0, w, h);
+			}
 			c.setTransform(step, 0, 0, step, -(n.x + e.offset.x) * step, -(n.y + e.offset.y) * step);
 			let moving = false;
+			const from = performance.now();
 			drawNode(c as CanvasRenderingContext2D, doc, n.id, { ...opts, scale: step, cull: null, onAnimated: () => (moving = true) });
-			if (moving) {
-				e.animated = true;
-				opts.onAnimated?.();
-				return "direct";
-			}
-			bmp = { canvas, used: 0 };
+			const at = performance.now();
+			// What one drawing took can be a fluke, such as the first, which prepares the shaders.
+			e.cost = e.cost ? Math.min(at - from, e.cost * 2) : at - from;
+			if (e.animated && !moving) this.settle(e, step);
+			e.animated = moving;
+			bmp = { canvas, used: 0, at };
+			result = "cached";
+			if (!e.bitmaps.has(step)) this.pixels += w * h;
 			e.bitmaps.set(step, bmp);
-			this.pixels += w * h;
 			this.evict(n.id);
 		}
+		if (e.animated) opts.onAnimated?.();
 		bmp.used = ++this.clock;
 		ctx.drawImage(bmp.canvas, n.x + e.offset.x, n.y + e.offset.y, e.offset.width, e.offset.height);
 		return result;
+	}
+
+	/** Forgets the pictures of a layer that has stopped moving, apart from the one just drawn. */
+	private settle(e: Entry, keep?: number): void {
+		e.animated = false;
+		for (const [s, b] of e.bitmaps) {
+			if (s === keep) continue;
+			this.pixels -= b.canvas.width * b.canvas.height;
+			e.bitmaps.delete(s);
+		}
 	}
 
 	/** Frees the least recently used bitmaps until the cache fits its budget. */

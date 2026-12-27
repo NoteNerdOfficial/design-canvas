@@ -1,4 +1,5 @@
 import { Transaction } from "./document";
+import { keepsAspect } from "./aspect";
 import { hasLayout } from "./layout";
 import { DNode, HConstraint, VConstraint } from "./types";
 
@@ -56,8 +57,19 @@ export function applyConstraints(tx: Transaction, pinned: ReadonlySet<string>): 
 			if (cons.h === "left" && cons.v === "top") continue;
 			// Groups move as a unit; only frames and shapes stretch.
 			const stretchable = c.type !== "group";
-			const h = constrain(c0.x, c0.width, before.width, f.width, stretchable || (cons.h !== "left-right" && cons.h !== "scale") ? cons.h : "left");
-			const v = constrain(c0.y, c0.height, before.height, f.height, stretchable || (cons.v !== "top-bottom" && cons.v !== "scale") ? cons.v : "top");
+			let h = constrain(c0.x, c0.width, before.width, f.width, stretchable || (cons.h !== "left-right" && cons.h !== "scale") ? cons.h : "left");
+			let v = constrain(c0.y, c0.height, before.height, f.height, stretchable || (cons.v !== "top-bottom" && cons.v !== "scale") ? cons.v : "top");
+			// Locked proportions: the side that stretches brings the other with it, held where that side is held.
+			const [kx, ky] = [h.size / c0.width, v.size / c0.height];
+			if (keepsAspect(c0) && Math.abs(kx - ky) > 1e-9) {
+				const k = ky === 1 ? kx : kx === 1 ? ky : Math.min(kx, ky);
+				const hold = (span: { pos: number; size: number }, size: number, mode: HConstraint | VConstraint) => {
+					const free = span.size - size;
+					return { pos: span.pos + (mode === "right" || mode === "bottom" ? free : mode === "left" || mode === "top" ? 0 : free / 2), size };
+				};
+				h = hold(h, c0.width * k, cons.h);
+				v = hold(v, c0.height * k, cons.v);
+			}
 			const patch: Partial<DNode> = {};
 			if (h.pos !== c.x) patch.x = h.pos;
 			if (v.pos !== c.y) patch.y = v.pos;

@@ -445,7 +445,9 @@ export class Interaction {
 		for (const id of ids) {
 			const n = ed.doc.must(id);
 			const cur = sizingOf(n, ed.doc.get(n.parent));
-			const next = { h: handle.hx !== 0 ? "fixed" : cur.h, v: handle.hy !== 0 ? "fixed" : cur.v } as const;
+			// Locked proportions bring the other side along.
+			const both = keepsAspect(n);
+			const next = { h: both || handle.hx !== 0 ? "fixed" : cur.h, v: both || handle.hy !== 0 ? "fixed" : cur.v } as const;
 			if (n.sizing && (next.h !== n.sizing.h || next.v !== n.sizing.v)) tx.update(id, { sizing: { ...next } });
 			else if (!n.sizing && n.type === "frame" && (cur.h !== next.h || cur.v !== next.v)) tx.update(id, { sizing: { ...next } });
 		}

@@ -2041,9 +2041,11 @@ export class DesignView extends TextFileView {
 		const p = this.panelEls;
 		if (!p) return;
 		const id = this.currentTab;
+		const title = id === "layers" ? "Layers" : (p.labels.get(id) ?? "");
+		if (p.title.textContent === title && !p.actions.childElementCount) return;
 		p.title.empty();
 		p.actions.empty();
-		p.title.createSpan({ text: id === "layers" ? "Layers" : (p.labels.get(id) ?? "") });
+		p.title.createSpan({ text: title });
 	}
 
 	/** Asking an agent with pins, on or off: clicks on layers write requests. Turning it on goes to Review. */
@@ -2349,6 +2351,7 @@ export class DesignView extends TextFileView {
 		p.right.toggleClass("is-hidden", all || !s.right);
 		p.restore?.toggleClass("is-hidden", !all && s.left);
 		p.restoreRight?.toggleClass("is-hidden", all || s.right);
+		p.left.parentElement?.toggleClass("is-right-closed", !all && !s.right);
 		if (p.restore) {
 			const tip = all ? "Show panels and toolbar (⌘\\)" : "Show the layers panel";
 			setTooltip(p.restore, tip, { placement: "right" });

@@ -1,4 +1,5 @@
 import { setIcon, setTooltip } from "obsidian";
+import { steadyIcon, steadyText } from "./steady";
 
 /**
  * Menus and dropdowns drawn by the plugin itself, so they look the same on
@@ -186,6 +187,8 @@ export class PopMenu {
 		el.setAttr("role", "menu");
 		this.el = el;
 		this.rows = [];
+		el.toggleClass("has-check-end", this.checkAtEnd);
+		el.toggleClass("has-headings", this.entries.filter((e) => e !== "separator" && !(e instanceof PopItem)).length > 1);
 		const hasChecks = this.entries.some((e) => e instanceof PopItem && e.checked);
 		for (const entry of this.entries) {
 			if (entry === "separator") {
@@ -217,7 +220,10 @@ export class PopMenu {
 			if (entry.preview) entry.preview(row.createSpan({ cls: "dc-pop-preview" }));
 			const textEl = entry.description ? row.createSpan({ cls: "dc-pop-text" }) : row;
 			const title = textEl.createSpan({ cls: "dc-pop-title", text: entry.title });
-			if (entry.titleStyle) title.setCssStyles(entry.titleStyle);
+			if (entry.titleStyle) {
+				title.setCssStyles(entry.titleStyle);
+				row.addClass("has-title-style");
+			}
 			if (entry.description) {
 				row.addClass("has-description");
 				textEl.createSpan({ cls: "dc-pop-description", text: entry.description });
@@ -356,7 +362,7 @@ export type DropdownMenu<T extends string> = (
 ) => void;
 
 /** Icons that picture a choice rather than stand for it. */
-const PICTURE_ICON = /^dc-(stroke|join|cap)-/;
+const PICTURE_ICON = /^dc-(stroke|join|cap|end)-/;
 
 /**
  * A button that shows the chosen option and opens a menu of the others.
@@ -374,12 +380,11 @@ export function dropdown<T extends string>(parent: HTMLElement, options: Dropdow
 		const o = list.find((x) => x.value === current);
 		if (icon) {
 			// The picture says it; the name is for screen readers and the tooltip.
-			icon.empty();
-			if (o?.icon) setIcon(icon, o.icon);
-			label.setText(o ? "" : "Mixed");
+			steadyIcon(icon, o?.icon ?? "");
+			steadyText(label, o ? "" : "Mixed");
 			el.setAttr("aria-label", `${opts.title ?? ""}${opts.title ? ": " : ""}${o ? o.label : "Mixed"}`);
 			setTooltip(el, `${opts.title ?? ""}${opts.title ? ": " : ""}${o ? o.label : "Mixed"}`);
-		} else label.setText(o ? (o.short ?? o.label) : "Mixed");
+		} else steadyText(label, o ? (o.short ?? o.label) : "Mixed");
 		label.toggleClass("is-mixed", !o);
 	};
 	el.addEventListener("click", (e) => {

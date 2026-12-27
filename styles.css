@@ -187,7 +187,7 @@ body.dc-scrubbing * {
 }
 
 /* With the properties panel closed, the zoom control makes room for the button that reopens it. */
-.dc-root:has(.dc-float-restore.is-right:not(.is-hidden)) .dc-zoom {
+.dc-root.is-right-closed .dc-zoom {
 	right: 46px;
 }
 
@@ -720,16 +720,6 @@ input.dc-props-name:focus {
 	background: var(--dc-well);
 }
 
-.dc-props-make {
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	gap: 6px;
-	width: calc(100% - 24px);
-	flex: none;
-	margin: 10px 12px;
-}
-
 .dc-btn-icon {
 	display: flex;
 }
@@ -766,7 +756,7 @@ input.dc-props-name:focus {
 }
 
 .dc-sub-label {
-	color: var(--text-faint);
+	color: var(--text-muted);
 	font-size: var(--font-ui-smaller);
 	margin-top: 2px;
 }
@@ -892,9 +882,9 @@ button.dc-wide {
 	display: flex;
 }
 
-/* Room under the title, when there is something under it. */
-.dc-section-body:has(> :not(.is-hidden, [style*="display: none"])) {
-	margin-top: 6px;
+/* Room under the title, when there is something under it: the gap after this empty box only shows before something visible. */
+.dc-section-body::before {
+	content: "";
 }
 
 .dc-section-body {
@@ -976,7 +966,7 @@ button.dc-wide {
 }
 
 /* A word label (Dash, Gap) keeps a gap before the value. */
-.dc-num-label:not(:has(svg)):not(:empty) {
+.dc-num-label.is-word {
 	padding: 0 6px 0 8px;
 }
 
@@ -1778,11 +1768,12 @@ kbd.dc-kbd {
 	display: none;
 }
 
-.dc-prop-line:is(:hover, :focus-within, :has(.is-open)) .dc-icon-btn {
+.dc-prop-line:is(:hover, :focus-within) .dc-icon-btn,
+.dc-prop-line-main.is-open ~ .dc-icon-btn {
 	display: flex;
 }
 
-.dc-prop-line:has(.is-open) .dc-prop-line-edit,
+.dc-prop-line-main.is-open ~ .dc-prop-line-edit,
 .dc-props .dc-icon-btn.is-open {
 	color: var(--interactive-accent);
 	background: var(--background-modifier-hover);
@@ -3977,17 +3968,17 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
 	margin-left: 12px;
 }
 
-.dc-pop:has(.dc-pop-check-end) .dc-pop-icon {
+.dc-pop.has-check-end .dc-pop-icon {
 	width: 24px;
 	color: var(--text-normal);
 }
 
-.dc-pop:has(.dc-pop-check-end) .dc-pop-icon svg {
+.dc-pop.has-check-end .dc-pop-icon svg {
 	width: 22px;
 	height: 22px;
 }
 
-.dc-pop:has(.dc-pop-check-end) .dc-pop-item {
+.dc-pop.has-check-end .dc-pop-item {
 	height: 32px;
 }
 
@@ -3999,7 +3990,7 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
 }
 
 /* Items that preview what they apply (a type sample) grow to fit it. */
-.dc-pop-item:has(.dc-pop-title[style]) {
+.dc-pop-item.has-title-style {
 	height: auto;
 	min-height: 28px;
 	padding-top: 4px;
@@ -5574,10 +5565,6 @@ button.dc-point-done:hover {
 	height: 14px;
 }
 
-.dc-blend {
-	margin-top: 6px;
-}
-
 .dc-al-grid {
 	display: flex;
 	flex-direction: column;
@@ -6100,8 +6087,11 @@ button.dc-point-done:hover {
 	display: none;
 }
 
+.dc-text-from-status:empty {
+	display: none;
+}
+
 .dc-text-from-status {
-	margin-top: 6px;
 	font-size: var(--font-ui-smaller);
 	color: var(--text-faint);
 }
@@ -6287,44 +6277,18 @@ button.dc-point-done:hover {
 }
 
 /* Context: the first section under the layer's name. */
-.dc-context-label {
+/* What a layer is linked to: a name and its field on one line. */
+.dc-context {
 	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.dc-context-line {
+	display: grid;
+	grid-template-columns: 76px minmax(0, 1fr);
 	align-items: center;
 	gap: 6px;
-	margin-bottom: 6px;
-	font-size: var(--font-ui-smaller);
-	font-weight: var(--font-medium);
-	color: var(--text-muted);
-}
-
-.dc-context-label:not(:first-child) {
-	margin-top: 12px;
-}
-
-.dc-context-label-icon {
-	display: flex;
-	color: var(--text-faint);
-}
-
-.dc-context-label-icon svg {
-	width: 12px;
-	height: 12px;
-}
-
-.dc-context-hint {
-	margin-top: 5px;
-	font-size: var(--font-ui-smaller);
-	line-height: 1.4;
-	color: var(--text-faint);
-}
-
-.dc-context-hint-link {
-	color: var(--text-accent);
-	text-decoration: none;
-}
-
-.dc-context-hint-link:hover {
-	text-decoration: underline;
 }
 
 /* Which version this is, pinned to the foot of the empty properties panel while it scrolls. */
@@ -6518,6 +6482,54 @@ button.dc-section-toggle:hover .dc-section-title {
 	transform: rotate(90deg);
 }
 
+/* The chevron comes after the title, so titles line up, and shows on hover, on focus or while folded. */
+.dc-section-toggle.is-quiet .dc-section-chevron {
+	order: 1;
+	opacity: 0;
+}
+
+.dc-section-toggle.is-quiet {
+	flex: 1;
+	margin-left: 0;
+	justify-content: flex-start;
+}
+
+.dc-section-header:hover .is-quiet .dc-section-chevron,
+.is-quiet:focus-visible .dc-section-chevron,
+.is-quiet[aria-expanded="false"] .dc-section-chevron {
+	opacity: 1;
+}
+
+.dc-section.is-empty .is-quiet .dc-section-chevron {
+	opacity: 0;
+}
+
+/* The rest of a stroke's settings, and a word on what was changed there. */
+button.dc-section-toggle.dc-more {
+	justify-content: flex-start;
+	width: 100%;
+	min-height: 24px;
+	margin-top: 2px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	font-weight: var(--font-normal);
+}
+
+button.dc-section-toggle.dc-more:hover {
+	color: var(--text-normal);
+}
+
+.dc-more-changed {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	margin-left: 4px;
+	color: var(--text-accent);
+	text-align: end;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
 .dc-section.is-folded .dc-section-body {
 	display: none;
 }
@@ -6573,12 +6585,6 @@ button.dc-notes-embed:hover {
 .dc-notes-decide-more:focus-visible,
 .dc-about-check:focus-visible,
 .dc-text-from-pick:focus-visible,
-.dc-context-hint-link:focus-visible {
-	outline: 2px solid var(--interactive-accent);
-	outline-offset: 1px;
-	box-shadow: none;
-}
-
 .dc-notes-decide-more.is-open {
 	background: var(--background-modifier-hover);
 	color: var(--text-normal);
@@ -6847,7 +6853,7 @@ button.dc-gallery-card:focus-visible .dc-gallery-thumb {
 }
 
 /* Menus split into sections are long: their rows sit a little closer. */
-.dc-pop:has(.dc-pop-heading ~ .dc-pop-heading) .dc-pop-item {
+.dc-pop.has-headings .dc-pop-item {
 	height: 26px;
 }
 
@@ -7309,6 +7315,10 @@ input[type="text"].dc-proto-flow-name:focus {
 
 .dc-inspect-rows {
 	gap: 0;
+}
+
+.dc-inspect-rows::before {
+	height: 6px;
 }
 
 button.dc-inspect-row {
@@ -9113,6 +9123,7 @@ body.dc-dragging-toolbar * {
 }
 
 .dc-build-choice {
+	position: relative;
 	display: flex;
 	align-items: flex-start;
 	gap: 8px;
@@ -9140,8 +9151,13 @@ body.dc-dragging-toolbar * {
 	border-color: var(--background-modifier-border);
 }
 
-.dc-build-choice:has(input:focus-visible) {
+.dc-build-choice input:focus-visible ~ .dc-build-choice-text::after {
+	content: "";
+	position: absolute;
+	inset: -1px;
+	border-radius: 13px;
 	box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
+	pointer-events: none;
 }
 
 .dc-build-choice input[type="radio"] {
@@ -9493,7 +9509,7 @@ button.dc-agent-handle.is-open:not(.clickable-icon) {
 }
 
 /* With a switch for a title, the switch starts where the well below does. */
-.dc-ask-title:has(.dc-co-audience) {
+.dc-ask-title.has-audience {
 	padding-left: 6px;
 }
 
@@ -9957,7 +9973,7 @@ button.dc-agent-handle.is-hidden:not(.clickable-icon),
 }
 
 /* A menu item with a line saying what it does; taller than the compact rows of a sectioned menu too. */
-.dc-pop:has(.dc-pop-heading ~ .dc-pop-heading) .dc-pop-item.has-description,
+.dc-pop.has-headings .dc-pop-item.has-description,
 .dc-pop .dc-pop-item.has-description {
 	height: auto;
 	min-height: 40px;
@@ -11060,7 +11076,7 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 	padding-bottom: 4px;
 }
 
-.dc-co-entry:has(~ .dc-co-entry:not(.is-next))::before {
+.dc-co-entry.has-line::before {
 	content: "";
 	position: absolute;
 	top: calc(var(--dc-co-face) + 4px);
@@ -11070,7 +11086,7 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 	background: var(--background-modifier-border-hover);
 }
 
-.dc-co-entry.is-next:has(~ .dc-co-entry:not(.is-next))::before {
+.dc-co-entry.is-next.has-line::before {
 	top: -4px;
 }
 
@@ -11190,11 +11206,11 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 	border-radius: 15px;
 }
 
-.dc-co-panel .dc-co-row:has(.dc-co-well) {
+.dc-co-panel .dc-co-row.has-well {
 	padding: 8px 6px 6px;
 }
 
-.dc-co-row:has(.dc-co-well) > :is(.dc-co-row-top, .dc-co-asked) {
+.dc-co-row.has-well > :is(.dc-co-row-top, .dc-co-asked) {
 	padding-inline: 2px;
 }
 

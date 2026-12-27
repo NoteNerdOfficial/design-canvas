@@ -17,10 +17,18 @@ export function strokeJoin(n: DNode, s: Stroke): StrokeJoin {
 	return n.type === "line" || n.type === "polygon" || n.type === "path" || n.type === "group" ? "round" : "miter";
 }
 
-/** The stroke's end style: round on lines with an arrowhead unless chosen. */
+/** The stroke's own end style, which its dashes have too: as chosen, else from how the ends of an open outline are drawn. */
 export function strokeCap(n: DNode, s: Stroke): StrokeCap {
+	const both = isOpenOutline(n) && !strokeDash(s) && n.lineStart === n.lineEnd ? n.lineStart : undefined;
+	if (both === "none") return "butt";
+	if (both === "round" || both === "square") return both;
 	if (s.cap) return s.cap;
-	return n.type === "line" && (n.lineStart === "arrow" || n.lineEnd === "arrow") ? "round" : "butt";
+	if (!isOpenOutline(n)) return "butt";
+	const ends = [n.lineStart, n.lineEnd];
+	const plain = ends.find((c) => c === "round" || c === "square");
+	if (plain) return plain;
+	// An arrow's line is round where nothing else was chosen.
+	return ends.includes("arrow") && ends.includes(undefined) ? "round" : "butt";
 }
 
 /** The dash pattern to draw, or null for a solid stroke. Odd lists repeat once so dashes and gaps alternate. */

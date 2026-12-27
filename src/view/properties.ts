@@ -16,7 +16,7 @@ import { openVariablePicker } from "./variable-picker";
 import { hasLayout, sizingOf } from "../engine/layout";
 import { apply } from "../engine/geometry";
 import { describeFrom } from "./copy-link";
-import { AutoLayout, BLEND_MODES, BlendMode, BooleanOp, VariableType, DNode, BackgroundBlur, DropShadow, Effect, InnerShadow, GradientPaint, HConstraint, VConstraint, ImagePaint, ImageScaleMode, LayerBlur, LayoutAlign, LayoutDirection, Paint, ShaderEffect, ShaderPaint, ShaderPlay, SizingMode, Stroke, StrokeAlign, StrokeCap, StrokeJoin, StrokeStyle, TextFrom, TextStyle, Interaction, OverlayPosition, Easing, TransitionType, Direction, Trigger } from "../engine/types";
+import { AutoLayout, LineCap, BLEND_MODES, BlendMode, BooleanOp, VariableType, DNode, BackgroundBlur, DropShadow, Effect, InnerShadow, GradientPaint, HConstraint, VConstraint, ImagePaint, ImageScaleMode, LayerBlur, LayoutAlign, LayoutDirection, Paint, ShaderEffect, ShaderPaint, ShaderPlay, SizingMode, Stroke, StrokeAlign, StrokeCap, StrokeJoin, StrokeStyle, TextFrom, TextStyle, Interaction, OverlayPosition, Easing, TransitionType, Direction, Trigger } from "../engine/types";
 import { ACTIONS, EASINGS, TRANSITION_TYPES, TRIGGERS, easingFn, flowFrames, prototypeIssues, flowsOf, interactionsOf, setInteractions, topFrameOf, transitionOf, overlayOf } from "../engine/prototype";
 import { applyStyle, createStyle, deleteStyle, detachStyle, findStyle, matchesStyle, nextStyleName, renameStyle, resetToStyle, sharedStyles, styleIdOf, updateStyleFrom, type StyleKind } from "../engine/styles";
 import { promptName } from "./prompt";
@@ -35,6 +35,8 @@ import { colorPicker } from "./color-picker";
 import { topColors } from "../engine/color";
 import { defaultDash, hasSides, isOpenOutline, parseDash, setSideWeights, sideWeights, SIDES, strokeAlign, strokeCap, strokeJoin, type Weights } from "../engine/stroke";
 import { registerPanelIcons } from "./stroke-icons";
+import { steadyIcon, steadyText } from "./steady";
+import { LINE_CAPS, lineEndOf, setLineEnd } from "../engine/line-ends";
 import { PopMenu, dropdown } from "./popover";
 import { modeSwatches, showValue } from "./token-swatch";
 
@@ -306,6 +308,17 @@ function common<T>(nodes: DNode[], get: (n: DNode) => T): T | null {
 	return nodes.every((n) => JSON.stringify(get(n)) === JSON.stringify(first)) ? first : null;
 }
 
+const LINE_CAP_LABELS: Record<LineCap, string> = {
+	none: "None",
+	round: "Round",
+	square: "Square",
+	arrow: "Line arrow",
+	triangle: "Triangle arrow",
+	"triangle-reversed": "Reversed triangle",
+	circle: "Circle arrow",
+	diamond: "Diamond arrow",
+};
+
 const TYPE_LABELS: Record<string, string> = {
 	frame: "Frame",
 	group: "Group",
@@ -328,8 +341,8 @@ type Dir = "none" | LayoutDirection;
 /** Which way auto layout runs. */
 const FLOWS: { value: Dir; icon: string; tooltip: string }[] = [
 	{ value: "none", icon: "square-dashed", tooltip: "No auto layout: place layers freely" },
-	{ value: "vertical", icon: "arrow-down", tooltip: "Vertical" },
-	{ value: "horizontal", icon: "arrow-right", tooltip: "Horizontal" },
+	{ value: "vertical", icon: "arrow-down", tooltip: "Vertical auto layout" },
+	{ value: "horizontal", icon: "arrow-right", tooltip: "Horizontal auto layout" },
 	{ value: "grid", icon: "layout-grid", tooltip: "Grid: rows of equal columns" },
 ];
 
@@ -492,7 +505,7 @@ export class PropertiesPanel {
 			this.editor.swapBlocked(),
 			nodes.length > 1 ? Object.keys(this.editor.selectionGaps()) : null,
 			this.colorsSignature(nodes),
-			nodes.map((n) => [n.id, n.type, n.fills.map((f) => (f.type === "gradient" ? [f.kind, f.stops.length] : f.type === "shader" ? [f.shader, f.colors.length, this.editor.shaders?.get(f.shader)?.length ?? -1] : f.type === "image" ? [f.type, f.mode] : f.type)), n.layout?.direction, n.booleanOp ?? null, !!n.isMask, n.strokes.map((st) => [st.style ?? "solid", this.unevenSides(st)]), n.effects.map((e) => e.type), n.parent, !!n.layout, hasLayout(this.editor.doc.get(n.parent)), !!n.isComponent, !!n.isComponentSet, n.instanceOf, n.sourceId, this.componentSignature(n)]),
+			nodes.map((n) => [n.id, n.type, n.fills.map((f) => (f.type === "gradient" ? [f.kind, f.stops.length] : f.type === "shader" ? [f.shader, f.colors.length, this.editor.shaders?.get(f.shader)?.length ?? -1] : f.type === "image" ? [f.type, f.mode] : f.type)), n.layout?.direction, !!n.cornerRadii, n.booleanOp ?? null, !!n.isMask, n.strokes.map((st) => [st.style ?? "solid", this.unevenSides(st)]), n.effects.map((e) => e.type), n.parent, !!n.layout, hasLayout(this.editor.doc.get(n.parent)), !!n.isComponent, !!n.isComponentSet, n.instanceOf, n.sourceId, this.componentSignature(n)]),
 		]);
 	}
 
@@ -512,7 +525,13 @@ export class PropertiesPanel {
 		return [main.name, (set?.isComponentSet ? set : main).description, (set?.isComponentSet ? set : main).docs, linkOf(doc, main.id)?.name, set?.isComponentSet ? [set.name, variants(set.id)] : null, n.instanceOf ? componentProperties(doc, n.id) : null];
 	}
 
+	/** While a selected layer's sections are made: each can fold away. */
+	private foldAll = false;
+
 	private section(title: string, actions?: (header: HTMLElement) => void, fold?: { key: string; open: boolean }): HTMLElement {
+		// Folding is there for whoever wants it, so these keep their chevron out of sight until it is needed.
+		const quiet = !fold && this.foldAll;
+		if (quiet) fold = { key: `section-${title}`, open: true };
 		const sec = this.el.createDiv({ cls: "dc-section" });
 		const header = sec.createDiv({ cls: "dc-section-header" });
 		if (!fold) header.createSpan({ cls: "dc-section-title", text: title });
@@ -530,11 +549,16 @@ export class PropertiesPanel {
 				sec.toggleClass("is-folded", !open);
 				toggle.setAttr("aria-expanded", String(open));
 			};
-			toggle.addEventListener("click", () => {
+			toggle.toggleClass("is-quiet", quiet);
+			const { key } = fold;
+			const turn = () => {
 				open = !open;
-				this.host.setFolded(fold.key, !open);
+				this.host.setFolded(key, !open);
 				apply();
-			});
+			};
+			toggle.addEventListener("click", turn);
+			// Adding something to a folded section opens it, to show what was added.
+			header.addEventListener("click", (e) => !open && (e.target as HTMLElement).closest('.dc-icon-btn[aria-label^="Add "]') && turn(), true);
 			apply();
 		}
 		return body;
@@ -650,17 +674,32 @@ export class PropertiesPanel {
 		}
 		if (mode === "prototype") return this.renderProto(nodes);
 		this.renderContext(nodes);
+		this.foldAll = true;
+		try {
+			this.renderLayer(nodes);
+		} finally {
+			this.foldAll = false;
+		}
+		// A section with nothing in it has nothing to fold.
+		for (const sec of Array.from(this.el.querySelectorAll(".dc-section"))) {
+			const items = Array.from(sec.querySelector(".dc-section-body")?.children ?? []);
+			sec.toggleClass("is-empty", items.every((e) => e.hasClass("is-hidden") || (e as HTMLElement).style.display === "none"));
+		}
+	}
+
+	/** The sections of what is selected: where it is, how big, what kind of layer it is, then how it looks. */
+	private renderLayer(nodes: DNode[]): void {
 		this.renderComponent(nodes);
-		this.renderPosition(this.renderAlignment());
+		const position = this.renderAlignment();
+		this.renderPosition(position);
+		if (nodes.every((n) => { const p = this.editor.doc.get(n.parent); return p?.type === "frame" && !p.layout; })) this.renderConstraints(position);
 		this.renderLayoutSection(nodes);
-		if (nodes.every((n) => { const p = this.editor.doc.get(n.parent); return p?.type === "frame" && !p.layout; })) this.renderConstraints();
-		this.renderAppearance(nodes);
 		if (nodes.every((n) => n.type === "polygon")) this.renderPolygon();
-		if (nodes.every((n) => n.type === "line")) this.renderLineEnds();
 		if (nodes.length === 1 && nodes[0].type === "path") this.renderPath(nodes[0]);
 		if (nodes.every((n) => n.type === "text")) this.renderText(nodes);
 		if (nodes.every((n) => n.type === "icon")) this.renderIcon(nodes);
 		if (nodes.every((n) => n.type === "group" && n.booleanOp)) this.renderBoolean();
+		this.renderAppearance(nodes);
 		if (nodes.every((n) => (n.type !== "group" || n.booleanOp) && n.type !== "line")) this.renderFills(nodes);
 		if (nodes.every((n) => (n.type !== "group" || n.booleanOp) && n.type !== "icon")) this.renderStrokes(nodes);
 		this.renderEffects(nodes);
@@ -681,7 +720,7 @@ export class PropertiesPanel {
 		if (one && titled && !ed.canEdit) {
 			// Names change in Design only.
 			const name = head.createSpan({ cls: "dc-props-name", text: titled.name });
-			this.add({ el: name, update: () => name.setText(ed.doc.get(titled.id)?.name ?? "") });
+			this.add({ el: name, update: () => steadyText(name, ed.doc.get(titled.id)?.name ?? "") });
 		} else if (one && titled) {
 			const name = head.createEl("input", { type: "text", cls: "dc-props-name", value: titled.name });
 			name.spellcheck = false;
@@ -704,21 +743,16 @@ export class PropertiesPanel {
 		} else {
 			head.createSpan({ cls: "dc-props-name", text: `${nodes.length} selected` });
 		}
-		iconButton(head, "panel-right-close", "Hide this panel", () => this.host.hideRight(), "dc-props-head-toggle");
 		const canMake = nodes.every((n) => !n.isComponent && !n.isComponentSet && !n.instanceOf && !(n.sourceId && instanceRootOf(ed.doc, n.id)));
 		if (canMake && this.host.panelMode() === "design") {
-			const b = this.el.createEl("button", { cls: "dc-btn dc-props-make" });
-			setIcon(b.createSpan({ cls: "dc-btn-icon" }), "component");
-			b.createSpan({ text: "Create component" });
-			setTooltip(b, "Make a reusable component from the selection (⌥⌘K)");
-			b.addEventListener("click", () => ed.createComponent());
+			iconButton(head, "component", "Create component (⌥⌘K)", () => ed.createComponent());
 		}
+		iconButton(head, "panel-right-close", "Hide this panel", () => this.host.hideRight(), "dc-props-head-toggle");
 	}
 
 	private renderAlignment(): HTMLElement {
 		const ed = this.editor;
 		const body = this.section("Position");
-		body.createDiv({ cls: "dc-sub-label", text: "Alignment" });
 		const row = body.createDiv({ cls: "dc-align-row" });
 		const canAlign = ed.topSelection().length > 1 || this.nodes().some((n) => ed.doc.get(n.parent)?.type !== "page");
 		const group = (items: [Parameters<Editor["align"]>[0], string, string][]) => {
@@ -759,7 +793,6 @@ export class PropertiesPanel {
 	/** Place, angle, quarter turns and flips. */
 	private renderPosition(body: HTMLElement): void {
 		const ed = this.editor;
-		body.createDiv({ cls: "dc-sub-label", text: "Position" });
 		const ids = () => this.ids();
 		const rel = (n: DNode) => {
 			const parent = ed.doc.get(n.parent);
@@ -770,7 +803,6 @@ export class PropertiesPanel {
 		const grid = body.createDiv({ cls: "dc-grid2" });
 		this.add(numberField(grid, ed, { label: "X", get: () => common(this.nodes(), (n) => Math.round(rel(n).x * 100) / 100), set: (v) => ed.setWorldPosition(ids(), v, null, "x") }));
 		this.add(numberField(grid, ed, { label: "Y", get: () => common(this.nodes(), (n) => Math.round(rel(n).y * 100) / 100), set: (v) => ed.setWorldPosition(ids(), null, v, "y") }));
-		body.createDiv({ cls: "dc-sub-label", text: "Rotation" });
 		const grid2 = body.createDiv({ cls: "dc-grid2" });
 		this.add(numberField(grid2, ed, { label: "icon:rotate-cw", tooltip: "Rotation", suffix: "°", precision: 1, get: () => common(this.nodes(), (n) => n.rotation), set: (v) => ed.setRotation(ids(), v, "rot") }));
 		const turns = grid2.createDiv({ cls: "dc-button-group" });
@@ -801,16 +833,13 @@ export class PropertiesPanel {
 			this.renderAutoLayoutBody(inside);
 			return;
 		}
-		const body = this.section("Layout", (actions) => {
-			if (!frames) return;
-			const b = iconButton(actions, "layout-panel-left", on ? "Remove auto layout" : "Add auto layout (⇧A)", () => (on ? ed.removeAutoLayout() : ed.addAutoLayout()));
-			b.toggleClass("is-active", on);
-		});
+		const body = this.section("Layout");
+		// Size first for every kind of layer, so it is always in the same place.
+		this.renderDimensions(body, nodes);
 		if (frames) {
 			this.directionRow(body);
 			if (on) this.renderAutoLayoutBody(body);
 		}
-		this.renderDimensions(body, nodes);
 		if (frames) this.modeRow(body, () => this.ids());
 	}
 
@@ -911,9 +940,9 @@ export class PropertiesPanel {
 			const g = right.createDiv({ cls: "dc-al-grid" });
 			this.add(numberField(g, ed, { label: "icon:columns-3", tooltip: "Columns", min: 1, max: 24, precision: 0, get: () => get((l) => l.columns ?? 2), set: (v) => set((l) => (l.columns = Math.max(1, Math.round(v))), "al-cols") }));
 			const gw = g.createDiv({ cls: "dc-bindable" });
-			this.add(numberField(gw, ed, { label: "icon:move-horizontal", tooltip: "Gap between columns", min: 0, get: () => get((l) => l.gap), set: (v) => set((l) => (l.gap = v), "al-gap") }));
+			this.add(numberField(gw, ed, { label: "icon:dc-gap-h", tooltip: "Gap between columns", min: 0, get: () => get((l) => l.gap), set: (v) => set((l) => (l.gap = v), "al-gap") }));
 			this.bindButton(gw, "layout.gap", "number");
-			this.add(numberField(g, ed, { label: "icon:move-vertical", tooltip: "Gap between rows", min: 0, get: () => get((l) => l.rowGap ?? l.gap), set: (v) => set((l) => (l.rowGap = v), "al-rowgap") }));
+			this.add(numberField(g, ed, { label: "icon:dc-gap-v", tooltip: "Gap between rows", min: 0, get: () => get((l) => l.rowGap ?? l.gap), set: (v) => set((l) => (l.rowGap = v), "al-rowgap") }));
 			this.renderPadding(body);
 			return;
 		}
@@ -935,7 +964,7 @@ export class PropertiesPanel {
 		};
 		radio("Gap", "gap", (row) => {
 			const wrap = row.createDiv({ cls: "dc-bindable dc-grow" });
-			this.add(numberField(wrap, ed, { label: "icon:move-horizontal", tooltip: "Gap between items", min: 0, get: () => get((l) => l.gap), set: (v) => set((l) => (l.gap = v), "al-gap") }));
+			this.add(numberField(wrap, ed, { label: get((l) => l.direction) === "vertical" ? "icon:dc-gap-v" : "icon:dc-gap-h", tooltip: "Gap between items", min: 0, get: () => get((l) => l.gap), set: (v) => set((l) => (l.gap = v), "al-gap") }));
 			this.bindButton(wrap, "layout.gap", "number");
 		});
 		radio("Space between", "space-between");
@@ -954,7 +983,7 @@ export class PropertiesPanel {
 		const p = (n: DNode) => layout(n).padding;
 		const uneven = this.nodes().some((n) => p(n).left !== p(n).right || p(n).top !== p(n).bottom);
 		const sides = this.padSides || uneven;
-		const toggle = iconButton(head, "square-dashed", sides ? "Same padding on opposite sides" : "Padding for each side", () => {
+		const toggle = iconButton(head, "dc-each-side", sides ? "Same padding on opposite sides" : "Padding for each side", () => {
 			this.padSides = !sides;
 			if (!this.padSides && uneven) {
 				set((l) => {
@@ -969,13 +998,13 @@ export class PropertiesPanel {
 		const field = (label: string, tip: string, keys: (keyof AutoLayout["padding"])[]) =>
 			this.add(numberField(pads, ed, { label, tooltip: tip, min: 0, get: () => get((l) => l.padding[keys[0]]), set: (v) => set((l) => keys.forEach((k) => (l.padding[k] = v)), `al-pad-${keys.join("")}`) }));
 		if (sides) {
-			field("icon:arrow-left-to-line", "Left padding", ["left"]);
-			field("icon:arrow-right-to-line", "Right padding", ["right"]);
-			field("icon:arrow-up-to-line", "Top padding", ["top"]);
-			field("icon:arrow-down-to-line", "Bottom padding", ["bottom"]);
+			field("icon:dc-side-left", "Left padding", ["left"]);
+			field("icon:dc-side-right", "Right padding", ["right"]);
+			field("icon:dc-side-top", "Top padding", ["top"]);
+			field("icon:dc-side-bottom", "Bottom padding", ["bottom"]);
 		} else {
-			field("icon:move-horizontal", "Left and right padding", ["left", "right"]);
-			field("icon:move-vertical", "Top and bottom padding", ["top", "bottom"]);
+			field("icon:dc-sides-h", "Left and right padding", ["left", "right"]);
+			field("icon:dc-sides-v", "Top and bottom padding", ["top", "bottom"]);
 		}
 	}
 
@@ -983,7 +1012,6 @@ export class PropertiesPanel {
 	private renderDimensions(body: HTMLElement, nodes: DNode[]): void {
 		const ed = this.editor;
 		const ids = () => this.ids();
-		body.createDiv({ cls: "dc-sub-label", text: "Dimensions" });
 		const lockable = nodes.every(canKeepAspect);
 		const grid = body.createDiv({ cls: `dc-grid2${lockable ? " dc-dims" : ""}` });
 		this.add(numberField(grid, ed, { label: "W", min: 0, get: () => common(this.nodes(), (n) => n.width), set: (v) => ed.resizeTo(ids(), v, null, "w") }));
@@ -998,7 +1026,7 @@ export class PropertiesPanel {
 				update: () => {
 					const on = locked();
 					const tip = on ? "Unlock aspect ratio" : "Lock aspect ratio";
-					setIcon(b, on ? "link-2" : "unlink-2");
+					steadyIcon(b, on ? "link-2" : "unlink-2");
 					b.toggleClass("is-active", on);
 					b.setAttrs({ "aria-label": tip, "aria-pressed": String(on) });
 					setTooltip(b, tip);
@@ -1069,21 +1097,29 @@ export class PropertiesPanel {
 				el: eye,
 				update: () => {
 					const all = this.nodes().every((n) => n.visible);
-					setIcon(eye, all ? "eye" : "eye-off");
+					steadyIcon(eye, all ? "eye" : "eye-off");
 				},
 			}).update();
 		});
 		const rounded = nodes.every((n) => n.type === "rect" || n.type === "frame");
 		const perCorner = rounded && nodes.some((n) => !!n.cornerRadii);
 		const grid = body.createDiv({ cls: "dc-grid2 dc-appearance" });
-		this.add(numberField(grid, ed, { label: "icon:blend", tooltip: "Opacity", suffix: "%", scale: 100, min: 0, max: 1, precision: 0, get: () => common(this.nodes(), (n) => n.opacity), set: (v) => this.edit((n) => (n.opacity = v), "opacity") }));
+		this.add(numberField(this.captioned(grid, "Opacity"), ed, { label: "icon:dc-opacity", tooltip: "Opacity", suffix: "%", scale: 100, min: 0, max: 1, precision: 0, get: () => common(this.nodes(), (n) => n.opacity), set: (v) => this.edit((n) => (n.opacity = v), "opacity") }));
 		if (rounded) {
-			const radius = grid.createDiv({ cls: "dc-bindable dc-radius" });
-			if (!perCorner) {
-				this.add(numberField(radius, ed, { label: "icon:square-dashed", tooltip: "Corner radius", min: 0, get: () => common(this.nodes(), (n) => n.cornerRadius), set: (v) => this.edit((n) => (n.cornerRadius = v), "radius") }));
-				this.bindButton(radius, "cornerRadius", "number");
-			}
-			const corners = iconButton(radius, "scan", perCorner ? "One radius for all corners" : "Radius for each corner", () => {
+			const radius = this.captioned(grid, "Corner radius").createDiv({ cls: "dc-bindable dc-radius" });
+			// With a radius for each corner, this one still sets all four.
+			const one = (n: DNode) => (n.cornerRadii ? (n.cornerRadii.every((r) => r === n.cornerRadii?.[0]) ? n.cornerRadii[0] : null) : n.cornerRadius);
+			this.add(
+				numberField(radius, ed, {
+					label: "icon:dc-radius",
+					tooltip: "Corner radius",
+					min: 0,
+					get: () => common(this.nodes(), one),
+					set: (v) => this.edit((n) => (n.cornerRadii ? (n.cornerRadii = [v, v, v, v]) : (n.cornerRadius = v)), "radius"),
+				}),
+			);
+			if (!perCorner) this.bindButton(radius, "cornerRadius", "number");
+			const corners = iconButton(radius, "dc-each-corner", perCorner ? "One radius for all corners" : "Radius for each corner", () => {
 				if (perCorner) this.edit((n) => {
 					n.cornerRadius = n.cornerRadii?.[0] ?? n.cornerRadius;
 					delete n.cornerRadii;
@@ -1093,11 +1129,11 @@ export class PropertiesPanel {
 			corners.toggleClass("is-active", perCorner);
 			if (perCorner) {
 				const four = body.createDiv({ cls: "dc-grid2" });
-				const names = ["Top left", "Top right", "Bottom right", "Bottom left"];
-				const icons = ["corner-up-left", "corner-up-right", "corner-down-right", "corner-down-left"];
-				names.forEach((name, i) =>
+				// Laid out as the corners are; the numbers are their places in the list, which goes round.
+				const corners = [["Top left", "tl", 0], ["Top right", "tr", 1], ["Bottom left", "bl", 3], ["Bottom right", "br", 2]] as const;
+				corners.forEach(([name, icon, i]) =>
 					this.add(numberField(four, ed, {
-						label: `icon:${icons[i]}`,
+						label: `icon:dc-corner-${icon}`,
 						tooltip: `${name} radius`,
 						min: 0,
 						get: () => common(this.nodes(), (n) => (n.cornerRadii ?? [n.cornerRadius, n.cornerRadius, n.cornerRadius, n.cornerRadius])[i]),
@@ -1113,16 +1149,18 @@ export class PropertiesPanel {
 		}
 		// An ellipse has no corners: the radius shows, greyed, so the grid keeps its shape; its arc follows.
 		if (nodes.every((n) => n.type === "ellipse")) {
-			const radius = numberField(grid, ed, { label: "icon:square-dashed", tooltip: "Ellipses have no corner radius", get: () => 0, set: () => undefined });
+			const radius = numberField(this.captioned(grid, "Corner radius"), ed, { label: "icon:dc-radius", tooltip: "Ellipses have no corner radius", get: () => 0, set: () => undefined });
 			radius.el.addClass("is-disabled");
 			radius.el.querySelector("input")?.setAttr("disabled", "true");
 			this.renderArc(body);
 		}
+		const blendRow = body.createDiv({ cls: "dc-prop-row" });
+		blendRow.createSpan({ cls: "dc-prop-label", text: "Blend mode" });
 		const blend = dropdown<BlendMode>(
-			body,
+			blendRow.createDiv({ cls: "dc-prop-control" }),
 			BLEND_MODES.map((m) => ({ value: m, label: BLEND_LABELS[m] })),
 			(v) => this.edit((n) => (v === "normal" ? delete n.blendMode : (n.blendMode = v)), "blend"),
-			{ title: "Blend mode", cls: "dc-wide dc-blend" },
+			{ title: "Blend mode", cls: "dc-blend" },
 		);
 		this.add({ el: blend.el, update: () => blend.set(common(this.nodes(), (n) => n.blendMode ?? "normal")) }).update();
 		const inContainer = nodes.every((n) => this.editor.doc.get(n.parent)?.type !== "page");
@@ -1430,8 +1468,8 @@ export class PropertiesPanel {
 				const v = bound();
 				host.toggleClass("is-bound", !!v);
 				row.toggleClass("is-bound", !!v);
-				setIcon(b, v ? "dc-variable-bound" : "dc-variable");
-				name.setText(v ? variableLeaf(v.name) : "");
+				steadyIcon(b, v ? "dc-variable-bound" : "dc-variable");
+				steadyText(name, v ? variableLeaf(v.name) : "");
 				name.title = v ? v.name : "";
 				const label = v ? `Bound to ${v.name}. Change or detach the variable` : "Use a variable";
 				b.setAttr("aria-label", label);
@@ -1613,7 +1651,7 @@ export class PropertiesPanel {
 		setIcon(row.createSpan({ cls: "dc-prop-line-icon" }), PROPERTY_ICON[kind]);
 		row.createSpan({ cls: "dc-prop-line-name", text: name });
 		const words = row.createSpan({ cls: "dc-prop-line-value" });
-		this.add({ el: row, update: () => words.setText(value()) }).update();
+		this.add({ el: row, update: () => steadyText(words, value()) }).update();
 		row.addEventListener("click", () => this.toggleWindow(row, () => open(row)));
 		iconButton(line, "dc-sliders", "Edit property", () => row.click(), "dc-prop-line-edit");
 		if (remove) iconButton(line, "minus", "Delete property", () => this.editor.allowEdit() && remove(), "dc-prop-line-delete");
@@ -1717,8 +1755,8 @@ export class PropertiesPanel {
 	}
 
 	/** How children of a normal frame follow when it is resized. */
-	private renderConstraints(): void {
-		const body = this.section("Constraints");
+	private renderConstraints(body: HTMLElement): void {
+		body.createDiv({ cls: "dc-sub-label", text: "Constraints" });
 		const grid = body.createDiv({ cls: "dc-grid2 dc-sizing" });
 		const pick = <T extends string>(label: string, tip: string, options: [T, string][], get: (n: DNode) => T, set: (n: DNode, v: T) => void) => {
 			const wrap = grid.createDiv({ cls: "dc-sizing-field" });
@@ -1756,9 +1794,13 @@ export class PropertiesPanel {
 		const show = () => {
 			const s = set();
 			const n = name();
-			glyph.empty();
-			if (n && s) renderIcon(glyph, s, n);
-			label.setText(n ?? "Mixed");
+			const key = `${s}/${n}`;
+			if (glyph.dataset.icon !== key || !glyph.childElementCount) {
+				glyph.dataset.icon = key;
+				glyph.empty();
+				if (n && s) renderIcon(glyph, s, n);
+			}
+			steadyText(label, n ?? "Mixed");
 			label.toggleClass("is-mixed", !n);
 		};
 		// Imports SVG files, then shows their set's first icon on the selection.
@@ -1894,7 +1936,6 @@ export class PropertiesPanel {
 		b.click();
 	}
 
-	/** Arrowheads at either end of a line. */
 	/** Open or closed, and a way into point editing besides double-click. */
 	private renderPath(n: DNode): void {
 		const body = this.section("Path");
@@ -2047,7 +2088,7 @@ export class PropertiesPanel {
 			el: row,
 			update: () => {
 				const { nodes, id, style, differs } = state();
-				label.setText(id === null ? "Mixed styles" : style ? style.name : kind === "text" ? "No text style" : "No effect style");
+				steadyText(label, id === null ? "Mixed styles" : style ? style.name : kind === "text" ? "No text style" : "No effect style");
 				label.toggleClass("is-mixed", !style);
 				changed.toggle(differs);
 				// With a button in the header, the row is only there to say which style is used.
@@ -2416,47 +2457,23 @@ export class PropertiesPanel {
 		this.add(numberField(durRow, ed, { label: "icon:timer", suffix: "ms", min: 0, max: 10000, step: 50, get: () => transitionOf(interactionsOf(doc.must(n.id))[index]).duration, set: (v) => change((x) => ({ ...x, transition: { ...transitionOf(x), duration: Math.round(v) } })) }));
 	}
 
-	private renderLineEnds(): void {
-		const ed = this.editor;
-		const body = this.section("Ends");
-		const grid = body.createDiv({ cls: "dc-grid2" });
-		for (const end of ["lineStart", "lineEnd"] as const) {
-			const wrap = grid.createDiv({ cls: "dc-sizing-field" });
-			wrap.createSpan({ cls: "dc-sizing-label", text: end === "lineStart" ? "Start" : "End" });
-			const dd = dropdown<"none" | "arrow">(
-				wrap,
-				[
-					{ value: "none", label: "None", icon: "minus" },
-					{ value: "arrow", label: "Arrow", icon: end === "lineStart" ? "arrow-left" : "arrow-right" },
-				],
-				(v) => this.edit((n) => (n[end] = v === "arrow" ? "arrow" : undefined), end),
-				{ cls: "dc-grow" },
-			);
-			const f: Field = { el: wrap, update: () => dd.set(common(this.nodes(), (n) => n[end] ?? "none")) };
-			f.update();
-			this.add(f);
-		}
-		void ed;
-	}
-
 	/**
 	 * First thing under the name: the note this layer is about, and for text,
 	 * the note its words come from. This is what ties a design to the vault,
 	 * so it says what linking does rather than waiting to be found.
 	 */
 	private renderContext(nodes: DNode[]): void {
-		const body = this.section("Context");
-		body.addClass("dc-context");
+		// One line each and no title: here for whoever needs it, without pushing the design settings down.
+		const body = this.el.createDiv({ cls: "dc-section" }).createDiv({ cls: "dc-context" });
 		this.renderLink(body);
 		if (nodes.length === 1 && nodes[0].type === "text") this.renderTextFrom(body);
 	}
 
 	private renderLink(body: HTMLElement): void {
 		const ed = this.editor;
-		const label = body.createDiv({ cls: "dc-context-label" });
-		setIcon(label.createSpan({ cls: "dc-context-label-icon" }), "link");
-		label.createSpan({ text: "Linked note" });
-		const row = body.createDiv({ cls: "dc-link-row" });
+		const line = body.createDiv({ cls: "dc-context-line" });
+		const label = line.createSpan({ cls: "dc-prop-label", text: "Linked note" });
+		const row = line.createDiv({ cls: "dc-link-row" });
 		const input = row.createEl("input", { type: "text", cls: "dc-link-input", placeholder: "Search your notes…" });
 		input.spellcheck = false;
 		const open = iconButton(row, "arrow-up-right", "Open link in a new tab (⌘-click to open beside)", (e) => {
@@ -2464,7 +2481,6 @@ export class PropertiesPanel {
 			if (link) this.host.openLink(link, e.metaKey || e.ctrlKey);
 		});
 		const clear = iconButton(row, "x", "Remove link", () => ed.setLink(null));
-		const hint = body.createDiv({ cls: "dc-context-hint" });
 		const commit = (value: string) => {
 			const v = value.trim().replace(/^\[\[|\]\]$/g, "");
 			const current = common(this.nodes(), (n) => n.link ?? "");
@@ -2497,21 +2513,10 @@ export class PropertiesPanel {
 				open.toggleClass("is-hidden", !has);
 				clear.toggleClass("is-hidden", !has && link !== null);
 				input.toggleClass("is-unresolved", has && !this.host.linkResolves(link));
-				const state = link === null ? "mixed" : has ? "linked" : "empty";
-				if (hint.dataset.state === state) return;
-				hint.dataset.state = state;
-				hint.empty();
-				if (link === null) hint.setText("These layers link to different notes.");
-				else if (!has) hint.setText("Link a brief or spec. Agents read it before they design.");
-				else {
-					hint.appendText("Agents read it before they design. Also in the ");
-					const a = hint.createEl("a", { cls: "dc-context-hint-link", text: "Notes tab", href: "#" });
-					a.addEventListener("click", (e) => {
-						e.preventDefault();
-						this.host.showNotes();
-					});
-					hint.appendText(".");
-				}
+				const tip = link === null ? "These layers link to different notes" : has ? "Agents read this note before they design. It is also in the Notes tab" : "Link a brief or spec: agents read it before they design";
+				if (label.dataset.tip === tip) return;
+				label.dataset.tip = tip;
+				setTooltip(label, tip);
 			},
 		}).update();
 	}
@@ -2519,10 +2524,9 @@ export class PropertiesPanel {
 	/** Where a text layer's words come from: a note's section or block, or one of its properties, chosen from a list. */
 	private renderTextFrom(body: HTMLElement): void {
 		const ed = this.editor;
-		const label = body.createDiv({ cls: "dc-context-label" });
-		setIcon(label.createSpan({ cls: "dc-context-label-icon" }), "type");
-		label.createSpan({ text: "Text from note" });
-		const row = body.createDiv({ cls: "dc-link-row" });
+		const line = body.createDiv({ cls: "dc-context-line" });
+		setTooltip(line.createSpan({ cls: "dc-prop-label", text: "Text from" }), "Keep these words in a note, in step both ways");
+		const row = line.createDiv({ cls: "dc-link-row" });
 		const pick = row.createEl("button", { cls: "dc-btn dc-grow dc-text-from-pick" });
 		const pickIcon = pick.createSpan({ cls: "dc-text-from-icon" });
 		setIcon(pickIcon, "file-text");
@@ -2542,7 +2546,7 @@ export class PropertiesPanel {
 			el: row,
 			update: () => {
 				const from = current();
-				pickLabel.setText(from ? describeFrom(from) : "Choose copy from a note…");
+				steadyText(pickLabel, from ? describeFrom(from) : "Choose a note…");
 				pick.toggleClass("is-empty", !from);
 				open.toggleClass("is-hidden", !from);
 				clear.toggleClass("is-hidden", !from);
@@ -2551,10 +2555,7 @@ export class PropertiesPanel {
 				asked = key;
 				status.empty();
 				status.removeClass("is-unresolved");
-				if (!from) {
-					status.setText("Keep these words in a note, in step both ways.");
-					return;
-				}
+				if (!from) return;
 				void this.host.textFromNote(from).then((t) => {
 					if (asked !== key) return;
 					status.toggleClass("is-unresolved", t === null);
@@ -2615,7 +2616,7 @@ export class PropertiesPanel {
 			el: fam,
 			update: () => {
 				const v = style("fontFamily");
-				famName.setText(v === null ? "Mixed" : v === "system-ui" ? "System font" : v);
+				steadyText(famName, v === null ? "Mixed" : v === "system-ui" ? "System font" : v);
 				famName.toggleClass("is-mixed", v === null);
 				if (v !== listed) {
 					listed = v ?? "";
@@ -2650,13 +2651,9 @@ export class PropertiesPanel {
 			min: 0,
 			get: () => style("lineHeight"),
 			set: (v) => setStyle("lineHeight", v, "lh"),
+			empty: () => (this.nodes().every((n) => (n.textStyle?.lineHeight ?? null) === null) ? "Auto" : "Mixed"),
 		});
 		const lhInput = lh.el.querySelector("input");
-		const baseUpdate = lh.update.bind(lh);
-		lh.update = () => {
-			baseUpdate();
-			if (lhInput && document.activeElement !== lhInput && this.nodes().every((n) => (n.textStyle?.lineHeight ?? null) === null)) lhInput.placeholder = "Auto";
-		};
 		lhInput?.addEventListener("keydown", (e) => {
 			if (e.key === "Enter" && lhInput.value.trim() === "") setStyle("lineHeight", null, "lh");
 		});
@@ -2786,11 +2783,11 @@ export class PropertiesPanel {
 							const p = common(this.nodes(), (n) => image(n, i)?.path ?? null);
 							const url = p ? this.host.imageUrl(p) : null;
 							swatch.setCssProps({ "--dc-paint": url ? `center / cover no-repeat url("${url}")` : "transparent" });
-							label.setText(p ? (p.split("/").pop() ?? p) : "Mixed images");
+							steadyText(label, p ? (p.split("/").pop() ?? p) : "Mixed images");
 							chip.title = p ?? "";
 						} else {
 							swatch.setCssProps({ "--dc-paint": paintPreview(f) });
-							label.setText(f.type === "shader" ? "Shader" : (PAINT_KINDS.find((k) => k.value === kind)?.label ?? "Gradient"));
+							steadyText(label, f.type === "shader" ? "Shader" : (PAINT_KINDS.find((k) => k.value === kind)?.label ?? "Gradient"));
 						}
 						chip.setAttr("aria-label", `Edit fill: ${label.getText()}`);
 					},
@@ -3365,7 +3362,8 @@ export class PropertiesPanel {
 			this.add(numberField(paint, ed, { label: "", tooltip: "Stroke opacity", suffix: "%", scale: 100, min: 0, max: 1, precision: 0, get: () => get((s) => s.opacity), set: (v) => set((s) => (s.opacity = v), "stroke-op") })).el.addClass("dc-paint-opacity");
 			this.visibilityToggle(row, () => get((s) => s.visible) ?? true, (v) => set((s) => (s.visible = v), "stroke-vis"));
 			iconButton(row, "minus", "Remove stroke", () => this.edit((n) => n.strokes.splice(i, 1), "remove-stroke"));
-			this.renderStrokeOptions(stroke, i, get, set, open, anyOpen);
+			// How a line ends belongs to the line, not to one of its strokes: shown once, with the top one.
+			this.renderStrokeOptions(stroke, i, get, set, open, anyOpen, open && i === count - 1);
 		}
 	}
 
@@ -3384,7 +3382,40 @@ export class PropertiesPanel {
 		return new Set((s.widths ?? []).filter((v) => v > 0)).size > 1;
 	}
 
-	/** A stroke's position and weight, join and cap, then its style and the style's details. */
+	/** The button that shows the rest of a stroke's settings, and the grid for them when they are showing. */
+	private strokeMore(body: HTMLElement, get: <T>(fn: (s: Stroke, n: DNode) => T) => T | null): HTMLElement | null {
+		const open = this.host.folded("stroke-more") === false;
+		const b = body.createEl("button", { cls: "dc-section-toggle dc-more", attr: { "aria-expanded": String(open) } });
+		setIcon(b.createSpan({ cls: "dc-section-chevron" }), "chevron-right");
+		b.createSpan({ text: "More options" });
+		const changed = b.createSpan({ cls: "dc-more-changed" });
+		const cap = (v: string) => v[0].toUpperCase() + v.slice(1);
+		const summary = (s: Stroke, n: DNode) => {
+			const sides = sideWeights(n, s);
+			const on = sides ? SIDES.filter((_, k) => sides[k] > 0) : [];
+			return [
+				s.style && s.style !== "solid" ? (s.style === "dashed" ? "dashed" : "custom dashes") : "",
+				sides && on.length < 4 ? (on.length ? on.join(", ") : "no sides") : "",
+				s.join ? `${s.join} joins` : "",
+				s.cap && s.cap !== "butt" && !isOpenOutline(n) ? `${s.cap} caps` : "",
+			].filter(Boolean).join(", ");
+		};
+		this.add({
+			el: b,
+			update: () => {
+				const words = open ? "" : (get(summary) ?? "mixed");
+				steadyText(changed, words && cap(words));
+				setTooltip(b, open ? "Show fewer options" : "Sides, joins, caps and dashes");
+			},
+		}).update();
+		b.addEventListener("click", () => {
+			this.host.setFolded("stroke-more", open);
+			this.render();
+		});
+		return open ? body.createDiv({ cls: "dc-stroke-grid" }) : null;
+	}
+
+	/** A stroke's position and weight, how a line ends or a shape's dashes do, its join, then its style and the style's details. */
 	private renderStrokeOptions(
 		body: HTMLElement,
 		i: number,
@@ -3392,6 +3423,7 @@ export class PropertiesPanel {
 		set: (fn: (s: Stroke, n: DNode) => void, key: string) => void,
 		open: boolean,
 		anyOpen: boolean,
+		ends: boolean,
 	): void {
 		const ed = this.editor;
 		const grid = body.createDiv({ cls: "dc-stroke-grid" });
@@ -3414,7 +3446,7 @@ export class PropertiesPanel {
 
 		const weights = (s: Stroke, n: DNode): Weights => sideWeights(n, s) ?? [s.width, s.width, s.width, s.width];
 		const weight = numberField(this.captioned(grid, "Weight"), ed, {
-			label: "W",
+			label: "icon:dc-weight",
 			tooltip: "Stroke weight",
 			min: 0,
 			// Sides without a stroke don't count; the others show one weight when they share it.
@@ -3427,9 +3459,24 @@ export class PropertiesPanel {
 		});
 		this.add(weight);
 
+		for (const side of ends ? (["lineStart", "lineEnd"] as const) : []) {
+			const caption = side === "lineStart" ? "Start point" : "End point";
+			const dd = dropdown<LineCap>(
+				this.captioned(grid, caption),
+				LINE_CAPS.map((c) => ({ value: c, label: LINE_CAP_LABELS[c], icon: `dc-end-${side === "lineStart" ? "start" : "end"}-${c}`, sep: c === "arrow" })),
+				(v) => this.edit((n) => setLineEnd(n, side, v), side),
+				{ title: caption, iconOnly: true },
+			);
+			this.add({ el: dd.el, update: () => dd.set(common(this.nodes(), (n) => lineEndOf(n, n.strokes[0], side))) }).update();
+		}
+
+		// What most strokes leave as it is folds away, with a word on anything that was changed.
+		const more = this.strokeMore(body, get);
+		if (!more) return;
+
 		// Frames and rectangles choose which sides have the stroke, and can give each its own weight.
 		if (this.nodes().every(hasSides)) {
-			const row = this.captioned(grid, "Sides", true).createDiv({ cls: "dc-sides" });
+			const row = this.captioned(more, "Sides", true).createDiv({ cls: "dc-sides" });
 			const group = row.createDiv({ cls: "dc-segmented dc-segmented-wide", attr: { role: "group", "aria-label": "Sides with a stroke" } });
 			SIDES.forEach((side, k) => {
 				const name = `${side[0].toUpperCase()}${side.slice(1)}`;
@@ -3449,7 +3496,7 @@ export class PropertiesPanel {
 			});
 			const uneven = this.nodes().some((n) => n.strokes[i] && this.unevenSides(n.strokes[i]));
 			const each = uneven || PropertiesPanel.eachSide;
-			const split = iconButton(row, "sliders-horizontal", each ? "One weight for all sides" : "Weight for each side", () => {
+			const split = iconButton(row, "dc-each-side", each ? "One weight for all sides" : "Weight for each side", () => {
 				PropertiesPanel.eachSide = !each;
 				// Going back to one weight: the sides that have a stroke take the heaviest.
 				if (uneven) set((s, n) => setSideWeights(s, weights(s, n).map((v) => (v > 0 ? s.width : 0)) as Weights), "stroke-even");
@@ -3457,7 +3504,7 @@ export class PropertiesPanel {
 			});
 			split.toggleClass("is-active", each);
 			if (each) {
-				const cells = this.captioned(grid, "Weight of each side", true).createDiv({ cls: "dc-grid2" });
+				const cells = this.captioned(more, "Weight of each side", true).createDiv({ cls: "dc-grid2" });
 				SIDES.forEach((side, k) => {
 					const f = numberField(cells, ed, {
 						label: `icon:dc-side-${side}`,
@@ -3471,8 +3518,11 @@ export class PropertiesPanel {
 			}
 		}
 
+		const style = get((s) => s.style ?? "solid");
+		const dashes = style !== "solid";
+
 		const join = dropdown<StrokeJoin>(
-			this.captioned(grid, "Join"),
+			this.captioned(more, "Join"),
 			[
 				{ value: "miter", label: "Miter", icon: "dc-join-miter" },
 				{ value: "round", label: "Round", icon: "dc-join-round" },
@@ -3483,21 +3533,23 @@ export class PropertiesPanel {
 		);
 		this.add({ el: join.el, update: () => join.set(get((s, n) => strokeJoin(n, s))) }).update();
 
-		const cap = dropdown<StrokeCap>(
-			this.captioned(grid, "Cap"),
-			[
-				{ value: "butt", label: "None", icon: "dc-cap-butt" },
-				{ value: "round", label: "Round", icon: "dc-cap-round" },
-				{ value: "square", label: "Square", icon: "dc-cap-square" },
-			],
-			(v) => set((s) => (s.cap = v), "stroke-cap"),
-			{ title: "Cap", iconOnly: true },
-		);
-		this.add({ el: cap.el, update: () => cap.set(get((s, n) => strokeCap(n, s))) }).update();
+		// A line's own ends are chosen above; its cap is then only for the dashes.
+		if (!open || dashes) {
+			const cap = dropdown<StrokeCap>(
+				this.captioned(more, open ? "Dash ends" : "Cap"),
+				[
+					{ value: "butt", label: "None", icon: "dc-cap-butt" },
+					{ value: "round", label: "Round", icon: "dc-cap-round" },
+					{ value: "square", label: "Square", icon: "dc-cap-square" },
+				],
+				(v) => set((s) => (s.cap = v), "stroke-cap"),
+				{ title: open ? "Dash ends" : "Cap", iconOnly: true },
+			);
+			this.add({ el: cap.el, update: () => cap.set(get((s, n) => strokeCap(n, s))) }).update();
+		}
 
-		const style = get((s) => s.style ?? "solid");
 		const styleDd = dropdown<StrokeStyle>(
-			this.captioned(grid, "Style", true),
+			this.captioned(more, "Style", !open || dashes),
 			[
 				{ value: "solid", label: "Solid" },
 				{ value: "dashed", label: "Dashed" },
@@ -3521,7 +3573,7 @@ export class PropertiesPanel {
 		if (style === "dashed") {
 			const len = (k: 0 | 1, caption: string, letter: string, tip: string) =>
 				this.add(
-					numberField(this.captioned(grid, caption), ed, {
+					numberField(this.captioned(more, caption), ed, {
 						label: letter,
 						tooltip: tip,
 						min: 0,
@@ -3538,7 +3590,7 @@ export class PropertiesPanel {
 			len(0, "Dash", "D", "Length of each dash");
 			len(1, "Gap", "G", "Space between dashes");
 		} else if (style === "custom") {
-			const cell = this.captioned(grid, "Dashes and gaps", true);
+			const cell = this.captioned(more, "Dashes and gaps", true);
 			const input = cell.createEl("input", { type: "text", cls: "dc-text-input dc-dash-input", attr: { placeholder: "4, 2, 1, 2", spellcheck: "false", "aria-label": "Dash and gap lengths" } });
 			setTooltip(input, "Lengths of dash, gap, dash, gap… repeated along the stroke");
 			const show = () => {
@@ -3617,8 +3669,8 @@ export class PropertiesPanel {
 					}, `fx-${k}-${i}`);
 				this.add(numberField(grid, ed, { label: "X", get: get("x"), set: set("x") }));
 				this.add(numberField(grid, ed, { label: "Y", get: get("y"), set: set("y") }));
-				this.add(numberField(grid, ed, { label: "icon:droplet", tooltip: "Blur", min: 0, get: get("blur"), set: set("blur") }));
-				this.add(numberField(grid, ed, { label: "icon:maximize-2", tooltip: "Spread: grows the shadow's shape, or shrinks it below 0", get: get("spread"), set: set("spread") }));
+				this.add(numberField(this.captioned(grid, "Blur"), ed, { label: "icon:droplet", tooltip: "Blur", min: 0, get: get("blur"), set: set("blur") }));
+				this.add(numberField(this.captioned(grid, "Spread"), ed, { label: "icon:dc-spread", tooltip: "Spread: grows the shadow's shape, or shrinks it below 0", get: get("spread"), set: set("spread") }));
 				const crow = body.createDiv({ cls: "dc-paint-row" });
 				this.add(
 					colorField(crow, {
@@ -3677,7 +3729,7 @@ export class PropertiesPanel {
 			el: b,
 			update: () => {
 				const v = get() ?? true;
-				setIcon(b, v ? "eye" : "eye-off");
+				steadyIcon(b, v ? "eye" : "eye-off");
 				b.toggleClass("is-off", !v);
 			},
 		};

@@ -2,6 +2,7 @@ import { Doc } from "./document";
 import { hasLayout, sizingOf } from "./layout";
 import { DNode, Paint, VariableCollection } from "./types";
 import { collections, findVariable } from "./variables";
+import { headReach, openStroke, strokePartsSvg } from "./line-ends";
 import { isArc, mixedRadii, pathData, radiiOf } from "./shapes";
 import { fallbackFonts, lineHeightOf } from "./text";
 import { textOptionsCss } from "./text-options";
@@ -326,9 +327,15 @@ class Writer {
 		return css;
 	}
 
-	/** Polygons, stars and lines with arrowheads are drawn as inline SVG. */
+	/** How far an inline SVG's drawing reaches past its layer's box: by its stroke, and by a line's heads. */
+	private reachOf(n: DNode): number {
+		const sw = n.strokes.find((s) => s.visible && s.width > 0)?.width ?? 0;
+		return n.type === "line" ? Math.max(8, sw * 4, headReach(n)) : Math.max(sw / 2, headReach(n));
+	}
+
+	/** Polygons, stars and lines with heads are drawn as inline SVG. */
 	private isSvg(n: DNode): boolean {
-		return (n.type === "group" && !!n.booleanOp) || n.type === "icon" || n.type === "polygon" || n.type === "path" || isArc(n) || (n.type === "line" && (n.lineStart === "arrow" || n.lineEnd === "arrow"));
+		return (n.type === "group" && !!n.booleanOp) || n.type === "icon" || n.type === "polygon" || n.type === "path" || isArc(n) || (n.type === "line" && n.strokes.some((s) => s.visible && s.width > 0 && !!openStroke(n, s)));
 	}
 
 	private svgMarkup(n: DNode, attr: string, pad: string): string {
@@ -342,8 +349,7 @@ class Writer {
 		const fillColor = fill ? (fill.type === "solid" ? this.bound(n, `fills.${n.fills.indexOf(fill)}.color`, color(fill.color, fill.opacity)) : color(representativeColor(fill) ?? "#000000", fill.opacity)) : "none";
 		const stroke = n.strokes.find((s) => s.visible && s.width > 0);
 		const sw = stroke?.width ?? 0;
-		// Lines have no height, so the box grows by the arrowhead's reach.
-		const reach = n.type === "line" ? Math.max(8, sw * 4) : sw / 2;
+		const reach = this.reachOf(n);
 		const attrs = [
 			boolean ? `d="${areaPathData(cachedBooleanArea(this.doc, n))}" fill-rule="evenodd"` : `d="${pathData(n)}"${n.type === "path" && n.evenOdd ? ` fill-rule="evenodd"` : ""}`,
 			`fill="${fillColor}"`,
@@ -352,21 +358,27 @@ class Writer {
 						`stroke="${this.bound(n, `strokes.${n.strokes.indexOf(stroke)}.color`, color(stroke.color, stroke.opacity))}"`,
 						`stroke-width="${num(sw)}"`,
 						`stroke-linejoin="${strokeJoin(n, stroke)}"`,
-						`stroke-linecap="${n.type === "line" && !stroke.cap ? "round" : strokeCap(n, stroke)}"`,
+						`stroke-linecap="${strokeCap(n, stroke)}"`,
 						...(strokeDash(stroke) ? [`stroke-dasharray="${strokeDash(stroke)!.map(num).join(" ")}"`] : []),
 					]
 				: []),
 		];
 		const vb = `${num(-reach)} ${num(-reach)} ${num(n.width + reach * 2)} ${num(n.height + reach * 2)}`;
+		const parts = stroke && openStroke(n, stroke);
+		if (stroke && parts) {
+			// The parts overlap, so a see-through stroke is faded as a whole.
+			const whole = stroke.opacity < 1 && parts.length > 1;
+			const c = this.bound(n, `strokes.${n.strokes.indexOf(stroke)}.color`, color(stroke.color, whole ? 1 : stroke.opacity));
+			const drawn = strokePartsSvg(parts, sw, (kind) => `${kind}="${c}"`, " />").join("");
+			return `${pad}<svg ${attr} viewBox="${vb}" aria-hidden="true">${fill ? `<path ${attrs.slice(0, 2).join(" ")} />` : ""}${whole ? `<g opacity="${num(stroke.opacity)}">${drawn}</g>` : drawn}</svg>`;
+		}
 		return `${pad}<svg ${attr} viewBox="${vb}" aria-hidden="true"><path ${attrs.join(" ")} /></svg>`;
 	}
 
 	private ownCss(n: DNode, tag: string): string[] {
 		const css: string[] = [];
 		if (this.isSvg(n)) {
-			const sw = n.strokes.find((s) => s.visible)?.width ?? 0;
-			const reach = n.type === "line" ? Math.max(8, sw * 4) : sw / 2;
-			// The drawing reaches past the layer's box by the stroke and arrowheads.
+			const reach = this.reachOf(n);
 			css.push(`margin: ${px(-reach)};`, `width: ${px(n.width + reach * 2)};`, `height: ${px(n.height + reach * 2)};`, "overflow: visible;");
 			if (n.opacity < 1) css.push(`opacity: ${num(n.opacity)};`);
 			if (n.rotation) css.push(`rotate: ${num(n.rotation)}deg;`);

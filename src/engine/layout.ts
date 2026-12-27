@@ -1,3 +1,4 @@
+import { keepsAspect } from "./aspect";
 import { Doc, Transaction } from "./document";
 import type { Point, Rect } from "./geometry";
 import { TextMeasurer, layoutNodeText } from "./text";
@@ -151,8 +152,7 @@ export class LayoutEngine {
 				return;
 			}
 			const s = sizingOf(k.node, n);
-			const cw = s.h === "fill" ? cellW : k.w;
-			const ch = s.v === "fill" ? rowH[r] : k.h;
+			const [cw, ch] = this.keepAspect(k.node, s, s.h === "fill" ? cellW : k.w, s.v === "fill" ? rowH[r] : k.h);
 			const left = pad.left + c * (cellW + l.gap);
 			const dx = l.justify === "center" ? (cellW - cw) / 2 : l.justify === "end" ? cellW - cw : 0;
 			const dy = l.align === "center" ? (rowH[r] - ch) / 2 : l.align === "end" ? rowH[r] - ch : 0;
@@ -161,6 +161,17 @@ export class LayoutEngine {
 			if (k.node.x !== x || k.node.y !== y || k.node.rotation !== 0) this.tx.update(k.node.id, { x, y, rotation: 0 });
 			this.place(this.doc.must(k.node.id), cw, ch);
 		});
+	}
+
+	/** Set when a side followed the other in the last pass. */
+	private followed = false;
+
+	/** The size a child gets: with its proportions locked and one side filling, the other side follows. */
+	private keepAspect(c: DNode, s: { h: SizingMode; v: SizingMode }, w: number, h: number): [number, number] {
+		if (!keepsAspect(c) || !(s.h === "fill" ? s.v === "fixed" : s.v === "fill" && s.h === "fixed")) return [w, h];
+		const size: [number, number] = s.h === "fill" ? [w, Math.max(1, (w * c.height) / c.width)] : [Math.max(1, (h * c.width) / c.height), h];
+		if (Math.abs(size[0] - c.width) > 0.001 || Math.abs(size[1] - c.height) > 0.001) this.followed = true;
+		return size;
 	}
 
 	/** Gives a node its final size and, for auto-layout frames, places its children. */
@@ -192,6 +203,9 @@ export class LayoutEngine {
 		for (const i of info) {
 			if (i.fillMain) i.main = share;
 			if (i.fillCross) i.cross = Math.max(1, innerCross);
+			if (!i.c) continue;
+			const [cw, ch] = this.keepAspect(i.c, sizingOf(i.c, n), horizontal ? i.main : i.cross, horizontal ? i.cross : i.main);
+			[i.main, i.cross] = horizontal ? [cw, ch] : [ch, cw];
 		}
 		const used = info.reduce((s, i) => s + i.main, 0);
 		// Space around: equal space on both sides of each item, so half a gap at the ends.
@@ -218,8 +232,14 @@ export class LayoutEngine {
 
 	/** Lays out a whole auto-layout tree from its outermost frame. */
 	run(root: DNode): void {
-		const s = this.measure(root);
-		this.place(root, s.w, s.h);
+		// A side that followed another can change what hugs around it, which is only known once it is placed.
+		for (let pass = 0; pass < 3; pass++) {
+			this.followed = false;
+			const s = this.measure(root);
+			this.place(root, s.w, s.h);
+			if (!this.followed) return;
+			this.measured.clear();
+		}
 	}
 }
 

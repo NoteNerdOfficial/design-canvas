@@ -316,6 +316,7 @@ export class ReviewList {
 			const asked = plainWords(c.asked(ref));
 			if (asked) row.createDiv({ cls: "dc-co-asked", text: asked });
 			// The answer in a well, with what you can do about it in its bar, as in the box for asking.
+			row.addClass("has-well");
 			const well = row.createDiv({ cls: "dc-co-well" });
 			const meta = well.createDiv({ cls: "dc-co-meta" });
 			avatar(meta, who, true).addClass("is-agent");

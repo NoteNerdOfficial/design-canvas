@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { emptyFile } from "../src/engine/document";
 import { Editor } from "../src/engine/editor";
 import { FrameCache, zoomStep } from "../src/engine/frame-cache";
@@ -9,12 +9,15 @@ const measurer: TextMeasurer = { measure: (t: string, s: TextStyle) => t.length 
 
 /** A canvas that accepts every drawing call and counts how many were made. */
 let made = 0;
+let cleared = 0;
+/** The clock, which every fill moves on. */
+let time = 0;
 class StubCanvas {
 	constructor(public width: number, public height: number) {
 		made++;
 	}
 	getContext(): unknown {
-		return new Proxy({}, { get: (_, k) => (k === "measureText" ? () => ({ width: 10 }) : () => undefined), set: () => true });
+		return new Proxy({}, { get: (_, k) => (/^create.*Gradient$/.test(String(k)) ? () => ({ addColorStop: () => undefined }) : k === "measureText" ? () => ({ width: 10 }) : () => void (k === "clearRect" ? cleared++ : k === "fill" ? (time += 20) : 0)), set: () => true });
 	}
 }
 (globalThis as unknown as { OffscreenCanvas: unknown }).OffscreenCanvas = StubCanvas;
@@ -63,5 +66,32 @@ describe("frame cache", () => {
 		ed.transact("radius", (tx) => tx.update(frame.id, { cornerRadius: 12 }));
 		draw();
 		expect(made).toBe(4);
+	});
+
+	it("keeps the last picture of a slow moving frame for a moment, longer while someone is working", () => {
+		const { ed, frame, cache } = setup();
+		ed.updateNodes([frame.id], (n) => (n.fills = [{ type: "shader", shader: "none.glsl", colors: ["#ff0000", "#00ff00"], params: { speed: 1 }, opacity: 1, visible: true }]));
+		const now = vi.spyOn(performance, "now").mockImplementation(() => time);
+		const target = { drawImage: () => undefined } as unknown as CanvasRenderingContext2D;
+		let asked = 0;
+		const draw = (busy: boolean, moving = true) =>
+			cache.draw(target, ed.doc, ed.doc.must(frame.id), 1, { measurer, scale: 1, time: moving ? time / 1000 : undefined, onAnimated: () => asked++ }, true, busy);
+		made = cleared = 0;
+		const from = time;
+		draw(false);
+		const cost = time - from;
+		expect(cost).toBeGreaterThan(4);
+		draw(true);
+		expect([made, cleared, asked]).toEqual([1, 0, 2]);
+		time += Math.max(30, cost);
+		draw(true);
+		expect(cleared).toBe(0);
+		draw(false);
+		expect([made, cleared]).toEqual([1, 1]);
+		// With motion off, it is drawn as a still, and asks for nothing more.
+		asked = 0;
+		draw(false, false);
+		expect([made, asked]).toEqual([2, 0]);
+		now.mockRestore();
 	});
 });

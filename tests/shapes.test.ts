@@ -5,7 +5,7 @@ import { emptyFile } from "../src/engine/document";
 import { Editor, toolLayerType } from "../src/engine/editor";
 import { exportSvg } from "../src/engine/export";
 import { findLayers } from "../src/engine/find";
-import { arrowHead, pathData, pointInPolygon, polygonPoints } from "../src/engine/shapes";
+import { pathData, pointInPolygon, polygonPoints } from "../src/engine/shapes";
 import { TextMeasurer } from "../src/engine/text";
 
 const measurer: TextMeasurer = { measure: (t, s) => t.length * s.fontSize * 0.5 };
@@ -26,13 +26,6 @@ describe("polygons, stars and arrows", () => {
 		expect(pointInPolygon({ x: 50, y: 55 }, star)).toBe(true);
 		// Between two points of the star is outside it.
 		expect(pointInPolygon({ x: 20, y: 15 }, star)).toBe(false);
-	});
-
-	it("draws arrowheads from the stroke width", () => {
-		const [a, tip, b] = arrowHead({ width: 200, strokes: [{ color: "#000000", opacity: 1, width: 2, visible: true }] }, "end");
-		expect(tip).toEqual({ x: 200, y: 0 });
-		expect(a.x).toBe(192);
-		expect(b.y).toBeCloseTo(-a.y);
 	});
 
 	it("maps drawing tools to layer types", () => {

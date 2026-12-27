@@ -26,7 +26,7 @@ export function copyProperties(doc: Doc, id: string): CopiedProperties | null {
 	if (hasCorners(n)) Object.assign(out, { cornerRadius: n.cornerRadius, cornerRadii: n.cornerRadii });
 	if (n.type === "text") Object.assign(out, { textStyle: n.textStyle, textStyleId: n.textStyleId });
 	if (n.type === "icon") out.iconStroke = n.iconStroke;
-	if (n.type === "line") Object.assign(out, { lineStart: n.lineStart, lineEnd: n.lineEnd });
+	if (needsStroke(n)) Object.assign(out, { lineStart: n.lineStart, lineEnd: n.lineEnd });
 	return clone(out);
 }
 
@@ -61,7 +61,8 @@ export function pasteProperties(ed: Editor, ids: string[], look: CopiedPropertie
 				put("textStyleId", findStyle(doc, from.textStyleId)?.id);
 			}
 			if (from.type === "icon" && n.type === "icon") put("iconStroke", from.iconStroke);
-			if (from.type === "line" && n.type === "line") {
+			// Only open outlines are copied with ends.
+			if ("lineStart" in look && needsStroke(n)) {
 				put("lineStart", from.lineStart);
 				put("lineEnd", from.lineEnd);
 			}

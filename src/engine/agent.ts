@@ -8,6 +8,7 @@ import { ACTIONS, EASINGS, TRANSITION_TYPES, TRIGGERS, interactionsOf, setIntera
 import { applyStyleIn, createStyleIn, sharedStyles } from "./styles";
 import { AutoLayout, BLEND_MODES, DNode, Effect, Interaction, NodeType, OverlaySpec, TransitionSpec, Paint, ShaderPaint, ShaderPlay, Stroke, TextStyle, Variable, VariableType } from "./types";
 import { gradientCss, parseGradient } from "./paint";
+import { LINE_CAPS } from "./line-ends";
 import { SIDES, setSideWeights, weightText, type Weights } from "./stroke";
 import { BUILTIN_EFFECTS, BUILTIN_SHADERS, builtinEffect, builtinShader, defaultEffect, defaultShader, isShaderFile } from "./shader";
 import { collections, defaultCollection, findVariable, variableHolder } from "./variables";
@@ -309,7 +310,10 @@ function applyProps(n: DNode, props: AgentProps, where: string, frameRef: (targe
 				if (["x", "y", "width", "height", "rotation", "opacity", "cornerRadius", "pointCount", "innerRadius", "arcStart", "arcSweep", "arcInner", "iconStroke"].includes(key)) num(value, at);
 				if ((key === "icon" || key === "iconSet") && (typeof value !== "string" || !value.trim())) throw new OpError(`${at}: expected an icon name, such as "heart"`);
 				if (key === "cornerRadii" && value !== null && !(Array.isArray(value) && value.length === 4 && (value as unknown[]).every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0))) throw new OpError(`${at}: expected four radii [top-left, top-right, bottom-right, bottom-left], or null`);
-				if ((key === "lineStart" || key === "lineEnd") && value !== "none" && value !== "arrow") throw new OpError(`${at}: expected "none" or "arrow"`);
+				if (key === "lineStart" || key === "lineEnd") {
+					if (!LINE_CAPS.includes(value as never)) throw new OpError(`${at}: expected one of ${LINE_CAPS.join(", ")}`);
+					if (n.type !== "line" && n.type !== "path") throw new OpError(`${at}: only lines and open paths have ends`);
+				}
 				if ((key === "closed" || key === "evenOdd" || key === "isMask") && typeof value !== "boolean") throw new OpError(`${at}: expected true or false`);
 				if (key === "blendMode" && !BLEND_MODES.includes(value as never)) throw new OpError(`${at}: expected one of ${BLEND_MODES.join(", ")}`);
 				if (key === "booleanOp") {
@@ -609,8 +613,8 @@ export function summarize(ed: Editor, id: string, depth: number): Record<string,
 		if (n.type === "path") Object.assign(out, { points: n.points ?? [], ...(n.closed ? { closed: true } : {}), ...(n.contours?.length ? { contours: n.contours } : {}), ...(n.evenOdd ? { evenOdd: true } : {}) });
 		if (n.type === "icon") Object.assign(out, { icon: n.icon, iconSet: n.iconSet ?? "lucide", ...(n.iconStroke !== undefined ? { iconStroke: n.iconStroke } : {}) });
 		if (n.type === "polygon") Object.assign(out, { pointCount: n.pointCount ?? 3, ...(n.innerRadius ? { innerRadius: n.innerRadius } : {}) });
-		if (n.lineStart === "arrow") out.lineStart = "arrow";
-		if (n.lineEnd === "arrow") out.lineEnd = "arrow";
+		if (n.lineStart && n.lineStart !== "none") out.lineStart = n.lineStart;
+		if (n.lineEnd && n.lineEnd !== "none") out.lineEnd = n.lineEnd;
 		if (n.effects.length) out.effects = n.effects.map((e) => (e.type === "shader" ? `shader:${e.shader}${e.play === "once" ? " (once)" : ""}` : e.type));
 		if (n.type === "text") {
 			out.text = n.text;

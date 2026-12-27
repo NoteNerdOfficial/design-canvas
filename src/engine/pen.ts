@@ -2,7 +2,8 @@ import type { Editor } from "./editor";
 import { apply, invert, Point } from "./geometry";
 import { canEditAsPath, cutAtPoint, cutSegment, insertPoint, nearestSegment, shapeToPoints, toggleBend } from "./path-edit";
 import { fittedContours, pathBox } from "./shapes";
-import { DNode, PathPoint } from "./types";
+import { isHead } from "./line-ends";
+import { DNode, LineCap, PathPoint } from "./types";
 
 /** What the renderer draws for the pen: the path so far and its points, in world space. */
 export interface PenOverlay {
@@ -99,8 +100,6 @@ export class PenController {
 					cornerRadii: undefined,
 					pointCount: undefined,
 					innerRadius: undefined,
-					lineStart: undefined,
-					lineEnd: undefined,
 				}),
 			);
 			n = this.ed.doc.must(id);
@@ -392,6 +391,10 @@ export class PenController {
 		this.active = null;
 		this.writeBack();
 		const rest = pieces[1];
+		// Each piece keeps the end it had; where they came apart, neither has a head.
+		const open = (c: LineCap | undefined) => (c && isHead(c) ? "none" : c);
+		const ends = { lineStart: open(n.lineStart), lineEnd: n.lineEnd };
+		if (rest && ends.lineEnd !== undefined) ed.transact("Cut path", (tx) => tx.update(id, { lineEnd: open(ends.lineEnd) }));
 		let second: string | null = null;
 		if (rest) {
 			const box = pathBox(rest.points, false);
@@ -400,7 +403,7 @@ export class PenController {
 			const created = ed.createNode(
 				"path",
 				{ x: box.x, y: box.y, width: Math.max(box.width, 0.01), height: Math.max(box.height, 0.01) },
-				{ points: local, closed: false, name: n.name, fills: n.fills.map((f) => ({ ...f })), strokes: n.strokes.map((s) => ({ ...s })), effects: n.effects.map((e) => ({ ...e })), opacity: n.opacity },
+				{ points: local, closed: false, ...(ends.lineStart ? { lineStart: ends.lineStart } : {}), ...(ends.lineEnd ? { lineEnd: ends.lineEnd } : {}), name: n.name, fills: n.fills.map((f) => ({ ...f })), strokes: n.strokes.map((s) => ({ ...s })), effects: n.effects.map((e) => ({ ...e })), opacity: n.opacity },
 				parent && parent.type !== "page" ? parent.id : undefined,
 			);
 			second = created.id;

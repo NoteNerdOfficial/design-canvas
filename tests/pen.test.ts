@@ -128,4 +128,22 @@ describe("path layers", () => {
 		expect(() => applyAgentOps(ed, [{ op: "create", type: "path", props: { points: [{ x: 0 }] as never } }])).toThrow(/expected/);
 		expect(() => applyAgentOps(ed, [{ op: "create", type: "path", props: { points: [{ x: 0, y: 0, in: 3 }] as never } }])).toThrow(/offset/);
 	});
+
+	it("keeps a line's ends as it becomes a path, and shares them out when it is cut", () => {
+		const { ed, pen } = setup();
+		const id = ed.createNode("line", { x: 0, y: 0, width: 100, height: 0 }, { lineStart: "circle", lineEnd: "arrow" }).id;
+		ed.select([id]);
+		pen.edit(id);
+		expect(ed.doc.must(id)).toMatchObject({ type: "path", lineStart: "circle", lineEnd: "arrow" });
+		for (const mode of ["add", "cut"] as const) {
+			pen.setMode(mode);
+			pen.down({ x: 50, y: 0 }, origin, false);
+			pen.up();
+		}
+		const pieces = ed.doc.must(ed.pageId).children.map((c) => ed.doc.must(c));
+		expect(pieces.map((n) => [n.lineStart, n.lineEnd])).toEqual([["circle", "none"], ["none", "arrow"]]);
+		ed.undo();
+		expect(ed.doc.must(ed.pageId).children).toHaveLength(1);
+		expect(ed.doc.must(id).lineEnd).toBe("arrow");
+	});
 });

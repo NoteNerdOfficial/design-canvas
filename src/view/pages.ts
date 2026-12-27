@@ -42,11 +42,20 @@ export class PagesPanel {
 
 	private schedule(): void {
 		this.dirty = true;
-		if (this.visible && !this.renaming) this.render();
+		if (!this.visible || this.renaming) return;
+		if (this.rows() !== this.drawn) this.render();
+		else this.dirty = false;
 	}
+
+	/** What the rows show. Most edits leave it as it is. */
+	private rows(): string {
+		return JSON.stringify([this.editor.pageId, this.editor.pages.map((p) => [p.id, p.name])]);
+	}
+	private drawn = "";
 
 	private render(): void {
 		this.dirty = false;
+		this.drawn = this.rows();
 		const ed = this.editor;
 		this.list.empty();
 		for (const page of ed.pages) {

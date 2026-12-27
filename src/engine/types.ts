@@ -131,7 +131,7 @@ export interface Stroke {
 	align?: StrokeAlign;
 	/** Rounded for lines, paths, stars and combined shapes when left out, mitred for the rest. */
 	join?: StrokeJoin;
-	/** Butt when left out (round on lines with an arrowhead). */
+	/** Butt when left out (round with an arrow at an end). On lines and open paths, lineStart and lineEnd come first. */
 	cap?: StrokeCap;
 	/** Solid when left out. */
 	style?: StrokeStyle;
@@ -231,7 +231,8 @@ export interface TextStyle {
 	axes?: Record<string, number>;
 }
 
-export type LineCap = "none" | "arrow";
+/** How a line or open path ends. round and square end the stroke itself; the rest put a head on it. */
+export type LineCap = "none" | "round" | "square" | "arrow" | "triangle" | "triangle-reversed" | "circle" | "diamond";
 
 /**
  * One point of a path, in the layer's own space. in and out are its curve
@@ -455,7 +456,7 @@ export interface DNode {
 	pointCount?: number;
 	/** Stars: the inner corners' distance from the centre, from 0 to 1; 0 or none is a plain polygon. */
 	innerRadius?: number;
-	/** Lines: an arrowhead at either end. */
+	/** Lines and open paths: how each end is drawn. As the stroke's cap has it when left out. */
 	lineStart?: LineCap;
 	lineEnd?: LineCap;
 	/** Rectangles and frames: top-left, top-right, bottom-right, bottom-left radii; when set, used instead of cornerRadius. */

@@ -61,6 +61,8 @@ export interface NumberFieldOptions {
 	max?: number;
 	suffix?: string;
 	precision?: number;
+	/** What an empty field says; "Mixed" when left out. */
+	empty?: () => string;
 	/** Display multiplier, for example 100 to show 0..1 as a percentage. */
 	scale?: number;
 }
@@ -79,6 +81,7 @@ export function numberField(parent: HTMLElement, editor: Editor, o: NumberFieldO
 	const step = o.step ?? 1;
 	const el = parent.createDiv({ cls: "dc-num" });
 	const label = el.createSpan({ cls: "dc-num-label" });
+	label.toggleClass("is-word", !!o.label && !o.label.startsWith("icon:"));
 	if (o.label.startsWith("icon:")) setIcon(label, o.label.slice(5));
 	else label.setText(o.label);
 	if (o.tooltip) setTooltip(label, o.tooltip);
@@ -91,7 +94,8 @@ export function numberField(parent: HTMLElement, editor: Editor, o: NumberFieldO
 		if (document.activeElement === input) return;
 		const v = o.get();
 		input.value = v === null ? "" : formatNumber(v * scale, o.precision ?? 2);
-		input.placeholder = v === null ? "Mixed" : "";
+		const hint = v === null ? (o.empty?.() ?? "Mixed") : "";
+		if (input.placeholder !== hint) input.placeholder = hint;
 	};
 	const commit = () => {
 		const v = evalNumber(input.value);

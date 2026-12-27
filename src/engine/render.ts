@@ -10,6 +10,7 @@ import { Measure } from "./snap";
 import { swapHandles } from "./swap";
 import { variantButton } from "./variant-button";
 import { DNode, GradientPaint, ImagePaint, InnerShadow, Paint, PathPoint, ShaderEffect, ShaderPaint, Stroke } from "./types";
+import { openStroke, type StrokePart } from "./line-ends";
 import { shapePath, tracePath } from "./shapes";
 import { cachedBooleanArea, traceArea } from "./boolean";
 import { gradientPoints, sortedStops } from "./paint";
@@ -359,8 +360,13 @@ function paintShape(ctx: CanvasRenderingContext2D, doc: Doc, n: DNode, opts: Dra
 			const sides = strokes.length ? sideWeights(n, strokes[0]) : null;
 			if (sides) ctx.fill(new Path2D(sideRing(n, strokes[0], sides)), "evenodd");
 			else if (strokes.length) {
-				ctx.lineWidth = strokes[0].width + Math.max(0, spread) * 2;
-				ctx.stroke();
+				const grow = Math.max(0, spread) * 2;
+				const parts = openStroke(n, strokes[0]);
+				if (parts) drawParts(ctx, parts, strokes[0].width + grow);
+				else {
+					ctx.lineWidth = strokes[0].width + grow;
+					ctx.stroke();
+				}
 			}
 		}
 		ctx.restore();
@@ -476,6 +482,42 @@ function strokeSides(ctx: Ctx, n: DNode, s: Stroke, sides: Weights): void {
 	ctx.restore();
 }
 
+/** Draws a line and its heads in the canvas's stroke and fill colours. */
+function drawParts(ctx: Ctx, parts: StrokePart[], width: number): void {
+	for (const p of parts) {
+		const path = new Path2D(p.d);
+		if (p.paint === "fill") {
+			ctx.fill(path);
+			continue;
+		}
+		ctx.lineJoin = p.join;
+		ctx.lineCap = p.cap;
+		ctx.setLineDash(p.dash ?? []);
+		ctx.lineWidth = width;
+		ctx.stroke(path);
+	}
+}
+
+/** Draws a line with heads, or with ends that differ. */
+function strokeOpen(ctx: Ctx, s: Stroke, parts: StrokePart[]): void {
+	const W = ctx.canvas.width;
+	const H = ctx.canvas.height;
+	// The parts overlap, so a see-through stroke is drawn solid on its own and laid down as one.
+	const layer = s.opacity < 1 && parts.length > 1 ? fitLayer((textLayer ??= layerCanvas(W, H)), W, H) : null;
+	const to = layer ?? ctx;
+	to.save();
+	if (layer) layer.setTransform(ctx.getTransform());
+	to.strokeStyle = to.fillStyle = rgba(s.color, layer ? 1 : s.opacity);
+	drawParts(to, parts, s.width);
+	to.restore();
+	if (!layer) return;
+	ctx.save();
+	ctx.setTransform(1, 0, 0, 1, 0, 0);
+	ctx.globalAlpha *= s.opacity;
+	ctx.drawImage(layer.canvas, 0, 0);
+	ctx.restore();
+}
+
 function strokeShape(ctx: CanvasRenderingContext2D, doc: Doc, n: DNode): void {
 	const strokes = n.strokes.filter((s) => s.visible && s.width > 0);
 	if (!strokes.length || n.type === "text" || (n.type === "group" && !n.booleanOp)) return;
@@ -483,6 +525,11 @@ function strokeShape(ctx: CanvasRenderingContext2D, doc: Doc, n: DNode): void {
 		const sides = sideWeights(n, s);
 		if (sides) {
 			strokeSides(ctx, n, s, sides);
+			continue;
+		}
+		const parts = openStroke(n, s);
+		if (parts) {
+			strokeOpen(ctx, s, parts);
 			continue;
 		}
 		if (!outline(ctx, doc, n)) return;
@@ -861,8 +908,13 @@ export class Renderer {
 		this.draw();
 	}
 
+	/** Something other than a moving shader asked for the next drawing, and when that last was so. */
+	private asked = false;
+	private askedAt = 0;
+
 	/** Draws on the next animation frame, at most once per frame. */
-	schedule(): void {
+	schedule(motionOnly = false): void {
+		if (!motionOnly) this.asked = true;
 		if (this.frame) return;
 		this.frame = window.requestAnimationFrame(() => {
 			this.frame = 0;
@@ -925,6 +977,9 @@ export class Renderer {
 			this.cameraMoved = now;
 		}
 		const zooming = now - this.cameraMoved < 180;
+		if (this.asked) this.askedAt = now;
+		this.asked = false;
+		const busy = now - this.askedAt < 250;
 		let animated = false;
 		const opts: DrawOptions = {
 			measurer: editor.measurer,
@@ -955,7 +1010,7 @@ export class Renderer {
 					ctx.save();
 					ctx.globalCompositeOperation = blend;
 				}
-				const r = this.cache.draw(ctx, doc, n, scale, opts, !zooming);
+				const r = this.cache.draw(ctx, doc, n, scale, opts, !zooming, busy);
 				if (blend) ctx.restore();
 				if (r === "stale") stale = true;
 				if (r !== "direct") return;
@@ -969,7 +1024,7 @@ export class Renderer {
 		// Moving shaders: draw again on the next frame, about 30 times a second.
 		if (animated && this.canvas.offsetParent !== null) {
 			window.clearTimeout(this.animTimer);
-			this.animTimer = window.setTimeout(() => this.schedule(), 33);
+			this.animTimer = window.setTimeout(() => this.schedule(true), 33);
 		}
 		// Once zooming stops, draw again with sharp bitmaps.
 		if (stale) {

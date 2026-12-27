@@ -36,20 +36,7 @@ export function pointInPolygon(p: Point, pts: Point[]): boolean {
 	return inside;
 }
 
-/**
- * The two strokes of an open arrowhead at a line's end (or start), in the
- * line's own space, where the line runs from (0, 0) to (width, 0).
- */
-export function arrowHead(n: Pick<DNode, "width" | "strokes">, end: "start" | "end"): [Point, Point, Point] {
-	const sw = n.strokes.find((s) => s.visible)?.width ?? 1;
-	const len = Math.min(Math.max(8, sw * 4), Math.max(4, n.width / 2));
-	const spread = len * 0.6;
-	const tip = end === "end" ? { x: n.width, y: 0 } : { x: 0, y: 0 };
-	const back = end === "end" ? n.width - len : len;
-	return [{ x: back, y: -spread }, tip, { x: back, y: spread }];
-}
-
-/** The SVG path data of a layer drawn as a path: polygons, stars and lines with arrowheads. */
+/** The SVG path data of a layer drawn as a path: polygons, stars, paths and lines (without their heads). */
 export function pathData(n: DNode): string | null {
 	const f = (v: number) => `${Math.round(v * 100) / 100}`;
 	if (isArc(n)) return arcPathData(n);
@@ -75,13 +62,7 @@ export function pathData(n: DNode): string | null {
 		return d || null;
 	}
 	if (n.type === "line") {
-		let d = `M0 0 L${f(n.width)} 0`;
-		for (const end of ["start", "end"] as const) {
-			if ((end === "end" ? n.lineEnd : n.lineStart) !== "arrow") continue;
-			const [a, tip, b] = arrowHead(n, end);
-			d += ` M${f(a.x)} ${f(a.y)} L${f(tip.x)} ${f(tip.y)} L${f(b.x)} ${f(b.y)}`;
-		}
-		return d;
+		return `M0 0 L${f(n.width)} 0`;
 	}
 	return null;
 }
@@ -367,13 +348,6 @@ export function shapePath(ctx: PathSink, n: DNode): boolean {
 		case "line":
 			ctx.moveTo(0, 0);
 			ctx.lineTo(n.width, 0);
-			for (const end of ["start", "end"] as const) {
-				if ((end === "end" ? n.lineEnd : n.lineStart) !== "arrow") continue;
-				const [a, tip, b] = arrowHead(n, end);
-				ctx.moveTo(a.x, a.y);
-				ctx.lineTo(tip.x, tip.y);
-				ctx.lineTo(b.x, b.y);
-			}
 			return true;
 		case "path":
 			if ((n.points?.length ?? 0) < 2) return false;

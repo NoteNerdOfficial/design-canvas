@@ -102,6 +102,7 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Gradient fills: linear, radial and angular, with a stop bar, angle and per-stop opacity; in SVG, PNG and CSS
 - [x] Gradients placed on the canvas: ends, centre, ellipse and stops as handles, in SVG and CSS too
 - [x] Strokes on chosen sides of frames and rectangles, with a weight for each
+- [x] Start and end points on lines and open paths: round, square, and arrow, triangle, reversed triangle, circle and diamond heads, in SVG and code too
 - [x] Shader fills: built-in programs (mesh, aurora, grain, liquid, halftone) and .glsl files in the vault with declared settings, playing on the canvas; agents check programs with check_shader
 - [x] Shader effects on whole layers and frames: glass and frosted glass (read the backdrop), metal, holographic, glow, outline glow, bloom, soft focus, shimmer, RGB split, pixelate, dither, duotone, CRT screen, heat haze, film grain, ripple, and .glsl effect programs that read the layer or its backdrop
 - [x] Shader playback: loop, or play once and rest on the last frame (a single shine), with replay

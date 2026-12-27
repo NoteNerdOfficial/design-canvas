@@ -12,6 +12,7 @@ import { sideLines, sideRing, sideWeights, strokeAlign, strokeCap, strokeDash, s
 import { areaPathData, cachedBooleanArea } from "./boolean";
 import { gradientPoints, sortedStops } from "./paint";
 import { ShaderSource, effectReach, shaderBody, shaderClock, shaderRunner } from "./shader";
+import { headReach, openStroke, strokePartsSvg } from "./line-ends";
 import { arcPathData, isArc, mixedRadii, pathData, radiiOf, roundRectPath } from "./shapes";
 
 function esc(s: string): string {
@@ -39,7 +40,7 @@ export function exportBounds(doc: Doc, ids: string[]): Rect {
 			else if (e.type === "shader") pad = Math.max(pad, effectReach(e));
 		}
 		const sw = Math.max(0, ...n.strokes.filter((s) => s.visible).map((s) => strokeReach(n, s)));
-		pad += sw;
+		pad += Math.max(sw, headReach(n));
 		minX = Math.min(minX, b.x - pad);
 		minY = Math.min(minY, b.y - pad);
 		maxX = Math.max(maxX, b.x + b.width + pad);
@@ -177,7 +178,6 @@ export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, image
 				if (isArc(n)) return `<path d="${arcPathData(n)}" ${attrs}/>`;
 				return `<ellipse cx="${num(n.width / 2)}" cy="${num(n.height / 2)}" rx="${num(n.width / 2)}" ry="${num(n.height / 2)}" ${attrs}/>`;
 			case "line":
-				if (n.lineStart === "arrow" || n.lineEnd === "arrow") return `<path d="${pathData(n)}" ${attrs}/>`;
 				return `<line x1="0" y1="0" x2="${num(n.width)}" y2="0" ${attrs}/>`;
 			case "polygon":
 				return `<path d="${pathData(n)}" ${attrs}/>`;
@@ -254,6 +254,13 @@ export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, image
 			defs.push(`<clipPath id="${cid}"><path d="${ring}" clip-rule="evenodd"/></clipPath>`);
 			const looks = `fill="none" ${paintAttr(s.color, s.opacity, "stroke")} stroke-dasharray="${dash.map(num).join(" ")}"${join !== "miter" ? ` stroke-linejoin="${join}"` : ""}${cap !== "butt" ? ` stroke-linecap="${cap}"` : ""}`;
 			return `<g clip-path="url(#${cid})">${sideLines(n, sides).map((l) => `<path d="${l.d}" ${looks} stroke-width="${num(align === "center" ? l.width : l.width * 2)}"/>`).join("")}</g>`;
+		}
+		const parts = openStroke(n, s);
+		if (parts) {
+			// The parts overlap, so a see-through stroke is faded as a whole.
+			const whole = s.opacity < 1 && parts.length > 1;
+			const drawn = strokePartsSvg(parts, s.width, (kind) => paintAttr(s.color, whole ? 1 : s.opacity, kind)).join("");
+			return whole ? `<g opacity="${num(s.opacity)}">${drawn}</g>` : drawn;
 		}
 		const attrs = [
 			'fill="none"',

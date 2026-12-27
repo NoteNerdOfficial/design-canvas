@@ -2369,9 +2369,23 @@ export class Editor {
 	resizeTo(ids: string[], width: number | null, height: number | null, coalesceKey?: string): void {
 		this.updateNodes(
 			ids,
-			(n) => {
-				if (keepsAspect(n) && (width === null) !== (height === null)) {
-					const k = scaleKeepingAspect(n.width, n.height, width !== null ? width / n.width : (height as number) / n.height);
+			(n, tx) => {
+				const kept = keepsAspect(n) && (width === null) !== (height === null);
+				// A typed size is a size of its own, where the side filled its parent or hugged what is inside.
+				if (n.sizing) {
+					const cur = sizingOf(n, this.doc.get(n.parent));
+					const next = { h: kept || width !== null ? ("fixed" as const) : cur.h, v: kept || height !== null ? ("fixed" as const) : cur.v };
+					if (next.h !== cur.h || next.v !== cur.v) n.sizing = next;
+				}
+				const k = kept ? scaleKeepingAspect(n.width, n.height, width !== null ? width / n.width : (height as number) / n.height) : 1;
+				if (n.type === "group") {
+					// A group is as big as what is inside it, so that is what changes size.
+					const sx = kept ? k : width !== null && n.width > 0 ? Math.max(1, width) / n.width : 1;
+					const sy = kept ? k : height !== null && n.height > 0 ? Math.max(1, height) / n.height : 1;
+					this.stretchChildren(tx, n, sx, sy);
+					return;
+				}
+				if (kept) {
 					n.width *= k;
 					n.height *= k;
 					return;
@@ -2386,6 +2400,19 @@ export class Editor {
 			coalesceKey,
 			"Resize",
 		);
+	}
+
+	/** Stretches what is inside a group, through nested groups. */
+	private stretchChildren(tx: Transaction, group: DNode, sx: number, sy: number): void {
+		for (const id of group.children) {
+			const c = this.doc.must(id);
+			tx.update(id, { x: c.x * sx, y: c.y * sy, width: Math.max(c.type === "line" ? 0 : 1, c.width * sx), height: c.type === "line" ? 0 : Math.max(1, c.height * sy) });
+			if (c.type === "text") {
+				if (c.textResize === "width") tx.update(id, { textResize: "height" });
+				this.fitText(tx, id);
+			}
+			if (c.type === "group") this.stretchChildren(tx, c, sx, sy);
+		}
 	}
 
 	/** Sets world-space position of the selection's top-left from the panel. */

@@ -62,6 +62,7 @@ export function drawPin(parent: HTMLElement, o: { n: number; standing: Standing;
 
 /** The switch at the top of a new comment's box: who it is for. What was written goes along. */
 export function audienceSwitch(parent: HTMLElement, agent: boolean, change: () => void): void {
+	parent.addClass("has-audience");
 	const seg = parent.createDiv({ cls: "dc-co-filter dc-co-audience", attr: { role: "group", "aria-label": "Who it is for" } });
 	for (const [label, on] of [["Ask an agent", agent], ["Comment", !agent]] as const) {
 		const b = seg.createEl("button", { cls: "dc-co-filter-opt", text: label, attr: { "aria-pressed": String(on) } });
@@ -700,6 +701,8 @@ export class CommentsLayer {
 			const same = before === `${author} ${agent}`;
 			before = `${author} ${agent}`;
 			e.toggleClass("is-next", same);
+			// The line runs down to the next face, past everything the same person said.
+			if (!same) for (const was of Array.from(list.children)) if (was !== e) was.addClass("has-line");
 			const meta = e.createDiv({ cls: "dc-co-meta" });
 			const face = avatar(meta, author, agent);
 			face.toggleClass("is-agent", agent);
