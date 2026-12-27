@@ -1,6 +1,7 @@
 import { emptyState } from "./empty-state";
 import { setIcon } from "obsidian";
 import { Editor } from "../engine/editor";
+import { hasLayout, listedChildren } from "../engine/layout";
 import { DNode, isContainer } from "../engine/types";
 
 const ICONS: Record<string, string> = {
@@ -105,8 +106,8 @@ export class LayersPanel {
 	private visibleRows(): string[] {
 		const out: string[] = [];
 		const visit = (n: DNode) => {
-			for (let i = n.children.length - 1; i >= 0; i--) {
-				const c = this.editor.doc.get(n.children[i]);
+			for (const id of listedChildren(n)) {
+				const c = this.editor.doc.get(id);
 				if (!c) continue;
 				out.push(c.id);
 				if (this.expanded.has(c.id)) visit(c);
@@ -151,8 +152,8 @@ export class LayersPanel {
 		}
 		const sel = new Set(ed.selection);
 		const walk = (n: DNode, depth: number, hiddenParent: boolean) => {
-			for (let i = n.children.length - 1; i >= 0; i--) {
-				const c = ed.doc.get(n.children[i]);
+			for (const id of listedChildren(n)) {
+				const c = ed.doc.get(id);
 				if (!c) continue;
 				this.row(c, depth, sel, hiddenParent);
 				if (this.expanded.has(c.id) && c.children.length) walk(c, depth + 1, hiddenParent || !c.visible);
@@ -277,10 +278,11 @@ export class LayersPanel {
 				return;
 			}
 			const parentId = n.parent as string;
-			const siblings = ed.doc.must(parentId).children;
-			const index = siblings.indexOf(n.id);
-			// The list shows the top of the stack first, so "above" means a higher index.
-			ed.moveInTree(ids, parentId, place === "above" ? index + 1 : index);
+			const parent = ed.doc.must(parentId);
+			const index = parent.children.indexOf(n.id);
+			// Auto layout is listed first to last, so "below" comes later. Anything else shows the front first, so "above" does.
+			const later = place === (hasLayout(parent) ? "below" : "above");
+			ed.moveInTree(ids, parentId, later ? index + 1 : index);
 		});
 	}
 

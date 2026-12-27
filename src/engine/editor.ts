@@ -27,7 +27,7 @@ import { type ColorUse, canBind, leadingUses } from "./selection-colors";
 import { ImageSource } from "./images";
 import { ShaderSource } from "./shader";
 import type { SwapDrag } from "./swap";
-import { LayoutSlot, defaultLayout, hasLayout, settleLayout, sizingOf } from "./layout";
+import { LayoutSlot, defaultLayout, hasLayout, listedChildren, settleLayout, sizingOf } from "./layout";
 import { LayoutMotion } from "./layout-motion";
 import { isOpenOutline } from "./stroke";
 import type { GradientEdit } from "./gradient-edit";
@@ -1082,9 +1082,9 @@ export class Editor {
 			if (kids.length) this.select([kids[direction > 0 ? kids.length - 1 : 0]]);
 			return;
 		}
-		const sibs = this.doc.must(n.parent).children;
-		// Tab follows the layers panel order, which lists the top of the stack first.
-		const i = sibs.indexOf(n.id) - direction;
+		// Tab follows the order of the layers panel.
+		const sibs = listedChildren(this.doc.must(n.parent));
+		const i = sibs.indexOf(n.id) + direction;
 		this.select([sibs[(i + sibs.length) % sibs.length]]);
 	}
 

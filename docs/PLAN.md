@@ -40,7 +40,7 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Smart guides: snap edges and centres to siblings and parent; pixel grid rounding
 - [x] Properties panel: position, size, rotation, opacity, radius, fills, strokes, effects (drop shadow, layer blur), text style
 - [x] Number fields you can scrub by dragging their label
-- [x] Layers panel: tree, rename, hide, lock, drag to reorder or reparent
+- [x] Layers panel: tree, rename, hide, lock, drag to reorder or reparent; auto layout listed in the order it flows
 - [x] Undo and redo, copy, cut, paste (and paste plain text as a text layer), duplicate, Alt-drag duplicate
 - [x] Keyboard shortcuts: tools, nudge, group, ungroup, frame selection, z-order, zoom to fit or selection
 - [x] Align and distribute

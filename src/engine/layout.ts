@@ -9,6 +9,11 @@ export function hasLayout(n: DNode | null | undefined): n is LayoutFrame {
 	return !!n && n.type === "frame" && !!n.layout;
 }
 
+/** A layer's children as the layers panel lists them: in flow order for auto layout, else the front of the stack first. */
+export function listedChildren(n: DNode): string[] {
+	return hasLayout(n) ? [...n.children] : [...n.children].reverse();
+}
+
 export function defaultLayout(direction: AutoLayout["direction"] = "vertical"): AutoLayout {
 	return { direction, gap: 10, padding: { top: 10, right: 10, bottom: 10, left: 10 }, justify: "start", align: "start" };
 }
