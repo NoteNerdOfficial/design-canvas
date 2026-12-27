@@ -1,4 +1,5 @@
 import { Doc, type Transaction, clone, newId } from "./document";
+import { weightText } from "./stroke";
 import type { DNode, NodeType, Paint, Stroke } from "./types";
 
 /** What changed between two versions of a design, by layer id. */
@@ -86,8 +87,8 @@ function paintText(p: Paint | undefined): string {
 	return `a ${p.type.replace(/-/g, " ")}`;
 }
 
-function strokeText(s: Stroke | undefined): string {
-	return s ? `${s.color}${s.opacity < 1 ? ` at ${pct(s.opacity)}` : ""}, ${px(s.width)}px` : "none";
+function strokeText(n: DNode, s: Stroke | undefined): string {
+	return s ? `${s.color}${s.opacity < 1 ? ` at ${pct(s.opacity)}` : ""}, ${weightText(n, s)}` : "none";
 }
 
 /** A property's key in words, for changes without a phrase of their own: "cornerRadii" becomes "corner radii". */
@@ -132,7 +133,7 @@ export function describeChange(was: DNode, now: DNode): string[] {
 	if (!same("strokes")) {
 		const a = was.strokes ?? [];
 		const b = now.strokes ?? [];
-		if (a.length <= 1 && b.length <= 1) out.push(`Stroke ${strokeText(a[0])} → ${strokeText(b[0])}`);
+		if (a.length <= 1 && b.length <= 1) out.push(`Stroke ${strokeText(was, a[0])} → ${strokeText(now, b[0])}`);
 		else out.push(a.length === b.length ? "Strokes changed" : `Strokes: ${a.length} → ${b.length}`);
 	}
 	if (!same("effects")) {

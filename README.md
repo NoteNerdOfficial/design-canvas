@@ -64,7 +64,8 @@ Build a part once and reuse it: edit the main component and every instance follo
 
 - Solid, linear, radial and angular gradient, image and shader fills, edited in one floating panel. Images can fill, fit or repeat as tiles
 - A colour picker with an eyedropper and the colours the design already uses
-- Strokes inside, centred on or outside the outline, with joins, ends and solid, dashed or custom dash patterns
+- **Gradients on the canvas**: while a gradient's editor is open, drag its ends to stretch and turn it, its centre to put it anywhere, and its colour stops along the line. A radial or angular gradient also has a handle that makes it an ellipse. Points snap to the layer's edges and middle (hold `⌃` to place them freely, `⇧` for steps of 45°). Click the line to add a stop, and press Delete to remove the one you picked
+- Strokes inside, centred on or outside the outline, with joins, ends and solid, dashed or custom dash patterns. On frames and rectangles, choose which sides have the stroke, with a weight for each if you like
 - **Paste into another frame** puts layers where they were in the first: select the frame and paste. If they would land outside it, they go to its middle, arranged as they were
 - **Pick a colour** (⌃I): click anywhere on the screen to give the selected layers that colour
 - **Paste to replace** (⇧⌘R) swaps the selected layers for the one you copied, in the same place

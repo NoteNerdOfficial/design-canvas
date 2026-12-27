@@ -247,7 +247,9 @@ export class DesignView extends TextFileView {
 		this.scope.register(null, null, (evt) => {
 			if (!this.interaction || this.loadError) return undefined;
 			// A floating panel or menu takes Escape and its own keys.
-			if (Floater.open || PopMenu.open) return undefined;
+			// The canvas keeps the rest while a gradient's handles show on it, such as undo after a drag.
+			const onGradient = !PopMenu.open && !!this.editor.gradientEdit && document.activeElement === this.canvasEl && evt.key !== "Escape";
+			if ((Floater.open || PopMenu.open) && !onGradient) return undefined;
 			if (!this.containerEl.contains(document.activeElement) && document.activeElement !== document.body) return undefined;
 			if (this.panelFieldUndo(evt)) return false;
 			// A focused panel edge takes the arrow keys to change the panel's width.
@@ -908,6 +910,8 @@ export class DesignView extends TextFileView {
 			openPluginPage: () => this.plugin.openPluginPage(),
 			play: (from) => this.play(from),
 			startCrop: (id) => this.interaction?.crop.start(id),
+			gradientPress: (e) => !!this.interaction && e.target === this.canvasEl && this.interaction.keepsGradient(e),
+			cancelGradient: () => this.interaction?.gradient.cancel() ?? false,
 			showNotes: () => {
 				this.openLeft("notes");
 			},

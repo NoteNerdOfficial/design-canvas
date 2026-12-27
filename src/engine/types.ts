@@ -37,6 +37,20 @@ export interface GradientStop {
 /** linear runs along a direction; radial spreads from the centre; angular sweeps around it. */
 export type GradientKind = "linear" | "radial" | "angular";
 
+/**
+ * Where a gradient sits, in fractions of the layer's box (0,0 top left, 1,1
+ * bottom right; points may lie outside it). Linear runs from start to end.
+ * Radial spreads from start, reaching its last colour at end one way and at
+ * side the other. Angular sweeps around start, beginning towards end and
+ * passing side a quarter of the way round.
+ */
+export interface GradientHandles {
+	start: { x: number; y: number };
+	end: { x: number; y: number };
+	/** Radial and angular only: at a right angle to end, and as long, when left out. */
+	side?: { x: number; y: number };
+}
+
 export interface GradientPaint {
 	type: "gradient";
 	kind: GradientKind;
@@ -44,6 +58,8 @@ export interface GradientPaint {
 	stops: GradientStop[];
 	/** Degrees. Linear: the direction it runs, 0 up and 90 right. Angular: where the sweep starts. */
 	angle: number;
+	/** Its place, once moved or stretched. Left out, it fits the box: across it at the angle, or around its centre. */
+	handles?: GradientHandles;
 	opacity: number;
 	visible: boolean;
 }
@@ -108,6 +124,8 @@ export interface Stroke {
 	color: string;
 	opacity: number;
 	width: number;
+	/** Frames and rectangles: a weight for each side (top, right, bottom, left), 0 for none. All sides take width when left out. */
+	widths?: [number, number, number, number];
 	visible: boolean;
 	/** Closed shapes only; lines and open paths are always centred. Centred when left out. */
 	align?: StrokeAlign;

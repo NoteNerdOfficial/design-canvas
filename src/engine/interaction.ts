@@ -10,6 +10,7 @@ import { inside, swapHandleAt } from "./swap";
 import { overVariantButton } from "./variant-button";
 import { PenController } from "./pen";
 import { CropController, imageFillOf } from "./crop";
+import { GradientController, gradientHit, gradientMarks } from "./gradient-edit";
 import { ProtoEditor } from "./proto-edit";
 import { TextEditOverlay } from "./text-edit";
 import { instanceRootOf } from "./components";
@@ -100,6 +101,7 @@ export class Interaction {
 	readonly text: TextEditOverlay;
 	readonly pen: PenController;
 	readonly crop: CropController;
+	readonly gradient: GradientController;
 	readonly proto: ProtoEditor;
 	private drag: Drag | null = null;
 	/** With the scale tool, each layer under a handle drag as it was when the drag began. */
@@ -117,6 +119,7 @@ export class Interaction {
 		this.text = new TextEditOverlay(container, editor);
 		this.pen = new PenController(editor);
 		this.crop = new CropController(editor);
+		this.gradient = new GradientController(editor);
 		this.proto = new ProtoEditor(editor);
 		this.disposers.push(editor.on("selection", () => {
 			if (editor.protoLink && !editor.selection.includes(editor.protoLink.from)) editor.protoLink = null;
@@ -177,6 +180,12 @@ export class Interaction {
 		return this.editor.screenToWorld(this.screenPoint(e));
 	}
 
+	/** Whether a press leaves the gradient being edited open: on its handles, or to move the view. */
+	keepsGradient(e: PointerEvent): boolean {
+		const ed = this.editor;
+		return e.button === 1 || ed.spacePan || ed.tool === "hand" || !!gradientHit(ed, this.screenPoint(e));
+	}
+
 	private get threshold(): number {
 		return 5 / this.editor.camera.zoom;
 	}
@@ -184,7 +193,8 @@ export class Interaction {
 	// ------------------------------------------------------------ handles
 
 	private handleAt(screen: Point): { handle: Handle | null; rotate: boolean } {
-		const box = this.editor.canEdit ? selectionBox(this.editor) : null;
+		// The layer's own handles are put away while a gradient's show.
+		const box = this.editor.canEdit && !gradientMarks(this.editor) ? selectionBox(this.editor) : null;
 		if (!box || this.editor.selectedNodes().some((n) => n.locked)) return { handle: null, rotate: false };
 		for (const h of selectionHandles(box)) {
 			if (Math.hypot(screen.x - h.p.x, screen.y - h.p.y) <= 6) return { handle: h, rotate: false };
@@ -215,6 +225,8 @@ export class Interaction {
 		if (ed.spacePan || ed.tool === "hand") return this.setCursor("grab");
 		if (!selects(ed.tool)) return this.setCursor(ed.tool === "text" ? "text" : "crosshair");
 		if (this.pen.editId) return this.setCursor(this.pen.mode === "add" || this.pen.mode === "cut" ? "crosshair" : "default");
+		const grab = this.gradient.cursor(screen);
+		if (grab) return this.setCursor(grab);
 		if (overVariantButton(ed, screen)) return this.setCursor("pointer");
 		const { handle, rotate } = this.handleAt(screen);
 		if (handle) return this.setCursor(handle.kind.startsWith("end") ? "crosshair" : this.resizeCursor(handle));
@@ -308,6 +320,10 @@ export class Interaction {
 		if (!pan && this.crop.active) {
 			this.canvas.setPointerCapture(e.pointerId);
 			if (this.crop.down(world)) return;
+		}
+		if (!pan && selects(ed.tool) && this.gradient.down(screen)) {
+			this.canvas.setPointerCapture(e.pointerId);
+			return;
 		}
 		const flow = !pan && selects(ed.tool) ? ed.flowMarkAt(screen) : null;
 		if (flow) {
@@ -500,6 +516,7 @@ export class Interaction {
 		const world = ed.screenToWorld(screen);
 		const d = this.drag;
 		if (!d && this.crop.move(world)) return;
+		if (!d && this.gradient.move(world, { shift: e.shiftKey, free: e.ctrlKey && !e.metaKey })) return;
 		if (!d && this.proto.move(screen)) return this.setCursor("grabbing");
 		if (!d && this.pen.move(world, e.shiftKey)) return;
 		if (!d) return this.updateHover(screen, world, e);
@@ -962,7 +979,7 @@ export class Interaction {
 			this.updateCursor();
 			return;
 		}
-		if (!d && this.crop.up()) {
+		if (!d && (this.crop.up() || this.gradient.up())) {
 			if (this.canvas.hasPointerCapture(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId);
 			return;
 		}
@@ -1068,6 +1085,7 @@ export class Interaction {
 	}
 
 	private cancelDrag(): void {
+		this.gradient.cancel();
 		const d = this.drag;
 		this.drag = null;
 		this.editor.activeDrag = null;

@@ -9,17 +9,18 @@ import { ImageSource, imageRect } from "./images";
 import { Measure } from "./snap";
 import { swapHandles } from "./swap";
 import { variantButton } from "./variant-button";
-import { DNode, GradientPaint, ImagePaint, InnerShadow, Paint, PathPoint, ShaderEffect, ShaderPaint } from "./types";
+import { DNode, GradientPaint, ImagePaint, InnerShadow, Paint, PathPoint, ShaderEffect, ShaderPaint, Stroke } from "./types";
 import { shapePath, tracePath } from "./shapes";
 import { cachedBooleanArea, traceArea } from "./boolean";
-import { linearEnds, sortedStops } from "./paint";
+import { gradientPoints, sortedStops } from "./paint";
 import { ShaderSource, effectReach, isBackdropProgram, shaderBody, shaderClock, shaderRunner } from "./shader";
 import { invert, multiply } from "./geometry";
 import { curvePoint, flowsOf, interactionsOf, linkCurve, liveInteractions, looseCurve, triggerLabel, triggerOf, type LinkCurve } from "./prototype";
 import { findVariable } from "./variables";
 import { linkHandle, screenBox, visibleLinks } from "./proto-edit";
 import { imageFillOf } from "./crop";
-import { strokeAlign, strokeCap, strokeDash, strokeJoin } from "./stroke";
+import { sideLines, sideRing, sideWeights, strokeAlign, strokeCap, strokeDash, strokeJoin, type Weights } from "./stroke";
+import { gradientMarks } from "./gradient-edit";
 import type { PenOverlay } from "./pen";
 
 /** Marks main components, component sets and instances. */
@@ -127,30 +128,28 @@ function drawImageFill(ctx: CanvasRenderingContext2D, n: DNode, f: ImagePaint, o
 	ctx.restore();
 }
 
-/** A canvas gradient for the layer's box; radial ones are made in a unit box, so pair them with unitBox. */
-function gradientStyle(ctx: Ctx, g: GradientPaint, w: number, h: number, alpha = 1): CanvasGradient {
+/**
+ * A canvas gradient for the layer's box. Radial and angular ones are made
+ * around the origin at a size of 1 and the canvas is turned and stretched to
+ * match, so what is filled must already be the current path.
+ */
+export function gradientStyle(ctx: Ctx, g: GradientPaint, w: number, h: number): CanvasGradient {
+	const { start, end, side } = gradientPoints(g, w, h);
 	let grad: CanvasGradient;
-	if (g.kind === "radial") grad = ctx.createRadialGradient(0.5, 0.5, 0, 0.5, 0.5, 0.5);
-	else if (g.kind === "angular") grad = ctx.createConicGradient(((g.angle - 90) * Math.PI) / 180, w / 2, h / 2);
+	if (g.kind === "linear") grad = ctx.createLinearGradient(start.x, start.y, end.x, end.y);
 	else {
-		const e = linearEnds(g.angle, w, h);
-		grad = ctx.createLinearGradient(e.x0, e.y0, e.x1, e.y1);
+		ctx.transform(end.x - start.x, end.y - start.y, side.x - start.x, side.y - start.y, start.x, start.y);
+		grad = g.kind === "radial" ? ctx.createRadialGradient(0, 0, 0, 0, 0, 1) : ctx.createConicGradient(0, 0, 0);
 	}
-	for (const s of sortedStops(g.stops)) grad.addColorStop(Math.max(0, Math.min(1, s.offset)), rgba(s.color, s.opacity * g.opacity * alpha));
+	for (const s of sortedStops(g.stops)) grad.addColorStop(Math.max(0, Math.min(1, s.offset)), rgba(s.color, s.opacity * g.opacity));
 	return grad;
 }
 
 /** Fills the current path with a gradient. */
 function fillGradient(ctx: Ctx, n: DNode, g: GradientPaint): void {
-	const w = n.width;
-	const h = n.height;
+	if (n.width <= 0 || n.height <= 0) return;
 	ctx.save();
-	if (g.kind === "radial") {
-		if (w <= 0 || h <= 0) return ctx.restore();
-		// The path is already set; the gradient is read in the transform current when filling.
-		ctx.transform(w, 0, 0, h, 0, 0);
-	}
-	ctx.fillStyle = gradientStyle(ctx, g, w, h);
+	ctx.fillStyle = gradientStyle(ctx, g, n.width, n.height);
 	ctx.fill(ruleOf(n));
 	ctx.restore();
 }
@@ -200,11 +199,34 @@ function fillPaint(ctx: Ctx, n: DNode, f: Paint, opts: DrawOptions, index: numbe
 	}
 }
 
-/** A text fill's style: solids and gradients as they are, other paints as their first colour. */
+/** Text filled with a gradient that stretches the canvas: the words are drawn on their own, then coloured in. */
+let textLayer: HTMLCanvasElement | OffscreenCanvas | null = null;
+function drawGradientText(ctx: Ctx, n: DNode, g: GradientPaint, opts: DrawOptions): void {
+	const W = ctx.canvas.width;
+	const H = ctx.canvas.height;
+	if (W < 1 || H < 1 || n.width <= 0 || n.height <= 0) return;
+	const layer = fitLayer((textLayer ??= layerCanvas(W, H)), W, H);
+	if (!layer) return;
+	layer.save();
+	layer.setTransform(ctx.getTransform());
+	drawText(layer, n, opts.measurer, "#000000", opts.scale);
+	layer.globalCompositeOperation = "source-in";
+	layer.beginPath();
+	const far = Math.max(n.width, n.height) + (n.textStyle?.fontSize ?? 16) * 4;
+	layer.rect(-far, -far, n.width + far * 2, n.height + far * 2);
+	layer.fillStyle = gradientStyle(layer, g, n.width, n.height);
+	layer.fill();
+	layer.restore();
+	ctx.save();
+	ctx.setTransform(1, 0, 0, 1, 0, 0);
+	ctx.drawImage(layer.canvas, 0, 0);
+	ctx.restore();
+}
+
+/** A text fill's style: solids and linear gradients as they are, other paints as their first colour. */
 function textStyleOf(ctx: Ctx, n: DNode, f: Paint, width: number, height: number): string | CanvasGradient | null {
 	if (f.type === "solid") return rgba(f.color, f.opacity);
-	if (f.type === "gradient" && f.kind !== "radial") return gradientStyle(ctx, f, width, height);
-	if (f.type === "gradient") return rgba(sortedStops(f.stops)[0]?.color ?? "#000000", f.opacity);
+	if (f.type === "gradient") return gradientStyle(ctx, f, width, height);
 	if (f.type === "shader") return rgba(f.colors[0] ?? "#000000", f.opacity);
 	return null;
 }
@@ -334,7 +356,9 @@ function paintShape(ctx: CanvasRenderingContext2D, doc: Doc, n: DNode, opts: Dra
 				ctx.lineWidth = spread * 2;
 				ctx.stroke();
 			}
-			if (strokes.length) {
+			const sides = strokes.length ? sideWeights(n, strokes[0]) : null;
+			if (sides) ctx.fill(new Path2D(sideRing(n, strokes[0], sides)), "evenodd");
+			else if (strokes.length) {
 				ctx.lineWidth = strokes[0].width + Math.max(0, spread) * 2;
 				ctx.stroke();
 			}
@@ -347,6 +371,10 @@ function paintShape(ctx: CanvasRenderingContext2D, doc: Doc, n: DNode, opts: Dra
 	if (isText) {
 		if (n.id === opts.skipTextId) return;
 		for (const f of fills) {
+			if (f.type === "gradient" && f.kind !== "linear") {
+				drawGradientText(ctx, n, f, opts);
+				continue;
+			}
 			const style = textStyleOf(ctx, n, f, n.width, n.height);
 			if (style) drawText(ctx, n, opts.measurer, style, opts.scale);
 		}
@@ -425,11 +453,39 @@ function backgroundBlur(ctx: Ctx, doc: Doc, n: DNode, radius: number, opts: Draw
 	ctx.restore();
 }
 
+/** Draws a stroke with a weight for each side. */
+function strokeSides(ctx: Ctx, n: DNode, s: Stroke, sides: Weights): void {
+	const ring = new Path2D(sideRing(n, s, sides));
+	const dash = strokeDash(s);
+	ctx.save();
+	if (!dash) {
+		ctx.fillStyle = rgba(s.color, s.opacity);
+		ctx.fill(ring, "evenodd");
+	} else {
+		// Dashes run along the sides, twice as wide where only half is kept.
+		ctx.clip(ring, "evenodd");
+		ctx.lineJoin = strokeJoin(n, s);
+		ctx.lineCap = strokeCap(n, s);
+		ctx.setLineDash(dash);
+		ctx.strokeStyle = rgba(s.color, s.opacity);
+		for (const l of sideLines(n, sides)) {
+			ctx.lineWidth = strokeAlign(n, s) === "center" ? l.width : l.width * 2;
+			ctx.stroke(new Path2D(l.d));
+		}
+	}
+	ctx.restore();
+}
+
 function strokeShape(ctx: CanvasRenderingContext2D, doc: Doc, n: DNode): void {
 	const strokes = n.strokes.filter((s) => s.visible && s.width > 0);
 	if (!strokes.length || n.type === "text" || (n.type === "group" && !n.booleanOp)) return;
-	if (!outline(ctx, doc, n)) return;
 	for (const s of strokes) {
+		const sides = sideWeights(n, s);
+		if (sides) {
+			strokeSides(ctx, n, s, sides);
+			continue;
+		}
+		if (!outline(ctx, doc, n)) return;
 		ctx.save();
 		const align = strokeAlign(n, s);
 		if (align !== "center") {
@@ -1284,6 +1340,66 @@ export class Renderer {
 		return { x, y: y - 8, width: w, height: 16 };
 	}
 
+	/** While a gradient is being edited: the line it runs along, its ends, and a swatch for each colour stop. */
+	private drawGradient(): void {
+		const { ctx, editor, theme } = this;
+		const marks = gradientMarks(editor);
+		if (!marks) return;
+		const { start, end, side, ring, stops, kind } = marks;
+		// White over a dark edge, so it shows on any colour.
+		const stroke = (draw: () => void, width: number) => {
+			for (const [color, w] of [["rgba(0, 0, 0, 0.45)", width + 2], ["#ffffff", width]] as const) {
+				ctx.strokeStyle = color;
+				ctx.lineWidth = w;
+				ctx.beginPath();
+				draw();
+				ctx.stroke();
+			}
+		};
+		ctx.save();
+		ctx.lineJoin = "round";
+		if (kind !== "linear") {
+			ctx.globalAlpha = kind === "radial" ? 0.7 : 1;
+			stroke(() => ring.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))), 1);
+			ctx.globalAlpha = 1;
+		}
+		stroke(() => {
+			ctx.moveTo(start.x, start.y);
+			ctx.lineTo(end.x, end.y);
+		}, 1.5);
+		for (const s of stops) {
+			stroke(() => {
+				ctx.moveTo(s.on.x, s.on.y);
+				ctx.lineTo(s.at.x, s.at.y);
+			}, 1);
+		}
+		for (const p of kind === "linear" ? [start, end] : [start, end, side]) {
+			ctx.beginPath();
+			ctx.arc(p.x, p.y, p === side ? 4 : 5.5, 0, Math.PI * 2);
+			ctx.fillStyle = "#ffffff";
+			ctx.strokeStyle = "rgba(0, 0, 0, 0.45)";
+			ctx.lineWidth = 1;
+			ctx.fill();
+			ctx.stroke();
+		}
+		// The stop being edited is drawn last, over any it sits on.
+		for (const s of [...stops].sort((a, b) => Number(a.picked) - Number(b.picked))) {
+			const r = s.picked ? 9 : 7.5;
+			ctx.beginPath();
+			ctx.roundRect(s.at.x - r, s.at.y - r, r * 2, r * 2, 4);
+			ctx.fillStyle = "#ffffff";
+			ctx.strokeStyle = s.picked ? theme.accent : "rgba(0, 0, 0, 0.45)";
+			ctx.lineWidth = s.picked ? 2 : 1;
+			ctx.fill();
+			ctx.stroke();
+			ctx.beginPath();
+			ctx.roundRect(s.at.x - r + 2.5, s.at.y - r + 2.5, r * 2 - 5, r * 2 - 5, 2);
+			ctx.fillStyle = s.color;
+			ctx.fill();
+		}
+		ctx.restore();
+	}
+
 	/** While cropping: the whole image faintly around the layer, with corner handles to scale it. */
 	private drawCrop(): void {
 		const { ctx, editor, theme } = this;
@@ -1567,6 +1683,7 @@ export class Renderer {
 
 		this.drawFlows();
 		this.drawCrop();
+		this.drawGradient();
 
 		// Outlines of each selected layer.
 		ctx.strokeStyle = theme.accent;
@@ -1589,7 +1706,9 @@ export class Renderer {
 		}
 
 		const box = selectionBox(editor);
-		if (box && !editor.editingTextId && !editor.cropId) {
+		// A gradient's own handles take the place of the ones that resize the layer.
+		const marks = gradientMarks(editor);
+		if (box && !editor.editingTextId && !editor.cropId && !marks) {
 			if (!box.isLine) {
 				this.polygon(box.corners);
 				ctx.lineWidth = 1;

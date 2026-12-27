@@ -4,6 +4,7 @@ import { toCode } from "./code";
 import type { Doc } from "./document";
 import type { Rect } from "./geometry";
 import { gradientCss } from "./paint";
+import { weightText } from "./stroke";
 import { topFrameOf } from "./prototype";
 import { sharedStyles } from "./styles";
 import { findVariable } from "./variables";
@@ -98,12 +99,12 @@ export function inspect(doc: Doc, id: string): InspectGroup[] {
 	n.fills.forEach((f, i) => {
 		if (!f.visible) return;
 		if (f.type === "solid") colours.push({ label: n.type === "text" ? "Text colour" : "Fill", value: hex(f.color, f.opacity), swatch: f.color, source: token(`fills.${i}.color`) });
-		else if (f.type === "gradient") colours.push({ label: "Fill", value: gradientCss(f) });
+		else if (f.type === "gradient") colours.push({ label: "Fill", value: gradientCss(f, n) });
 		else if (f.type === "image") colours.push({ label: "Image", value: f.path });
 		else colours.push({ label: "Fill", value: `shader ${f.shader}` });
 	});
 	n.strokes.forEach((s, i) => {
-		if (s.visible) colours.push({ label: "Stroke", value: `${px(s.width)} ${hex(s.color, s.opacity)}`, swatch: s.color, source: token(`strokes.${i}.color`) });
+		if (s.visible) colours.push({ label: "Stroke", value: `${weightText(n, s)} ${hex(s.color, s.opacity)}`, swatch: s.color, source: token(`strokes.${i}.color`) });
 	});
 	if (colours.length) groups.push({ title: "Colours", rows: colours });
 

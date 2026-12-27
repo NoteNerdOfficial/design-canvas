@@ -1,4 +1,4 @@
-import { DNode } from "./types";
+import { DNode, Stroke } from "./types";
 
 /**
  * Scaling, as opposed to resizing: everything about a layer grows or
@@ -10,7 +10,7 @@ import { DNode } from "./types";
 export function scaledStyle(n: DNode, k: number): Partial<DNode> {
 	const r = (v: number) => Math.round(v * k * 100) / 100;
 	const patch: Partial<DNode> = {};
-	if (n.strokes.length) patch.strokes = n.strokes.map((s) => ({ ...s, width: r(s.width) }));
+	if (n.strokes.length) patch.strokes = n.strokes.map((s) => ({ ...s, width: r(s.width), ...(s.widths ? { widths: s.widths.map(r) as Stroke["widths"] } : {}) }));
 	if (n.cornerRadius) patch.cornerRadius = r(n.cornerRadius);
 	if (n.cornerRadii) patch.cornerRadii = n.cornerRadii.map(r) as DNode["cornerRadii"];
 	if (n.effects.length) {

@@ -30,6 +30,7 @@ import type { SwapDrag } from "./swap";
 import { LayoutSlot, defaultLayout, hasLayout, settleLayout, sizingOf } from "./layout";
 import { LayoutMotion } from "./layout-motion";
 import { isOpenOutline } from "./stroke";
+import type { GradientEdit } from "./gradient-edit";
 import { TextMeasurer, fittedTextSize } from "./text";
 import type { PenOverlay } from "./pen";
 
@@ -177,6 +178,8 @@ export class Editor {
 	measureTarget: string | null = null;
 	/** The layer whose image is being cropped, if any. */
 	cropId: string | null = null;
+	/** The gradient whose fill editor is open, so its handles show on the canvas. */
+	gradientEdit: GradientEdit | null = null;
 	/** Inspecting: distances to the hovered layer show without holding Alt. */
 	inspectMode = false;
 	/** Alt is held to measure, in any mode. */

@@ -24,7 +24,7 @@ export class Floater {
 	constructor(
 		private anchor: HTMLElement,
 		build: (el: HTMLElement, floater: Floater) => void,
-		private readonly opts: { cls?: string; label: string; onClose?: () => void; side?: "left" | "below"; quiet?: boolean; commit?: boolean },
+		private readonly opts: { cls?: string; label: string; onClose?: () => void; side?: "left" | "below"; quiet?: boolean; commit?: boolean; /** Presses outside that leave it open. */ keep?: (e: PointerEvent) => boolean; /** Escape for something else first; true when it was used. */ escape?: () => boolean },
 	) {
 		this.parent = Floater.all.find((f) => f.el.contains(anchor)) ?? null;
 		for (const f of [...Floater.all]) if (f !== this.parent && !f.isAncestorOf(this.parent)) f.close();
@@ -43,6 +43,7 @@ export class Floater {
 			if (this.el.contains(t) || t.closest?.(".dc-pop, .suggestion-container") || this.anchor.contains(t)) return;
 			const inside = Floater.all.find((f) => f.el.contains(t));
 			if (inside && this.isAncestorOf(inside)) return;
+			if (opts.keep?.(e)) return;
 			this.close();
 		};
 		const key = (e: KeyboardEvent) => {
@@ -50,6 +51,7 @@ export class Floater {
 			if (e.key !== "Escape" || PopMenu.open || Floater.open !== this) return;
 			e.preventDefault();
 			e.stopImmediatePropagation();
+			if (opts.escape?.()) return;
 			this.close(false);
 			if (this.anchor.isConnected) this.anchor.focus();
 		};

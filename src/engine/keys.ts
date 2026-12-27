@@ -196,6 +196,8 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 	}
 
 	if (!mod && interaction.pen.key(key)) return true;
+	// With a gradient open, Delete is for the colour stop picked on the canvas, never the layer.
+	if (editor.gradientEdit && !mod && (key === "Delete" || key === "Backspace")) return run(() => interaction.gradient.removeStop());
 	if (interaction.crop.active && (key === "Escape" || key === "Enter")) return run(() => interaction.crop.finish());
 	if (key === "Escape" && host.commentMode?.(false)) return true;
 	if (editor.protoLink && editor.canLink && !mod && (key === "Delete" || key === "Backspace")) {

@@ -9,7 +9,7 @@ import { parseVariant } from "./components";
 import { iconSvgBody } from "./icons";
 import { areaPathData, cachedBooleanArea } from "./boolean";
 import { gradientCss, representativeColor, shaderFallbackCss } from "./paint";
-import { strokeAlign, strokeCap, strokeDash, strokeJoin } from "./stroke";
+import { SIDES, sideWeights, strokeAlign, strokeCap, strokeDash, strokeJoin } from "./stroke";
 import { tileScale } from "./images";
 
 export type CodeFormat = "html" | "jsx";
@@ -226,7 +226,7 @@ class Writer {
 				return { image: `url("${encodeURI(url)}")`, size: f.mode === "fit" ? "contain" : "cover" };
 			}
 			// A shader runs only in the design; its colours stand in as a gradient.
-			if (f.type === "gradient") return { image: gradientCss(f), size: "100% 100%" };
+			if (f.type === "gradient") return { image: gradientCss(f, n), size: "100% 100%" };
 			if (f.type === "shader") return { image: shaderFallbackCss(f), size: "100% 100%" };
 			const c = this.bound(n, `fills.${i}.color`, color(f.color, f.opacity));
 			return { image: null, size: "auto", color: c };
@@ -386,7 +386,7 @@ class Writer {
 			}
 			const grad = n.fills.find((f) => f.visible && (f.type === "gradient" || f.type === "shader"));
 			if (fill && fill.type === "solid") css.push(`color: ${this.bound(n, `fills.${n.fills.indexOf(fill)}.color`, color(fill.color, fill.opacity))};`);
-			else if (grad && grad.type === "gradient") css.push(`background: ${gradientCss(grad)};`, "background-clip: text;", "-webkit-background-clip: text;", "color: transparent;");
+			else if (grad && grad.type === "gradient") css.push(`background: ${gradientCss(grad, n)};`, "background-clip: text;", "-webkit-background-clip: text;", "color: transparent;");
 			else if (grad && grad.type === "shader") css.push(`background: ${shaderFallbackCss(grad)};`, "background-clip: text;", "-webkit-background-clip: text;", "color: transparent;");
 			css.push("margin: 0;");
 			if (n.textResize === "width") css.push("white-space: pre;");
@@ -405,8 +405,12 @@ class Writer {
 			// dashes as plain dashes), else to the top centred one. Any other centred stroke is a shadow each side of the edge.
 			// Buttons and links keep their outline for keyboard focus, so a centred stroke there goes inside.
 			const control = tag === "button" || tag === "a";
-			const solid = strokes.filter((st) => !strokeDash(st));
-			const dashed = strokes.find((st) => strokeDash(st));
+			const borders: string[] = [];
+			// A stroke on some sides is a shadow moved in or out on each; dashed, it is a border on each.
+			const sided = strokes.filter((st) => sideWeights(n, st));
+			const whole = strokes.filter((st) => !sided.includes(st));
+			const solid = whole.filter((st) => !strokeDash(st));
+			const dashed = whole.find((st) => strokeDash(st));
 			const centred = dashed || control ? undefined : solid.filter((st) => strokeAlign(n, st) === "center").pop();
 			const inner = solid.filter((st) => st !== centred).flatMap((st) => {
 				const c = this.bound(n, `strokes.${n.strokes.indexOf(st)}.color`, color(st.color, st.opacity));
@@ -415,6 +419,20 @@ class Writer {
 				if (a === "outside") return [`0 0 0 ${px(st.width)} ${c}`];
 				return [`inset 0 0 0 ${px(st.width / 2)} ${c}`, `0 0 0 ${px(st.width / 2)} ${c}`];
 			});
+			for (const st of sided) {
+				const c = this.bound(n, `strokes.${n.strokes.indexOf(st)}.color`, color(st.color, st.opacity));
+				const a = strokeAlign(n, st);
+				sideWeights(n, st)?.forEach((w, i) => {
+					if (!w) return;
+					if (strokeDash(st)) return void borders.push(`border-${SIDES[i]}: ${px(w)} dashed ${c};`);
+					// The way in from each side: down from the top, left from the right, and so on.
+					const [x, y] = [[0, 1], [-1, 0], [0, -1], [1, 0]][i];
+					const at = (k: number) => `${x ? px(x * k) : 0} ${y ? px(y * k) : 0} 0 0 ${c}`;
+					if (a !== "outside") inner.push(`inset ${at(a === "center" ? w / 2 : w)}`);
+					if (a !== "inside") inner.push(at(a === "center" ? -w / 2 : -w));
+				});
+			}
+			if (borders.length) css.push("box-sizing: border-box;", ...borders);
 			css.push(...this.shadowCss(n, inner));
 			const outlined = dashed ?? centred;
 			if (outlined) {

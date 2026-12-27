@@ -1508,6 +1508,25 @@ kbd.dc-kbd {
 	width: 100%;
 }
 
+/* Which sides have the stroke, then a button for a weight on each. */
+.dc-sides {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.dc-sides .dc-segmented {
+	flex: 1;
+	gap: 2px;
+}
+
+/* Any number of these can be on, so a side that is on is marked more strongly than one choice of several. */
+.dc-sides .dc-segmented .dc-icon-btn.is-active {
+	border-radius: 4px;
+	background: var(--background-primary);
+	color: var(--interactive-accent);
+}
+
 /* Colour and opacity share one field, split by a hairline. */
 /* No opacity beside it, so it ends the field. */
 .dc-props .dc-selection-color .dc-paint-field > .dc-color.is-bound {
@@ -5507,6 +5526,11 @@ button.dc-point-done:hover {
 	display: flex;
 	flex-direction: column;
 	gap: 4px;
+	/* A long list scrolls, so the colour picker under it stays in reach. */
+	max-height: 172px;
+	margin: 0 -2px;
+	padding: 2px;
+	overflow-y: auto;
 }
 
 .dc-gradient-stops .dc-paint-row .dc-num {

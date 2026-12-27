@@ -22,7 +22,7 @@ import { applyStyle, createStyle, deleteStyle, detachStyle, findStyle, matchesSt
 import { promptName } from "./prompt";
 import { addInteraction } from "../engine/proto-edit";
 import { inspect, ownCss, spacing } from "../engine/inspect";
-import { gradientCss, shaderFallbackCss, sortedStops } from "../engine/paint";
+import { colorAt, gradientCss, gradientPoints, placeGradient, shaderFallbackCss, sortedStops, turnGradient } from "../engine/paint";
 import { BUILTIN_EFFECTS, BUILTIN_SHADERS, builtinEffect, builtinShader, defaultEffect, defaultShader, isShaderFile, shaderBody, shaderParams, shaderRunner } from "../engine/shader";
 import { Field, colorField, colorFieldDefaults, formatNumber, iconButton, numberField, segmented } from "./fields";
 import { type ComponentHost, PROPERTY_ICON, type PanelWindow, type RowKind, componentName, configKey, nameInput, openChooser, openConfiguration, openProperty, openVariantProperty, plainWords, rowKey, swapButton, variantValue, wordsInput } from "./component-windows";
@@ -33,7 +33,7 @@ import { TypePanel } from "./type-panel";
 import { withText } from "../engine/text-options";
 import { colorPicker } from "./color-picker";
 import { topColors } from "../engine/color";
-import { defaultDash, isOpenOutline, parseDash, strokeAlign, strokeCap, strokeJoin } from "../engine/stroke";
+import { defaultDash, hasSides, isOpenOutline, parseDash, setSideWeights, sideWeights, SIDES, strokeAlign, strokeCap, strokeJoin, type Weights } from "../engine/stroke";
 import { registerPanelIcons } from "./stroke-icons";
 import { PopMenu, dropdown } from "./popover";
 import { modeSwatches, showValue } from "./token-swatch";
@@ -77,6 +77,10 @@ export interface PropertiesHost extends ComponentHost {
 	openPluginPage(): void;
 	/** Starts cropping a layer's image on the canvas. */
 	startCrop(id: string): void;
+	/** Whether a press on the canvas is on the handles of the gradient being edited, or moves the view. */
+	gradientPress(e: PointerEvent): boolean;
+	/** Puts back a gradient being dragged; false when none is. */
+	cancelGradient(): boolean;
 	/** Plays the prototype, from this frame or the first one. */
 	play(from?: string): void;
 	togglePanels(): void;
@@ -130,7 +134,11 @@ function convertPaint(p: Paint, kind: string): Paint | null {
 		return { ...s, ...base };
 	}
 	if (kind === "linear" || kind === "radial" || kind === "angular") {
-		if (p.type === "gradient") return { ...p, kind };
+		if (p.type === "gradient") {
+			// Each kind reads its points in its own way, so another kind starts in its usual place.
+			const { handles: _, ...rest } = p;
+			return { ...rest, kind };
+		}
 		const stops =
 			colors.length >= 2
 				? colors.map((c, i) => ({ offset: i / (colors.length - 1), color: c, opacity: 1 }))
@@ -145,7 +153,7 @@ function convertPaint(p: Paint, kind: string): Paint | null {
 
 /** A paint as a CSS background, for swatches. */
 function paintPreview(p: Paint): string {
-	if (p.type === "gradient") return gradientCss({ ...p, opacity: 1, kind: p.kind === "radial" ? "radial" : p.kind });
+	if (p.type === "gradient") return gradientCss({ ...p, opacity: 1 });
 	if (p.type === "shader") return shaderFallbackCss({ ...p, opacity: 1 });
 	if (p.type === "solid") return p.color;
 	return "transparent";
@@ -484,7 +492,7 @@ export class PropertiesPanel {
 			this.editor.swapBlocked(),
 			nodes.length > 1 ? Object.keys(this.editor.selectionGaps()) : null,
 			this.colorsSignature(nodes),
-			nodes.map((n) => [n.id, n.type, n.fills.map((f) => (f.type === "gradient" ? [f.kind, f.stops.length] : f.type === "shader" ? [f.shader, f.colors.length, this.editor.shaders?.get(f.shader)?.length ?? -1] : f.type === "image" ? [f.type, f.mode] : f.type)), n.layout?.direction, n.booleanOp ?? null, !!n.isMask, n.strokes.map((st) => st.style ?? "solid"), n.effects.map((e) => e.type), n.parent, !!n.layout, hasLayout(this.editor.doc.get(n.parent)), !!n.isComponent, !!n.isComponentSet, n.instanceOf, n.sourceId, this.componentSignature(n)]),
+			nodes.map((n) => [n.id, n.type, n.fills.map((f) => (f.type === "gradient" ? [f.kind, f.stops.length] : f.type === "shader" ? [f.shader, f.colors.length, this.editor.shaders?.get(f.shader)?.length ?? -1] : f.type === "image" ? [f.type, f.mode] : f.type)), n.layout?.direction, n.booleanOp ?? null, !!n.isMask, n.strokes.map((st) => [st.style ?? "solid", this.unevenSides(st)]), n.effects.map((e) => e.type), n.parent, !!n.layout, hasLayout(this.editor.doc.get(n.parent)), !!n.isComponent, !!n.isComponentSet, n.instanceOf, n.sourceId, this.componentSignature(n)]),
 		]);
 	}
 
@@ -2927,8 +2935,14 @@ export class PropertiesPanel {
 				label: "Fill",
 				cls: "dc-props dc-paint-pop",
 				quiet,
+				keep: (e) => this.host.gradientPress(e),
+				escape: () => this.host.cancelGradient(),
 				onClose: () => {
 					row?.removeClass("is-editing");
+					if (this.editor.gradientEdit) {
+						this.editor.gradientEdit = null;
+						this.editor.emit("overlay");
+					}
 					if (!this.rebuilding) this.paintPop = null;
 				},
 			},
@@ -2965,6 +2979,10 @@ export class PropertiesPanel {
 		let sel = Math.min(PropertiesPanel.gradientStop, Math.max(0, count - 1));
 		const select = (k: number) => {
 			sel = PropertiesPanel.gradientStop = Math.max(0, k);
+			if (ed.gradientEdit && ed.gradientEdit.stop !== sel) {
+				ed.gradientEdit.stop = sel;
+				ed.emit("overlay");
+			}
 			Array.from(markers.children).forEach((m, j) => m.toggleClass("is-selected", j === sel));
 			picker.update();
 			list.querySelectorAll(".dc-paint-row").forEach((r, j) => r.toggleClass("is-selected", j === sel));
@@ -2979,7 +2997,7 @@ export class PropertiesPanel {
 		const paintBar = () => {
 			const g = first();
 			if (!g) return;
-			bar.setCssProps({ "--dc-paint": gradientCss({ ...g, kind: "linear", angle: 90, opacity: 1 }) });
+			bar.setCssProps({ "--dc-paint": gradientCss({ ...g, kind: "linear", angle: 90, handles: undefined, opacity: 1 }) });
 			// Moved in place while the count stays, so a stop being dragged keeps its pointer.
 			if (markers.children.length === g.stops.length) {
 				g.stops.forEach((st, idx) => {
@@ -3028,8 +3046,7 @@ export class PropertiesPanel {
 			const t = Math.round(Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width))) * 1000) / 1000;
 			edit((g) => {
 				const stops = sortedStops(g.stops);
-				const after = stops.find((s) => s.offset >= t) ?? stops[stops.length - 1];
-				g.stops = sortedStops([...stops, { offset: t, color: after.color, opacity: after.opacity }]);
+				g.stops = sortedStops([...stops, { offset: t, ...colorAt(stops, t) }]);
 			}, "grad-add");
 			// The new stop is selected once the editor is rebuilt for it.
 			PropertiesPanel.gradientStop = first()?.stops.findIndex((x) => x.offset === t) ?? 0;
@@ -3038,20 +3055,42 @@ export class PropertiesPanel {
 
 		const kind = first()?.kind;
 		const tools = wrap.createDiv({ cls: "dc-grid2" });
-		if (kind !== "radial") this.add(numberField(tools, ed, { label: "icon:rotate-cw", tooltip: kind === "angular" ? "Start angle" : "Angle (0 up, 90 right)", suffix: "°", precision: 0, get: () => common(this.nodes(), (n) => grad(n)?.angle ?? null), set: (v) => edit((g) => (g.angle = ((v % 360) + 360) % 360), `grad-angle-${i}`) }));
+		const at = (n: DNode) => {
+			const g = grad(n);
+			return g && gradientPoints(g, n.width, n.height).start;
+		};
+		const centre = (axis: "x" | "y", size: "width" | "height") =>
+			this.add(
+				numberField(tools, ed, {
+					label: axis.toUpperCase(),
+					tooltip: axis === "x" ? "Centre, across the layer" : "Centre, down the layer",
+					suffix: "%",
+					scale: 100,
+					precision: 0,
+					get: () => common(this.nodes(), (n) => (at(n) && n[size] ? at(n)![axis] / n[size] : null)),
+					set: (v) =>
+						this.edit((n) => {
+							const g = grad(n);
+							if (!g) return;
+							const p = gradientPoints(g, n.width, n.height);
+							const by = v * n[size] - p.start[axis];
+							const move = (q: { x: number; y: number }) => ({ ...q, [axis]: q[axis] + by });
+							placeGradient(g, { start: move(p.start), end: move(p.end), side: move(p.side) }, n.width, n.height);
+						}, `grad-${axis}-${i}`),
+				}),
+			);
+		if (kind !== "linear") {
+			centre("x", "width");
+			centre("y", "height");
+		}
+		if (kind !== "radial") this.add(numberField(tools, ed, { label: "icon:rotate-cw", tooltip: kind === "angular" ? "Start angle" : "Angle (0 up, 90 right)", suffix: "°", precision: 0, get: () => common(this.nodes(), (n) => grad(n)?.angle ?? null), set: (v) => this.edit((n) => { const g = grad(n); if (g) turnGradient(g, v, n.width, n.height); }, `grad-angle-${i}`) }));
 		const actions = tools.createDiv({ cls: "dc-row dc-gradient-actions" });
 		iconButton(actions, "arrow-left-right", "Reverse the colours", () => edit((g) => (g.stops = sortedStops(g.stops.map((s) => ({ ...s, offset: 1 - s.offset })))), "grad-flip"));
-		if (kind === "linear") iconButton(actions, "rotate-cw", "Turn 90°", () => edit((g) => (g.angle = (g.angle + 90) % 360), "grad-turn"));
+		if (kind === "linear") iconButton(actions, "rotate-cw", "Turn 90°", () => this.edit((n) => { const g = grad(n); if (g) turnGradient(g, g.angle + 90, n.width, n.height); }, "grad-turn"));
+		const reset = iconButton(actions, "maximize", "Fit to the layer again", () => edit((g) => delete g.handles, "grad-fit"));
+		this.add({ el: reset, update: () => reset.toggleClass("is-disabled", !this.nodes().some((n) => grad(n)?.handles)) }).update();
 
-		const stopOf = (n: DNode) => grad(n)?.stops[sel] ?? null;
-		const picker = colorPicker(wrap, {
-			get: () => common(this.nodes(), (n) => stopOf(n)?.color ?? null),
-			set: (hex) => edit((g) => g.stops[sel] && (g.stops[sel].color = hex), `grad-color-${i}-${sel}`),
-			alpha: { get: () => common(this.nodes(), (n) => stopOf(n)?.opacity ?? null), set: (v) => edit((g) => g.stops[sel] && (g.stops[sel].opacity = v), `grad-op-${i}-${sel}`) },
-			swatches: colorFieldDefaults.swatches,
-		});
-		this.add(picker);
-
+		// The stops come first, right under the bar they are on; the picker below is for the one picked.
 		const stops = count;
 		wrap.createDiv({ cls: "dc-gradient-stops-label", text: "Stops" });
 		const list = wrap.createDiv({ cls: "dc-gradient-stops" });
@@ -3066,6 +3105,20 @@ export class PropertiesPanel {
 			const rm = iconButton(r, "minus", "Remove stop", () => edit((g) => g.stops.length > 2 && g.stops.splice(k, 1), "grad-remove"));
 			if (stops <= 2) rm.addClass("is-disabled");
 		}
+
+		const stopOf = (n: DNode) => grad(n)?.stops[sel] ?? null;
+		const picker = colorPicker(wrap, {
+			get: () => common(this.nodes(), (n) => stopOf(n)?.color ?? null),
+			set: (hex) => edit((g) => g.stops[sel] && (g.stops[sel].color = hex), `grad-color-${i}-${sel}`),
+			alpha: { get: () => common(this.nodes(), (n) => stopOf(n)?.opacity ?? null), set: (v) => edit((g) => g.stops[sel] && (g.stops[sel].opacity = v), `grad-op-${i}-${sel}`) },
+			swatches: colorFieldDefaults.swatches,
+		});
+		this.add(picker);
+
+		// While this is open and one layer is selected, its handles show on the canvas.
+		const only = this.nodes();
+		ed.gradientEdit = only.length === 1 ? { id: only[0].id, index: i, stop: sel, onStop: select } : null;
+		ed.emit("overlay");
 	}
 
 	/** A shader fill: which program, its colours and its inputs. */
@@ -3323,6 +3376,14 @@ export class PropertiesPanel {
 		return cell;
 	}
 
+	/** Whether each side's own weight shows in the stroke settings, though they are the same. */
+	private static eachSide = false;
+
+	/** Whether the sides that have a stroke differ in weight. */
+	private unevenSides(s: Stroke): boolean {
+		return new Set((s.widths ?? []).filter((v) => v > 0)).size > 1;
+	}
+
 	/** A stroke's position and weight, join and cap, then its style and the style's details. */
 	private renderStrokeOptions(
 		body: HTMLElement,
@@ -3351,7 +3412,64 @@ export class PropertiesPanel {
 		if (open) pos.el.addClass("is-disabled");
 		if (anyOpen) setTooltip(pos.el, "Lines and open paths keep their stroke centred");
 
-		this.add(numberField(this.captioned(grid, "Weight"), ed, { label: "W", tooltip: "Stroke weight", min: 0, get: () => get((s) => s.width), set: (v) => set((s) => (s.width = v), "stroke-w") }));
+		const weights = (s: Stroke, n: DNode): Weights => sideWeights(n, s) ?? [s.width, s.width, s.width, s.width];
+		const weight = numberField(this.captioned(grid, "Weight"), ed, {
+			label: "W",
+			tooltip: "Stroke weight",
+			min: 0,
+			// Sides without a stroke don't count; the others show one weight when they share it.
+			get: () => get((s, n) => { const on = weights(s, n).filter((v) => v > 0); return on.every((v) => v === on[0]) ? (on[0] ?? s.width) : null; }),
+			set: (v) => set((s, n) => {
+				const w = sideWeights(n, s);
+				if (w?.some((x) => x > 0) && v > 0) setSideWeights(s, w.map((x) => (x > 0 ? v : 0)) as Weights);
+				else s.width = v;
+			}, "stroke-w"),
+		});
+		this.add(weight);
+
+		// Frames and rectangles choose which sides have the stroke, and can give each its own weight.
+		if (this.nodes().every(hasSides)) {
+			const row = this.captioned(grid, "Sides", true).createDiv({ cls: "dc-sides" });
+			const group = row.createDiv({ cls: "dc-segmented dc-segmented-wide", attr: { role: "group", "aria-label": "Sides with a stroke" } });
+			SIDES.forEach((side, k) => {
+				const name = `${side[0].toUpperCase()}${side.slice(1)}`;
+				const on = () => get((s, n) => weights(s, n)[k] > 0);
+				const b = iconButton(group, `dc-side-${side}`, `${name} side`, () => {
+					const next = on() !== true;
+					set((s, n) => setSideWeights(s, weights(s, n).map((v, j) => (j === k ? (next ? v || s.width : 0) : v)) as Weights), `stroke-side-${side}`);
+				});
+				this.add({
+					el: b,
+					update: () => {
+						const state = on();
+						b.toggleClass("is-active", state === true);
+						b.setAttr("aria-pressed", state === null ? "mixed" : String(state));
+					},
+				}).update();
+			});
+			const uneven = this.nodes().some((n) => n.strokes[i] && this.unevenSides(n.strokes[i]));
+			const each = uneven || PropertiesPanel.eachSide;
+			const split = iconButton(row, "sliders-horizontal", each ? "One weight for all sides" : "Weight for each side", () => {
+				PropertiesPanel.eachSide = !each;
+				// Going back to one weight: the sides that have a stroke take the heaviest.
+				if (uneven) set((s, n) => setSideWeights(s, weights(s, n).map((v) => (v > 0 ? s.width : 0)) as Weights), "stroke-even");
+				this.render();
+			});
+			split.toggleClass("is-active", each);
+			if (each) {
+				const cells = this.captioned(grid, "Weight of each side", true).createDiv({ cls: "dc-grid2" });
+				SIDES.forEach((side, k) => {
+					const f = numberField(cells, ed, {
+						label: `icon:dc-side-${side}`,
+						tooltip: `${side[0].toUpperCase()}${side.slice(1)} weight`,
+						min: 0,
+						get: () => get((s, n) => weights(s, n)[k]),
+						set: (v) => set((s, n) => setSideWeights(s, weights(s, n).map((x, j) => (j === k ? v : x)) as Weights), `stroke-side-w-${side}`),
+					});
+					this.add(f);
+				});
+			}
+		}
 
 		const join = dropdown<StrokeJoin>(
 			this.captioned(grid, "Join"),

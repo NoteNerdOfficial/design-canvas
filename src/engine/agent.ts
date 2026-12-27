@@ -8,6 +8,7 @@ import { ACTIONS, EASINGS, TRANSITION_TYPES, TRIGGERS, interactionsOf, setIntera
 import { applyStyleIn, createStyleIn, sharedStyles } from "./styles";
 import { AutoLayout, BLEND_MODES, DNode, Effect, Interaction, NodeType, OverlaySpec, TransitionSpec, Paint, ShaderPaint, ShaderPlay, Stroke, TextStyle, Variable, VariableType } from "./types";
 import { gradientCss, parseGradient } from "./paint";
+import { SIDES, setSideWeights, weightText, type Weights } from "./stroke";
 import { BUILTIN_EFFECTS, BUILTIN_SHADERS, builtinEffect, builtinShader, defaultEffect, defaultShader, isShaderFile } from "./shader";
 import { collections, defaultCollection, findVariable, variableHolder } from "./variables";
 
@@ -597,9 +598,9 @@ export function summarize(ed: Editor, id: string, depth: number): Record<string,
 		if (n.rotation) out.rotation = n.rotation;
 		if (!n.visible) out.visible = false;
 		if (n.opacity !== 1) out.opacity = n.opacity;
-		const fills = n.fills.filter((f) => f.visible).map((f) => (f.type === "solid" ? (f.opacity === 1 ? f.color : `${f.color} ${Math.round(f.opacity * 100)}%`) : f.type === "gradient" ? gradientCss(f) : f.type === "shader" ? `shader:${f.shader}` : `image:${f.path}`));
+		const fills = n.fills.filter((f) => f.visible).map((f) => (f.type === "solid" ? (f.opacity === 1 ? f.color : `${f.color} ${Math.round(f.opacity * 100)}%`) : f.type === "gradient" ? gradientCss(f, n) : f.type === "shader" ? `shader:${f.shader}` : `image:${f.path}`));
 		if (fills.length) out.fills = fills;
-		const strokes = n.strokes.filter((s) => s.visible).map((s) => [`${s.width}px ${s.color}`, s.align && s.align !== "center" ? s.align : "", s.style && s.style !== "solid" ? `${s.style}${s.dash ? ` ${s.dash.join(" ")}` : ""}` : ""].filter(Boolean).join(" "));
+		const strokes = n.strokes.filter((s) => s.visible).map((s) => [`${weightText(n, s)} ${s.color}`, s.align && s.align !== "center" ? s.align : "", s.style && s.style !== "solid" ? `${s.style}${s.dash ? ` ${s.dash.join(" ")}` : ""}` : ""].filter(Boolean).join(" "));
 		if (strokes.length) out.strokes = strokes;
 		if (n.cornerRadius) out.cornerRadius = n.cornerRadius;
 		if (n.blendMode && n.blendMode !== "normal") out.blendMode = n.blendMode;
@@ -696,6 +697,16 @@ function strokeOptions(s: Partial<Stroke>, at: string): Partial<Stroke> {
 		if (!Array.isArray(s.dash) || s.dash.some((v) => typeof v !== "number" || !(v >= 0))) throw new OpError(`${at}.dash: expected a list of lengths, such as [4, 2]`);
 		out.dash = s.dash.slice(0, 16);
 		if (!out.style) out.style = s.dash.length > 2 ? "custom" : "dashed";
+	}
+	const sides = (s as { sides?: unknown }).sides;
+	if (s.widths !== undefined || sides !== undefined) {
+		const width = s.width ?? 1;
+		if (s.widths !== undefined && (!Array.isArray(s.widths) || s.widths.length !== 4 || s.widths.some((v) => typeof v !== "number" || !(v >= 0)))) throw new OpError(`${at}.widths: expected four weights, top, right, bottom, left, such as [0, 0, 1, 0]`);
+		if (s.widths === undefined && (!Array.isArray(sides) || !sides.length || sides.some((v) => !(SIDES as readonly unknown[]).includes(v)))) throw new OpError(`${at}.sides: expected a list of ${SIDES.join(", ")}`);
+		const drawn: Stroke = { color: s.color ?? "#000000", opacity: 1, width, visible: true };
+		setSideWeights(drawn, s.widths ? ([...s.widths] as Weights) : (SIDES.map((side) => ((sides as unknown[]).includes(side) ? width : 0)) as Weights));
+		out.width = drawn.width;
+		if (drawn.widths) out.widths = drawn.widths;
 	}
 	return out;
 }

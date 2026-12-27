@@ -4,13 +4,13 @@ import { PdfPage, buildPdf, deflate, splitRgba } from "./pdf";
 import { Doc } from "./document";
 import { Rect, multiply } from "./geometry";
 import { ImageSource, imagePathsIn, imageRect } from "./images";
-import { drawNode } from "./render";
+import { drawNode, gradientStyle } from "./render";
 import { TextMeasurer, layoutNodeText, lineHeightOf, lineLeft, markerGap, textTop } from "./text";
 import { axesCss, featureCss } from "./text-options";
 import { DNode, GradientPaint, Paint, ShaderPaint, Stroke } from "./types";
-import { strokeAlign, strokeCap, strokeDash, strokeJoin, strokeReach } from "./stroke";
+import { sideLines, sideRing, sideWeights, strokeAlign, strokeCap, strokeDash, strokeJoin, strokeReach } from "./stroke";
 import { areaPathData, cachedBooleanArea } from "./boolean";
-import { linearEnds, sortedStops } from "./paint";
+import { gradientPoints, sortedStops } from "./paint";
 import { ShaderSource, effectReach, shaderBody, shaderClock, shaderRunner } from "./shader";
 import { arcPathData, isArc, mixedRadii, pathData, radiiOf, roundRectPath } from "./shapes";
 
@@ -152,10 +152,10 @@ function rasterPaint(n: DNode, paint: GradientPaint | ShaderPaint, shaders: Shad
 		if (!out) return null;
 		ctx.drawImage(out, 0, 0);
 	} else {
-		const grad = ctx.createConicGradient(((paint.angle - 90) * Math.PI) / 180, w / 2, h / 2);
-		for (const st of sortedStops(paint.stops)) grad.addColorStop(st.offset, `rgba(${parseInt(st.color.slice(1, 3), 16)}, ${parseInt(st.color.slice(3, 5), 16)}, ${parseInt(st.color.slice(5, 7), 16)}, ${st.opacity})`);
-		ctx.fillStyle = grad;
-		ctx.fillRect(0, 0, w, h);
+		ctx.rect(0, 0, w, h);
+		// The fill's own opacity goes on the picture.
+		ctx.fillStyle = gradientStyle(ctx, { ...paint, opacity: 1 }, w, h);
+		ctx.fill();
 	}
 	return canvas.toDataURL("image/png");
 }
@@ -197,10 +197,14 @@ export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, image
 		const stops = sortedStops(g.stops)
 			.map((st) => `<stop offset="${num(st.offset)}" stop-color="${st.color}"${st.opacity < 1 ? ` stop-opacity="${num(st.opacity)}"` : ""}/>`)
 			.join("");
-		if (g.kind === "radial") defs.push(`<radialGradient id="${gid}" cx="0.5" cy="0.5" r="0.5">${stops}</radialGradient>`);
+		if (g.kind === "radial" && g.handles) {
+			const p = gradientPoints(g, n.width, n.height);
+			const m = [p.end.x - p.start.x, p.end.y - p.start.y, p.side.x - p.start.x, p.side.y - p.start.y, p.start.x, p.start.y].map(num).join(" ");
+			defs.push(`<radialGradient id="${gid}" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="matrix(${m})">${stops}</radialGradient>`);
+		} else if (g.kind === "radial") defs.push(`<radialGradient id="${gid}" cx="0.5" cy="0.5" r="0.5">${stops}</radialGradient>`);
 		else {
-			const e = linearEnds(g.angle, n.width, n.height);
-			defs.push(`<linearGradient id="${gid}" gradientUnits="userSpaceOnUse" x1="${num(e.x0)}" y1="${num(e.y0)}" x2="${num(e.x1)}" y2="${num(e.y1)}">${stops}</linearGradient>`);
+			const { start, end } = gradientPoints(g, n.width, n.height);
+			defs.push(`<linearGradient id="${gid}" gradientUnits="userSpaceOnUse" x1="${num(start.x)}" y1="${num(start.y)}" x2="${num(end.x)}" y2="${num(end.y)}">${stops}</linearGradient>`);
 		}
 		return `fill="url(#${gid})"${g.opacity < 1 ? ` fill-opacity="${num(g.opacity)}"` : ""}`;
 	};
@@ -242,6 +246,15 @@ export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, image
 		const width = align === "center" ? s.width : s.width * 2;
 		const join = strokeJoin(n, s);
 		const cap = strokeCap(n, s);
+		const sides = sideWeights(n, s);
+		if (sides) {
+			const ring = sideRing(n, s, sides);
+			if (!dash) return `<path d="${ring}" fill-rule="evenodd" ${paintAttr(s.color, s.opacity, "fill")}/>`;
+			const cid = `s${uid++}`;
+			defs.push(`<clipPath id="${cid}"><path d="${ring}" clip-rule="evenodd"/></clipPath>`);
+			const looks = `fill="none" ${paintAttr(s.color, s.opacity, "stroke")} stroke-dasharray="${dash.map(num).join(" ")}"${join !== "miter" ? ` stroke-linejoin="${join}"` : ""}${cap !== "butt" ? ` stroke-linecap="${cap}"` : ""}`;
+			return `<g clip-path="url(#${cid})">${sideLines(n, sides).map((l) => `<path d="${l.d}" ${looks} stroke-width="${num(align === "center" ? l.width : l.width * 2)}"/>`).join("")}</g>`;
+		}
 		const attrs = [
 			'fill="none"',
 			paintAttr(s.color, s.opacity, "stroke"),
