@@ -345,7 +345,7 @@ class Writer {
 		// Lines have no height, so the box grows by the arrowhead's reach.
 		const reach = n.type === "line" ? Math.max(8, sw * 4) : sw / 2;
 		const attrs = [
-			boolean ? `d="${areaPathData(cachedBooleanArea(this.doc, n))}" fill-rule="evenodd"` : `d="${pathData(n)}"`,
+			boolean ? `d="${areaPathData(cachedBooleanArea(this.doc, n))}" fill-rule="evenodd"` : `d="${pathData(n)}"${n.type === "path" && n.evenOdd ? ` fill-rule="evenodd"` : ""}`,
 			`fill="${fillColor}"`,
 			...(stroke
 				? [

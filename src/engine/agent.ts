@@ -1,6 +1,6 @@
 import { withText } from "./text-options";
 import { findDesignSystem, mergeDesignSystem } from "./design-systems";
-import { createInstance } from "./components";
+import { canRemoveComponent, createInstance, detachInstance, instanceRootOf, removeComponent } from "./components";
 import { Doc, makeNode, newId } from "./document";
 import { Editor } from "./editor";
 import { defaultLayout } from "./layout";
@@ -22,6 +22,8 @@ export type AgentOp =
 	| { op: "delete"; id: string }
 	| { op: "move"; id: string; parent: string; index?: number }
 	| { op: "create_component"; id: string }
+	| { op: "detach_instance"; id: string }
+	| { op: "remove_component"; id: string }
 	| { op: "create_instance"; main: string; parent?: string; x?: number; y?: number; ref?: string; props?: AgentProps }
 	| { op: "add_variable"; type: VariableType; name: string; values?: Record<string, string | number>; ref?: string }
 	| { op: "set_variable"; id: string; name?: string; values: Record<string, string | number> }
@@ -55,7 +57,7 @@ export interface AgentResult {
 
 const ALLOWED = new Set([
 	"name", "x", "y", "width", "height", "rotation", "visible", "locked", "opacity", "fills", "strokes", "effects", "cornerRadius",
-	"clipsContent", "lockAspect", "text", "textResize", "sizing", "absolute", "constraints", "bindings", "link", "pointCount", "innerRadius", "lineStart", "lineEnd", "points", "closed", "cornerRadii", "arcStart", "arcSweep", "arcInner", "icon", "iconSet", "iconStroke",
+	"clipsContent", "lockAspect", "text", "textResize", "sizing", "absolute", "constraints", "bindings", "link", "pointCount", "innerRadius", "lineStart", "lineEnd", "points", "closed", "contours", "evenOdd", "cornerRadii", "arcStart", "arcSweep", "arcInner", "icon", "iconSet", "iconStroke",
 	"blendMode", "isMask", "booleanOp", "interaction", "interactions", "protoScroll", "scrollFixed", "flows", "protoBackground",
 ]);
 function checkPoints(value: unknown, at: string): void {
@@ -307,7 +309,7 @@ function applyProps(n: DNode, props: AgentProps, where: string, frameRef: (targe
 				if ((key === "icon" || key === "iconSet") && (typeof value !== "string" || !value.trim())) throw new OpError(`${at}: expected an icon name, such as "heart"`);
 				if (key === "cornerRadii" && value !== null && !(Array.isArray(value) && value.length === 4 && (value as unknown[]).every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0))) throw new OpError(`${at}: expected four radii [top-left, top-right, bottom-right, bottom-left], or null`);
 				if ((key === "lineStart" || key === "lineEnd") && value !== "none" && value !== "arrow") throw new OpError(`${at}: expected "none" or "arrow"`);
-				if ((key === "closed" || key === "isMask") && typeof value !== "boolean") throw new OpError(`${at}: expected true or false`);
+				if ((key === "closed" || key === "evenOdd" || key === "isMask") && typeof value !== "boolean") throw new OpError(`${at}: expected true or false`);
 				if (key === "blendMode" && !BLEND_MODES.includes(value as never)) throw new OpError(`${at}: expected one of ${BLEND_MODES.join(", ")}`);
 				if (key === "booleanOp") {
 					if (value !== null && !["union", "subtract", "intersect", "exclude"].includes(value as string)) throw new OpError(`${at}: expected "union", "subtract", "intersect", "exclude" or null`);
@@ -318,6 +320,14 @@ function applyProps(n: DNode, props: AgentProps, where: string, frameRef: (targe
 					}
 				}
 				if (key === "points") checkPoints(value, at);
+				if (key === "contours") {
+					if (value === null) {
+						delete n.contours;
+						continue;
+					}
+					if (!Array.isArray(value)) throw new OpError(`${at}: expected a list of outlines, each a list of points`);
+					value.forEach((c, i) => checkPoints(c, `${at}[${i}]`));
+				}
 				if (key === "cornerRadii" && value === null) {
 					delete n.cornerRadii;
 					continue;
@@ -456,6 +466,22 @@ export function applyAgentOps(ed: Editor, ops: AgentOp[]): AgentResult {
 					tx.update(n.id, { isComponent: true });
 					break;
 				}
+				case "detach_instance": {
+					const n = node(op.id, where);
+					const root = instanceRootOf(doc, n.id);
+					if (!root) throw new OpError(`${where}: ${n.name} is not an instance`);
+					if (root.id !== n.id) throw new OpError(`${where}: ${n.name} is inside the instance ${root.name} (${root.id}); detach that one`);
+					detachInstance(tx, n.id);
+					break;
+				}
+				case "remove_component": {
+					const n = node(op.id, where);
+					if (!n.isComponent && !n.isComponentSet) throw new OpError(`${where}: ${n.name} is not a component${n.instanceOf ? "; it is an instance, so use detach_instance" : ""}`);
+					if (doc.pageOf(n.id)?.libraryOf) throw new OpError(`${where}: ${n.name} comes from a linked library; change it in the library's design`);
+					if (!canRemoveComponent(doc, n)) throw new OpError(`${where}: ${n.name} is a variant; give the set it is in (${n.parent}) to turn them all into frames, or delete the variant`);
+					removeComponent(tx, n.id);
+					break;
+				}
 				case "create_instance": {
 					const main = node(op.main, where, true);
 					if (!main.isComponent) throw new OpError(`${where}: ${main.name} is not a component`);
@@ -579,7 +605,7 @@ export function summarize(ed: Editor, id: string, depth: number): Record<string,
 		if (n.blendMode && n.blendMode !== "normal") out.blendMode = n.blendMode;
 		if (n.isMask) out.isMask = true;
 		if (n.booleanOp) out.booleanOp = n.booleanOp;
-		if (n.type === "path") Object.assign(out, { points: n.points ?? [], ...(n.closed ? { closed: true } : {}) });
+		if (n.type === "path") Object.assign(out, { points: n.points ?? [], ...(n.closed ? { closed: true } : {}), ...(n.contours?.length ? { contours: n.contours } : {}), ...(n.evenOdd ? { evenOdd: true } : {}) });
 		if (n.type === "icon") Object.assign(out, { icon: n.icon, iconSet: n.iconSet ?? "lucide", ...(n.iconStroke !== undefined ? { iconStroke: n.iconStroke } : {}) });
 		if (n.type === "polygon") Object.assign(out, { pointCount: n.pointCount ?? 3, ...(n.innerRadius ? { innerRadius: n.innerRadius } : {}) });
 		if (n.lineStart === "arrow") out.lineStart = "arrow";

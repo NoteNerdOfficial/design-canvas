@@ -449,6 +449,10 @@ export interface DNode {
 	/** Paths: their points, stretched to the layer's size, and whether the last joins the first. */
 	points?: PathPoint[];
 	closed?: boolean;
+	/** Paths: further closed outlines of the same shape, in the same space as points: its holes, and parts apart from the first. */
+	contours?: PathPoint[][];
+	/** Paths with several outlines: true when every outline flips inside and outside; otherwise only outlines drawn the other way cut holes. */
+	evenOdd?: boolean;
 	/** Icons: the icon's name in its set, such as "heart". Drawn in the first fill's colour. */
 	icon?: string;
 	/** Icons: the set the icon comes from; default lucide. */

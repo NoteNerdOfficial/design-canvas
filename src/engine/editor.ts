@@ -13,12 +13,14 @@ import {
 	rectContainsRect,
 	rectsIntersect,
 	unionRects,
+	boundsOfPoints,
+	rectCorners,
 } from "./geometry";
 import { Guide, Measure } from "./snap";
 import { copyLayer, restoreLayer } from "./history";
 import { canKeepAspect, keepsAspect, scaleKeepingAspect } from "./aspect";
 import { type Axis, gapMoves, gapOf, spacedGroups } from "./gaps";
-import { type ComponentProperty, type PropertyKind, componentOf, createInstance, detachInstance, findVariant, instanceRootOf, isTopInstance, keepOrder, parseVariant, pushOverrides, resetInstance, settleComponents, swapInstance, syncInstance, variantName, variantProperties, variantWord, wouldNest } from "./components";
+import { type ComponentProperty, type PropertyKind, canRemoveComponent, componentOf, createInstance, detachInstance, findVariant, instanceRootOf, isTopInstance, keepOrder, parseVariant, pushOverrides, removeComponent, resetInstance, settleComponents, swapInstance, syncInstance, variantName, variantProperties, variantWord, wouldNest } from "./components";
 import { applyConstraints } from "./constraints";
 import { applyVariables, unbindEdited, collections, defaultCollection, findVariable, resolveVariable, setPath, variableHolder } from "./variables";
 import { type ColorUse, canBind, leadingUses } from "./selection-colors";
@@ -26,6 +28,8 @@ import { ImageSource } from "./images";
 import { ShaderSource } from "./shader";
 import type { SwapDrag } from "./swap";
 import { LayoutSlot, defaultLayout, hasLayout, settleLayout, sizingOf } from "./layout";
+import { LayoutMotion } from "./layout-motion";
+import { isOpenOutline } from "./stroke";
 import { TextMeasurer, fittedTextSize } from "./text";
 import type { PenOverlay } from "./pen";
 
@@ -34,7 +38,7 @@ function normalizeDeg(d: number): number {
 	const v = (((d % 360) + 540) % 360) - 180;
 	return Math.round((v === -180 ? 180 : v) * 100) / 100;
 }
-import { distanceToPolyline, fittedPoints, flattenPath, isArc, pointInArc, pointInPolygon, polygonPoints } from "./shapes";
+import { distanceToPolyline, fittedContours, flattenPath, insideOutlines, isArc, pointInArc, pointInPolygon, polygonPoints } from "./shapes";
 import { BooleanOp, DesignFile, DNode, NodeType, isContainer, VariableCollection, VariableType, PathPoint } from "./types";
 
 export type Tool = "move" | "scale" | "hand" | "frame" | "rect" | "ellipse" | "polygon" | "star" | "line" | "arrow" | "text" | "note" | "pen" | "icon";
@@ -117,6 +121,8 @@ interface ClipboardData {
 	version: 1;
 	roots: string[];
 	nodes: Record<string, DNode>;
+	/** For roots that were in a frame: where they were in it, so they go to the same place in another. */
+	inFrame?: Record<string, Matrix>;
 }
 
 export interface DocChangeInfo {
@@ -265,8 +271,8 @@ export class Editor {
 	private placed = new Set<string>();
 	/** Space held open in an auto-layout frame for the layers being dragged. */
 	slot: LayoutSlot | null = null;
-	/** Where a drag will land inside an auto-layout frame, drawn as a line. */
-	dropLine: { x1: number; y1: number; x2: number; y2: number } | null = null;
+	/** Eases layers into place as auto layout moves them during a drag. */
+	readonly motion = new LayoutMotion();
 	/** Decoded vault images, provided by the host. */
 	images: ImageSource | null = null;
 	/** Programs of .glsl shader files, provided by the host. */
@@ -362,9 +368,8 @@ export class Editor {
 		const tx = this.gesture;
 		if (!tx) return null;
 		this.gesture = null;
-		if (this.floating.size || this.dropLine || this.slot) {
+		if (this.floating.size || this.slot) {
 			this.floating = new Set();
-			this.dropLine = null;
 			this.slot = null;
 			this.settle(tx);
 		}
@@ -384,7 +389,7 @@ export class Editor {
 		if (!tx) return;
 		this.gesture = null;
 		this.floating = new Set();
-		this.dropLine = null;
+		this.motion.clear();
 		this.slot = null;
 		tx.rollback();
 		this.selection = this.gestureSelection.filter((id) => this.doc.nodes.has(id));
@@ -864,10 +869,11 @@ export class Editor {
 			case "polygon":
 				return pointInPolygon(local, polygonPoints(n));
 			case "path": {
-				const pts = flattenPath(fittedPoints(n), !!n.closed);
+				const outlines = fittedContours(n).map((c, i) => flattenPath(c, i > 0 || !!n.closed));
 				const filled = n.closed || n.fills.some((f) => f.visible);
-				if (filled && pts.length > 2 && pointInPolygon(local, pts)) return true;
-				return distanceToPolyline(local, pts) <= Math.max(t, (n.strokes[0]?.width ?? 1) / 2 + t);
+				if (filled && outlines[0].length > 2 && insideOutlines(local, outlines, !!n.evenOdd)) return true;
+				const reach = Math.max(t, (n.strokes[0]?.width ?? 1) / 2 + t);
+				return outlines.some((pts) => distanceToPolyline(local, pts) <= reach);
 			}
 			case "group":
 			case "page":
@@ -1594,6 +1600,46 @@ export class Editor {
 		});
 	}
 
+	/**
+	 * Gives the selected layers one colour: the top fill, or the stroke of
+	 * lines and of shapes with only a stroke. A group's layers each take it.
+	 * Pictures keep their own colours. Returns how many layers changed.
+	 */
+	paintSelection(color: string): number {
+		const paths = new Map<string, string>();
+		const visit = (id: string) => {
+			const n = this.doc.get(id);
+			if (!n || n.locked || n.type === "page") return;
+			if (n.type === "group" && !n.booleanOp) return n.children.forEach(visit);
+			const top = n.fills.reduce((at, f, i) => (f.visible ? i : at), -1);
+			const stroke = n.strokes.findIndex((s) => s.visible);
+			if (isOpenOutline(n) || (top < 0 && stroke >= 0 && n.type !== "text" && n.type !== "icon")) paths.set(id, `strokes.${Math.max(0, stroke)}.color`);
+			else if (n.fills[top]?.type !== "image") paths.set(id, `fills.${top < 0 ? n.fills.length : top}.color`);
+		};
+		this.topSelection().forEach(visit);
+		if (!paths.size) return 0;
+		this.transact("Pick colour", (tx) => {
+			for (const [id, path] of paths) {
+				const [kind, at] = path.split(".");
+				const i = Number(at);
+				tx.mutate(id, (n) => {
+					if (kind === "strokes") n.strokes[i] = n.strokes[i] ? { ...n.strokes[i], color } : { color, opacity: 1, width: 1, visible: true };
+					else {
+						const was = n.fills[i];
+						n.fills[i] = was?.type === "solid" ? { ...was, color } : { type: "solid", color, opacity: was?.opacity ?? 1, visible: true };
+					}
+					if (n.bindings) {
+						const { [path]: _, ...rest } = n.bindings;
+						if (Object.keys(rest).length) n.bindings = rest;
+						else delete n.bindings;
+					}
+				});
+				this.markEdited(id);
+			}
+		});
+		return paths.size;
+	}
+
 	/** Gives colours in the selection another colour, or a variable to follow; a null variable keeps the colour and lets go. */
 	recolor(uses: ColorUse[], to: { color: string } | { variable: string | null }, key?: string): void {
 		const list = leadingUses(this.doc, uses);
@@ -1691,6 +1737,13 @@ export class Editor {
 		const roots = this.selection.map((id) => this.doc.get(id)).filter((n): n is DNode => !!n?.instanceOf);
 		if (!roots.length) return;
 		this.transact("Detach instance", (tx) => roots.forEach((r) => detachInstance(tx, r.id)));
+	}
+
+	/** Turns the selected main components and sets back into plain frames, and their instances into plain layers. Returns how many instances. */
+	removeComponents(): number {
+		const list = this.selectedNodes().filter((n) => canRemoveComponent(this.doc, n));
+		if (!list.length) return 0;
+		return this.transact("Remove component", (tx) => list.reduce((sum, n) => sum + removeComponent(tx, n.id), 0));
 	}
 
 	resetSelection(): void {
@@ -2419,17 +2472,17 @@ export class Editor {
 		const n = this.doc.must(id);
 		const W = n.width;
 		switch (n.type) {
-			case "path":
-				tx.update(id, {
-					// Points are refitted to the box when drawn, so negating x is enough.
-					points: (n.points ?? []).map((p) => {
-						const q: PathPoint = { x: -p.x, y: p.y };
-						if (p.in) q.in = { x: -p.in.x, y: p.in.y };
-						if (p.out) q.out = { x: -p.out.x, y: p.out.y };
-						return q;
-					}),
-				});
+			case "path": {
+				// Points are refitted to the box when drawn, so negating x is enough.
+				const mirror = (p: PathPoint) => {
+					const q: PathPoint = { x: -p.x, y: p.y };
+					if (p.in) q.in = { x: -p.in.x, y: p.in.y };
+					if (p.out) q.out = { x: -p.out.x, y: p.out.y };
+					return q;
+				};
+				tx.update(id, { points: (n.points ?? []).map(mirror), ...(n.contours ? { contours: n.contours.map((c) => c.map(mirror)) } : {}) });
 				break;
+			}
 			case "line":
 				tx.update(id, { lineStart: n.lineEnd, lineEnd: n.lineStart });
 				break;
@@ -2504,8 +2557,11 @@ export class Editor {
 		const ids = this.inPaintOrder(this.topSelection());
 		if (!ids.length) return null;
 		const nodes: Record<string, DNode> = {};
+		const inFrame: Record<string, Matrix> = {};
 		for (const id of ids) {
 			const root = clone(this.doc.must(id));
+			const frame = this.doc.ancestors(id).find((a) => a.type === "frame");
+			if (frame) inFrame[id] = multiply(invert(this.doc.worldMatrix(frame.id)), this.doc.worldMatrix(id));
 			// Store roots in world space so they paste where they were.
 			const w = this.doc.worldMatrix(id);
 			root.x = w[4];
@@ -2515,7 +2571,7 @@ export class Editor {
 			nodes[id] = root;
 			for (const d of this.doc.descendants(id)) nodes[d.id] = clone(d);
 		}
-		const data: ClipboardData = { type: CLIP_MARKER, version: 1, roots: ids, nodes };
+		const data: ClipboardData = { type: CLIP_MARKER, version: 1, roots: ids, nodes, inFrame };
 		return JSON.stringify(data);
 	}
 
@@ -2523,7 +2579,25 @@ export class Editor {
 		return text.startsWith(`{"type":"${CLIP_MARKER}"`);
 	}
 
-	/** Pastes copied layers into the selected frame, or the page. */
+	/** The frame a paste goes into: the selected one, or the one the selected layer is in. Null is the page. */
+	private pasteFrame(roots: string[]): DNode | null {
+		if (this.selection.length === 0) return null;
+		const parents = new Set(this.selection.map((id) => this.doc.get(id)?.parent));
+		const only = this.selection.length === 1 ? this.doc.get(this.selection[0]) : null;
+		// With the copied layers still selected, their copies go beside them rather than inside.
+		let at = only?.type === "frame" && !roots.includes(only.id) ? only : parents.size === 1 ? this.doc.get([...parents][0]) : undefined;
+		// What is in an instance comes from its component, so nothing can be added there.
+		const inst = at ? instanceRootOf(this.doc, at.id) : null;
+		if (inst) at = this.doc.get(inst.parent);
+		while (at && at.type !== "frame") at = this.doc.get(at.parent);
+		return at ?? null;
+	}
+
+	/**
+	 * Pastes copied layers into the selected frame, or the page. Layers that
+	 * were in a frame take the same place in the new one; if that is outside
+	 * it, they go to its middle together, arranged as they were.
+	 */
 	paste(text: string): void {
 		let data: ClipboardData;
 		try {
@@ -2532,26 +2606,31 @@ export class Editor {
 			return;
 		}
 		if (data.type !== CLIP_MARKER) return;
-		const target = this.selectedNodes().find((n) => n.type === "frame" && this.selection.length === 1);
+		const target = this.pasteFrame(data.roots);
 		const parentId = target?.id ?? this.page.id;
 		this.transact("Paste", (tx) => {
 			const pm = this.doc.worldMatrix(parentId);
 			const out: string[] = [];
-			for (const rootId of data.roots) {
+			const placed = data.roots.filter((id) => data.nodes[id]).map((id) => {
+				const n = data.nodes[id];
+				const world: Matrix = multiply([1, 0, 0, 1, n.x, n.y], rotationMatrix(n.rotation));
+				const local = (target && data.inFrame?.[id]) || multiply(invert(pm), world);
+				const box = boundsOfPoints(rectCorners({ x: 0, y: 0, width: n.width, height: n.height }).map((p) => apply(local, p)));
+				return { id, local, box, kept: !!(target && data.inFrame?.[id]) };
+			});
+			const all = unionRects(placed.map((p) => p.box));
+			let shift = { x: 0, y: 0 };
+			if (target && all) {
+				const inside = { x: 0, y: 0, width: target.width, height: target.height };
+				const fine = placed.every((p) => p.kept) ? rectsIntersect(inside, all) : rectContainsRect(inside, all);
+				if (!fine) shift = { x: (target.width - all.width) / 2 - all.x, y: (target.height - all.height) / 2 - all.y };
+			}
+			for (const { id: rootId, local } of placed) {
 				const nodes = this.cloneTree(rootId, (id) => data.nodes[id]);
 				if (!nodes.length) continue;
 				const root = nodes[0];
-				const world: Matrix = multiply([1, 0, 0, 1, root.x, root.y], rotationMatrix(root.rotation));
-				let local = multiply(invert(pm), world);
-				if (target) {
-					// Paste into the frame at the same place relative to it if it fits, or else at its centre.
-					const b = { x: local[4], y: local[5], width: root.width, height: root.height };
-					if (!rectContainsRect({ x: 0, y: 0, width: target.width, height: target.height }, b)) {
-						local = [local[0], local[1], local[2], local[3], (target.width - root.width) / 2, (target.height - root.height) / 2];
-					}
-				}
-				root.x = local[4];
-				root.y = local[5];
+				root.x = local[4] + shift.x;
+				root.y = local[5] + shift.y;
 				root.rotation = Math.round(((Math.atan2(local[1], local[0]) * 180) / Math.PI) * 100) / 100;
 				const inserted = this.insertTree(tx, nodes, parentId);
 				this.nameCopy(tx, inserted.id);

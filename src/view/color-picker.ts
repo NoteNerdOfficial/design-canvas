@@ -1,4 +1,4 @@
-import { setIcon, setTooltip } from "obsidian";
+import { Notice, setIcon, setTooltip } from "obsidian";
 import { Hsv, hexToHsv, hsvToHex } from "../engine/color";
 import { parseHex } from "./fields";
 import { Floater } from "./floater";
@@ -16,6 +16,24 @@ export interface ColorPickerOptions {
 
 interface EyeDropperApi {
 	open(): Promise<{ sRGBHex: string }>;
+}
+
+const dropper = () => (window as unknown as { EyeDropper?: new () => EyeDropperApi }).EyeDropper;
+
+/** Whether this device can pick a colour from the screen. */
+export const canPickFromScreen = (): boolean => !!dropper();
+
+/** Lets you click a colour anywhere on the screen; null when you press Escape instead. */
+export async function pickFromScreen(): Promise<string | null> {
+	const Dropper = dropper();
+	if (!Dropper) return null;
+	try {
+		return parseHex((await new Dropper().open()).sRGBHex);
+	} catch (e) {
+		// Escape is a choice; anything else would look like a key or button that does nothing.
+		if (!(e instanceof Error) || e.name !== "AbortError") new Notice("The colour picker couldn't open. Click the canvas and try again.");
+		return null;
+	}
 }
 
 /** Drags a thumb over a track and reports where it is, 0–1 on each axis. */
@@ -79,19 +97,12 @@ export function colorPicker(parent: HTMLElement, o: ColorPickerOptions): { el: H
 	}
 
 	const row = el.createDiv({ cls: "dc-cp-row" });
-	const Dropper = (window as unknown as { EyeDropper?: new () => EyeDropperApi }).EyeDropper;
-	if (Dropper) {
+	if (canPickFromScreen()) {
 		const pick = row.createEl("button", { cls: "dc-cp-dropper clickable-icon", attr: { "aria-label": "Pick a colour from the screen" } });
 		setIcon(pick, "pipette");
 		setTooltip(pick, "Pick a colour from the screen");
 		pick.addEventListener("click", () => {
-			void new Dropper()
-				.open()
-				.then((r) => {
-					const hex = parseHex(r.sRGBHex);
-					if (hex) commit(hexToHsv(hex), false);
-				})
-				.catch(() => undefined);
+			void pickFromScreen().then((hex) => hex && commit(hexToHsv(hex), false));
 		});
 	}
 	const hexWrap = row.createDiv({ cls: "dc-cp-hex" });

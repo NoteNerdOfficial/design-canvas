@@ -28,6 +28,19 @@ function setup(mode: EditorMode = "design") {
 }
 
 describe("modes", () => {
+	it("picks a colour for the selection with control and I, only where layers can change", () => {
+		const pickColor = vi.fn();
+		const design = setup("design");
+		Object.assign(design.host, { pickColor });
+		expect(design.press("i", "KeyI", { ctrlKey: true })).toBe(true);
+		expect(pickColor).toHaveBeenCalledTimes(1);
+		expect(design.ed.tool).toBe("move");
+		const review = setup("agent");
+		Object.assign(review.host, { pickColor });
+		review.press("i", "KeyI", { ctrlKey: true });
+		expect(pickColor).toHaveBeenCalledTimes(1);
+	});
+
 	it("switches mode with option and a digit, in every mode", () => {
 		for (const mode of ["design", "prototype", "agent", "inspect"] as const) {
 			const { host, press } = setup(mode);

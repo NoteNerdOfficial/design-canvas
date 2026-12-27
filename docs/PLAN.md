@@ -116,6 +116,10 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Inspect for developers: read-only facts with tokens, own CSS, hover distances
 - [x] Image crop, paste to replace, page map
 - [x] Copy and paste properties (⌥⌘C, ⌥⌘V), to any number of layers
+- [x] Paste into another frame at the same place; a colour picked from the screen for the selection (⌃I)
+- [x] Auto layout drags: neighbours glide, a stable place to land, dragged layers above the rest
+- [x] SVG import: holes as path contours, lines from filled outlines, a report, and files in a folder for each design
+- [x] Remove component, for people and agents; detach instance for agents
 - [x] Going back after a jump (⌥⌘←): page, view and selection
 - [x] Instances: swap, push changes to the main component, select all
 - [x] Component properties: words, whether a layer shows, and which component an instance inside is
@@ -126,6 +130,7 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Visual history and compare
 - [x] Review: agents, people and all in one list, one comment tool, pins that say whose turn it is, hand a comment to an agent
 - [x] Agents' answers: Markdown kept and shown, in full in the Review list, previewed at the pin or in a notice; replies choose which session they go to
+- [x] New agents join the design's open Terminus group as a tab, or a group picked in the menu, with the model in the same menu
 - [x] Typography: font list with custom fonts kept in the vault, type settings (basics, a font's own features, variable axes), text options in SVG and CSS; type previews in Assets
 - [x] Modes: edit rules per mode, remembered panels, one Review list, Dev with tokens, code and export, prototype checks
 

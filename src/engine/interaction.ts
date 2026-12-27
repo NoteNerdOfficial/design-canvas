@@ -4,7 +4,7 @@ import { makeNode } from "./document";
 import { Editor, Tool, selects, toolLayerType } from "./editor";
 import { Matrix, Point, Rect, apply, applyVector, invert, matrixRotation, rectFromPoints, unionRects } from "./geometry";
 import { Handle, Renderer, selectionBox, selectionHandles } from "./render";
-import { dropTarget, hasLayout, sizingOf } from "./layout";
+import { LayoutFrame, dropTarget, hasLayout, layoutRoot, shiftTarget, sizingOf } from "./layout";
 import { Edge, measureBetween, snapRect } from "./snap";
 import { inside, swapHandleAt } from "./swap";
 import { overVariantButton } from "./variant-button";
@@ -12,6 +12,7 @@ import { PenController } from "./pen";
 import { CropController, imageFillOf } from "./crop";
 import { ProtoEditor } from "./proto-edit";
 import { TextEditOverlay } from "./text-edit";
+import { instanceRootOf } from "./components";
 import { DNode, NodeType, TextResize } from "./types";
 import { descendants, scaledStyle } from "./scale";
 
@@ -42,6 +43,8 @@ type Drag =
 			wasSelected: boolean;
 			/** Auto-layout frame and child index the layers will drop into. */
 			layoutDrop: { frame: string; index: number } | null;
+			/** The auto-layout frame the drag began in and the layers' place there, until they first leave it. */
+			home?: { frame: string; index: number } | null;
 	  }
 	| {
 			kind: "resize";
@@ -591,26 +594,35 @@ export class Interaction {
 				ed.emit("selection");
 			}
 			d.targets = this.snapTargets(d.ids);
-			// Layers leave any auto-layout flow while dragged, so siblings close up.
+			// Layers leave any auto-layout flow while dragged; a place is kept open where they would land.
 			ed.floating = new Set(d.ids);
-		}
-		const over = ed.frameAt(world, new Set(d.ids));
-		if (hasLayout(over) && !e.metaKey) {
-			const drop = dropTarget(ed.doc, over, world, ed.floating);
-			d.layoutDrop = { frame: over.id, index: drop.index };
-			ed.dropLine = drop.line;
-			ed.slot = { frame: over.id, index: drop.flowIndex, w: d.bounds.width, h: d.bounds.height };
-		} else {
-			d.layoutDrop = null;
-			ed.dropLine = null;
-			ed.slot = null;
+			d.home = this.homeOf(d.ids);
 		}
 		const delta = { x: world.x - d.start.x, y: world.y - d.start.y };
 		if (e.shiftKey) {
 			if (Math.abs(delta.x) > Math.abs(delta.y)) delta.y = 0;
 			else delta.x = 0;
 		}
-		if (ed.snapStep) {
+		const held = { ...d.bounds, x: d.bounds.x + delta.x, y: d.bounds.y + delta.y };
+		const over = this.dropFrame(d, world, held);
+		const was = ed.slot;
+		if (hasLayout(over) && !e.metaKey) {
+			const from = was?.frame === over.id ? was.index : d.home?.frame === over.id ? d.home.index : null;
+			const drop = from === null ? dropTarget(ed.doc, over, world, ed.floating) : shiftTarget(ed.doc, over, held, ed.floating, from);
+			d.layoutDrop = { frame: over.id, index: drop.index };
+			if (!was || was.frame !== over.id || was.index !== drop.flowIndex) ed.slot = { frame: over.id, index: drop.flowIndex, w: d.bounds.width, h: d.bounds.height };
+		} else {
+			d.layoutDrop = null;
+			ed.slot = null;
+		}
+		// Its first place is only a start: coming back later, it goes where it is brought in.
+		if (d.home && d.home.frame !== over?.id) d.home = null;
+		// Leaving a flow, or on the way into another frame, layers are drawn above what they pass over.
+		const parents = d.ids.map((id) => ed.doc.get(ed.doc.must(id).parent));
+		const out = parents.some((p) => p?.type !== "group" && (p?.type === "page" ? !!over : p?.id !== over?.id));
+		ed.motion.lift(d.layoutDrop || out ? d.ids : []);
+		// Auto layout decides where layers land, so they follow the pointer freely until then.
+		if (ed.snapStep && !d.layoutDrop) {
 			delta.x = ed.snapValue(d.bounds.x + delta.x) - d.bounds.x;
 			delta.y = ed.snapValue(d.bounds.y + delta.y) - d.bounds.y;
 		}
@@ -620,7 +632,69 @@ export class Interaction {
 		delta.y += snap.dy;
 		ed.guides = snap.guides;
 		ed.measures = snap.measures;
-		ed.transact("Move", (t) => ed.moveBy(t, d.ids, delta, d.starts));
+		const move = () => ed.transact("Move", (t) => ed.moveBy(t, d.ids, delta, d.starts));
+		if (was === ed.slot) move();
+		else this.withGlide([was?.frame, ed.slot?.frame, ...parents.map((p) => p?.id)], move);
+	}
+
+	/** The auto-layout frame the dragged layers flow in, and their place among the rest; null when they don't share one. */
+	private homeOf(ids: string[]): { frame: string; index: number } | null {
+		const { doc } = this.editor;
+		const first = doc.must(ids[0]);
+		const frame = doc.get(first.parent);
+		if (!hasLayout(frame) || ids.some((id) => doc.must(id).parent !== frame.id || doc.must(id).absolute)) return null;
+		const flow = frame.children.filter((id) => ids.includes(id) || (doc.must(id).visible && !doc.must(id).absolute));
+		return { frame: frame.id, index: Math.max(0, flow.findIndex((id) => ids.includes(id))) };
+	}
+
+	/**
+	 * The frame dragged layers would land in. Among the layers of an auto
+	 * layout, a neighbouring frame takes them in only when they fit inside it
+	 * and are held over its middle; otherwise they are being put in another
+	 * order. Instances take their layers from their component, so nothing
+	 * lands in one.
+	 */
+	private dropFrame(d: Extract<Drag, { kind: "move" }>, world: Point, held: Rect): DNode | null {
+		const { doc } = this.editor;
+		let over = this.editor.frameAt(world, new Set(d.ids));
+		const inst = over ? instanceRootOf(doc, over.id) : null;
+		if (inst) {
+			over = doc.get(inst.parent) ?? null;
+			while (over && over.type === "group") over = doc.get(over.parent) ?? null;
+			if (over?.type !== "frame") over = null;
+		}
+		const home = doc.get(this.editor.slot?.frame ?? d.home?.frame);
+		if (!over || !hasLayout(home) || over.id === home.id || !doc.isAncestor(home.id, over.id)) return over;
+		const beside = [over, ...doc.ancestors(over.id)].find((n) => n.parent === home.id);
+		if (!beside) return over;
+		const b = doc.worldBounds(beside.id);
+		const fits = held.width < b.width * 0.95 && held.height < b.height * 0.95;
+		const along = home.layout.direction === "horizontal" ? (world.x - b.x) / b.width : (world.y - b.y) / b.height;
+		return fits && along > 0.25 && along < 0.75 ? over : (home);
+	}
+
+	/** Runs an edit, then eases what auto layout moved in these frames from where it was drawn to its new place. */
+	private withGlide(frames: (string | undefined)[], edit: () => void): void {
+		const { doc, motion } = this.editor;
+		const roots = new Set(frames.map((f) => (f ? layoutRoot(doc, f)?.id : undefined)).filter((r): r is string => !!r));
+		const before = motion.places(doc, [...roots].flatMap((r) => doc.descendants(r).map((n) => n.id)));
+		edit();
+		motion.follow(doc, before);
+	}
+
+	/** Runs the edit that drops dragged layers, easing them from where they were held into the place they get. */
+	private landing(ids: string[], drop: string | null, edit: () => void): void {
+		const { doc, motion } = this.editor;
+		const held = ids.filter((id) => doc.get(id)).map((id) => ({ id, m: doc.worldMatrix(id) }));
+		this.withGlide([this.editor.slot?.frame, drop ?? undefined, ...ids.map((id) => doc.get(id)?.parent ?? undefined)], edit);
+		for (const { id, m } of held) {
+			const n = doc.get(id);
+			if (!n?.parent) continue;
+			const from = doc.toLocal(n.parent, { x: m[4], y: m[5] });
+			motion.glide(id, { x: from.x - n.x, y: from.y - n.y });
+		}
+		motion.land();
+		this.editor.emit("overlay");
 	}
 
 	private dragResize(d: Extract<Drag, { kind: "resize" }>, world: Point, e: PointerEvent): void {
@@ -910,43 +984,46 @@ export class Interaction {
 			case "move":
 				if (d.active && d.layoutDrop) {
 					const drop = d.layoutDrop;
-					ed.transact("Move", (tx) => {
-						const oldParents = d.ids.map((id) => ed.doc.must(id).parent as string);
-						// Keep the dragged layers in their on-screen order.
-						const frame = ed.doc.must(drop.frame);
-						const horizontal = frame.layout?.direction === "horizontal";
-						const ordered = [...d.ids].sort((a, b) => {
-							const ba = ed.doc.worldBounds(a);
-							const bb = ed.doc.worldBounds(b);
-							return horizontal ? ba.x - bb.x : ba.y - bb.y;
-						});
-						let index = drop.index;
-						for (const id of ordered) {
-							if (id === drop.frame || ed.doc.isAncestor(id, drop.frame)) continue;
-							tx.reparent(id, drop.frame, index);
-							index = ed.doc.must(drop.frame).children.indexOf(id) + 1;
-						}
-						ed.refitGroups(tx, oldParents);
-					});
-					ed.commit();
-				} else if (d.active) {
-					ed.transact("Move", (tx) => {
-						const exclude = new Set(d.ids);
-						const drop = ed.frameAt(world, exclude);
-						const oldParents: string[] = [];
-						for (const id of d.ids) {
-							const n = ed.doc.must(id);
-							const parent = ed.doc.must(n.parent as string);
-							if (parent.type === "group") continue;
-							const target = drop?.id ?? ed.pageId;
-							if (target !== n.parent && !ed.doc.isAncestor(id, target)) {
-								oldParents.push(n.parent as string);
-								tx.reparent(id, target);
+					this.landing(d.ids, drop.frame, () => {
+						ed.transact("Move", (tx) => {
+							const oldParents = d.ids.map((id) => ed.doc.must(id).parent as string);
+							// Keep the dragged layers in their on-screen order.
+							const frame = ed.doc.must(drop.frame);
+							const horizontal = frame.layout?.direction === "horizontal";
+							const ordered = [...d.ids].sort((a, b) => {
+								const ba = ed.doc.worldBounds(a);
+								const bb = ed.doc.worldBounds(b);
+								return horizontal ? ba.x - bb.x : ba.y - bb.y;
+							});
+							let index = drop.index;
+							for (const id of ordered) {
+								if (id === drop.frame || ed.doc.isAncestor(id, drop.frame)) continue;
+								tx.reparent(id, drop.frame, index);
+								index = ed.doc.must(drop.frame).children.indexOf(id) + 1;
 							}
-						}
-						ed.refitGroups(tx, [...d.ids, ...oldParents]);
+							ed.refitGroups(tx, oldParents);
+						});
+						ed.commit();
 					});
-					ed.commit();
+				} else if (d.active) {
+					const drop = this.dropFrame(d, world, unionRects(d.ids.map((id) => ed.doc.worldBounds(id))) as Rect);
+					this.landing(d.ids, null, () => {
+						ed.transact("Move", (tx) => {
+							const oldParents: string[] = [];
+							for (const id of d.ids) {
+								const n = ed.doc.must(id);
+								const parent = ed.doc.must(n.parent as string);
+								if (parent.type === "group") continue;
+								const target = drop?.id ?? ed.pageId;
+								if (target !== n.parent && !ed.doc.isAncestor(id, target)) {
+									oldParents.push(n.parent as string);
+									tx.reparent(id, target);
+								}
+							}
+							ed.refitGroups(tx, [...d.ids, ...oldParents]);
+						});
+						ed.commit();
+					});
 				} else if (d.clickTarget && d.wasSelected && (ed.selection.length > 1 || d.insideSelection) && !e.shiftKey) {
 					ed.select([d.clickTarget]);
 				}
@@ -1003,6 +1080,7 @@ export class Interaction {
 	/** Forgets a drag in progress without undoing it, so undo can take its change back as one step. */
 	releaseDrag(): void {
 		if (!this.drag) return;
+		this.editor.motion.clear();
 		this.drag = null;
 		this.editor.activeDrag = null;
 		this.editor.swapDrag = null;

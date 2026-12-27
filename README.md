@@ -32,6 +32,7 @@ Stack a frame's children in a row, a column or a grid, and they stay in place as
 ![Auto layout samples: a stack of three items, a row and a grid of coloured squares, and a fixed child beside one that fills the space left](docs/media/layout.png)
 
 - Auto layout with direction, gap, padding, alignment, and hug, fill or fixed sizing
+- Drag to reorder: the others glide aside, and a layer trades places with its neighbour once its edge passes the neighbour's middle. A frame beside it takes it in when it fits there and you hold it over the middle
 - Grid layout in rows of equal columns
 - Resizing constraints for layers in ordinary frames
 
@@ -47,6 +48,7 @@ Build a part once and reuse it: edit the main component and every instance follo
 - **Instance swap**: let each instance choose the component in one spot, such as a button's icon, from a list with pictures of your own and your libraries' components
 - **Component configuration**: describe what a component is for, in Markdown, and link its documentation, a note or a web page. Both show on every instance
 - **Swap** an instance for another component and keep your changes, **push** an instance's changes to its main component, or **select all instances** of a component (right-click, or the ⋯ menu in the panel on the right)
+- **Detach instance** (`⌥ ⌘ B`) turns an instance into plain layers, and **Remove component** turns a main component, or a set with its variants, back into a frame. Its instances keep their look as plain layers. Agents can do both
 - **Back**: after going to a main component, a search result or a comment, one click (or `⌥ ⌘ ←`) returns you to the page, view and selection you left
 - Variables and tokens with light and dark modes, and dozens of starter design systems. Assets shows one set at a time, colours as swatches and numbers as values, in the mode your selection sees; the ones it uses are outlined
 - **Lock aspect ratio**: the link icon beside W and H keeps a layer's proportions, whether you type a size or drag a handle
@@ -63,6 +65,8 @@ Build a part once and reuse it: edit the main component and every instance follo
 - Solid, linear, radial and angular gradient, image and shader fills, edited in one floating panel. Images can fill, fit or repeat as tiles
 - A colour picker with an eyedropper and the colours the design already uses
 - Strokes inside, centred on or outside the outline, with joins, ends and solid, dashed or custom dash patterns
+- **Paste into another frame** puts layers where they were in the first: select the frame and paste. If they would land outside it, they go to its middle, arranged as they were
+- **Pick a colour** (⌃I): click anywhere on the screen to give the selected layers that colour
 - **Paste to replace** (⇧⌘R) swaps the selected layers for the one you copied, in the same place
 - **Copy and paste properties** (⌥⌘C, ⌥⌘V) gives one layer's fills, strokes, corners, effects, opacity and text style to every layer you select, tokens and shared styles included. Size, position and words stay as they are
 - A page map (⇧M, or from the zoom menu) to see the whole page and jump around it
@@ -209,7 +213,7 @@ The page's images and icons are saved in a folder for each site, such as `Captur
 
 Design Canvas doesn't open other apps' own file formats, but most design apps can copy or export a frame as SVG.
 
-- **Paste an SVG** onto the canvas, or run the command **Import SVG as layers** for an SVG file in your vault. Shapes, paths and text come in as editable layers, and the import rebuilds what it can of the structure: backgrounds become frames that hold their contents, layers stacked with equal gaps get auto layout, and icons drawn more than once become one component with instances.
+- **Paste an SVG** onto the canvas, or run the command **Import SVG as layers** for an SVG file in your vault. Shapes, paths and text come in as editable layers, and the import rebuilds what it can of the structure: backgrounds become frames that hold their contents, layers stacked with equal gaps get auto layout, and icons drawn more than once become one component with instances. Shapes with holes stay one editable path, and a filled outline that is really a line becomes a line again. A short report says how many pictures came in as images and how many shapes look like text turned into outlines. Pictures are saved in `assets/<design>` beside the design, as are images you paste or drop; **Where to save imported files** in the settings changes that.
 - **Ask an agent** when the other app has its own agent tools connected. The agent reads the design there, then rebuilds it here with auto layout, components and variables, following the built-in guide for bringing in designs.
 - **Place a PNG** as an image to trace over when neither is available.
 
@@ -284,9 +288,11 @@ With the [Terminus](https://community.obsidian.md/plugins/terminus) plugin, a no
 - **Variations:** copies of the frame go beside it, one per agent, and each agent takes its own direction: refine, bolder, new layout, simpler, playful, denser, or its own call.
 - **Split the work:** each selected frame goes to its own agent, which keeps it consistent with the others through the design's tokens, components and text styles.
 - **One brief** for all of them, and up to six agents.
-- **A model** for all of them: Claude Code's default, or Fable, Opus, Sonnet or Haiku. The dialog remembers your choice.
+- **A model and a place**, in the menu under the brief: Claude Code's default, or Fable, Opus, Sonnet or Haiku, which the dialog remembers, in a new Terminus group or as tabs in one that is open already.
 
-The agents start as Claude Code sessions in a new Terminus group. Each gets a colour, its own character on the canvas and its own connection, and can change only its own frames. Design tools run without asking; anything else waits for you in the Terminus agent inbox. Click an agent's character to show its terminal.
+The agents start as Claude Code sessions in Terminus. Each gets a colour, its own character on the canvas and its own connection, and can change only its own frames. Design tools run without asking; anything else waits for you in the Terminus agent inbox. Click an agent's character to show its terminal.
+
+**Requests join the design's group.** An agent started from a request or from **Build in your codebase** opens as a tab in the Terminus group about that design, when one is open, and in a new group otherwise. The menu on the send button picks another group or a new one, remembered for that design, and the model. This needs a Terminus that can add to an open group; with an older one, each agent opens in a group of its own.
 
 ![Three agents working on copies of a sign-up form at once, each with its own coloured character: one refines it, one makes it bolder and dark, one centres it on a soft lilac card](docs/media/terminus-agents.gif)
 
@@ -305,6 +311,7 @@ The agents start as Claude Code sessions in a new Terminus group. Each gets a co
 | Design mode | `⌥ 1` | Review mode | `⌥ 2` | Show all links | `⇧ P` |
 | Copy properties | `⌥ ⌘ C` | Paste properties | `⌥ ⌘ V` | Go back | `⌥ ⌘ ←` |
 | Prototype mode | `⌥ 3` | Dev mode | `⌥ 4` | Show or hide pins | `⇧ C` |
+| Icon | `I` | Pick a colour | `⌃ I` | | |
 
 With nothing selected, the properties panel lists every shortcut.
 

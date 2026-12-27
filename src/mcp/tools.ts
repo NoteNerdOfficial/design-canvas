@@ -13,11 +13,12 @@ import { contextForAgent, readNotePart, topFrameOf } from "../notes-context";
 import { decisionTemplates, makeDecision } from "../view/notes-panel";
 import { clip } from "../engine/note-text";
 import { makeComment, readComment, replyToComment, setResolved } from "../comments";
+import { describeImport } from "../engine/svg-import";
 import { layoutHints } from "../engine/layout-hints";
 
 export const AGENT_GUIDE = `Design Canvas keeps designs in .design files in the user's Obsidian vault. Each design is a tree of layers on a page.
 
-Layers: frame (a box that holds layers and can use auto layout), group, rect, ellipse, polygon (pointCount corners; innerRadius from 0 to 1 makes a star), line (lineStart and lineEnd "none" or "arrow"), path (points: [{"x":0,"y":0,"in":{"x":-10,"y":0},"out":{"x":10,"y":0}}, ...] where in and out are optional curve handles as offsets from the point, and closed true or false; the points are stretched to the layer's width and height, so draw them at any scale), text, icon (icon: a Lucide name such as "heart", "search" or "chevron-right"; drawn in its fill colour; iconStroke sets the stroke weight, 2 by default; use icons rather than drawing symbols with paths). Positions (x, y) are relative to the parent layer; sizes are width and height in pixels.
+Layers: frame (a box that holds layers and can use auto layout), group, rect, ellipse, polygon (pointCount corners; innerRadius from 0 to 1 makes a star), line (lineStart and lineEnd "none" or "arrow"), path (points: [{"x":0,"y":0,"in":{"x":-10,"y":0},"out":{"x":10,"y":0}}, ...] where in and out are optional curve handles as offsets from the point, and closed true or false; contours: [[points], ...] adds further closed outlines, such as the hole in an "O", and evenOdd true makes every nested outline a hole whichever way it is drawn; the points are stretched to the layer's width and height, so draw them at any scale), text, icon (icon: a Lucide name such as "heart", "search" or "chevron-right"; drawn in its fill colour; iconStroke sets the stroke weight, 2 by default; use icons rather than drawing symbols with paths). Positions (x, y) are relative to the parent layer; sizes are width and height in pixels.
 
 Before designing anything new, read guide with topic "principles", then the topic for what you are making (mobile, web, dashboard), "components" for reuse and tokens, and "review" before you finish.
 
@@ -31,6 +32,7 @@ edit operations (ids may be "$ref" to use something created earlier in the same 
 - {"op":"delete","id":"..."}
 - {"op":"move","id":"...","parent":"...","index":0}
 - {"op":"create_component","id":"<frame>"} and {"op":"create_instance","main":"<component>","parent":"...","x":0,"y":0,"ref":"..."}
+- {"op":"detach_instance","id":"<instance>"} turns an instance into plain layers you can move, delete and restyle freely; {"op":"remove_component","id":"<component or set>"} turns a main component (or a set with its variants) back into a plain frame and detaches its instances, which keep their look
 - {"op":"create_style","kind":"text"|"effect","from":"<layer>","name":"Heading / L","ref":"h"} saves the layer's text style or effects as a shared style; {"op":"apply_style","ids":["..."],"style":"<name, id or $ref>"} gives layers that style. Prefer shared text styles over setting the same font on many layers.
 - {"op":"add_variable","type":"color"|"number","name":"accent","values":{"Light":"#7c5cff","Dark":"#a78bfa"},"ref":"accent"}
 - {"op":"set_variable","id":"...","values":{"Dark":"#000000"}}
@@ -173,6 +175,8 @@ export function describeEdit(view: DesignView, ops: AgentOp[], created: Record<s
 	const name = (id: string | undefined) => (id && ed.doc.get(id) ? quote(ed.doc.must(id).name) : "");
 	const topMade = made.filter((id) => !made.includes(ed.doc.must(id).parent ?? ""));
 	if (count("add_page")) return { doing: "Adding page", target: name(Object.values(created).find((id) => ed.doc.get(id)?.type === "page")), ids };
+	if (count("remove_component")) return { doing: "Turning back into a frame", target: name(touched[0]), ids };
+	if (count("detach_instance")) return { doing: "Detaching", target: touched.length === 1 ? name(touched[0]) : `${count("detach_instance")} instances`, ids };
 	if (count("create_component")) return { doing: "Making a component of", target: name(touched[0]), ids };
 	if (count("create") || count("create_instance")) {
 		const n = count("create") + count("create_instance");
@@ -461,7 +465,7 @@ export function createTools(host: ToolHost): ToolDef[] {
 			name: "edit",
 			title: "Edit the design",
 			description:
-				"Applies a list of operations as one undo step: create, update, delete, move, create_component, create_instance, create_style, apply_style, add_variable, set_variable, bind, set_mode, select. Nothing changes if any operation fails. Read the guide tool for properties. Returns the ids of created layers by ref, and hints when a frame it touched has layers placed by hand that auto layout should hold.",
+				"Applies a list of operations as one undo step: create, update, delete, move, create_component, create_instance, detach_instance, remove_component, create_style, apply_style, add_variable, set_variable, bind, set_mode, select. Nothing changes if any operation fails. Read the guide tool for properties. Returns the ids of created layers by ref, and hints when a frame it touched has layers placed by hand that auto layout should hold.",
 			inputSchema: {
 				type: "object",
 				properties: {
@@ -556,11 +560,11 @@ export function createTools(host: ToolHost): ToolDef[] {
 				act(ctx, view, { doing: "Bringing in", target: quote(name), mood: "typing" });
 				const at = typeof args.x === "number" && typeof args.y === "number" ? { x: args.x, y: args.y } : undefined;
 				const before = new Set(view.editor.doc.nodes.keys());
-				await view.importSvg(source, name, at);
+				const report = await view.importSvg(source, name, at);
 				const root = view.editor.selection[0];
 				if (!root || before.has(root)) throw new Error("Nothing was imported: the SVG has no drawable shapes, or could not be read.");
 				act(ctx, view, { doing: "Imported", target: quote(name), ids: [root], expression: "love" });
-				return text({ file: view.file?.path, frame: root, layers: view.editor.doc.nodes.size - before.size });
+				return text({ file: view.file?.path, frame: root, layers: view.editor.doc.nodes.size - before.size, ...(report ? { images: report.images, outlinedText: report.outlinedText, linesRestored: report.lines, summary: describeImport(name, report) } : {}) });
 			},
 		},
 		{

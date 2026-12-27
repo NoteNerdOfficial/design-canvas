@@ -5,6 +5,11 @@ import type { AgentIdentity } from "./mcp/protocol";
 import { MAX_TEAM, TEAM_COLORS, TEAM_MODELS, type TeamMember, type TeamMode, VARIATION_LEANS, modelArgs, noteBrief, teamBrief } from "./mcp/team-brief";
 import { availablePath } from "./view/notes";
 import type { Editor } from "./engine/editor";
+import type { OpenGroup } from "./engine/agent-place";
+import { listGroups, listSessions } from "./terminus-sessions";
+import { type AgentPlaces, targetMenu, terminusTargets } from "./view/send-targets";
+import { type RequestTarget, modelOf } from "./engine/agent-requests";
+import { FramePreview, agentDialog, dialogSubject } from "./view/agent-dialog";
 
 /**
  * Several agents on one design at once, started in Terminus: each gets its
@@ -25,10 +30,13 @@ export const AGENT_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 interface TerminusApi {
 	version: number;
 	startAgents(spec: {
-		group: { name: string; note?: string };
+		/** An open group by its id is taken from version 5 on. */
+		group: { name: string; note?: string } | { id: string };
 		/** cwd is taken from version 3 on. */
 		agents: { name: string; prompt: string; args?: string[]; color?: string; cwd?: string }[];
 	}): Promise<{ groupId: string; terminals: { name: string; id: string }[] }>;
+	/** From version 5: the groups open now. */
+	listGroups?(): OpenGroup[];
 	showTerminal?(id: string): Promise<boolean>;
 	/** From version 4: the Claude sessions running now, and a way to message one. */
 	listAgents?(): { id: string; name: string; group: string | null; status: string; cwd: string | null }[];
@@ -94,6 +102,10 @@ export interface TeamHost {
 	/** Turns the agent server on if it's off; resolves to whether it's running. */
 	ensureServer(): Promise<boolean>;
 	addAgents(agents: StoredAgent[]): Promise<void>;
+	/** Every agent started, with the terminal it runs in. */
+	agents(): StoredAgent[];
+	/** Where new agents on a design open. */
+	places(design: string): AgentPlaces;
 	/** The model picked last time, as a Claude Code alias; empty for Claude Code's default. */
 	readonly model: string;
 	setModel(model: string): Promise<void>;
@@ -142,37 +154,83 @@ function makeVariationFrames(ed: Editor, frameId: string, count: number): string
 	return copies;
 }
 
+/** Agent colours for a job, those no agent still running on the design or in the group has first, so tabs and characters can be told apart. */
+function colorsFor(host: TeamHost, design: string, group: string | null): typeof TEAM_COLORS {
+	const running = new Map(listSessions(host.app).map((s) => [s.id, s]));
+	const used = new Set<string>();
+	// Terminus numbers terminals afresh each time it starts: an id is the last agent's that had it.
+	const latest = new Map(host.agents().map((a) => [a.terminal ?? a.id, a]));
+	for (const a of latest.values()) {
+		const s = a.terminal ? running.get(a.terminal) : undefined;
+		// One started a moment ago may not be listed yet.
+		const starting = !s && Date.now() - a.created < 60_000;
+		if (((s || starting) && a.file === design) || (!!group && s?.groupId === group)) used.add(a.color);
+	}
+	return [...TEAM_COLORS.filter((c) => !used.has(c.value)), ...TEAM_COLORS.filter((c) => used.has(c.value))];
+}
+
+/** The button choosing where a dialog's new agents open and their model, in the menu work is sent from everywhere else. */
+function agentPicker(parent: HTMLElement, app: App, o: { design: string; many: boolean; model: string; group: string | null; changed: (model: string, group: string | null) => void }): void {
+	let group = o.group;
+	const places = (): AgentPlaces => {
+		const groups = listGroups(app);
+		return { design: o.design, groups, current: groups.find((g) => g.id === group) ?? null, model: o.model, set: (place) => (group = place === "new" ? null : place.slice("group:".length)) };
+	};
+	const options = terminusTargets([]).map((t) => (o.many ? { ...t, short: t.short?.replace("New agent", "New agents") } : t));
+	const pick = dropdown<RequestTarget>(parent, options, (v) => o.changed(modelOf(v), group), { title: "Model, and where in Terminus they open", cls: "dc-ask-target", menu: targetMenu(places) });
+	pick.set(o.model ? `terminus:${o.model}` : "terminus");
+}
+
+/** A picture of a dialog's subject when it isn't a frame. */
+const iconPicture = (icon: string) => (thumb: HTMLElement) => {
+	thumb.addClass("is-icon");
+	setIcon(thumb, icon);
+};
+
+/** Says where a dialog's agents run: a new group, or tabs in one that is open. */
+function whereText(app: App, group: string | null): string {
+	const g = group ? listGroups(app).find((x) => x.id === group) : undefined;
+	return g ? `in “${g.name}” in Terminus` : "in a new Terminus group";
+}
+
 /**
  * Starts agents in Terminus on one design, each with its own token kept to
  * its frames (or, with no frames, to the whole design), its colour and a
- * configuration file only it is started with.
+ * configuration file only it is started with. They open in a group that is
+ * open already, or in a new one with the name given; with places, in the
+ * one chosen for the design, which later agents on it then join.
  */
-export async function launchAgents(host: TeamHost, file: TFile, group: string, specs: { name: string; frames: string[]; prompt: string; args?: string[]; cwd?: string }[], model?: string): Promise<{ terminals: { name: string; id: string }[] }> {
+export async function launchAgents(host: TeamHost, file: TFile, group: string, specs: { name: string; frames: string[]; prompt: string; args?: string[]; cwd?: string }[], o: { model?: string; group?: string | null; places?: AgentPlaces } = {}): Promise<{ groupId: string; terminals: { name: string; id: string }[] }> {
 	const api = terminusApi(host.app);
 	if (!api) throw new Error("Terminus isn't installed, turned on, or new enough.");
 	const adapter = host.app.vault.adapter;
 	if (!(adapter instanceof FileSystemAdapter)) throw new Error("Starting agents needs the desktop app.");
 	const dir = normalizePath(`${host.manifestDir}/agents`);
 	if (!(await adapter.exists(dir))) await adapter.mkdir(dir);
+	// A group that has closed since it was chosen gives way to a new one.
+	const chosen = o.places ? o.places.current?.id : o.group;
+	const into = listGroups(host.app).find((g) => g.id === chosen)?.id ?? null;
+	const colors = colorsFor(host, file.path, into);
 	const agents: StoredAgent[] = [];
 	const launches = [];
 	for (const [i, sp] of specs.entries()) {
-		const color = TEAM_COLORS[i % TEAM_COLORS.length];
+		const color = colors[i % colors.length];
 		const agent: StoredAgent = { id: randomId(), name: sp.name, color: color.value, file: file.path, frames: sp.frames, token: randomToken(), terminal: null, created: Date.now() };
 		const config = { mcpServers: { "design-canvas": { type: "http", url: host.serverUrl(), headers: { Authorization: `Bearer ${agent.token}` } } } };
 		const rel = `${dir}/${agent.id}.json`;
 		await adapter.write(rel, JSON.stringify(config, null, 2));
 		agents.push(agent);
-		launches.push({ name: sp.name, color: color.name, prompt: sp.prompt, args: [...modelArgs(model), "--mcp-config", adapter.getFullPath(rel), "--allowedTools", "mcp__design-canvas", ...(sp.args ?? [])], ...(sp.cwd ? { cwd: sp.cwd } : {}) });
+		launches.push({ name: sp.name, color: color.name, prompt: sp.prompt, args: [...modelArgs(o.model), "--mcp-config", adapter.getFullPath(rel), "--allowedTools", "mcp__design-canvas", ...(sp.args ?? [])], ...(sp.cwd ? { cwd: sp.cwd } : {}) });
 	}
 	await host.addAgents(agents);
-	const res = await api.startAgents({ group: { name: group, note: file.path }, agents: launches });
+	const res = await api.startAgents({ group: into ? { id: into } : { name: group, note: file.path }, agents: launches });
+	if (o.places && listGroups(host.app).length) o.places.set(`group:${res.groupId}`);
 	for (const [i, t] of res.terminals.entries()) if (agents[i]) agents[i].terminal = t.id;
 	await host.addAgents([]);
 	return res;
 }
 
-export async function startTeam(host: TeamHost, ed: Editor, file: TFile, o: { mode: TeamMode; count: number; brief: string; frames: string[]; leans?: number[]; model?: string }): Promise<void> {
+export async function startTeam(host: TeamHost, ed: Editor, file: TFile, o: { mode: TeamMode; count: number; brief: string; frames: string[]; leans?: number[]; model?: string; group?: string | null }): Promise<void> {
 	const api = terminusApi(host.app);
 	if (!api) throw new Error("Terminus isn't installed, turned on, or new enough.");
 	if (!(await host.ensureServer())) throw new Error("The agent server couldn't start. Check its port in settings.");
@@ -195,7 +253,7 @@ export async function startTeam(host: TeamHost, ed: Editor, file: TFile, o: { mo
 			frames: [m.frameId],
 			prompt: teamBrief({ mode: o.mode, file: file.path, brief: o.brief, member: m, index: i, members, lean: o.mode === "variations" ? o.leans?.[i] : undefined }),
 		})),
-		o.model,
+		{ model: o.model, group: o.group },
 	);
 	new Notice(`Started ${res.terminals.length} agent${res.terminals.length === 1 ? "" : "s"} in Terminus.`);
 }
@@ -208,6 +266,9 @@ export class TeamModal extends Modal {
 	private leans: number[] = Array.from({ length: MAX_TEAM }, (_, i) => i % (VARIATION_LEANS.length - 1));
 	private starting = false;
 	private model: string;
+	/** The open group they go in, or null for a new one. */
+	private group: string | null = null;
+	private readonly preview: FramePreview;
 
 	constructor(
 		private readonly host: TeamHost,
@@ -217,54 +278,68 @@ export class TeamModal extends Modal {
 		super(host.app);
 		this.model = TEAM_MODELS.some((m) => m.value === host.model) ? host.model : "";
 		this.mode = teamFrames(ed).length > 1 ? "split" : "variations";
+		this.preview = new FramePreview(ed);
 	}
 
 	onOpen(): void {
-		this.modalEl.addClass("dc-team-modal");
-		this.setTitle("Send to agents");
+		agentDialog(this, "Send to agents", "bot");
 		this.render();
+		// After the dialog has given its own first control the focus.
+		window.setTimeout(() => this.contentEl.querySelector<HTMLElement>("#dc-team-brief")?.focus(), 0);
+	}
+
+	/** Draws the dialog again, keeping the keyboard on the control that was used. */
+	private refresh(control: string): void {
+		this.render();
+		this.contentEl.querySelector<HTMLElement>(control)?.focus();
 	}
 
 	private render(): void {
 		const { contentEl } = this;
 		contentEl.empty();
-		contentEl.addClass("dc-team");
+		contentEl.addClass("dc-build");
 		const frames = teamFrames(this.ed);
 		const api = terminusApi(this.app);
 		if (!api || !frames.length) return this.renderBlocked(!api ? "terminus" : "frames");
 
 		// What they'll work on.
-		const chips = contentEl.createDiv({ cls: "dc-team-frames" });
-		for (const id of frames.slice(0, 6)) {
-			const n = this.ed.doc.must(id);
-			const chip = chips.createDiv({ cls: "dc-team-frame" });
-			setIcon(chip.createSpan({ cls: "dc-team-frame-icon" }), n.isComponent ? "component" : "frame");
-			chip.createSpan({ cls: "dc-team-frame-name", text: n.name });
-			chip.createSpan({ cls: "dc-team-frame-size", text: `${Math.round(n.width)} × ${Math.round(n.height)}` });
-		}
-		if (frames.length > 6) chips.createDiv({ cls: "dc-team-frame is-more", text: `+${frames.length - 6} more` });
+		const first = this.ed.doc.must(frames[0]);
+		const split = this.mode === "split" && frames.length > 1;
+		const names = frames.map((id) => this.ed.doc.must(id).name);
+		dialogSubject(
+			contentEl,
+			split ? names.join(", ") : first.name,
+			split ? `${frames.length} frames · ${this.file.basename}` : `${Math.round(first.width)} × ${Math.round(first.height)} · ${this.file.basename}`,
+			(thumb) => this.preview.show(thumb, first.id),
+		);
 
-		// The kind of work, as two cards.
-		const modes = contentEl.createDiv({ cls: "dc-team-modes", attr: { role: "radiogroup", "aria-label": "Kind of work" } });
-		const card = (mode: TeamMode, icon: string, title: string, desc: string, disabled: string | null) => {
-			const b = modes.createEl("button", { cls: "dc-team-mode", attr: { role: "radio", "aria-checked": String(this.mode === mode) } });
-			b.toggleClass("is-active", this.mode === mode);
-			setIcon(b.createSpan({ cls: "dc-team-mode-icon" }), icon);
-			const t = b.createSpan({ cls: "dc-team-mode-text" });
-			t.createSpan({ cls: "dc-team-mode-title", text: title });
-			t.createSpan({ cls: "dc-team-mode-desc", text: disabled ?? desc });
-			if (disabled) b.disabled = true;
-			b.addEventListener("click", () => {
+		// The kind of work: two choices side by side.
+		const kind = contentEl.createEl("fieldset", { cls: "dc-build-field dc-build-match" });
+		kind.createEl("legend", { cls: "dc-build-label", text: "Kind of work" });
+		const choices = kind.createDiv({ cls: "dc-build-choices" });
+		const choice = (mode: TeamMode, label: string, desc: string, disabled: boolean) => {
+			const el = choices.createEl("label", { cls: "dc-build-choice" });
+			const radio = el.createEl("input", { type: "radio", attr: { name: "dc-team-mode", value: mode } });
+			radio.checked = this.mode === mode;
+			radio.disabled = disabled;
+			el.toggleClass("is-on", radio.checked);
+			el.toggleClass("is-disabled", disabled);
+			const text = el.createDiv({ cls: "dc-build-choice-text" });
+			text.createDiv({ cls: "dc-build-choice-label", text: label });
+			text.createDiv({ cls: "dc-build-choice-desc", text: desc });
+			radio.addEventListener("change", () => {
+				if (!radio.checked) return;
 				this.mode = mode;
-				this.render();
+				this.refresh(`input[value="${mode}"]`);
 			});
 		};
-		card("variations", "copy", "Variations", frames.length > 1 ? `Copies of “${this.ed.doc.must(frames[0]).name}”, one per agent, each in its own direction.` : "Copies of this frame beside it, one per agent, each in its own direction.", null);
-		card("split", "columns-3", "Split the work", "Each selected frame goes to its own agent, kept consistent.", frames.length < 2 ? "Select two or more frames to split them between agents." : null);
+		choice("variations", "Variations", frames.length > 1 ? `Copies of “${first.name}”, each in its own direction.` : "Copies beside this frame, each in its own direction.", false);
+		choice("split", "Split the work", frames.length < 2 ? "Select two or more frames to split them between agents." : "Each frame goes to its own agent, kept consistent.", frames.length < 2);
 
 		// The agents, one row each, in the colours their characters and terminals will have.
-		const agentsHead = contentEl.createDiv({ cls: "dc-team-head" });
-		agentsHead.createSpan({ cls: "dc-team-label", text: "Agents" });
+		const team = contentEl.createDiv({ cls: "dc-build-field" });
+		const agentsHead = team.createDiv({ cls: "dc-build-label dc-team-head" });
+		agentsHead.createSpan({ text: "Agents" });
 		const n = this.mode === "variations" ? this.count : Math.min(frames.length, MAX_TEAM);
 		if (this.mode === "variations") {
 			const stepper = agentsHead.createDiv({ cls: "dc-team-stepper" });
@@ -274,18 +349,19 @@ export class TeamModal extends Modal {
 				b.disabled = disabled;
 				b.addEventListener("click", () => {
 					this.count = Math.max(2, Math.min(MAX_TEAM, this.count + d));
-					this.render();
+					this.refresh(`[aria-label="${label}"]:not(:disabled), .dc-team-stepper button:not(:disabled)`);
 				});
 			};
 			step(-1, "minus", "Fewer agents", this.count <= 2);
 			stepper.createSpan({ cls: "dc-team-count", text: String(this.count) });
 			step(1, "plus", "More agents", this.count >= MAX_TEAM);
 		} else agentsHead.createSpan({ cls: "dc-team-count", text: String(n) });
-		const rows = contentEl.createDiv({ cls: "dc-team-agents" });
+		const rows = team.createDiv({ cls: "dc-team-agents" });
+		const colors = colorsFor(this.host, this.file.path, this.group);
 		for (let i = 0; i < n; i++) {
 			const row = rows.createDiv({ cls: "dc-team-agent" });
 			const dot = row.createSpan({ cls: "dc-team-dot" });
-			dot.style.setProperty("--dc-team-color", TEAM_COLORS[i % TEAM_COLORS.length].value);
+			dot.style.setProperty("--dc-team-color", colors[i % colors.length].value);
 			if (this.mode === "variations") {
 				row.createSpan({ cls: "dc-team-agent-name", text: `Variation ${i + 1}` });
 				const d = dropdown<string>(
@@ -301,48 +377,40 @@ export class TeamModal extends Modal {
 			}
 		}
 
-		// The model they run on, remembered for next time.
-		const modelRow = contentEl.createDiv({ cls: "dc-team-head dc-team-model" });
-		modelRow.createSpan({ cls: "dc-team-label", text: "Model" });
-		const pick = dropdown<string>(
-			modelRow,
-			TEAM_MODELS,
-			(v) => {
-				this.model = v;
-				void this.host.setModel(v);
-				this.render();
-			},
-			{ title: "Model for every agent. Default uses the model Claude Code is set to.", cls: "dc-team-lean" },
-		);
-		pick.set(this.model);
-
-		// The brief.
-		contentEl.createEl("label", { cls: "dc-team-label", text: "Brief", attr: { for: "dc-team-brief" } });
-		const briefEl = contentEl.createEl("textarea", {
-			cls: "dc-team-brief",
-			attr: { id: "dc-team-brief", rows: "3", placeholder: this.mode === "variations" ? "What should the variations explore? For example: a calmer, more premium sign-up." : "What should each agent do with its frame? For example: apply the new brand colours." },
+		// The brief, in the well requests are written in, with where the agents open in its bar.
+		const field = contentEl.createDiv({ cls: "dc-build-field" });
+		field.createEl("label", { cls: "dc-build-label", text: "Brief", attr: { for: "dc-team-brief" } });
+		const well = field.createDiv({ cls: "dc-ask-field" });
+		const briefEl = well.createEl("textarea", {
+			cls: "dc-build-extra",
+			attr: { id: "dc-team-brief", rows: "3", "aria-describedby": "dc-team-where", placeholder: this.mode === "variations" ? "What should the variations explore? For example: a calmer, more premium sign-up." : "What should each agent do with its frame? For example: apply the new brand colours." },
 		});
 		briefEl.value = this.brief;
 		briefEl.addEventListener("input", () => (this.brief = briefEl.value));
-
-		// Footer: where they run, and start.
-		const foot = this.modalEl.querySelector(".dc-team-foot") ?? this.modalEl.createDiv({ cls: "dc-team-foot" });
-		foot.empty();
-		const where = foot.createDiv({ cls: "dc-team-where" });
-		where.createSpan({ cls: "dc-team-ready" });
-		const on = TEAM_MODELS.find((m) => m.value === this.model && m.value);
-		where.createSpan({ text: `${n} Claude Code session${n === 1 ? "" : "s"}${on ? ` on ${on.label}` : ""} in a new Terminus group. Design tools run without asking; anything else asks in the agent inbox.` });
-		const buttons = foot.createDiv({ cls: "dc-team-buttons" });
-		buttons.createEl("button", { text: "Cancel" }).addEventListener("click", () => this.close());
-		const go = buttons.createEl("button", { cls: "mod-cta", text: this.starting ? "Starting…" : `Start ${n} agent${n === 1 ? "" : "s"}` });
+		const bar = well.createDiv({ cls: "dc-ask-bar" });
+		agentPicker(bar, this.app, {
+			design: this.file.path,
+			many: n > 1,
+			model: this.model,
+			group: this.group,
+			changed: (model, group) => {
+				if (model !== this.model) void this.host.setModel(model);
+				this.model = model;
+				this.group = group;
+				this.refresh(".dc-ask-target");
+			},
+		});
+		bar.createDiv({ cls: "dc-ask-grow" });
+		const go = bar.createEl("button", { cls: "dc-co-pill is-main", text: this.starting ? "Starting…" : `Start ${n} agent${n === 1 ? "" : "s"}` });
 		go.disabled = this.starting || (this.mode === "split" && frames.length < 2);
+		field.createDiv({ cls: "dc-build-hint", attr: { id: "dc-team-where" }, text: `${n === 1 ? "It opens" : "They open"} ${whereText(this.app, this.group)}. Design tools run without asking; anything else asks in the agent inbox.` });
 		const start = async () => {
 			if (go.disabled) return;
 			this.starting = true;
 			go.disabled = true;
 			go.setText("Starting…");
 			try {
-				await startTeam(this.host, this.ed, this.file, { mode: this.mode, count: this.count, brief: this.brief, frames, leans: this.leans, model: this.model });
+				await startTeam(this.host, this.ed, this.file, { mode: this.mode, count: this.count, brief: this.brief, frames, leans: this.leans, model: this.model, group: this.group });
 				this.close();
 			} catch (err) {
 				new Notice(`Couldn't start the agents: ${err instanceof Error ? err.message : String(err)}`);
@@ -357,13 +425,12 @@ export class TeamModal extends Modal {
 				void start();
 			}
 		});
-		window.setTimeout(() => briefEl.focus(), 0);
 	}
 
 	/** Why nothing can start yet, and what to do about it. */
 	private renderBlocked(why: "terminus" | "frames"): void {
 		if (why === "terminus") {
-			renderTerminusNeeded(this.app, this.contentEl, this.modalEl, "Agents run as Claude Code sessions in Terminus, the terminal for Obsidian.", () => this.close());
+			renderTerminusNeeded(this.app, this.contentEl, "Agents run as Claude Code sessions in Terminus, the terminal for Obsidian.", () => this.close());
 			this.stopWatching();
 			this.stopWatching = whenTerminusReady(this.app, () => this.render());
 			return;
@@ -372,15 +439,13 @@ export class TeamModal extends Modal {
 		setIcon(box.createDiv({ cls: "dc-team-blocked-icon" }), "frame");
 		box.createDiv({ cls: "dc-team-blocked-title", text: "Select a frame first" });
 		box.createDiv({ cls: "dc-team-blocked-text", text: "Agents work on frames: select one to make variations of it, or several to split them between agents." });
-		this.modalEl.querySelector(".dc-team-foot")?.remove();
-		const foot = this.modalEl.createDiv({ cls: "dc-team-foot" });
-		foot.createDiv({ cls: "dc-team-where" });
-		foot.createDiv({ cls: "dc-team-buttons" }).createEl("button", { text: "Close" }).addEventListener("click", () => this.close());
+		this.contentEl.createDiv({ cls: "dc-team-actions" }).createEl("button", { cls: "dc-co-pill", text: "Close" }).addEventListener("click", () => this.close());
 	}
 
 	private stopWatching: () => void = () => {};
 
 	onClose(): void {
+		this.preview.clear();
 		this.stopWatching();
 		this.contentEl.empty();
 	}
@@ -401,12 +466,12 @@ function linksOf(app: App, note: TFile): string[] {
  * Designs a note: makes a design beside it, embeds the design at the end of
  * the note, and starts an agent in Terminus whose brief is the note.
  */
-export async function startNoteDesign(host: TeamHost, note: TFile, o: { extra: string; model?: string }): Promise<TFile> {
+export async function startNoteDesign(host: TeamHost, note: TFile, o: { extra: string; model?: string; group?: string | null }): Promise<TFile> {
 	if (!terminusApi(host.app)) throw new Error("Terminus isn't installed, turned on, or new enough.");
 	if (!(await host.ensureServer())) throw new Error("The agent server couldn't start. Check its port in settings.");
 	const design = await host.createDesign(availablePath(host.app, note.parent?.path ?? "", note.basename));
 	await host.app.vault.process(note, (text) => `${text.replace(/\s*$/, "")}\n\n![[${design.path}]]\n`);
-	await launchAgents(host, design, `Design ${note.basename}`, [{ name: note.basename, frames: [], prompt: noteBrief({ note: note.path, file: design.path, links: linksOf(host.app, note), extra: o.extra }) }], o.model);
+	await launchAgents(host, design, `Design ${note.basename}`, [{ name: note.basename, frames: [], prompt: noteBrief({ note: note.path, file: design.path, links: linksOf(host.app, note), extra: o.extra }) }], { model: o.model, group: o.group });
 	// The design beside the note, so both fill in as the agent works.
 	await host.app.workspace.getLeaf("split", "vertical").openFile(design, { active: false });
 	new Notice(`Started an agent in Terminus to design ${note.basename}.`);
@@ -417,6 +482,8 @@ export async function startNoteDesign(host: TeamHost, note: TFile, o: { extra: s
 export class NoteDesignModal extends Modal {
 	private extra = "";
 	private model: string;
+	/** The open group they go in, or null for a new one. */
+	private group: string | null = null;
 	private starting = false;
 
 	constructor(
@@ -428,66 +495,66 @@ export class NoteDesignModal extends Modal {
 	}
 
 	onOpen(): void {
-		this.modalEl.addClass("dc-team-modal");
-		this.setTitle("Design this note");
+		agentDialog(this, "Design this note", "file-pen-line");
 		this.render();
+		window.setTimeout(() => this.contentEl.querySelector<HTMLElement>("#dc-note-extra")?.focus(), 0);
 	}
 
 	private render(): void {
 		const { contentEl } = this;
 		contentEl.empty();
-		contentEl.addClass("dc-team");
+		contentEl.addClass("dc-build");
 		if (!terminusApi(this.app)) {
-			renderTerminusNeeded(this.app, contentEl, this.modalEl, "The agent runs as a Claude Code session in Terminus, the terminal for Obsidian.", () => this.close());
+			renderTerminusNeeded(this.app, contentEl, "The agent runs as a Claude Code session in Terminus, the terminal for Obsidian.", () => this.close());
 			this.stopWatching();
 			this.stopWatching = whenTerminusReady(this.app, () => this.render());
 			return;
 		}
 		const links = linksOf(this.app, this.note);
-		const chips = contentEl.createDiv({ cls: "dc-team-frames" });
-		const chip = chips.createDiv({ cls: "dc-team-frame" });
-		setIcon(chip.createSpan({ cls: "dc-team-frame-icon" }), "file-text");
-		chip.createSpan({ cls: "dc-team-frame-name", text: this.note.basename });
-		chip.createSpan({ cls: "dc-team-frame-size", text: links.length ? `+ ${links.length} linked note${links.length === 1 ? "" : "s"}` : "the brief" });
+		const design = availablePath(this.app, this.note.parent?.path ?? "", this.note.basename);
+		dialogSubject(contentEl, this.note.basename, links.length ? `The brief, with ${links.length} linked note${links.length === 1 ? "" : "s"}` : "The brief", iconPicture("file-text"));
 
-		contentEl.createDiv({
-			cls: "dc-team-note-steps",
-			text: `A new design, ${availablePath(this.app, this.note.parent?.path ?? "", this.note.basename).split("/").pop()}, is made beside the note and embedded at its end. An agent reads the note${links.length ? " and the notes it links to" : ""}, then designs it, using the note's own words.`,
-		});
+		const steps = contentEl.createEl("ol", { cls: "dc-build-steps", attr: { "aria-label": "What happens" } });
+		for (const text of [
+			`Makes a new design, ${design.split("/").pop()}, beside the note, and embeds it at the note's end`,
+			`An agent reads the note${links.length ? " and the notes it links to" : ""}`,
+			"It designs what the note describes, in the note's own words",
+		])
+			steps.createEl("li", { text });
 
-		const modelRow = contentEl.createDiv({ cls: "dc-team-head dc-team-model" });
-		modelRow.createSpan({ cls: "dc-team-label", text: "Model" });
-		dropdown<string>(
-			modelRow,
-			TEAM_MODELS,
-			(v) => {
-				this.model = v;
-				void this.host.setModel(v);
-			},
-			{ title: "Model for the agent. Default uses the model Claude Code is set to.", cls: "dc-team-lean" },
-		).set(this.model);
-
-		contentEl.createEl("label", { cls: "dc-team-label", text: "Anything to add", attr: { for: "dc-note-extra" } });
-		const extra = contentEl.createEl("textarea", { cls: "dc-team-brief", attr: { id: "dc-note-extra", rows: "2", placeholder: "Optional. For example: mobile first, in the Cream Editorial style." } });
+		const field = contentEl.createDiv({ cls: "dc-build-field" });
+		const lab = field.createEl("label", { cls: "dc-build-label", attr: { for: "dc-note-extra" } });
+		lab.appendText("Instructions");
+		lab.createSpan({ cls: "dc-build-optional", text: "Optional" });
+		const well = field.createDiv({ cls: "dc-ask-field" });
+		const extra = well.createEl("textarea", { cls: "dc-build-extra", attr: { id: "dc-note-extra", rows: "2", "aria-describedby": "dc-note-where", placeholder: "For example: mobile first, in the Cream Editorial style." } });
 		extra.value = this.extra;
 		extra.addEventListener("input", () => (this.extra = extra.value));
-
-		const foot = this.modalEl.querySelector(".dc-team-foot") ?? this.modalEl.createDiv({ cls: "dc-team-foot" });
-		foot.empty();
-		const where = foot.createDiv({ cls: "dc-team-where" });
-		where.createSpan({ cls: "dc-team-ready" });
-		const on = TEAM_MODELS.find((m) => m.value === this.model && m.value);
-		where.createSpan({ text: `One Claude Code session${on ? ` on ${on.label}` : ""} in Terminus. Design tools and reading notes run without asking; anything else asks in the agent inbox.` });
-		const buttons = foot.createDiv({ cls: "dc-team-buttons" });
-		buttons.createEl("button", { text: "Cancel" }).addEventListener("click", () => this.close());
-		const go = buttons.createEl("button", { cls: "mod-cta", text: "Start designing" });
+		const bar = well.createDiv({ cls: "dc-ask-bar" });
+		const where = field.createDiv({ cls: "dc-build-hint", attr: { id: "dc-note-where" } });
+		const showWhere = () => where.setText(`It opens ${whereText(this.app, this.group)}. Design tools and reading notes run without asking; anything else asks in the agent inbox.`);
+		showWhere();
+		agentPicker(bar, this.app, {
+			design,
+			many: false,
+			model: this.model,
+			group: this.group,
+			changed: (model, group) => {
+				if (model !== this.model) void this.host.setModel(model);
+				this.model = model;
+				this.group = group;
+				showWhere();
+			},
+		});
+		bar.createDiv({ cls: "dc-ask-grow" });
+		const go = bar.createEl("button", { cls: "dc-co-pill is-main", text: "Start designing" });
 		const start = async () => {
 			if (this.starting) return;
 			this.starting = true;
 			go.disabled = true;
 			go.setText("Starting…");
 			try {
-				await startNoteDesign(this.host, this.note, { extra: this.extra, model: this.model });
+				await startNoteDesign(this.host, this.note, { extra: this.extra, model: this.model, group: this.group });
 				this.close();
 			} catch (err) {
 				new Notice(`Couldn't start the agent: ${err instanceof Error ? err.message : String(err)}`);
@@ -502,7 +569,6 @@ export class NoteDesignModal extends Modal {
 				void start();
 			}
 		});
-		window.setTimeout(() => extra.focus(), 0);
 	}
 
 	private stopWatching: () => void = () => {};
@@ -514,17 +580,14 @@ export class NoteDesignModal extends Modal {
 }
 
 /** The blocked state of a dialog that needs Terminus: why, and one button that fixes it. */
-function renderTerminusNeeded(app: App, contentEl: HTMLElement, modalEl: HTMLElement, what: string, close: () => void): void {
+function renderTerminusNeeded(app: App, contentEl: HTMLElement, what: string, close: () => void): void {
 	const state = terminusState(app);
 	const fix = TERMINUS_FIX[state === "ready" ? "old" : state];
 	const box = contentEl.createDiv({ cls: "dc-team-blocked" });
 	setIcon(box.createDiv({ cls: "dc-team-blocked-icon" }), "terminal-square");
 	box.createDiv({ cls: "dc-team-blocked-title", text: "Terminus is needed" });
 	box.createDiv({ cls: "dc-team-blocked-text", text: `${what} ${fix.why} This dialog carries on by itself once it's ready.` });
-	modalEl.querySelector(".dc-team-foot")?.remove();
-	const foot = modalEl.createDiv({ cls: "dc-team-foot" });
-	foot.createDiv({ cls: "dc-team-where" });
-	const buttons = foot.createDiv({ cls: "dc-team-buttons" });
-	buttons.createEl("button", { text: "Close" }).addEventListener("click", close);
-	buttons.createEl("button", { cls: "mod-cta", text: fix.action }).addEventListener("click", () => void fixTerminus(app, state));
+	const buttons = contentEl.createDiv({ cls: "dc-team-actions" });
+	buttons.createEl("button", { cls: "dc-co-pill", text: "Close" }).addEventListener("click", close);
+	buttons.createEl("button", { cls: "dc-co-pill is-main", text: fix.action }).addEventListener("click", () => void fixTerminus(app, state));
 }

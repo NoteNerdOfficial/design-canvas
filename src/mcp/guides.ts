@@ -122,7 +122,7 @@ Tokens (variables)
 - Preview dark mode with set_mode on a copy of the screen.
 
 Components
-- When something appears more than once (button, card, list row, nav item), build it once as a frame, create_component, then place copies with create_instance.
+- When something appears more than once (button, card, list row, nav item), build it once as a frame, create_component, then place copies with create_instance. To take that back, use detach_instance on one copy or remove_component on the component; never rebuild the layers by hand.
 - Instances can change their own text and colours; everything else follows the main component. Edit the main to change all of them.
 - Name components for what they are ("Button", "Plan card"); the assets list shows them by name.
 - Keep components small and nest them: a card can contain button instances.`,
@@ -166,8 +166,9 @@ Rebuilding from another app's tree
 - Fonts: keep the family name. When it isn't installed, text falls back to a font of the same kind (sans, serif or monospace); say which fonts the user may want to install.
 
 After importing an SVG
+- import_svg reports what became of the drawing: images (pictures it kept as images), outlinedText (shapes that look like words turned into outlines) and linesRestored. When outlinedText isn't 0, take a screenshot, read the words, and replace those shapes with real text layers in the closest font, or ask the user for the wording.
 - An SVG has no auto layout. Rows and columns that should flow become frames with layout; repeated pieces become components; colours that repeat become variables.
-- Gradients come in as their first colour; filters, masks and clip paths are dropped; shapes with holes are kept as small images. Mention these to the user if the drawing used them, and rebuild them with gradient fills, isMask or booleanOp where it matters.
+- Gradients come in as their first colour; filters, masks and clip paths are dropped. Shapes with holes are paths with contours. Mention these to the user if the drawing used them, and rebuild them with gradient fills, isMask or booleanOp where it matters.
 
 Finish with the "review" steps: screenshot each screen and compare it with the original.`,
 	},

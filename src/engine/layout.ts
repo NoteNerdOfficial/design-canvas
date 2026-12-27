@@ -1,5 +1,5 @@
 import { Doc, Transaction } from "./document";
-import { Point, apply } from "./geometry";
+import type { Point, Rect } from "./geometry";
 import { TextMeasurer, layoutNodeText } from "./text";
 import { AutoLayout, DNode, SizingMode } from "./types";
 
@@ -25,6 +25,8 @@ export interface LayoutSlot {
 	index: number;
 	w: number;
 	h: number;
+	/** Where the last layout put it, in the frame's own space. */
+	at?: Rect;
 }
 
 /** A flowing child, or the slot (node null). */
@@ -139,7 +141,10 @@ export class LayoutEngine {
 			const r = Math.floor(i / g.cols);
 			const c = i % g.cols;
 			if (c === 0 && r > 0) top += rowH[r - 1] + g.rowGap;
-			if (!k.node) return;
+			if (!k.node) {
+				if (this.slot) this.slot.at = { x: pad.left + c * (cellW + l.gap), y: top, width: Math.min(k.w, cellW), height: Math.min(k.h, rowH[r]) };
+				return;
+			}
 			const s = sizingOf(k.node, n);
 			const cw = s.h === "fill" ? cellW : k.w;
 			const ch = s.v === "fill" ? rowH[r] : k.h;
@@ -196,6 +201,7 @@ export class LayoutEngine {
 			const cw = horizontal ? i.main : i.cross;
 			const ch = horizontal ? i.cross : i.main;
 			if (!i.c) {
+				if (this.slot) this.slot.at = { x, y, width: cw, height: ch };
 				cursor += i.main + gap;
 				continue;
 			}
@@ -255,64 +261,62 @@ export function settleLayout(tx: Transaction, measurer: TextMeasurer, floating: 
 	}
 }
 
-/**
- * Where a point would drop into an auto-layout frame: the child index to
- * insert at and a line (in world space) marking the spot.
- */
-export function dropTarget(doc: Doc, frame: LayoutFrame, world: Point, exclude: ReadonlySet<string>): { index: number; flowIndex: number; line: { x1: number; y1: number; x2: number; y2: number } } {
-	const l = frame.layout;
-	const horizontal = l.direction === "horizontal";
-	const p = doc.toLocal(frame.id, world);
-	const flow = frame.children.map((id) => doc.must(id)).filter((c) => c.visible && !c.absolute && !exclude.has(c.id));
-	if (l.direction === "grid") return gridDropTarget(doc, frame, p, flow);
-	const start = (c: DNode) => (horizontal ? c.x : c.y);
-	const end = (c: DNode) => (horizontal ? c.x + c.width : c.y + c.height);
-	const at = horizontal ? p.x : p.y;
-	let k = flow.findIndex((c) => (start(c) + end(c)) / 2 > at);
-	if (k < 0) k = flow.length;
-	const next = flow[k];
-	const prev = flow[k - 1];
-	// Index into the full child list, counting layers that are not in the flow.
-	const index = next ? frame.children.indexOf(next.id) : prev ? frame.children.indexOf(prev.id) + 1 : frame.children.length;
-	const mainStart = horizontal ? l.padding.left : l.padding.top;
-	let pos: number;
-	if (prev && next) pos = (end(prev) + start(next)) / 2;
-	else if (next) pos = Math.max(0, start(next) - Math.min(l.gap, 8) / 2);
-	else if (prev) pos = end(prev) + Math.min(l.gap, 8) / 2;
-	else pos = mainStart;
-	const c0 = horizontal ? l.padding.top : l.padding.left;
-	const c1 = horizontal ? frame.height - l.padding.bottom : frame.width - l.padding.right;
-	const m = doc.worldMatrix(frame.id);
-	const a = apply(m, horizontal ? { x: pos, y: c0 } : { x: c0, y: pos });
-	const b = apply(m, horizontal ? { x: pos, y: c1 } : { x: c1, y: pos });
-	return { index, flowIndex: k, line: { x1: a.x, y1: a.y, x2: b.x, y2: b.y } };
+/** A place among a frame's children: in the whole list, and counting only the flowing ones. */
+export interface DropSpot {
+	index: number;
+	flowIndex: number;
 }
 
-/** Where a point would drop into a grid: before or after the nearest cell, marked by a line at that cell's side. */
-function gridDropTarget(doc: Doc, frame: LayoutFrame, p: Point, flow: DNode[]): { index: number; flowIndex: number; line: { x1: number; y1: number; x2: number; y2: number } } {
-	const m = doc.worldMatrix(frame.id);
-	const l = frame.layout;
-	if (!flow.length) {
-		const a = apply(m, { x: l.padding.left, y: l.padding.top });
-		const b = apply(m, { x: l.padding.left, y: frame.height - l.padding.bottom });
-		return { index: frame.children.length, flowIndex: 0, line: { x1: a.x, y1: a.y, x2: b.x, y2: b.y } };
-	}
-	let best = 0;
-	let dist = Infinity;
-	flow.forEach((c, i) => {
-		const d = Math.hypot(c.x + c.width / 2 - p.x, c.y + c.height / 2 - p.y);
-		if (d < dist) {
-			dist = d;
-			best = i;
-		}
-	});
-	const c = flow[best];
-	const after = p.x > c.x + c.width / 2;
-	const k = after ? best + 1 : best;
+function flowing(doc: Doc, frame: LayoutFrame, exclude: ReadonlySet<string>): DNode[] {
+	return frame.children.map((id) => doc.must(id)).filter((c) => c.visible && !c.absolute && !exclude.has(c.id));
+}
+
+/** The place before the k-th flowing child, counting layers that are not in the flow. */
+function spotAt(frame: LayoutFrame, flow: DNode[], k: number): DropSpot {
 	const next = flow[k];
-	const index = next ? frame.children.indexOf(next.id) : frame.children.indexOf(flow[flow.length - 1].id) + 1;
-	const x = after ? c.x + c.width + Math.min(l.gap, 8) / 2 : c.x - Math.min(l.gap, 8) / 2;
-	const a = apply(m, { x, y: c.y });
-	const b = apply(m, { x, y: c.y + c.height });
-	return { index, flowIndex: k, line: { x1: a.x, y1: a.y, x2: b.x, y2: b.y } };
+	const prev = flow[k - 1];
+	return { index: next ? frame.children.indexOf(next.id) : prev ? frame.children.indexOf(prev.id) + 1 : frame.children.length, flowIndex: k };
+}
+
+/** Where a layer comes to lie in an auto-layout frame when it is brought in at a point. */
+export function dropTarget(doc: Doc, frame: LayoutFrame, world: Point, exclude: ReadonlySet<string>): DropSpot {
+	const horizontal = frame.layout.direction === "horizontal";
+	const p = doc.toLocal(frame.id, world);
+	const flow = flowing(doc, frame, exclude);
+	if (frame.layout.direction === "grid") {
+		if (!flow.length) return spotAt(frame, flow, 0);
+		const far = (c: DNode) => Math.hypot(c.x + c.width / 2 - p.x, c.y + c.height / 2 - p.y);
+		const best = flow.reduce((b, c, i) => (far(c) < far(flow[b]) ? i : b), 0);
+		return spotAt(frame, flow, p.x > flow[best].x + flow[best].width / 2 ? best + 1 : best);
+	}
+	const k = flow.findIndex((c) => (horizontal ? c.x + c.width / 2 > p.x : c.y + c.height / 2 > p.y));
+	return spotAt(frame, flow, k < 0 ? flow.length : k);
+}
+
+/**
+ * Where a layer already held over a frame moves to, given its box now and the
+ * place kept open for it. It trades places with a neighbour once its leading
+ * edge passes the neighbour's middle; as the neighbour then moves the other
+ * way, going back takes at least the gap between them, so nothing flickers.
+ */
+export function shiftTarget(doc: Doc, frame: LayoutFrame, box: Rect, exclude: ReadonlySet<string>, from: number): DropSpot {
+	const flow = flowing(doc, frame, exclude);
+	const c = doc.toLocal(frame.id, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
+	let k = Math.max(0, Math.min(from, flow.length));
+	if (frame.layout.direction === "grid") {
+		// The cell its middle is over becomes its own.
+		const i = flow.findIndex((n) => c.x >= n.x && c.x <= n.x + n.width && c.y >= n.y && c.y <= n.y + n.height);
+		const last = flow[flow.length - 1];
+		if (i >= 0) k = i >= k ? i + 1 : i;
+		else if (last && (c.y > last.y + last.height || (c.y > last.y && c.x > last.x + last.width))) k = flow.length;
+		return spotAt(frame, flow, k);
+	}
+	const horizontal = frame.layout.direction === "horizontal";
+	const middle = (n: DNode) => (horizontal ? n.x + n.width / 2 : n.y + n.height / 2);
+	const at = horizontal ? c.x : c.y;
+	const half = (horizontal ? box.width : box.height) / 2;
+	const start = k;
+	while (k < flow.length && at + half > middle(flow[k])) k++;
+	if (k === start) while (k > 0 && at - half < middle(flow[k - 1])) k--;
+	return spotAt(frame, flow, k);
 }

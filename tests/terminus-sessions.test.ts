@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { App } from "obsidian";
-import { listSessions, sendToSession } from "../src/terminus-sessions";
+import { listGroups, listSessions, sendToSession } from "../src/terminus-sessions";
 
 const appWith = (plugin: unknown) => ({ plugins: { getPlugin: () => plugin } }) as unknown as App;
 
@@ -36,6 +36,13 @@ describe("sessions open in Terminus", () => {
 		expect(listSessions(app)).toBe(list);
 		await sendToSession(app, "x", "hi");
 		expect(sendToAgent).toHaveBeenCalledWith("x", "hi");
+	});
+
+	it("lists the open groups only when Terminus can add to one", () => {
+		const groups = [{ id: "g1", name: "Home", note: null, active: true, agents: 0 }];
+		expect(listGroups(appWith({ api: { version: 5, listGroups: () => groups } }))).toBe(groups);
+		expect(listGroups(appWith(older()))).toEqual([]);
+		expect(listGroups(appWith(null))).toEqual([]);
 	});
 
 	it("lists none when Terminus is missing or keeps them elsewhere", () => {

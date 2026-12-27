@@ -15,6 +15,8 @@ export class PopItem {
 	checked = false;
 	disabled = false;
 	action: ((e?: MouseEvent | KeyboardEvent) => void) | null = null;
+	/** A few short choices side by side in the row; picking one returns whether the menu stays open. */
+	choices: { options: { value: string; label: string }[]; value: string; pick: (value: string) => boolean } | null = null;
 	/** Draws a preview before the title, such as a swatch or a type sample. */
 	preview: ((el: HTMLElement) => void) | null = null;
 	/** Styles the title itself, for example in a text style's own font. */
@@ -115,6 +117,14 @@ export class PopMenu {
 		return this;
 	}
 
+	/** A row of short choices side by side. Picking one returns whether the menu stays open. */
+	addChoices(title: string, options: { value: string; label: string }[], value: string, pick: (value: string) => boolean): this {
+		return this.addItem((i) => {
+			i.setTitle(title);
+			i.choices = { options, value, pick };
+		});
+	}
+
 	/** Shows each item's icon at the start and the tick at the end. */
 	setCheckAtEnd(on = true): this {
 		this.checkAtEnd = on;
@@ -146,9 +156,8 @@ export class PopMenu {
 	}
 
 	/** Opens next to an element: below it, or above when there is no room below. */
-	showAt(anchor: HTMLElement, prefer: "below" | "above" = "below", matchWidth = false): void {
+	showAt(anchor: HTMLElement, prefer: "below" | "above" = "below", matchWidth = false, a: DOMRect = anchor.getBoundingClientRect()): void {
 		const doc = anchor.doc;
-		const a = anchor.getBoundingClientRect();
 		const el = this.build(doc, anchor);
 		if (matchWidth) el.style.minWidth = `${a.width}px`;
 		const r = el.getBoundingClientRect();
@@ -185,6 +194,10 @@ export class PopMenu {
 			}
 			if (!(entry instanceof PopItem)) {
 				el.createDiv({ cls: "dc-pop-heading", text: entry.heading, attr: { role: "presentation" } });
+				continue;
+			}
+			if (entry.choices) {
+				this.buildChoices(el, entry, entry.choices);
 				continue;
 			}
 			const row = el.createDiv({ cls: "dc-pop-item" });
@@ -251,6 +264,28 @@ export class PopMenu {
 		return el;
 	}
 
+	private buildChoices(el: HTMLElement, item: PopItem, c: NonNullable<PopItem["choices"]>): void {
+		const row = el.createDiv({ cls: "dc-pop-item dc-pop-choices", attr: { role: "group", "aria-label": item.title } });
+		row.createSpan({ cls: "dc-pop-choices-label", text: item.title });
+		const seg = row.createDiv({ cls: "dc-pop-choices-row" });
+		for (const o of c.options) {
+			const b = seg.createDiv({ cls: "dc-pop-choice", text: o.label, attr: { role: "menuitemradio", "aria-checked": String(o.value === c.value) } });
+			b.addEventListener("click", (e) => {
+				e.stopPropagation();
+				this.pickChoice(row, c, o.value);
+			});
+		}
+		const index = this.rows.length;
+		this.rows.push({ item, el: row });
+		row.addEventListener("mouseenter", () => this.setFocus(index));
+	}
+
+	private pickChoice(row: HTMLElement, c: NonNullable<PopItem["choices"]>, value: string): void {
+		c.value = value;
+		row.querySelectorAll(".dc-pop-choice").forEach((b, i) => b.setAttr("aria-checked", String(c.options[i].value === value)));
+		if (!c.pick(value)) this.hide();
+	}
+
 	private choose(index: number, e?: MouseEvent | KeyboardEvent): void {
 		const row = this.rows[index];
 		if (!row || row.item.disabled) return;
@@ -275,7 +310,13 @@ export class PopMenu {
 		if (e.key === "Escape") this.hide();
 		else if (e.key === "ArrowDown") step(1);
 		else if (e.key === "ArrowUp") step(-1);
-		else if (e.key === "Enter" || e.key === " ") this.choose(this.focus, e);
+		else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && this.rows[this.focus]?.item.choices) {
+			const { item, el } = this.rows[this.focus];
+			const c = item.choices!;
+			const n = c.options.length;
+			const at = c.options.findIndex((o) => o.value === c.value) + (e.key === "ArrowRight" ? 1 : -1);
+			this.pickChoice(el, c, c.options[(at + n) % n].value);
+		} else if (e.key === "Enter" || e.key === " ") this.choose(this.focus, e);
 		else return;
 		e.preventDefault();
 		e.stopPropagation();
@@ -302,6 +343,18 @@ export interface Dropdown<T extends string> {
 	setOptions(options: DropdownOption<T>[]): void;
 }
 
+/** Fills a dropdown's menu when a plain list of its options isn't enough. */
+export type DropdownMenu<T extends string> = (
+	menu: PopMenu,
+	o: {
+		options: DropdownOption<T>[];
+		current: T | null;
+		choose: (value: T) => void;
+		/** Opens a further menu in the same spot. */
+		next: (fill: (menu: PopMenu) => void) => void;
+	},
+) => void;
+
 /** Icons that picture a choice rather than stand for it. */
 const PICTURE_ICON = /^dc-(stroke|join|cap)-/;
 
@@ -309,7 +362,7 @@ const PICTURE_ICON = /^dc-(stroke|join|cap)-/;
  * A button that shows the chosen option and opens a menu of the others.
  * Options given as a function are asked for again each time it opens.
  */
-export function dropdown<T extends string>(parent: HTMLElement, options: DropdownOption<T>[] | (() => DropdownOption<T>[]), onChange: (value: T) => void, opts: { title?: string; cls?: string; iconOnly?: boolean } = {}): Dropdown<T> {
+export function dropdown<T extends string>(parent: HTMLElement, options: DropdownOption<T>[] | (() => DropdownOption<T>[]), onChange: (value: T) => void, opts: { title?: string; cls?: string; iconOnly?: boolean; menu?: DropdownMenu<T> } = {}): Dropdown<T> {
 	const el = parent.createEl("button", { cls: `dc-dropdown${opts.iconOnly ? " dc-dropdown-icon" : ""}${opts.cls ? ` ${opts.cls}` : ""}` });
 	if (opts.title) el.setAttr("aria-label", opts.title);
 	const icon = opts.iconOnly ? el.createSpan({ cls: "dc-dropdown-glyph" }) : null;
@@ -332,6 +385,25 @@ export function dropdown<T extends string>(parent: HTMLElement, options: Dropdow
 	el.addEventListener("click", (e) => {
 		e.preventDefault();
 		if (typeof options === "function") list = options();
+		const choose = (value: T) => {
+			current = value;
+			show();
+			onChange(value);
+		};
+		if (opts.menu) {
+			// Choosing can redraw the panel this button is in while its menu stays open, so where it was is kept.
+			const at = el.getBoundingClientRect();
+			const open = (fill: (menu: PopMenu) => void) => {
+				const m = new PopMenu();
+				fill(m);
+				el.addClass("is-open");
+				m.onClose(() => el.removeClass("is-open"));
+				m.showAt(el, "below", true, at);
+			};
+			const build = opts.menu;
+			open((m) => build(m, { options: list, current, choose, next: open }));
+			return;
+		}
 		const menu = new PopMenu();
 		const icons = list.filter((o) => o.icon);
 		if (icons.length) menu.setCheckAtEnd();
@@ -341,11 +413,7 @@ export function dropdown<T extends string>(parent: HTMLElement, options: Dropdow
 			if (o.sep) menu.addSeparator();
 			if (o.heading) menu.addHeading(o.heading);
 			menu.addItem((i) => {
-				i.setTitle(o.label).setChecked(o.value === current).onClick(() => {
-					current = o.value;
-					show();
-					onChange(o.value);
-				});
+				i.setTitle(o.label).setChecked(o.value === current).onClick(() => choose(o.value));
 				if (o.icon) i.setIcon(o.icon);
 				if (o.hint) i.setHint(o.hint);
 			});

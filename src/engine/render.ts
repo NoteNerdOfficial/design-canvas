@@ -3,7 +3,7 @@ import { IconShape, iconFit, iconOf, iconStrokeWidth } from "./icons";
 import { Doc } from "./document";
 import { FrameCache } from "./frame-cache";
 import { Editor } from "./editor";
-import { Point, Rect, apply, rectCorners } from "./geometry";
+import { Matrix, Point, Rect, apply, applyVector, rectCorners } from "./geometry";
 import { TextMeasurer, layoutNodeText, lineLeft, paintText, textTop } from "./text";
 import { ImageSource, imageRect } from "./images";
 import { Measure } from "./snap";
@@ -73,13 +73,17 @@ export interface DrawOptions {
 	asMask?: boolean;
 	/** The layer whose layer effect is being drawn: draw it plainly this once. */
 	plainId?: string;
+	/** How far from its place a layer is drawn, while it eases there. */
+	offset?: (id: string) => Point | null;
+	/** Layers left out, because they are drawn above everything afterwards. */
+	lifted?: ReadonlySet<string>;
 }
 
 type Ctx = CanvasRenderingContext2D;
 
-/** The current path's fill rule: boolean shapes keep their holes with even-odd. */
+/** The current path's fill rule: boolean shapes, and paths that ask for it, keep their holes with even-odd. */
 function ruleOf(n: DNode): CanvasFillRule {
-	return n.type === "group" && n.booleanOp ? "evenodd" : "nonzero";
+	return (n.type === "group" && n.booleanOp) || (n.type === "path" && n.evenOdd) ? "evenodd" : "nonzero";
 }
 
 /** Draws an image fill clipped to the shape that is already the current path. */
@@ -642,7 +646,7 @@ function drawBackdropEffect(ctx: Ctx, doc: Doc, n: DNode, [e, index, body]: [Sha
 /** Draws a node and its children with the canvas already in the parent's space. */
 export function drawNode(ctx: CanvasRenderingContext2D, doc: Doc, id: string, opts: DrawOptions): void {
 	const n = doc.get(id);
-	if (!n || !n.visible) return;
+	if (!n || !n.visible || opts.lifted?.has(id)) return;
 	// A mask shapes the layers above it and isn't drawn itself.
 	if (n.isMask && !opts.asMask) return;
 	if (opts.cull && n.type !== "page" && n.parent === doc.pageOf(id)?.id) {
@@ -655,6 +659,8 @@ export function drawNode(ctx: CanvasRenderingContext2D, doc: Doc, id: string, op
 	const inner = opts.asMask || opts.plainId ? { ...opts, asMask: false, plainId: undefined } : opts;
 	ctx.save();
 	if (n.type !== "page") {
+		const o = opts.offset?.(id);
+		if (o) ctx.translate(o.x, o.y);
 		const m = doc.localMatrix(n);
 		ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
 	}
@@ -712,12 +718,22 @@ export interface SelectionBox {
 	isLine: boolean;
 }
 
+/** A layer's world matrix where it is drawn: its own, or on the way there while it eases into place. */
+function drawnMatrix(editor: Editor, id: string): Matrix {
+	const m = editor.doc.worldMatrix(id);
+	const o = editor.motion.offset(id);
+	const parent = o ? editor.doc.get(id)?.parent : null;
+	if (!o || !parent) return m;
+	const v = applyVector(editor.doc.worldMatrix(parent), o);
+	return [m[0], m[1], m[2], m[3], m[4] + v.x, m[5] + v.y];
+}
+
 export function selectionBox(editor: Editor): SelectionBox | null {
 	const ids = editor.topSelection();
 	if (!ids.length) return null;
 	if (ids.length === 1) {
 		const n = editor.doc.must(ids[0]);
-		const m = editor.doc.worldMatrix(n.id);
+		const m = drawnMatrix(editor, n.id);
 		if (n.type === "line") {
 			const a = editor.worldToScreen(apply(m, { x: 0, y: 0 }));
 			const b = editor.worldToScreen(apply(m, { x: n.width, y: 0 }));
@@ -836,9 +852,16 @@ export class Renderer {
 			this.cache.clear();
 			doc.allDirty = false;
 		} else if (doc.dirty.size) {
-			this.cache.invalidate(doc, doc.dirty);
+			// Held layers aren't in their frame's bitmap, so moving one leaves it as it is.
+			const lifted = editor.motion.lifted;
+			const apart = (id: string) => lifted.size > 0 && [id, ...doc.ancestors(id).map((a) => a.id)].some((a) => lifted.has(a) && doc.get(a)?.parent !== editor.pageId);
+			this.cache.invalidate(doc, [...doc.dirty].filter((id) => !doc.get(id) || !apart(id)));
 		}
 		doc.dirty.clear();
+		const motion = editor.motion;
+		const restack = motion.step();
+		if (restack.length) this.cache.invalidate(doc, restack);
+		const gliding = motion.active;
 		const key = `${cam.zoom}`;
 		const now = performance.now();
 		if (key !== this.cameraKey) {
@@ -856,16 +879,19 @@ export class Renderer {
 			shaders: editor.shaders,
 			time: editor.animateShaders ? now / 1000 : undefined,
 			onAnimated: () => (animated = true),
+			...(gliding ? { offset: (id: string) => motion.offset(id) } : {}),
+			...(motion.lifted.size ? { lifted: motion.lifted } : {}),
 		};
 		const editingTop = editor.editingTextId ? doc.ancestors(editor.editingTextId).find((a) => a.parent === editor.pageId)?.id ?? editor.editingTextId : null;
 		let stale = false;
 		const page = doc.must(editor.pageId);
-		for (const id of page.children) {
+		const drawTop = (id: string, opts: DrawOptions, whole: boolean): void => {
 			const n = doc.get(id);
-			if (!n || !n.visible) continue;
-			const cacheable = id !== editingTop && this.cache.cacheable(doc, n);
+			if (!n || !n.visible || opts.lifted?.has(id)) return;
+			// A frame with layers on the move changes every frame, so a bitmap of it would be wasted.
+			const cacheable = whole && id !== editingTop && this.cache.cacheable(doc, n);
 			const b = cacheable ? this.cache.bounds(doc, n) : doc.visualBounds(id);
-			if (b.x > cull.x + cull.width || b.y > cull.y + cull.height || b.x + b.width < cull.x || b.y + b.height < cull.y) continue;
+			if (b.x > cull.x + cull.width || b.y > cull.y + cull.height || b.x + b.width < cull.x || b.y + b.height < cull.y) return;
 			if (cacheable) {
 				// The bitmap holds the layer as drawn alone; its blend mode applies when it lands on the page.
 				const blend = n.blendMode && n.blendMode !== "normal" ? n.blendMode : null;
@@ -876,10 +902,14 @@ export class Renderer {
 				const r = this.cache.draw(ctx, doc, n, scale, opts, !zooming);
 				if (blend) ctx.restore();
 				if (r === "stale") stale = true;
-				if (r !== "direct") continue;
+				if (r !== "direct") return;
 			}
 			drawNode(ctx, doc, id, opts);
-		}
+		};
+		const moving = new Set(gliding ? page.children.filter((id) => motion.moving(doc, id)) : []);
+		for (const id of page.children) drawTop(id, opts, !moving.has(id));
+		if (motion.lifted.size) this.drawLifted(opts, (id, o) => drawTop(id, o, true));
+		if (gliding) this.schedule();
 		// Moving shaders: draw again on the next frame, about 30 times a second.
 		if (animated && this.canvas.offsetParent !== null) {
 			window.clearTimeout(this.animTimer);
@@ -889,6 +919,40 @@ export class Renderer {
 		if (stale) {
 			window.clearTimeout(this.settleTimer);
 			this.settleTimer = window.setTimeout(() => this.schedule(), 200);
+		}
+	}
+
+	/** The place kept open for the layers being dragged, then the layers themselves above everything. */
+	private drawLifted(opts: DrawOptions, drawTop: (id: string, opts: DrawOptions) => void): void {
+		const { ctx, editor, theme } = this;
+		const doc = editor.doc;
+		const slot = editor.slot;
+		const frame = slot ? doc.get(slot.frame) : undefined;
+		if (slot?.at && frame) {
+			const m = doc.worldMatrix(frame.id);
+			const { x, y, width, height } = slot.at;
+			ctx.save();
+			ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
+			ctx.beginPath();
+			ctx.roundRect(x, y, width, height, Math.min(doc.get([...editor.motion.lifted][0])?.cornerRadius ?? 0, width / 2, height / 2));
+			ctx.fillStyle = theme.accent;
+			ctx.globalAlpha = 0.12;
+			ctx.fill();
+			ctx.restore();
+		}
+		const above = { ...opts, lifted: undefined };
+		const order = editor.inPaintOrder([...editor.motion.lifted].filter((id) => doc.get(id)));
+		for (const id of order) {
+			const parent = doc.must(id).parent;
+			if (parent === editor.pageId) {
+				drawTop(id, above);
+				continue;
+			}
+			const m = doc.worldMatrix(parent as string);
+			ctx.save();
+			ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
+			drawNode(ctx, doc, id, above);
+			ctx.restore();
 		}
 	}
 
@@ -962,7 +1026,7 @@ export class Renderer {
 	private drawPen(pen: PenOverlay): void {
 		const { ctx, editor, theme } = this;
 		const s = (p: Point) => editor.worldToScreen(p);
-		const pts = pen.points.map((p) => {
+		const toScreen = (p: PathPoint) => {
 			const q: PathPoint = s(p);
 			for (const side of ["in", "out"] as const) {
 				const h = p[side];
@@ -971,7 +1035,8 @@ export class Renderer {
 				q[side] = { x: t.x - q.x, y: t.y - q.y };
 			}
 			return q;
-		});
+		};
+		const pts = pen.points.map(toScreen);
 		ctx.strokeStyle = theme.accent;
 		ctx.lineWidth = 1.5;
 		if (pts.length) {
@@ -984,6 +1049,20 @@ export class Renderer {
 				else ctx.lineTo(c.x, c.y);
 			}
 			ctx.stroke();
+		}
+		// The shape's other outlines, such as its holes: clicking one of their points edits that one.
+		for (const contour of pen.others ?? []) {
+			const other = contour.map(toScreen);
+			ctx.beginPath();
+			tracePath(ctx, other, true);
+			ctx.stroke();
+			ctx.fillStyle = theme.handleFill;
+			for (const p of other) {
+				ctx.beginPath();
+				ctx.rect(p.x - 2.5, p.y - 2.5, 5, 5);
+				ctx.fill();
+				ctx.stroke();
+			}
 		}
 		// Handles of the active point.
 		const a = pen.active !== null ? pts[pen.active] : undefined;
@@ -1163,7 +1242,7 @@ export class Renderer {
 	private nodeOutline(id: string): Point[] {
 		const { editor } = this;
 		const n = editor.doc.must(id);
-		const m = editor.doc.worldMatrix(id);
+		const m = drawnMatrix(editor, id);
 		if (n.type === "line") {
 			return [editor.worldToScreen(apply(m, { x: 0, y: 0 })), editor.worldToScreen(apply(m, { x: n.width, y: 0 }))];
 		}
@@ -1584,21 +1663,6 @@ export class Renderer {
 			ctx.setLineDash([]);
 		}
 		for (const m of editor.measures) this.drawMeasure(m);
-
-		// Where dragged layers will land in an auto-layout frame.
-		if (editor.dropLine) {
-			const l = editor.dropLine;
-			const a = editor.worldToScreen({ x: l.x1, y: l.y1 });
-			const b = editor.worldToScreen({ x: l.x2, y: l.y2 });
-			ctx.strokeStyle = theme.accent;
-			ctx.lineWidth = 2;
-			ctx.lineCap = "round";
-			ctx.beginPath();
-			ctx.moveTo(a.x, a.y);
-			ctx.lineTo(b.x, b.y);
-			ctx.stroke();
-			ctx.lineCap = "butt";
-		}
 
 		// Open-link chips beside linked layers.
 		for (const id of new Set([...editor.selection, ...(editor.hover ? [editor.hover] : [])])) {

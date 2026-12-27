@@ -5293,135 +5293,11 @@ button.dc-point-done:hover {
 	user-select: none;
 }
 
-/* Sending frames to agents */
-.dc-team-modal {
-	width: min(520px, 92vw);
-}
-
-.dc-team {
-	display: flex;
-	flex-direction: column;
-	gap: 14px;
-}
-
-.dc-team-frames {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 6px;
-}
-
-.dc-team-frame {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	max-width: 100%;
-	padding: 4px 10px 4px 8px;
-	border-radius: var(--radius-s);
-	background: var(--background-secondary);
-	font-size: var(--font-ui-small);
-}
-
-.dc-team-frame-icon {
-	display: flex;
-	color: var(--text-muted);
-}
-
-.dc-team-frame-icon svg {
-	width: 14px;
-	height: 14px;
-}
-
-.dc-team-frame-name {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.dc-team-frame-size,
-.dc-team-frame.is-more {
-	color: var(--text-faint);
-	font-variant-numeric: tabular-nums;
-}
-
-.dc-team-modes {
-	display: grid;
-	grid-template-columns: 1fr 1fr;
-	gap: 8px;
-}
-
-button.dc-team-mode {
-	display: flex;
-	align-items: flex-start;
-	gap: 10px;
-	height: auto;
-	padding: 12px;
-	border: 1px solid var(--background-modifier-border);
-	border-radius: var(--radius-m);
-	background: var(--background-primary);
-	box-shadow: none;
-	text-align: left;
-	white-space: normal;
-	cursor: pointer;
-	transition: border-color 120ms ease-out, background-color 120ms ease-out;
-}
-
-button.dc-team-mode:hover:not(:disabled) {
-	background: var(--background-modifier-hover);
-}
-
-button.dc-team-mode.is-active {
-	border-color: var(--interactive-accent);
-	background: color-mix(in srgb, var(--interactive-accent) 8%, var(--background-primary));
-}
-
-button.dc-team-mode:disabled {
-	cursor: default;
-	opacity: 0.6;
-}
-
-.dc-team-mode-icon {
-	display: flex;
-	padding-top: 1px;
-	color: var(--text-muted);
-}
-
-.dc-team-mode.is-active .dc-team-mode-icon {
-	color: var(--interactive-accent);
-}
-
-.dc-team-mode-text {
-	display: flex;
-	flex-direction: column;
-	gap: 2px;
-	min-width: 0;
-}
-
-.dc-team-mode-title {
-	font-weight: var(--font-semibold);
-	color: var(--text-normal);
-}
-
-.dc-team-mode-desc {
-	color: var(--text-muted);
-	font-size: var(--font-ui-smaller);
-	line-height: 1.35;
-}
-
-.dc-team-head {
-	display: flex;
+/* Sending frames to agents, in the box the build dialog uses. */
+.dc-build-label.dc-team-head {
 	align-items: center;
 	justify-content: space-between;
-	margin-bottom: -6px;
-}
-
-.dc-team-label {
-	color: var(--text-muted);
-	font-size: var(--font-ui-small);
-	font-weight: var(--font-medium);
-}
-
-label.dc-team-label {
-	margin-bottom: -8px;
+	min-height: 24px;
 }
 
 .dc-team-stepper {
@@ -5441,7 +5317,8 @@ label.dc-team-label {
 	display: flex;
 	flex-direction: column;
 	border: 1px solid var(--background-modifier-border);
-	border-radius: var(--radius-m);
+	border-radius: 13px;
+	background: var(--dc-soft);
 	overflow: hidden;
 }
 
@@ -5449,8 +5326,9 @@ label.dc-team-label {
 	display: flex;
 	align-items: center;
 	gap: 10px;
-	min-height: 40px;
-	padding: 4px 6px 4px 12px;
+	min-height: 38px;
+	padding: 4px 6px 4px 14px;
+	font-size: var(--font-ui-small);
 }
 
 .dc-team-agent + .dc-team-agent {
@@ -5459,8 +5337,8 @@ label.dc-team-label {
 
 .dc-team-dot {
 	flex-shrink: 0;
-	width: 10px;
-	height: 10px;
+	width: 8px;
+	height: 8px;
 	border-radius: 50%;
 	corner-shape: round;
 	background: var(--dc-team-color);
@@ -5481,49 +5359,27 @@ label.dc-team-label {
 	font-size: var(--font-ui-smaller);
 }
 
-button.dc-dropdown.dc-team-lean {
-	width: 140px;
-}
-
-.dc-team-brief {
-	width: 100%;
-	min-height: 76px;
-	resize: vertical;
-}
-
-.dc-team-foot {
-	display: flex;
-	align-items: center;
-	gap: 16px;
-	margin-top: 18px;
-	padding-top: 14px;
-	border-top: 1px solid var(--background-modifier-border);
-}
-
-.dc-team-where {
-	display: flex;
-	flex: 1;
-	align-items: flex-start;
-	gap: 8px;
+/* A direction reads as part of its row until it is pointed at. */
+.dc-build-modal button.dc-dropdown.dc-team-lean:not(.clickable-icon) {
+	width: 150px;
+	height: 28px;
+	border: none;
+	border-radius: 8px;
+	background: transparent;
+	box-shadow: none;
 	color: var(--text-muted);
 	font-size: var(--font-ui-smaller);
-	line-height: 1.4;
 }
 
-.dc-team-ready {
-	flex-shrink: 0;
-	width: 7px;
-	height: 7px;
-	margin-top: 5px;
-	border-radius: 50%;
-	corner-shape: round;
-	background: var(--color-green);
+.dc-build-modal button.dc-dropdown.dc-team-lean:not(.clickable-icon):is(:hover, .is-open) {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
 }
 
-.dc-team-buttons {
+.dc-team-actions {
 	display: flex;
-	flex-shrink: 0;
-	gap: 8px;
+	justify-content: flex-end;
+	gap: 6px;
 }
 
 .dc-team-blocked {
@@ -5540,7 +5396,7 @@ button.dc-dropdown.dc-team-lean {
 	padding: 10px;
 	border-radius: 50%;
 	corner-shape: round;
-	background: var(--background-secondary);
+	background: var(--dc-soft);
 	color: var(--text-muted);
 }
 
@@ -5552,17 +5408,6 @@ button.dc-dropdown.dc-team-lean {
 	max-width: 380px;
 	color: var(--text-muted);
 	font-size: var(--font-ui-small);
-}
-
-@media (max-width: 480px) {
-	.dc-team-modes {
-		grid-template-columns: 1fr;
-	}
-
-	.dc-team-foot {
-		flex-direction: column;
-		align-items: stretch;
-	}
 }
 
 /* Fill kinds: gradients and shaders */
@@ -6239,13 +6084,6 @@ button.dc-dropdown.dc-team-lean {
 
 .dc-text-from-status.is-unresolved {
 	color: var(--text-error);
-}
-
-.dc-team-note-steps {
-	margin: 4px 0 14px;
-	font-size: var(--font-ui-small);
-	color: var(--text-muted);
-	line-height: 1.45;
 }
 
 /* New design in… */
@@ -9067,6 +8905,10 @@ body.dc-dragging-toolbar * {
 	visibility: hidden;
 }
 
+.dc-build-thumb.is-icon {
+	color: var(--text-muted);
+}
+
 .dc-build-about {
 	min-width: 0;
 }
@@ -9264,6 +9106,14 @@ body.dc-dragging-toolbar * {
 .dc-build-choice.is-on {
 	border-color: color-mix(in srgb, var(--interactive-accent) 60%, var(--background-modifier-border));
 	background: var(--dc-ask-soft);
+}
+
+.dc-build-choice.is-disabled {
+	opacity: 0.6;
+}
+
+.dc-build-choice.is-disabled:hover {
+	border-color: var(--background-modifier-border);
 }
 
 .dc-build-choice:has(input:focus-visible) {
@@ -10124,6 +9974,50 @@ button.dc-agent-handle.is-hidden:not(.clickable-icon),
 
 .dc-pop.dc-pop-plain-icons .dc-pop-item {
 	height: 28px;
+}
+
+/* The menu of where work goes: long group and session names are cut, not the menu widened. */
+.dc-pop.dc-pop-targets {
+	max-width: min(340px, calc(100vw - 8px));
+}
+
+/* Several short choices in one row of a menu. */
+.dc-pop.dc-pop-targets .dc-pop-choices {
+	height: auto;
+	padding: 4px 4px 4px 8px;
+	gap: 10px;
+}
+
+.dc-pop-choices-label {
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
+.dc-pop-choices-row {
+	display: flex;
+	flex: 1;
+	padding: 2px;
+	border-radius: 6px;
+	background: var(--dc-well, var(--background-secondary));
+}
+
+.dc-pop-choice {
+	flex: 1;
+	padding: 2px 6px;
+	border-radius: 4px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	text-align: center;
+}
+
+.dc-pop-choice:hover {
+	color: var(--text-normal);
+}
+
+.dc-pop-choice[aria-checked="true"] {
+	background: var(--background-primary);
+	box-shadow: var(--shadow-s);
+	color: var(--text-normal);
 }
 
 /* The ask box in list-only mode: the round button adds, so the text one goes. */

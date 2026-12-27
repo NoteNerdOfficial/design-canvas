@@ -5,6 +5,7 @@ import type { CapturedPage } from "./types";
 import { walkerScript } from "./walker";
 import { fileUrl, normalizeUrl } from "../engine/capture-address";
 import { CAPTURES_FOLDER, assetName, captureFolderFor, freeName, siteFolder } from "../engine/capture-files";
+import { makeFolder, sameBytes } from "../view/save-files";
 import { sizedSvg } from "../engine/svg-size";
 
 export { fileUrl, normalizeUrl };
@@ -184,23 +185,6 @@ async function captureFolder(app: App, url: string, designPath: string, setting:
 	const beside = await app.fileManager.getAvailablePathForAttachment("capture.svg", designPath);
 	return normalizePath(`${beside.split("/").slice(0, -1).join("/")}/${CAPTURES_FOLDER}/${siteFolder(url)}`);
 }
-
-/** Makes a folder and those above it, using ones already there even if typed in another case. */
-async function makeFolder(app: App, path: string): Promise<TFolder> {
-	let at = app.vault.getRoot();
-	for (const part of path.split("/").filter(Boolean)) {
-		const there = at.children.find((c): c is TFolder => c instanceof TFolder && c.name.toLowerCase() === part.toLowerCase());
-		at = there ?? (await app.vault.createFolder(at.isRoot() ? part : `${at.path}/${part}`));
-	}
-	return at;
-}
-
-const sameBytes = (a: ArrayBuffer, b: ArrayBuffer) => {
-	if (a.byteLength !== b.byteLength) return false;
-	const x = new Uint8Array(a);
-	const y = new Uint8Array(b);
-	return x.every((v, i) => v === y[i]);
-};
 
 /** Downloads the page's images and icons into the site's folder, using a file already there when it is the same; returns vault paths by asset key. */
 export async function saveAssets(app: App, pages: CapturedPage[], sourcePath: string, setting: string | null, onStep?: (msg: string) => void): Promise<Map<string, string>> {

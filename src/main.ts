@@ -9,6 +9,9 @@ import { registerPanelIcons } from "./view/stroke-icons";
 import { AGENT_LIFETIME_MS, NoteDesignModal, TeamModal, type TeamHost, launchAgents, terminusApi } from "./team";
 import { BuildCodeModal } from "./build-code";
 import type { AgentIdentity } from "./mcp/protocol";
+import { groupFor } from "./engine/agent-place";
+import { listGroups } from "./terminus-sessions";
+import type { AgentPlaces } from "./view/send-targets";
 import { IconSetsModal, iconSvg, importIcons, inIconFolder, loadImportedIcons } from "./view/icon-library";
 import { emptyFile } from "./engine/document";
 import { Camera, ViewOptions } from "./engine/editor";
@@ -485,6 +488,8 @@ export default class DesignCanvasPlugin extends Plugin {
 				this.settings.agents.push(...agents);
 				await this.saveSettings();
 			},
+			agents: () => this.settings.agents,
+			places: (design) => this.agentPlaces(design),
 			model: this.settings.teamModel,
 			setModel: async (model) => {
 				this.settings.teamModel = model;
@@ -521,11 +526,28 @@ export default class DesignCanvasPlugin extends Plugin {
 		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_DESIGN)) if (leaf.view instanceof DesignView) leaf.view.applyPanelPrefs();
 	}
 
+	/** Where new agents on a design open in Terminus: the group chosen for it while that is open, else its own, else a new one. */
+	agentPlaces(design: string): AgentPlaces {
+		const groups = Platform.isDesktopApp ? listGroups(this.app) : [];
+		return {
+			design,
+			groups,
+			current: groupFor(design, this.settings.agentPlaces?.[design], groups),
+			model: this.settings.teamModel,
+			set: (place) => {
+				// Choices of groups that have closed since go.
+				const kept = Object.entries(this.settings.agentPlaces ?? {}).filter(([, p]) => groups.some((g) => p === `group:${g.id}`));
+				this.settings.agentPlaces = { ...Object.fromEntries(kept), [design]: place };
+				void this.saveSettings();
+			},
+		};
+	}
+
 	/** Starts one agent in Terminus on a design, with requests as its first message, on a model or (empty) Claude Code's default. */
-	async startRequestAgent(file: TFile, prompt: string, model: string): Promise<void> {
+	async startRequestAgent(file: TFile, name: string, prompt: string, model: string): Promise<void> {
 		const host = this.teamHost();
 		if (!(await host.ensureServer())) throw new Error("The agent server couldn't start. Check its port in settings.");
-		await launchAgents(host, file, `${file.basename} requests`, [{ name: "Requests", frames: [], prompt }], model);
+		await launchAgents(host, file, `${file.basename} requests`, [{ name, frames: [], prompt }], { model, places: this.agentPlaces(file.path) });
 	}
 
 	/** Asks how to design a note, then starts an agent on it in Terminus. */
@@ -536,6 +558,11 @@ export default class DesignCanvasPlugin extends Plugin {
 	/** The folder captured images go in, as typed in the settings; null to follow Obsidian's attachment setting. */
 	captureFolder(): string | null {
 		return this.settings.captureLocation === "plugin" ? this.settings.captureFolder : null;
+	}
+
+	/** The folder files brought into a design go in, as typed in the settings; null to follow Obsidian's attachment setting. */
+	importFolder(): string | null {
+		return this.settings.importLocation === "plugin" ? this.settings.importFolder : null;
 	}
 
 	/** Folder of decision templates: the setting, else a Decisions folder inside the template folder. */

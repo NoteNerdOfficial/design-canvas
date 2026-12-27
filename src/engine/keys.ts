@@ -11,6 +11,8 @@ export interface KeyHost {
 	copyProperties?(): void;
 	/** Gives the look last taken to every selected layer. */
 	pasteProperties?(): void;
+	/** Picks a colour from the screen for the selected layers. */
+	pickColor?(): void;
 	exportSelection?(format: "png" | "svg"): void;
 	placeImage?(): void;
 	togglePanels?(): void;
@@ -63,6 +65,7 @@ function changesLayers(e: KeyboardEvent, editor: Editor, key: string): boolean {
 		if (code === "KeyK") return e.shiftKey || e.altKey;
 		if (code === "KeyB") return e.altKey;
 		if (code === "KeyM") return e.ctrlKey && e.metaKey;
+		if (code === "KeyI") return e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey;
 		return code === "BracketRight" || code === "BracketLeft";
 	}
 	if (e.altKey) return some && ["KeyA", "KeyD", "KeyW", "KeyS", "KeyH", "KeyV", "KeyX"].includes(code);
@@ -145,6 +148,7 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 		if (key === "a") return run(() => editor.selectAll());
 		if (code === "KeyG" && e.altKey) return run(() => editor.frameSelection());
 		if (code === "KeyM" && e.ctrlKey && e.metaKey) return run(() => void editor.maskSelection());
+		if (code === "KeyI" && e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && host.pickColor) return run(() => host.pickColor?.());
 		if (code === "KeyK" && e.altKey && !e.shiftKey) return run(() => editor.createComponent());
 		if (code === "KeyB" && e.altKey) return run(() => editor.detachSelection());
 		if (code === "KeyG" && e.shiftKey) return run(() => editor.ungroupSelection());

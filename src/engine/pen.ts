@@ -1,13 +1,15 @@
 import type { Editor } from "./editor";
 import { apply, invert, Point } from "./geometry";
 import { canEditAsPath, cutAtPoint, cutSegment, insertPoint, nearestSegment, shapeToPoints, toggleBend } from "./path-edit";
-import { fittedPoints, pathBox } from "./shapes";
+import { fittedContours, pathBox } from "./shapes";
 import { DNode, PathPoint } from "./types";
 
 /** What the renderer draws for the pen: the path so far and its points, in world space. */
 export interface PenOverlay {
 	points: PathPoint[];
 	closed: boolean;
+	/** The other outlines of the path being edited, such as its holes. */
+	others?: PathPoint[][];
 	/** Where the next segment would go while drawing. */
 	cursor: Point | null;
 	/** The point being dragged or last placed; its handles are shown. */
@@ -43,6 +45,8 @@ type Drag =
 export class PenController {
 	/** Points of the path being drawn or edited, in world space. */
 	private points: PathPoint[] = [];
+	/** The edited path's other outlines, such as its holes, in world space. */
+	private others: PathPoint[][] = [];
 	private closed = false;
 	private parentId: string | null = null;
 	/** The path layer whose points are being edited, or null while drawing a new one. */
@@ -104,7 +108,7 @@ export class PenController {
 		this.finish();
 		this.mode = "select";
 		this.editId = id;
-		this.points = toWorld(this.ed, n);
+		[this.points, ...this.others] = toWorld(this.ed, n);
 		this.closed = !!n.closed;
 		this.active = null;
 		this.ed.select([id]);
@@ -116,7 +120,9 @@ export class PenController {
 		const ed = this.ed;
 		const pick = PICK / ed.camera.zoom;
 		if (this.editId) {
-			const hit = this.pickAt(world, pick);
+			let hit = this.pickAt(world, pick);
+			const switched = !hit && this.switchOutline(world, pick);
+			if (switched) hit = this.pickAt(world, pick);
 			const seg = hit ? null : nearestSegment(this.points, this.closed, world);
 			const onSegment = seg && seg.distance <= pick ? seg : null;
 			if (this.mode === "cut" && (hit || onSegment)) {
@@ -147,6 +153,7 @@ export class PenController {
 				this.show();
 				return true;
 			}
+			if (!hit && switched) return true;
 			if (!hit) {
 				this.finish();
 				return false;
@@ -303,6 +310,7 @@ export class PenController {
 
 	private reset(): void {
 		this.points = [];
+		this.others = [];
 		this.closed = false;
 		this.editId = null;
 		this.parentId = null;
@@ -341,7 +349,7 @@ export class PenController {
 		if (!id) return;
 		const ed = this.ed;
 		const toLocal = invert(ed.doc.worldMatrix(id));
-		const local: PathPoint[] = this.points.map((p) => {
+		const [local, ...more] = [this.points, ...this.others].map((list) => list.map((p) => {
 			const q: PathPoint = apply(toLocal, p);
 			for (const side of ["in", "out"] as const) {
 				const h = p[side];
@@ -350,13 +358,15 @@ export class PenController {
 				q[side] = { x: tip.x - q.x, y: tip.y - q.y };
 			}
 			return q;
-		});
-		const box = pathBox(local, this.closed);
+		}));
+		const box = pathBox(local, this.closed, more);
+		const fromBox = (p: PathPoint) => ({ ...p, x: p.x - box.x, y: p.y - box.y });
 		const origin = apply(ed.doc.worldMatrix(id), { x: box.x, y: box.y });
 		ed.transact("Edit path", (tx) => {
 			tx.update(id, {
 				closed: this.closed,
-				points: local.map((p) => ({ ...p, x: p.x - box.x, y: p.y - box.y })),
+				points: local.map(fromBox),
+				...(more.length ? { contours: more.map((c) => c.map(fromBox)) } : {}),
 				width: Math.max(box.width, 0.01),
 				height: Math.max(box.height, 0.01),
 			});
@@ -370,7 +380,8 @@ export class PenController {
 	 */
 	private cut(at: { point: number } | { segment: number } | null): void {
 		const id = this.editId;
-		if (!id || !at) return;
+		// A shape with holes has no single line to cut.
+		if (!id || !at || this.others.length) return;
 		const ed = this.ed;
 		const pieces = "point" in at ? cutAtPoint(this.points, this.closed, at.point) : cutSegment(this.points, this.closed, at.segment);
 		if (!pieces.length) return;
@@ -402,6 +413,19 @@ export class PenController {
 		this.show();
 	}
 
+	/** Makes the outline whose point or edge is under a world point the one being edited. The order of outlines doesn't change what is drawn. */
+	private switchOutline(world: Point, r: number): boolean {
+		if (!this.others.length || !this.closed) return false;
+		const own = nearestSegment(this.points, this.closed, world);
+		if (own && own.distance <= r) return false;
+		const i = this.others.findIndex((c) => (nearestSegment(c, true, world)?.distance ?? Infinity) <= r);
+		if (i < 0) return false;
+		[this.points, this.others[i]] = [this.others[i], this.points];
+		this.active = null;
+		this.show();
+		return true;
+	}
+
 	/** The point or handle under a world point, handles of the active point first. */
 	private pickAt(world: Point, r: number): { index: number; side?: "in" | "out" } | null {
 		if (this.active !== null) {
@@ -424,6 +448,7 @@ export class PenController {
 		this.ed.pen = {
 			points: this.points,
 			closed: this.closed,
+			...(this.others.length ? { others: this.others } : {}),
 			cursor: this.cursor,
 			active: this.active,
 			closing: this.drawing && this.points.length >= 2 && !!this.cursor && dist(this.cursor, this.points[0]) <= pick,
@@ -440,10 +465,10 @@ function copyPoint(p: PathPoint): PathPoint {
 	return q;
 }
 
-/** A path layer's points in world space, handles as world offsets. */
-function toWorld(ed: Editor, n: DNode): PathPoint[] {
+/** A path layer's outlines in world space, the main one first, handles as world offsets. */
+function toWorld(ed: Editor, n: DNode): PathPoint[][] {
 	const m = ed.doc.worldMatrix(n.id);
-	return fittedPoints(n).map((p) => {
+	return fittedContours(n).map((c) => c.map((p) => {
 		const q: PathPoint = apply(m, p);
 		for (const side of ["in", "out"] as const) {
 			const h = p[side];
@@ -452,7 +477,7 @@ function toWorld(ed: Editor, n: DNode): PathPoint[] {
 			q[side] = { x: tip.x - q.x, y: tip.y - q.y };
 		}
 		return q;
-	});
+	}));
 }
 
 /** The point moved onto the nearest 45° line from an anchor. */

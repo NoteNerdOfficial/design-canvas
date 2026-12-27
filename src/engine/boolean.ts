@@ -118,6 +118,12 @@ function areaOf(doc: Doc, n: DNode, m: Matrix): MultiPolygon {
 	if (!shapePath(rec, n)) return [];
 	const rings = closedRings(rec.rings);
 	if (!rings.length) return [];
+	// Outlines that only cut where they are drawn the other way: the largest first, each adding to the shape or taking from it.
+	if (n.type === "path" && !n.evenOdd && rings.length > 1) {
+		const turn = (r: Ring) => r.reduce((s, [x, y], i) => s + x * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * y, 0);
+		const sized = rings.map((r) => ({ r, a: turn(r) })).sort((a, b) => Math.abs(b.a) - Math.abs(a.a));
+		return sized.slice(1).reduce<MultiPolygon>((area, { r, a }) => (a > 0 === sized[0].a > 0 ? polygonClipping.union(area, [r]) : polygonClipping.difference(area, [r])), [[sized[0].r]]);
+	}
 	// Each piece of the outline flips inside and outside, as the even-odd rule does: a ring with a hole stays a ring.
 	return rings.length === 1 ? [[rings[0]]] : polygonClipping.xor([[rings[0]]], ...rings.slice(1).map((r): Polygon => [r]));
 }
@@ -154,7 +160,7 @@ const cache = new Map<string, { key: string; area: MultiPolygon }>();
 /** What decides a boolean group's shape: its op and its children's geometry. */
 function geometryKey(doc: Doc, group: DNode): string {
 	const pick = (n: DNode): unknown => [
-		n.type, n.x, n.y, n.width, n.height, n.rotation, n.visible, n.cornerRadius, n.cornerRadii, n.points, n.closed, n.pointCount, n.innerRadius, n.arcStart, n.arcSweep, n.arcInner, n.booleanOp, n.fills.length,
+		n.type, n.x, n.y, n.width, n.height, n.rotation, n.visible, n.cornerRadius, n.cornerRadii, n.points, n.closed, n.contours, n.evenOdd, n.pointCount, n.innerRadius, n.arcStart, n.arcSweep, n.arcInner, n.booleanOp, n.fills.length,
 		n.children.map((id) => {
 			const c = doc.get(id);
 			return c ? pick(c) : null;

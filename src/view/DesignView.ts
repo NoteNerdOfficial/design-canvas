@@ -3,7 +3,7 @@ import { cssOf } from "../engine/inspect";
 import { addInteraction } from "../engine/proto-edit";
 import { DEFAULT_PANEL_WIDTH, PANEL_WIDTH_LIMITS, type ToolbarDock } from "../settings";
 import { FileSystemAdapter, Menu, Notice, Platform, Scope, TFile, TextFileView, WorkspaceLeaf, normalizePath, setIcon, setTooltip } from "obsidian";
-import { instanceRootOf } from "../engine/components";
+import { canRemoveComponent, instanceRootOf } from "../engine/components";
 import { type Doc, emptyFile } from "../engine/document";
 import { linkOf } from "../engine/libraries";
 import { Camera, Editor, Place, Tool } from "../engine/editor";
@@ -27,7 +27,10 @@ import type { PenEditMode } from "../engine/pen";
 import type { ExportFormat, PanelMode } from "./properties";
 import { PagesSection } from "./pages";
 import { DesignSystemsModal } from "./design-systems-modal";
-import { importSvg } from "../engine/svg-import";
+import { type SvgReport, describeImport, importSvg } from "../engine/svg-import";
+import { importFolderFor } from "../engine/capture-files";
+import { saveInFolder } from "./save-files";
+import { canPickFromScreen, pickFromScreen } from "./color-picker";
 import { AgentMarks } from "./agent-marks";
 import { glide } from "./glide";
 import { NotePeek } from "./note-peek";
@@ -37,6 +40,7 @@ import { TERMINUS_FIX, fixTerminus, teamFrames, terminusState } from "../team";
 import { listSessions, sendToSession } from "../terminus-sessions";
 import { listSkills } from "../skills";
 import { AgentRequests } from "./agent-requests";
+import { modelOf, startsAgent } from "../engine/agent-requests";
 import { client } from "../mcp/protocol";
 import { unionRects } from "../engine/geometry";
 
@@ -217,6 +221,7 @@ export class DesignView extends TextFileView {
 	constructor(leaf: WorkspaceLeaf, private readonly plugin: DesignCanvasPlugin) {
 		super(leaf);
 		this.editor = new Editor(emptyFile(), this.measurer);
+		this.editor.motion.still = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 		this.editor.noteAuthor = () => this.plugin.commentAuthor();
 		this.noteText = new NoteTextSync(this.app, this.editor, () => this.file);
 		this.editor.setViewOptions(plugin.settings.view);
@@ -290,6 +295,7 @@ export class DesignView extends TextFileView {
 		pasteReplace: () => this.pasteReplace(),
 		copyProperties: () => this.copyProperties(),
 		pasteProperties: () => this.pasteProperties(),
+		pickColor: () => void this.pickColor(),
 		toggleMinimap: () => this.toggleMinimap(),
 		toggleLinks: () => {
 			this.editor.showLinks = !this.editor.showLinks;
@@ -544,34 +550,66 @@ export class DesignView extends TextFileView {
 
 	/**
 	 * Adds an SVG drawing as editable layers: a frame holding its groups,
-	 * shapes, paths and text. Parts that only an image can show are saved next
-	 * to the design as small SVG files.
+	 * shapes, paths and text. Pictures inside it are saved in the design's
+	 * import folder. Says what became of it, and returns that too.
 	 */
-	async importSvg(source: string, name: string, at?: Point): Promise<void> {
-		if (this.viewer) return;
+	async importSvg(source: string, name: string, at?: Point): Promise<SvgReport | null> {
+		if (this.viewer) return null;
 		let result: ReturnType<typeof importSvg>;
 		try {
 			result = importSvg(source, name, this.measurer);
 		} catch (err) {
 			new Notice(err instanceof Error ? err.message : String(err));
-			return;
+			return null;
 		}
 		const paths = new Map<string, string>();
+		let unsaved = "";
 		for (const [i, a] of result.assets.entries()) {
 			try {
-				const file = await saveAttachment(this.app, `${name} ${i + 1}.svg`, new TextEncoder().encode(a.svg).buffer, this.file?.path ?? "");
+				const file = await this.saveImport(`${name}${result.assets.length > 1 ? ` ${i + 1}` : ""}.svg`, new TextEncoder().encode(a.svg).buffer);
 				paths.set(a.key, file.path);
-			} catch {
-				// The layer stays as a placeholder without its image.
+			} catch (err) {
+				// The layer stays, without its image.
+				unsaved = err instanceof Error ? err.message : String(err);
 			}
 		}
 		for (const n of result.nodes) {
 			n.fills = n.fills.map((f) => (f.type === "image" && paths.has(f.path) ? { ...f, path: paths.get(f.path) as string } : f)).filter((f) => f.type !== "image" || !f.path.startsWith("svg-asset:"));
 		}
 		const root = this.editor.insertLayers(result.nodes, at, "Import SVG");
-		if (!root) return;
+		if (!root) return null;
 		this.canvasEl?.focus();
-		new Notice(`Imported ${name}: ${result.nodes.length - 1} layers.`);
+		new Notice(describeImport(name, result.report), 8000);
+		if (unsaved) new Notice(`Could not save the pictures in ${name}: ${unsaved}`);
+		return result.report;
+	}
+
+	/** Saves a file brought into this design: in its import folder, or with Obsidian's attachments. */
+	private async saveImport(name: string, data: ArrayBuffer): Promise<TFile> {
+		const design = this.file?.path ?? "";
+		const setting = this.plugin.importFolder();
+		return setting === null ? saveAttachment(this.app, name, data, design) : saveInFolder(this.app, importFolderFor(setting, design), name, data);
+	}
+
+	/** Gives the selected layers a colour clicked anywhere on the screen. */
+	private async pickColor(): Promise<void> {
+		if (!this.editor.selection.length) {
+			new Notice("Select the layers to colour first.");
+			return;
+		}
+		if (!canPickFromScreen()) {
+			new Notice("This device can't pick colours from the screen.");
+			return;
+		}
+		const color = await pickFromScreen();
+		this.canvasEl?.focus();
+		if (color && !this.editor.paintSelection(color)) new Notice("Nothing selected takes a colour: pictures and locked layers keep theirs.");
+	}
+
+	/** Turns the selected components back into frames, and says what happened to their instances. */
+	private removeComponents(): void {
+		const count = this.editor.removeComponents();
+		if (count) new Notice(`${count === 1 ? "1 instance is" : `${count} instances are`} now plain layers. Undo brings the component back.`);
 	}
 
 	/** Lets you choose a vault image and places it in the middle of the view. */
@@ -591,7 +629,7 @@ export class DesignView extends TextFileView {
 	/** Saves image bytes as an attachment, then places the new file. */
 	private async addImageData(name: string, data: ArrayBuffer, at?: Point): Promise<void> {
 		try {
-			const file = await saveAttachment(this.app, name, data, this.file?.path ?? "");
+			const file = await this.saveImport(name, data);
 			await this.addImageFile(file, at);
 		} catch (err) {
 			new Notice(`Could not add the image: ${err instanceof Error ? err.message : String(err)}`);
@@ -693,11 +731,11 @@ export class DesignView extends TextFileView {
 				// SVG files come in as layers; hold Alt to place one as an image instead.
 				const asLayers = !e.altKey;
 				for (const f of vault) {
-					if (asLayers && f.extension.toLowerCase() === "svg") await place(async (p) => this.importSvg(await this.app.vault.read(f), f.basename, p));
+					if (asLayers && f.extension.toLowerCase() === "svg") await place(async (p) => void (await this.importSvg(await this.app.vault.read(f), f.basename, p)));
 					else await place((p) => this.addImageFile(f, p));
 				}
 				for (const f of files) {
-					if (asLayers && f.type === "image/svg+xml") await place(async (p) => this.importSvg(await f.text(), f.name.replace(/\.svg$/i, "") || "SVG", p));
+					if (asLayers && f.type === "image/svg+xml") await place(async (p) => void (await this.importSvg(await f.text(), f.name.replace(/\.svg$/i, "") || "SVG", p)));
 					else await place(async (p) => this.addImageData(f.name || "Image.png", await f.arrayBuffer(), p));
 				}
 			})();
@@ -2070,6 +2108,7 @@ export class DesignView extends TextFileView {
 			target: () => s.agentTarget ?? (!Platform.isDesktopApp ? "copy" : s.teamModel ? `terminus:${s.teamModel}` : "terminus"),
 			setTarget: (t) => {
 				s.agentTarget = t;
+				if (startsAgent(t)) s.teamModel = modelOf(t);
 				void this.plugin.saveSettings();
 			},
 			listOnly: () => !!s.askListOnly,
@@ -2090,7 +2129,8 @@ export class DesignView extends TextFileView {
 					this.review?.refresh();
 				} else void fixTerminus(this.app, terminusState(this.app));
 			},
-			startAgent: (file, prompt, model) => this.plugin.startRequestAgent(file, prompt, model),
+			startAgent: (file, name, prompt, model) => this.plugin.startRequestAgent(file, name, prompt, model),
+			places: () => this.plugin.agentPlaces(this.file?.path ?? ""),
 			openTab: () => {
 				this.setPanelMode("agent");
 				this.setPanel("right", true);
@@ -2581,6 +2621,7 @@ export class DesignView extends TextFileView {
 			if (one && (one.isComponent || one.isComponentSet || one.instanceOf)) menu.addItem((i) => i.setTitle("Select all instances").setIcon("mouse-pointer-2").onClick(() => this.selectInstances()));
 			if (nodes.some((n) => n.instanceOf || n.sourceId)) menu.addItem((i) => i.setTitle("Reset instance").setIcon("rotate-ccw").onClick(() => ed.resetSelection()));
 			if (nodes.some((n) => n.instanceOf)) menu.addItem((i) => i.setTitle("Detach instance").setHint("⌥⌘B").setIcon("unlink").onClick(() => ed.detachSelection()));
+			if (nodes.some((n) => canRemoveComponent(ed.doc, n))) menu.addItem((i) => i.setTitle("Remove component").setIcon("component").onClick(() => this.removeComponents()));
 			if (!nodes.some((n) => n.isComponent || n.instanceOf || n.isComponentSet)) menu.addItem((i) => i.setTitle("Create component").setHint("⌥⌘K").setIcon("component").onClick(() => ed.createComponent()));
 			const laidOut = nodes.every((n) => n.type === "frame" && n.layout);
 			// Several layers can always be put in a new auto layout frame, whatever is set inside each.

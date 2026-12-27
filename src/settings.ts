@@ -3,10 +3,11 @@ import { App, Notice, Platform, PluginSettingTab, Setting, setIcon } from "obsid
 import type DesignCanvasPlugin from "./main";
 import { showConnectionCheck } from "./connection-check";
 import { DEFAULT_VIEW_OPTIONS, type EditorMode, ViewOptions } from "./engine/editor";
+import type { AgentPlace } from "./engine/agent-place";
 import type { AgentRequest, RequestTarget } from "./engine/agent-requests";
 import type { ReviewTab } from "./engine/review";
 import type { StoredAgent } from "./team";
-import { DEFAULT_CAPTURE_FOLDER, captureFolderFor } from "./engine/capture-files";
+import { DEFAULT_CAPTURE_FOLDER, DEFAULT_IMPORT_FOLDER, captureFolderFor, importFolderFor } from "./engine/capture-files";
 import { FolderSuggest } from "./view/folder-suggest";
 import { openWelcome } from "./welcome";
 
@@ -31,6 +32,10 @@ export interface DesignCanvasSettings {
 	captureLocation: "obsidian" | "plugin";
 	/** Folder for captured images when captureLocation is "plugin"; see captureFolderFor. */
 	captureFolder: string;
+	/** Whether files brought into a design go in importFolder, or where Obsidian puts attachments. */
+	importLocation: "obsidian" | "plugin";
+	/** Folder for files brought into a design when importLocation is "plugin"; see importFolderFor. */
+	importFolder: string;
 	/** Snapping and grids, the same in every design. */
 	view: ViewOptions;
 	/** Agents started for a job in Terminus, each with its own token. */
@@ -63,6 +68,8 @@ export interface DesignCanvasSettings {
 	askListOnly?: boolean;
 	/** Where requests go: a new agent in Terminus (default) or a copied prompt. */
 	agentTarget?: RequestTarget;
+	/** Which Terminus group new agents open in, by design path, where one was chosen. */
+	agentPlaces?: Record<string, AgentPlace>;
 	/** How big the panels' contents are drawn; regular when unset. */
 	panelSize?: PanelSize;
 	/** Which edge of the canvas the toolbar sits on; bottom when unset. */
@@ -92,6 +99,8 @@ export const DEFAULT_SETTINGS: DesignCanvasSettings = {
 	fontFolder: "Design fonts",
 	captureLocation: "obsidian",
 	captureFolder: DEFAULT_CAPTURE_FOLDER,
+	importLocation: "plugin",
+	importFolder: DEFAULT_IMPORT_FOLDER,
 	agents: [],
 	welcomeOffered: false,
 	teamModel: "",
@@ -300,63 +309,110 @@ export class DesignCanvasSettingTab extends PluginSettingTab {
 					}),
 			);
 
+		this.displayImport(containerEl);
 		if (Platform.isDesktopApp) this.displayCapture(containerEl);
 		if (Platform.isDesktopApp) this.displayAgentServer(containerEl);
 		this.displaySupport(containerEl);
 	}
 
-	/** Where captured images are saved: with Obsidian's attachments, or in a folder of the user's own. */
+	/** Where files brought into a design are saved. */
+	private displayImport(containerEl: HTMLElement): void {
+		const s = this.plugin.settings;
+		new Setting(containerEl).setName("Imported files").setHeading();
+		this.saveLocation(containerEl, {
+			name: "Where to save imported files",
+			desc: "Images you paste or drop on a design, and pictures inside an SVG you import. A file that is already there is used again.",
+			location: s.importLocation,
+			setLocation: (v) => (s.importLocation = v),
+			folderName: "Import folder",
+			help: "assets → a folder beside the design · ../assets → up one level · /Assets → from the vault root. {{design}} is the design's name.",
+			folder: s.importFolder,
+			setFolder: (v) => (s.importFolder = v),
+			fallback: DEFAULT_IMPORT_FOLDER,
+			example: (design) => ({ says: "Importing into", at: importFolderFor(s.importFolder, design) }),
+		});
+	}
+
+	/** Where captured images are saved. */
 	private displayCapture(containerEl: HTMLElement): void {
 		const s = this.plugin.settings;
 		new Setting(containerEl).setName("Website capture").setHeading();
+		this.saveLocation(containerEl, {
+			name: "Where to save captured images",
+			desc: "Where Obsidian puts attachments follows Files and links → Default location for new attachments, with a Captures folder there and a folder in it for each site.",
+			location: s.captureLocation,
+			setLocation: (v) => (s.captureLocation = v),
+			folderName: "Capture folder",
+			help: "Captures → a folder beside the design · ../assets → up one level · /Assets → from the vault root. {{site}} is the site's name and {{design}} the design's.",
+			folder: s.captureFolder,
+			setFolder: (v) => (s.captureFolder = v),
+			fallback: DEFAULT_CAPTURE_FOLDER,
+			example: (design) => ({ says: "Capturing example.com into", at: captureFolderFor(s.captureFolder, design, "example.com") }),
+		});
+	}
+
+	/** A choice between Obsidian's attachments and a folder of the user's own, with an example of where files end up. */
+	private saveLocation(
+		containerEl: HTMLElement,
+		o: {
+			name: string;
+			desc: string;
+			location: "obsidian" | "plugin";
+			setLocation: (v: "obsidian" | "plugin") => void;
+			folderName: string;
+			help: string;
+			folder: string;
+			setFolder: (v: string) => void;
+			fallback: string;
+			example: (design: string) => { says: string; at: string };
+		},
+	): void {
 		new Setting(containerEl)
-			.setName("Where to save captured images")
-			.setDesc("Where Obsidian puts attachments follows Files and links → Default location for new attachments, with a Captures folder there and a folder in it for each site.")
+			.setName(o.name)
+			.setDesc(o.desc)
 			.addDropdown((d) =>
 				d
 					.addOption("obsidian", "Where Obsidian puts attachments")
 					.addOption("plugin", "In the folder set below")
-					.setValue(s.captureLocation)
+					.setValue(o.location)
 					.onChange(async (v) => {
-						s.captureLocation = v === "plugin" ? "plugin" : "obsidian";
+						o.setLocation(v === "plugin" ? "plugin" : "obsidian");
 						folder.settingEl.toggle(v === "plugin");
 						await this.plugin.saveSettings();
 					}),
 			);
-		const folder = new Setting(containerEl).setName("Capture folder");
-		folder.descEl.createDiv({ text: "Captures → a folder beside the design · ../assets → up one level · /Assets → from the vault root. {{site}} is the site's name and {{design}} the design's." });
+		const folder = new Setting(containerEl).setName(o.folderName);
+		folder.descEl.createDiv({ text: o.help });
 		const example = folder.descEl.createDiv({ cls: "dc-setting-example" });
 		const show = () => {
 			const design = this.plugin.lastDesignPath ?? "Designs/App.design";
-			let bad = "";
-			let at = "";
-			try {
-				at = captureFolderFor(s.captureFolder, design, "example.com");
-			} catch (err) {
-				bad = (err as Error).message;
-			}
 			example.empty();
-			example.toggleClass("is-error", !!bad);
-			if (bad) return void example.setText(bad);
-			example.appendText(`Capturing example.com into ${design.split("/").pop()?.replace(/\.[^.]*$/, "")} saves to `);
-			example.createEl("code", { text: at || "the vault root" });
+			example.removeClass("is-error");
+			try {
+				const { says, at } = o.example(design);
+				example.appendText(`${says} ${design.split("/").pop()?.replace(/\.[^.]*$/, "")} saves to `);
+				example.createEl("code", { text: at || "the vault root" });
+			} catch (err) {
+				example.addClass("is-error");
+				example.setText((err as Error).message);
+			}
 		};
 		folder.addText((t) => {
 			const set = async (v: string) => {
-				s.captureFolder = v.trim() || DEFAULT_CAPTURE_FOLDER;
+				o.setFolder(v.trim() || o.fallback);
 				show();
 				await this.plugin.saveSettings();
 			};
-			t.setPlaceholder(DEFAULT_CAPTURE_FOLDER)
-				.setValue(s.captureFolder.trim() || DEFAULT_CAPTURE_FOLDER)
+			t.setPlaceholder(o.fallback)
+				.setValue(o.folder.trim() || o.fallback)
 				.onChange((v) => void set(v));
 			// Always shows the folder in use, so an emptied box fills in again.
 			t.inputEl.addEventListener("blur", () => {
-				if (!t.getValue().trim()) t.setValue(DEFAULT_CAPTURE_FOLDER);
+				if (!t.getValue().trim()) t.setValue(o.fallback);
 			});
 			new FolderSuggest(this.app, t.inputEl, (v) => void set(v), true);
 		});
-		folder.settingEl.toggle(s.captureLocation === "plugin");
+		folder.settingEl.toggle(o.location === "plugin");
 		show();
 	}
 

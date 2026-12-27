@@ -5,13 +5,15 @@
  * Transforms are applied to the geometry, so what lands on the canvas is
  * plain layers with no hidden matrices.
  *
- * Not everything in SVG has a layer to become: gradients take their first
- * colour, filters, masks and clip paths are dropped, and a path whose parts
- * cut holes in each other (an "O", most icons with counters) is kept as a
- * small SVG image so it still looks right.
+ * A path whose parts cut holes in each other (an "O", most icons with
+ * counters) is one path with several outlines, and a filled outline that is
+ * really an expanded stroke becomes a line again. Not everything in SVG has a
+ * layer to become: gradients take their first colour, filters, masks and clip
+ * paths are dropped, and pictures inside the drawing are kept as images.
  */
 import { makeNode } from "./document";
-import { pathBox } from "./shapes";
+import { flattenPath, insideOutlines, pathBox } from "./shapes";
+import { lineFromOutline, outlinedText } from "./svg-shapes";
 import { DNode, LayoutAlign, PathPoint, Paint, Stroke, TextStyle } from "./types";
 import { lineHeightOf, type TextMeasurer } from "./text";
 
@@ -372,23 +374,6 @@ function transformSub(s: Sub, m: M): Sub {
 	};
 }
 
-function subToD(s: Sub): string {
-	const f = (v: number) => `${Math.round(v * 1000) / 1000}`;
-	const p = s.points;
-	let d = `M${f(p[0].x)} ${f(p[0].y)}`;
-	const count = s.closed ? p.length : p.length - 1;
-	for (let i = 0; i < count; i++) {
-		const a = p[i];
-		const b = p[(i + 1) % p.length];
-		if (a.out || b.in) {
-			const c1 = { x: a.x + (a.out?.x ?? 0), y: a.y + (a.out?.y ?? 0) };
-			const c2 = { x: b.x + (b.in?.x ?? 0), y: b.y + (b.in?.y ?? 0) };
-			d += `C${f(c1.x)} ${f(c1.y)} ${f(c2.x)} ${f(c2.y)} ${f(b.x)} ${f(b.y)}`;
-		} else d += `L${f(b.x)} ${f(b.y)}`;
-	}
-	return s.closed ? `${d}Z` : d;
-}
-
 // ---------------------------------------------------------------- style
 
 const NAMED: Record<string, string> = {
@@ -458,8 +443,31 @@ export interface SvgAsset {
 export interface SvgImport {
 	/** The top frame first, then every layer below it; parents come before children. */
 	nodes: DNode[];
-	/** Shapes kept as small SVG images: save each and replace its key in image fills. */
+	/** Pictures inside the drawing: save each and replace its key in image fills. */
 	assets: SvgAsset[];
+	report: SvgReport;
+}
+
+/** What an import made of the drawing, for telling the person or agent who asked. */
+export interface SvgReport {
+	/** Layers made, the frame around them included. */
+	layers: number;
+	/** Pictures in the drawing that came in as images: the only parts that aren't editable shapes. */
+	images: number;
+	/** Shapes that look like text turned into outlines, so their words can't be edited. */
+	outlinedText: number;
+	/** Filled outlines turned back into lines. */
+	lines: number;
+}
+
+/** The report in a sentence or two. */
+export function describeImport(name: string, r: SvgReport): string {
+	const many = (n: number, one: string, more: string) => (n === 1 ? `1 ${one}` : `${n} ${more}`);
+	const out = [`Imported ${name}: ${many(r.layers, "layer", "layers")}.`];
+	if (r.images) out.push(`${many(r.images, "picture", "pictures")} came in as ${r.images === 1 ? "an image" : "images"}.`);
+	if (r.outlinedText) out.push(`${many(r.outlinedText, "shape looks", "shapes look")} like outlined text: retype ${r.outlinedText === 1 ? "it" : "them"} to edit the words.`);
+	if (r.lines) out.push(`${many(r.lines, "filled outline is a line", "filled outlines are lines")} again.`);
+	return out.join(" ");
 }
 
 const SKIP = new Set(["defs", "clipPath", "mask", "pattern", "marker", "symbol", "title", "desc", "metadata", "style", "script", "filter", "linearGradient", "radialGradient", "foreignObject"]);
@@ -548,7 +556,7 @@ export function importSvg(source: string, name = "SVG", measurer: TextMeasurer |
 		abs.set(n.id, at);
 	};
 
-	/** A path layer, or (for parts that cut holes) an SVG image of it. */
+	/** A path layer: one with several outlines when its parts cut holes, a group of paths when they are only drawn together. */
 	const addPath = (subs: Sub[], st: Style, m: M, parent: DNode, nm: string) => {
 		const world = subs.map((s) => transformSub(s, m));
 		if (!world.length) return;
@@ -556,19 +564,25 @@ export function importSvg(source: string, name = "SVG", measurer: TextMeasurer |
 		const boxes = world.map((s) => pathBox(s.points, s.closed));
 		const holes = fills.length > 0 && world.length > 1 && boxes.some((a, i) => boxes.some((b, j) => i !== j && b.x >= a.x - 0.01 && b.y >= a.y - 0.01 && b.x + b.width <= a.x + a.width + 0.01 && b.y + b.height <= a.y + a.height + 0.01));
 		if (holes) {
-			const b = union(boxes);
-			const pad = (strokes[0]?.width ?? 0) / 2;
-			const box = { x: b.x - pad, y: b.y - pad, width: b.width + pad * 2, height: b.height + pad * 2 };
-			const fill = fills[0] as { color: string; opacity: number };
-			const stroke = strokes[0];
-			// Drawn from its own corner, so the same shape twice is the same file.
-			const local = world.map((w) => transformSub(w, [1, 0, 0, 1, -box.x, -box.y]));
-			const markup = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${r3(box.width)} ${r3(box.height)}" width="${r3(box.width)}" height="${r3(box.height)}"><path d="${local.map(subToD).join("")}" fill="${fill.color}" fill-opacity="${fill.opacity}" fill-rule="${st["fill-rule"] === "evenodd" ? "evenodd" : "nonzero"}"${stroke ? ` stroke="${stroke.color}" stroke-opacity="${stroke.opacity}" stroke-width="${stroke.width}"` : ""}/></svg>`;
-			const same = assets.find((x) => x.svg === markup);
-			const key = same?.key ?? `svg-asset:${assets.length}`;
-			if (!same) assets.push({ key, svg: markup });
-			const img = makeNode("rect", { name: nm, x: box.x, y: box.y, width: Math.max(1, round(box.width)), height: Math.max(1, round(box.height)), fills: [{ type: "image", path: key, mode: "fit", opacity: 1, visible: true }] });
-			add(img, parent, { x: box.x, y: box.y });
+			const outlines = visibleOutlines(world.filter((s) => s.points.length > 1).map((s) => s.points), st["fill-rule"] === "evenodd", strokes.length > 0);
+			const [points, ...contours] = outlines.list;
+			// SVG fills an open part as if it were closed but strokes it as it is, so those strokes are paths of their own.
+			const open = strokes.length ? world.filter((s) => !s.closed) : [];
+			const b = pathBox(points, true, contours);
+			const n = makeNode("path", { name: nm, x: b.x, y: b.y, width: Math.max(0.01, round(b.width)), height: Math.max(0.01, round(b.height)), points: points.map(roundPoint), closed: true, fills, strokes: open.length ? [] : strokes });
+			if (contours.length) n.contours = contours.map((c) => c.map(roundPoint));
+			if (contours.length && outlines.evenOdd) n.evenOdd = true;
+			if (!open.length) {
+				add(n, parent, { x: b.x, y: b.y });
+				return;
+			}
+			const g = makeNode("group", { name: nm });
+			add(g, parent, { x: 0, y: 0 });
+			add(n, g, { x: b.x, y: b.y });
+			world.forEach((s, i) => {
+				const at = { x: boxes[i].x, y: boxes[i].y };
+				add(makeNode("path", { name: `${nm} ${i + 1}`, ...at, width: Math.max(0.01, round(boxes[i].width)), height: Math.max(0.01, round(boxes[i].height)), points: s.points.map(roundPoint), closed: s.closed, fills: [], strokes }), g, at);
+			});
 			return;
 		}
 		const one = (s: Sub, b: ReturnType<typeof pathBox>, nmi: string, into: DNode) => {
@@ -734,6 +748,34 @@ export function importSvg(source: string, name = "SVG", measurer: TextMeasurer |
 	const rootStyle = styleOf(svg, {});
 	for (const c of svg.children) visit(c, frame, rootM, rootStyle, 0);
 
+	// Text first: an outlined "l" or "-" is a letter, not a line.
+	const all = new Map(nodes.map((n) => [n.id, n]));
+	const letters = outlinedText(frame, (id) => all.get(id), (id) => {
+		const n = all.get(id)!;
+		// Points keep their place in the drawing until the layer is moved.
+		const b = pathBox(n.points ?? [], !!n.closed, n.contours);
+		const p = abs.get(id)!;
+		return { x: p.x - b.x, y: p.y - b.y };
+	});
+	let lines = 0;
+	for (const n of nodes) {
+		if (n.type !== "path" || !n.closed || n.contours || n.strokes.length || letters.has(n.id)) continue;
+		const fill = n.fills.length === 1 ? n.fills[0] : undefined;
+		const line = fill?.type === "solid" ? lineFromOutline(n.points ?? []) : null;
+		if (!line || fill?.type !== "solid") continue;
+		const was = pathBox(n.points ?? [], true);
+		const now = pathBox(line.points, false);
+		const p = abs.get(n.id)!;
+		abs.set(n.id, { x: p.x + now.x - was.x, y: p.y + now.y - was.y });
+		n.points = line.points.map(roundPoint);
+		n.closed = false;
+		n.width = Math.max(0.01, round(now.width));
+		n.height = Math.max(0.01, round(now.height));
+		n.strokes = [{ color: fill.color, opacity: fill.opacity, width: round(line.width), visible: true, cap: line.cap, join: line.join }];
+		n.fills = [];
+		lines++;
+	}
+
 	nestInBackgrounds(frame, nodes, abs, !!measurer);
 
 	// Groups take the box of what they hold; every position becomes relative to its parent.
@@ -757,7 +799,45 @@ export function importSvg(source: string, name = "SVG", measurer: TextMeasurer |
 	const get = new Map(nodes.map((n) => [n.id, n]));
 	for (const n of nodes) if (n.type === "frame") inferLayout(n, get, !!measurer);
 	shareIcons(frame, nodes);
-	return { nodes, assets };
+	const images = nodes.filter((n) => n.fills.some((f) => f.type === "image")).length;
+	return { nodes, assets, report: { layers: nodes.length, images, outlinedText: letters.size, lines } };
+}
+
+/**
+ * Outlines that decide what is filled. One drawn the same way inside another
+ * changes nothing under the non-zero rule, so it is left out unless it is
+ * stroked; what remains can often be said with the even-odd rule, which
+ * doesn't depend on which way each outline runs.
+ */
+function visibleOutlines(list: PathPoint[][], evenOdd: boolean, stroked: boolean): { list: PathPoint[][]; evenOdd: boolean } {
+	if (evenOdd || list.length < 2) return { list, evenOdd };
+	const flat = list.map((o) => flattenPath(o, true, 12));
+	/** Whether crossing an outline goes between filled and empty, looked at just either side of its longest piece. */
+	const flips = (i: number, others: number[], rule: boolean): boolean => {
+		const o = flat[i];
+		let k = 0;
+		for (let j = 0; j + 1 < o.length; j++) if (Math.hypot(o[j + 1].x - o[j].x, o[j + 1].y - o[j].y) > Math.hypot(o[k + 1].x - o[k].x, o[k + 1].y - o[k].y)) k = j;
+		const len = Math.hypot(o[k + 1].x - o[k].x, o[k + 1].y - o[k].y) || 1;
+		const n = { x: (-(o[k + 1].y - o[k].y) / len) * len * 0.001, y: ((o[k + 1].x - o[k].x) / len) * len * 0.001 };
+		const c = { x: (o[k].x + o[k + 1].x) / 2, y: (o[k].y + o[k + 1].y) / 2 };
+		const shown = others.map((x) => flat[x]);
+		return insideOutlines({ x: c.x + n.x, y: c.y + n.y }, shown, rule) !== insideOutlines({ x: c.x - n.x, y: c.y - n.y }, shown, rule);
+	};
+	const all = list.map((_, i) => i);
+	const crosses = all.some((i) => all.some((j) => i !== j && polylinesCross(flat[i], flat[j])));
+	if (crosses) return { list, evenOdd };
+	const keep = stroked ? all : all.filter((i) => flips(i, all, false));
+	return { list: keep.map((i) => list[i]), evenOdd: keep.every((i) => flips(i, all, false)) };
+}
+
+function polylinesCross(a: { x: number; y: number }[], b: { x: number; y: number }[]): boolean {
+	const side = (p: { x: number; y: number }, q: { x: number; y: number }, r: { x: number; y: number }) => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x));
+	for (let i = 0; i + 1 < a.length; i++) {
+		for (let j = 0; j + 1 < b.length; j++) {
+			if (side(a[i], a[i + 1], b[j]) * side(a[i], a[i + 1], b[j + 1]) < 0 && side(b[j], b[j + 1], a[i]) * side(b[j], b[j + 1], a[i + 1]) < 0) return true;
+		}
+	}
+	return false;
 }
 
 // ---------------------------------------------------------------- structure
@@ -904,17 +984,16 @@ function shareIcons(root: DNode, nodes: DNode[]): void {
 		let s = sigs.get(n.id);
 		if (s !== undefined) return s;
 		// Points are drawn from their own box, so compare them from its corner.
-		const pb = n.points ? pathBox(n.points, !!n.closed) : null;
-		const pts = n.points?.map((q) => [round(q.x - pb!.x), round(q.y - pb!.y), q.in ?? null, q.out ?? null]) ?? null;
-		s = JSON.stringify([n.type, round(n.width), round(n.height), pts, n.closed ?? null, n.cornerRadius, n.fills, n.strokes, n.opacity, n.children.map((id) => {
+		const pb = n.points ? pathBox(n.points, !!n.closed, n.contours) : null;
+		const pts = n.points ? [n.points, ...(n.contours ?? [])].map((o) => o.map((q) => [round(q.x - pb!.x), round(q.y - pb!.y), q.in ?? null, q.out ?? null])) : null;
+		s = JSON.stringify([n.type, round(n.width), round(n.height), pts, n.closed ?? null, n.evenOdd ?? null, n.cornerRadius, n.fills, n.strokes, n.opacity, n.children.map((id) => {
 			const c = get.get(id)!;
 			return [round(c.x), round(c.y), sig(c)];
 		})]);
 		sigs.set(n.id, s);
 		return s;
 	};
-	/** Paths, or shapes with holes kept as small SVG images. */
-	const drawn = (n: DNode) => n.type === "path" || (n.type === "rect" && n.fills.some((f) => f.type === "image" && f.path.startsWith("svg-asset:")));
+	const drawn = (n: DNode) => n.type === "path";
 	const hasPath = (n: DNode): boolean => drawn(n) || n.children.some((id) => hasPath(get.get(id)!));
 	const hasText = (n: DNode): boolean => n.type === "text" || n.children.some((id) => hasText(get.get(id)!));
 	const groups = new Map<string, DNode[]>();

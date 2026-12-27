@@ -305,6 +305,50 @@ export function detachInstance(tx: Transaction, id: string): void {
 	visit(id);
 }
 
+/** Whether a layer is a component that can be turned back into a frame. A variant is one only as part of its set, and a library's belong to the library. */
+export function canRemoveComponent(doc: Doc, n: DNode): boolean {
+	return (!!n.isComponentSet || (!!n.isComponent && !doc.get(n.parent)?.isComponentSet)) && !doc.pageOf(n.id)?.libraryOf;
+}
+
+/** Everything that follows a component or a set: instances of its own, and those inside other instances. */
+export function instancesOf(doc: Doc, id: string): DNode[] {
+	const n = doc.must(id);
+	const mains = new Set(n.isComponentSet ? n.children : [id]);
+	return [...doc.nodes.values()].filter((x) => x.instanceOf && mains.has(x.instanceOf));
+}
+
+/**
+ * Turns a main component, or a set with all its variants, back into plain
+ * frames. Its instances stay as they look, as plain layers. Returns how many
+ * instances there were.
+ */
+export function removeComponent(tx: Transaction, id: string): number {
+	const doc = tx.doc;
+	const n = doc.must(id);
+	const instances = instancesOf(doc, id);
+	const own = instances.filter((x) => isTopInstance(doc, x));
+	// One inside another instance still follows the layer it mirrors there, which is a plain frame from now on.
+	for (const x of instances) {
+		if (own.includes(x)) continue;
+		tx.mutate(x.id, (m) => {
+			delete m.instanceOf;
+			const rest = (m.overrides ?? []).filter((k) => k !== "instanceOf");
+			if (rest.length) m.overrides = rest;
+			else delete m.overrides;
+		});
+	}
+	for (const x of own) detachInstance(tx, x.id);
+	const plain = [n.id, ...(n.isComponentSet ? n.children : [])];
+	for (const p of plain) {
+		tx.mutate(p, (m) => {
+			delete m.isComponent;
+			delete m.isComponentSet;
+		});
+	}
+	for (const x of [n, ...doc.descendants(id)]) if (x.exposes) tx.mutate(x.id, (m) => delete m.exposes);
+	return own.length;
+}
+
 /** Drops all overrides in an instance so it matches its main again. */
 export function resetInstance(tx: Transaction, id: string): void {
 	const visit = (nid: string) => {

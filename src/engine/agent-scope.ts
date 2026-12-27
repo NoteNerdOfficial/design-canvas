@@ -1,4 +1,5 @@
 import type { AgentOp } from "./agent";
+import { instancesOf } from "./components";
 import type { Doc } from "./document";
 
 /**
@@ -26,9 +27,14 @@ export function scopeRefusal(doc: Doc, ops: AgentOp[], roots: readonly string[])
 				break;
 			case "update":
 			case "create_component":
+			case "detach_instance":
 			case "bind":
 			case "set_mode":
 				if (!inside(op.id)) return outside(`${at}: ${op.id}`);
+				break;
+			case "remove_component":
+				if (!inside(op.id)) return outside(`${at}: ${op.id}`);
+				if (doc.get(op.id) && instancesOf(doc, op.id).some((n) => !inside(n.id))) return outside(`${at}: an instance of it, which would be detached too,`);
 				break;
 			case "delete":
 				if (roots.includes(op.id)) return `${at}: you can't delete your own frame. Change what's inside it instead.`;

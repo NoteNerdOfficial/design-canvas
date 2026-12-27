@@ -75,10 +75,12 @@ describe("SVG import", () => {
 		const label = byName(nodes, "Hello");
 		expect(label).toMatchObject({ type: "text", text: "Hello" });
 		expect(label.textStyle).toMatchObject({ fontFamily: "Inter", fontWeight: 700, fontSize: 16 });
-		// A shape with a hole is kept as a small SVG image.
+		// A shape with a hole is one path with two outlines.
 		const ring = byName(nodes, "ring");
-		expect(ring.fills[0]).toMatchObject({ type: "image", path: assets[0].key });
-		expect(assets[0].svg).toContain("<path");
+		expect(ring).toMatchObject({ type: "path", closed: true, x: 120, y: 0, width: 40, height: 40, evenOdd: true });
+		expect(ring.contours).toHaveLength(1);
+		expect(color(ring)).toBe("#333333");
+		expect(assets).toEqual([]);
 		// Every node's parent is listed before it.
 		const seen = new Set<string>();
 		for (const n of nodes) {
@@ -157,10 +159,9 @@ describe("SVG import: structure", () => {
 		expect(nodes.filter((n) => n.isComponent || n.instanceOf).length).toBe(3);
 	});
 
-	it("shares one file for a shape with holes drawn more than once, and makes it a component", () => {
+	it("makes a component of a shape with holes drawn more than once", () => {
 		const ring = (x: number) => `<path d="M${x} 0h20v20h-20z M${x + 5} 5h10v10h-10z" fill="#333" fill-rule="evenodd"/>`;
-		const { nodes, assets } = importSvg(`<svg xmlns="http://www.w3.org/2000/svg" width="100" height="20">${ring(0)}${ring(40)}</svg>`);
-		expect(assets.length).toBe(1);
+		const { nodes } = importSvg(`<svg xmlns="http://www.w3.org/2000/svg" width="100" height="20">${ring(0)}${ring(40)}</svg>`);
 		const main = nodes.find((n) => n.isComponent)!;
 		expect(nodes.filter((n) => n.instanceOf === main.id).length).toBe(1);
 	});

@@ -59,16 +59,19 @@ export function pathData(n: DNode): string | null {
 	}
 	if (n.type === "path") {
 		let d = "";
+		const [main, ...more] = fittedContours(n);
+		const sink = {
+			moveTo: (x: number, y: number) => (d += `${d ? " " : ""}M${f(x)} ${f(y)}`),
+			lineTo: (x: number, y: number) => (d += ` L${f(x)} ${f(y)}`),
+			bezierCurveTo: (a: number, b: number, c: number, e: number, x: number, y: number) => (d += ` C${f(a)} ${f(b)} ${f(c)} ${f(e)} ${f(x)} ${f(y)}`),
+			closePath: () => (d += " Z"),
+		};
 		tracePath(
-			{
-				moveTo: (x, y) => (d += `M${f(x)} ${f(y)}`),
-				lineTo: (x, y) => (d += ` L${f(x)} ${f(y)}`),
-				bezierCurveTo: (a, b, c, e, x, y) => (d += ` C${f(a)} ${f(b)} ${f(c)} ${f(e)} ${f(x)} ${f(y)}`),
-				closePath: () => (d += " Z"),
-			},
-			fittedPoints(n),
+			sink,
+			main,
 			!!n.closed,
 		);
+		for (const c of more) tracePath(sink, c, true);
 		return d || null;
 	}
 	if (n.type === "line") {
@@ -121,30 +124,64 @@ export function flattenPath(points: PathPoint[], closed: boolean, steps = 16): P
 	return out;
 }
 
-/** The box around the drawn path (curves included). */
-export function pathBox(points: PathPoint[], closed: boolean): { x: number; y: number; width: number; height: number } {
-	const pts = flattenPath(points, closed, 24);
-	if (!pts.length) return { x: 0, y: 0, width: 0, height: 0 };
-	const xs = pts.map((p) => p.x);
-	const ys = pts.map((p) => p.y);
-	const x = Math.min(...xs);
-	const y = Math.min(...ys);
-	return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+/** The box around the drawn path (curves and further outlines included). */
+export function pathBox(points: PathPoint[], closed: boolean, contours: PathPoint[][] = []): { x: number; y: number; width: number; height: number } {
+	let x0 = Infinity;
+	let y0 = Infinity;
+	let x1 = -Infinity;
+	let y1 = -Infinity;
+	for (const pts of [flattenPath(points, closed, 24), ...contours.map((c) => flattenPath(c, true, 24))]) {
+		for (const p of pts) {
+			x0 = Math.min(x0, p.x);
+			y0 = Math.min(y0, p.y);
+			x1 = Math.max(x1, p.x);
+			y1 = Math.max(y1, p.y);
+		}
+	}
+	return x0 === Infinity ? { x: 0, y: 0, width: 0, height: 0 } : { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
 }
 
-/** A path's points as drawn: stretched from their own box to the layer's size. */
-export function fittedPoints(n: Pick<DNode, "points" | "closed" | "width" | "height">): PathPoint[] {
+type PathShape = Pick<DNode, "points" | "closed" | "contours" | "evenOdd" | "width" | "height">;
+
+/** The outlines of a path as drawn, the main one first: stretched together from their own box to the layer's size. */
+export function fittedContours(n: PathShape): PathPoint[][] {
 	const points = n.points ?? [];
-	const b = pathBox(points, !!n.closed);
+	const more = n.contours ?? [];
+	const b = pathBox(points, !!n.closed, more);
 	const sx = b.width > 0.001 ? n.width / b.width : 1;
 	const sy = b.height > 0.001 ? n.height / b.height : 1;
 	const scale = (v: Pt | undefined) => (v ? { x: v.x * sx, y: v.y * sy } : undefined);
-	return points.map((p) => {
-		const q: PathPoint = { x: (p.x - b.x) * sx, y: (p.y - b.y) * sy };
-		if (p.in) q.in = scale(p.in);
-		if (p.out) q.out = scale(p.out);
-		return q;
-	});
+	return [points, ...more].map((list) =>
+		list.map((p) => {
+			const q: PathPoint = { x: (p.x - b.x) * sx, y: (p.y - b.y) * sy };
+			if (p.in) q.in = scale(p.in);
+			if (p.out) q.out = scale(p.out);
+			return q;
+		}),
+	);
+}
+
+/** A path's main outline as drawn. */
+export function fittedPoints(n: PathShape): PathPoint[] {
+	return fittedContours(n)[0];
+}
+
+/** How many times an outline goes round a point, clockwise counted up. */
+function winding(p: Pt, pts: Pt[]): number {
+	let w = 0;
+	for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+		const a = pts[j];
+		const b = pts[i];
+		if (a.y > p.y === b.y > p.y) continue;
+		if (p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) w += b.y > a.y ? 1 : -1;
+	}
+	return w;
+}
+
+/** Whether a point falls on the filled part of several outlines, holes left out. */
+export function insideOutlines(p: Pt, outlines: Pt[][], evenOdd: boolean): boolean {
+	if (evenOdd) return outlines.filter((o) => pointInPolygon(p, o)).length % 2 === 1;
+	return outlines.reduce((w, o) => w + winding(p, o), 0) !== 0;
 }
 
 /** Draws a path onto anything with canvas-style path methods. */
@@ -340,7 +377,7 @@ export function shapePath(ctx: PathSink, n: DNode): boolean {
 			return true;
 		case "path":
 			if ((n.points?.length ?? 0) < 2) return false;
-			tracePath(ctx, fittedPoints(n), !!n.closed);
+			fittedContours(n).forEach((c, i) => tracePath(ctx, c, i > 0 || !!n.closed));
 			return true;
 		case "polygon": {
 			const pts = polygonPoints(n);

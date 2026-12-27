@@ -18,27 +18,39 @@ export const DEFAULT_CAPTURE_FOLDER = `${CAPTURES_FOLDER}/{{site}}`;
  * than saving somewhere other than the setting says. Returns "" for the vault root.
  */
 export function captureFolderFor(template: string, designPath: string, site: string): string {
+	return folderFor(template.trim() || DEFAULT_CAPTURE_FOLDER, designPath, { site }, "capture");
+}
+
+/** The folder for files brought into a design (pictures inside an SVG, dropped and pasted images): one for each design, beside it. */
+export const DEFAULT_IMPORT_FOLDER = "assets/{{design}}";
+
+/** Turns the import folder setting into a vault path for one design, written the same way as the capture folder. */
+export function importFolderFor(template: string, designPath: string): string {
+	return folderFor(template.trim() || DEFAULT_IMPORT_FOLDER, designPath, {}, "import");
+}
+
+function folderFor(template: string, designPath: string, names: { site?: string }, kind: "capture" | "import"): string {
 	const parts = designPath.split("/").filter(Boolean);
 	const design = (parts.pop() ?? "").replace(/\.[^.]*$/, "");
-	const filled = (template.trim() || DEFAULT_CAPTURE_FOLDER).replace(/\{\{\s*(site|design)\s*\}\}/gi, (_, k: string) => (k.toLowerCase() === "site" ? site : design)).replace(/\\/g, "/");
+	const filled = template.replace(/\{\{\s*(site|design)\s*\}\}/gi, (_, k: string) => (k.toLowerCase() === "site" ? (names.site ?? "") : design)).replace(/\\/g, "/");
 	const out = filled.startsWith("/") ? [] : parts;
 	for (const raw of filled.split("/")) {
 		const part = raw.trim();
 		if (!part || part === ".") continue;
 		if (part === "..") {
-			if (!out.length) throw new Error(`The capture folder "${template.trim()}" points outside the vault. Check it in the settings.`);
+			if (!out.length) throw new Error(`The ${kind} folder "${template}" points outside the vault. Check it in the settings.`);
 			out.pop();
 			continue;
 		}
-		if (part.startsWith(".")) throw new Error(`Obsidian hides folders that start with a dot, such as "${part}". Choose another capture folder in the settings.`);
-		if (/[:*?"<>|]/.test(part)) throw new Error(`A folder can't be called "${part}". Check the capture folder in the settings.`);
+		if (part.startsWith(".")) throw new Error(`Obsidian hides folders that start with a dot, such as "${part}". Choose another ${kind} folder in the settings.`);
+		if (/[:*?"<>|]/.test(part)) throw new Error(`A folder can't be called "${part}". Check the ${kind} folder in the settings.`);
 		out.push(part);
 	}
 	return out.join("/");
 }
 
 /** Text made safe as a file or folder name on every system; "" when nothing is left. */
-function safeName(text: string, max = 60): string {
+export function safeName(text: string, max = 60): string {
 	const clean = text
 		.normalize("NFC")
 		.replace(/[^\p{L}\p{N}\p{M} ._-]+/gu, "-")

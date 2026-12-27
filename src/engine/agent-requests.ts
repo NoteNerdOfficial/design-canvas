@@ -106,6 +106,15 @@ export function requestText(parts: RequestPart[], nameOf: (id: string) => string
 		.trim();
 }
 
+/** A short name for an agent sent requests, so its tab tells it from the others: the first request's opening words, and how many more there are. */
+export function requestsName(all: RequestPart[][], nameOf: (id: string) => string | undefined): string {
+	const text = requestText(all[0] ?? [], nameOf).replace(/\s+/g, " ");
+	if (!text) return "Requests";
+	const chars = Array.from(text);
+	const cut = chars.length > 36 ? `${chars.slice(0, 35).join("").replace(/\s+\S*$/, "")}…` : text;
+	return all.length > 1 ? `${cut} +${all.length - 1}` : cut;
+}
+
 /** What a link to a layer points at in a comment's note, before the layer's id. */
 export const LAYER_LINK = "#layer-";
 

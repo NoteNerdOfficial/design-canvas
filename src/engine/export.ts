@@ -171,7 +171,7 @@ export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, image
 	let uid = 0;
 
 	const shape = (n: DNode, attrs: string): string => {
-		if (n.type === "group" && n.booleanOp) return `<path d="${areaPathData(cachedBooleanArea(doc, n))}" fill-rule="evenodd" ${attrs}/>`;
+		if (n.type === "group" && n.booleanOp) return `<path d="${areaPathData(cachedBooleanArea(doc, n))}" fill-rule="evenodd" clip-rule="evenodd" ${attrs}/>`;
 		switch (n.type) {
 			case "ellipse":
 				if (isArc(n)) return `<path d="${arcPathData(n)}" ${attrs}/>`;
@@ -182,7 +182,7 @@ export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, image
 			case "polygon":
 				return `<path d="${pathData(n)}" ${attrs}/>`;
 			case "path":
-				return `<path d="${pathData(n) ?? ""}" ${attrs}/>`;
+				return `<path d="${pathData(n) ?? ""}"${n.evenOdd ? ` fill-rule="evenodd" clip-rule="evenodd"` : ""} ${attrs}/>`;
 			default: {
 				if (mixedRadii(n)) return `<path d="${roundRectPath(n.width, n.height, radiiOf(n))}" ${attrs}/>`;
 				const r = radiiOf(n)[0];

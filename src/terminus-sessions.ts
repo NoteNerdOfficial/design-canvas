@@ -1,4 +1,5 @@
 import type { App } from "obsidian";
+import type { OpenGroup } from "./engine/agent-place";
 
 /**
  * The Claude sessions open in Terminus, in every group, and sending one a
@@ -11,6 +12,8 @@ export interface RunningAgent {
 	id: string;
 	name: string;
 	group: string | null;
+	/** Its group's id, where Terminus says. */
+	groupId?: string | null;
 	status: string;
 	/** The folder it runs in, where Terminus says. */
 	cwd?: string | null;
@@ -32,6 +35,8 @@ interface Session {
 interface Terminus {
 	api?: {
 		listAgents?(): RunningAgent[];
+		/** From version 5, with starting agents in one of them. */
+		listGroups?(): OpenGroup[];
 		sendToAgent?(id: string, text: string): Promise<boolean>;
 	};
 	groups?: { terminals?(): TerminalView[] };
@@ -64,6 +69,15 @@ export function listSessions(app: App): RunningAgent[] {
 			out.push({ id: v.publicId, name: v.getDisplayText?.() ?? "Claude", group: (v.groupId && t.groupStore?.get?.(v.groupId)?.name) || null, status: statusOf(s) });
 		}
 		return out;
+	} catch {
+		return [];
+	}
+}
+
+/** The groups a new agent can open a tab in; none when Terminus can't add to one. */
+export function listGroups(app: App): OpenGroup[] {
+	try {
+		return terminus(app)?.api?.listGroups?.() ?? [];
 	} catch {
 		return [];
 	}

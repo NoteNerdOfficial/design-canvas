@@ -1,13 +1,13 @@
 import { Modal, Notice, Platform, setIcon, setTooltip } from "obsidian";
-import { exportPng } from "./engine/export";
 import type { DesignView } from "./view/DesignView";
 import type { Editor } from "./engine/editor";
 import { type CodeMatch, codeBrief } from "./mcp/handoff";
 import { type RequestTarget, modelOf, startsAgent } from "./engine/agent-requests";
 import { TEAM_MODELS } from "./mcp/team-brief";
 import { type RunningAgent, listSessions, sendToSession } from "./terminus-sessions";
+import { FramePreview, agentDialog, dialogSubject } from "./view/agent-dialog";
 import { dropdown } from "./view/popover";
-import { sessionOf, targetLabel, terminusTargets } from "./view/send-targets";
+import { sessionOf, targetLabel, targetMenu, terminusTargets } from "./view/send-targets";
 import { TERMINUS_FIX, type TeamHost, fixTerminus, launchAgents, terminusApi, terminusState, whenTerminusReady } from "./team";
 
 /** True when the path is a folder on this computer. */
@@ -58,7 +58,7 @@ export class BuildCodeModal extends Modal {
 	private target: RequestTarget;
 	private match: CodeMatch;
 	private starting = false;
-	private preview: string | null = null;
+	private readonly preview: FramePreview;
 
 	constructor(
 		private readonly host: TeamHost,
@@ -66,6 +66,7 @@ export class BuildCodeModal extends Modal {
 		private readonly frameId: string,
 	) {
 		super(host.app);
+		this.preview = new FramePreview(view.editor);
 		this.folder = host.codeFolder;
 		this.match = host.codeMatch === "design" ? "design" : "codebase";
 		this.target = host.model && TEAM_MODELS.some((m) => m.value === host.model) ? `terminus:${host.model}` : "terminus";
@@ -76,11 +77,8 @@ export class BuildCodeModal extends Modal {
 	}
 
 	onOpen(): void {
-		this.modalEl.addClass("dc-build-modal");
-		this.setTitle("Build in your codebase");
-		setIcon(createSpan({ cls: "dc-ask-title-icon" }, (el) => this.titleEl.prepend(el)), "code-xml");
+		agentDialog(this, "Build in your codebase", "code-xml");
 		this.render();
-		void this.loadPreview();
 	}
 
 	private stopWatching: () => void = () => {};
@@ -88,25 +86,7 @@ export class BuildCodeModal extends Modal {
 	onClose(): void {
 		this.stopWatching();
 		this.contentEl.empty();
-		if (this.preview) URL.revokeObjectURL(this.preview);
-	}
-
-	/** A small picture of the frame for the dialog's head. */
-	private async loadPreview(): Promise<void> {
-		const n = this.ed.doc.get(this.frameId);
-		if (!n) return;
-		const scale = Math.min(2, 192 / Math.max(1, n.width, n.height));
-		try {
-			const png = await exportPng(this.ed.doc, [n.id], this.view.measurer, scale, this.view.images, "image/png", this.view.shaders);
-			this.preview = URL.createObjectURL(new Blob([png], { type: "image/png" }));
-			const img = this.contentEl.querySelector<HTMLImageElement>(".dc-build-thumb img");
-			if (img) {
-				img.src = this.preview;
-				img.parentElement?.removeClass("is-loading");
-			}
-		} catch {
-			// The dialog works without its picture.
-		}
+		this.preview.clear();
 	}
 
 	/** The session chosen, while it is still running. */
@@ -129,14 +109,7 @@ export class BuildCodeModal extends Modal {
 		if (!startsAgent(this.target) && !this.session()) this.target = "terminus";
 
 		// The frame, as a picture with its name.
-		const head = contentEl.createDiv({ cls: "dc-build-frame" });
-		const thumb = head.createDiv({ cls: "dc-build-thumb" });
-		if (!this.preview) thumb.addClass("is-loading");
-		const img = thumb.createEl("img", { attr: { alt: "" } });
-		if (this.preview) img.src = this.preview;
-		const about = head.createDiv({ cls: "dc-build-about" });
-		about.createDiv({ cls: "dc-build-name", text: n.name });
-		about.createDiv({ cls: "dc-build-meta", text: `${Math.round(n.width)} × ${Math.round(n.height)} · ${this.view.file?.basename ?? ""}` });
+		dialogSubject(contentEl, n.name, `${Math.round(n.width)} × ${Math.round(n.height)} · ${this.view.file?.basename ?? ""}`, (thumb) => this.preview.show(thumb, n.id));
 
 		// What the agent does.
 		const steps = contentEl.createEl("ol", { cls: "dc-build-steps", attr: { "aria-label": "What the agent does" } });
@@ -204,6 +177,7 @@ export class BuildCodeModal extends Modal {
 		const goLabel = () => (startsAgent(this.target) ? (this.starting ? "Starting…" : "Start building") : this.starting ? "Sending…" : "Send to session");
 		let go: HTMLButtonElement | null = null;
 		let showTarget = () => {};
+		const places = () => this.host.places(this.view.file?.path ?? "");
 		if (api) {
 			const target = dropdown<RequestTarget>(
 				bar,
@@ -218,11 +192,11 @@ export class BuildCodeModal extends Modal {
 					check();
 					sync();
 				},
-				{ title: "Build with", cls: "dc-ask-target" },
+				{ title: "Build with", cls: "dc-ask-target", menu: targetMenu(places) },
 			);
 			target.set(this.target);
 			showTarget = () => {
-				const how = targetLabel(this.target, listSessions(this.app)).replace(/^./, (c) => c.toUpperCase());
+				const how = targetLabel(this.target, listSessions(this.app), places().current).replace(/^./, (c) => c.toUpperCase());
 				setTooltip(target.el, startsAgent(this.target) ? `${how}. Design tools run without asking; changes to your code ask first.` : `${how}. It picks it up as soon as it's free, with that session's own permissions.`);
 				go?.setText(goLabel());
 			};
@@ -280,7 +254,7 @@ export class BuildCodeModal extends Modal {
 				// Started in the codebase (Terminus 1.0.68 and up), Claude Code reads its CLAUDE.md and settings.
 				// The folder is opened to it as well, for a Terminus that can't start it there.
 				const cwd = (terminusApi(this.app)?.version ?? 0) >= 3 ? { cwd: dir } : {};
-				await launchAgents(this.host, file, `Build ${n.name}`, [{ name: `Build ${n.name}`, frames: [n.id], prompt: this.prompt(), args: ["--add-dir", dir], ...cwd }], modelOf(this.target));
+				await launchAgents(this.host, file, `Build ${n.name}`, [{ name: `Build ${n.name}`, frames: [n.id], prompt: this.prompt(), args: ["--add-dir", dir], ...cwd }], { model: modelOf(this.target), places: this.host.places(file.path) });
 				new Notice(`Started an agent in Terminus to build ${n.name}.`);
 				this.close();
 			} catch (err) {

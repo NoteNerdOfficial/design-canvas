@@ -365,6 +365,7 @@ const SHORTCUTS: Record<string, [string, string[], string?][]> = {
 		["Create component", ["⌥ ⌘ K"]],
 		["Detach instance", ["⌥ ⌘ B"]],
 		["Flip", ["⇧ H", "⇧ V"]],
+		["Pick a colour", ["⌃ I"], "Click anywhere on the screen to give the selected layers that colour."],
 		["Swap positions", ["⌥ X"], "Two selected layers trade places. Or drag the dot in the middle of one onto the other."],
 		["Paste to replace", ["⇧ ⌘ R"]],
 		["Copy properties", ["⌥ ⌘ C"], "Fills, strokes, corners, effects, opacity and text style, with their tokens and shared styles."],

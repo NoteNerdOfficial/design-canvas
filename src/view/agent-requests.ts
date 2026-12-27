@@ -1,7 +1,7 @@
 import { App, Notice, Platform, Scope, TFile, setIcon, setTooltip } from "obsidian";
 import type { Editor } from "../engine/editor";
 import { apply, invert, unionRects } from "../engine/geometry";
-import { type AgentRequest, type Attachment, type PromptItem, type RequestPart, type RequestTarget, cleanParts, fromWords, modelOf, requestText, requestsPrompt, startsAgent, toWords } from "../engine/agent-requests";
+import { type AgentRequest, type Attachment, type PromptItem, type RequestPart, type RequestTarget, cleanParts, fromWords, modelOf, requestText, requestsName, requestsPrompt, startsAgent, toWords } from "../engine/agent-requests";
 import { makeComment, markForAgent, readComment, replyToComment } from "../comments";
 import type { NoteRef } from "../notes-context";
 import type { RunningAgent } from "../terminus-sessions";
@@ -10,7 +10,7 @@ import { audienceSwitch, drawPin } from "./comments-layer";
 import { Composer, type LayerPicker, type Skill } from "./composer";
 import { chip } from "./layer-chip";
 import { type DropdownOption, dropdown } from "./popover";
-import { targetLabel, terminusTargets } from "./send-targets";
+import { type AgentPlaces, targetLabel, targetMenu, terminusTargets } from "./send-targets";
 
 /** What the requests need from the design view and the plugin. */
 export interface AgentRequestsHost {
@@ -26,8 +26,10 @@ export interface AgentRequestsHost {
 	/** Why a new agent can't be started in Terminus, or null when it can. */
 	terminusProblem(): { action: string; why: string } | null;
 	fixTerminus(): void;
-	/** Starts a new agent, on a model or (empty) Claude Code's default. */
-	startAgent(file: TFile, prompt: string, model: string): Promise<void>;
+	/** Starts a new agent under a name, on a model or (empty) Claude Code's default, in the group chosen for the design. */
+	startAgent(file: TFile, name: string, prompt: string, model: string): Promise<void>;
+	/** Where a new agent on this design opens. */
+	places(): AgentPlaces;
 	/** Shows the requests in Review's panel. */
 	openTab(): void;
 	/** Opens the box for a comment instead, with the words already written. */
@@ -190,7 +192,7 @@ export class AgentRequests {
 				changed(label(), v === LIST ? null : v);
 				this.onChange();
 			},
-			{ title: "Send to", cls: "dc-ask-target" },
+			{ title: "Send to", cls: "dc-ask-target", menu: targetMenu(() => this.host.places()) },
 		).set(chosen);
 		changed(label(), chosen === LIST ? null : chosen);
 		return () => (chosen === LIST ? null : chosen);
@@ -345,7 +347,7 @@ export class AgentRequests {
 				drawNow();
 				this.onChange();
 			},
-			{ title: "Send now to", cls: "dc-ask-target" },
+			{ title: "Send now to", cls: "dc-ask-target", menu: targetMenu(() => this.host.places()) },
 		);
 		tools.createDiv({ cls: "dc-ask-grow" });
 		const add = tools.createEl("button", { cls: "dc-ask-add", text: existing ? "Save" : "Add to list" });
@@ -465,8 +467,8 @@ export class AgentRequests {
 	// ---------------------------------------------------------- where requests go
 
 	/**
-	 * Where requests can go, in groups: a new agent in Terminus on each model,
-	 * each Claude session open there, whichever group it is in, and a copied prompt.
+	 * Where requests can go: a new agent in Terminus on each model, each Claude
+	 * session open there, whichever group it is in, and a copied prompt.
 	 */
 	private targetOptions(): DropdownOption<RequestTarget>[] {
 		return [...terminusTargets(this.host.runningAgents()), { value: "copy", label: "Copy prompt for any agent", icon: "copy", sep: true }];
@@ -480,7 +482,7 @@ export class AgentRequests {
 	}
 
 	private targetLabel(t: RequestTarget = this.target()): string {
-		return targetLabel(t, this.host.runningAgents());
+		return targetLabel(t, this.host.runningAgents(), this.host.places().current);
 	}
 
 	clearDrafts(): void {
@@ -565,7 +567,7 @@ export class AgentRequests {
 				await navigator.clipboard.writeText(prompt);
 				new Notice(`Copied ${reqs.length === 1 ? "the request" : `${reqs.length} requests`} as a prompt. Each is pinned as a comment for the agent to answer.`);
 			} else {
-				await this.host.startAgent(file, prompt, modelOf(via));
+				await this.host.startAgent(file, requestsName(reqs.map((r) => r.parts), this.nameOf), prompt, modelOf(via));
 				new Notice(`Started an agent in Terminus on ${reqs.length === 1 ? "the request" : `${reqs.length} requests`}.`);
 			}
 			const byId = new Map(done.map((r) => [r.id, r]));
@@ -596,7 +598,7 @@ export class AgentRequests {
 				this.host.setTarget(v);
 				this.onChange();
 			},
-			{ title: "Send to", cls: "dc-agent-target" },
+			{ title: "Send to", cls: "dc-agent-target", menu: targetMenu(() => this.host.places()) },
 		).set(chosen);
 		const problem = startsAgent(chosen) ? this.host.terminusProblem() : null;
 		const go = row.createEl("button", { cls: "mod-cta dc-agent-send" });
