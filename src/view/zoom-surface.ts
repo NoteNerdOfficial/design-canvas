@@ -2,6 +2,13 @@ import { Component, setIcon } from "obsidian";
 import { ZOOM_STEP, ZoomView, atRest, wheelFactor, zoomAt } from "../engine/zoom";
 
 const SETTLE_MS = 120;
+/** A design drawn within this many milliseconds is drawn afresh on every frame of a gesture. */
+const SMOOTH_MS = 12;
+
+interface Shot {
+	picture: HTMLCanvasElement;
+	view: ZoomView;
+}
 
 interface SurfaceOptions {
 	/** Takes the gestures; the canvas itself, or a box around it. */
@@ -16,13 +23,18 @@ interface SurfaceOptions {
 }
 
 /**
- * Zoom and pan for a drawn design. While a gesture runs the last picture is
- * moved and scaled, which keeps up with any design; once it pauses the design
- * itself is drawn again, so text and edges are sharp at every zoom.
+ * Zoom and pan for a drawn design. While a gesture runs, a design that draws
+ * quickly is drawn on every frame. For a slower one the last picture is moved
+ * and scaled over a softer one of the whole design, so no part is left empty,
+ * and the design itself is drawn once the gesture pauses.
  */
 export class ZoomSurface extends Component {
 	view: ZoomView = { s: 1, x: 0, y: 0 };
-	private shot: { picture: HTMLCanvasElement; view: ZoomView } | null = null;
+	private shot: Shot | null = null;
+	/** The whole design, as it was drawn at rest. */
+	private whole: Shot | null = null;
+	/** How long the design last took to draw. */
+	private cost = Infinity;
 	private frame = 0;
 	private timer = 0;
 	private readonly pointers = new Map<number, { x: number; y: number }>();
@@ -64,7 +76,7 @@ export class ZoomSurface extends Component {
 		const win = this.o.stage.win;
 		win.cancelAnimationFrame(this.frame);
 		win.clearTimeout(this.timer);
-		this.shot = null;
+		this.shot = this.whole = null;
 	}
 
 	/** Whether a drag pans here now. */
@@ -87,13 +99,35 @@ export class ZoomSurface extends Component {
 	/** Back to rest without drawing, when what is shown is about to be drawn anew. */
 	forget(): void {
 		this.view = { s: 1, x: 0, y: 0 };
-		this.drawn();
+		this.changed();
 		this.o.onChange?.();
 	}
 
 	/** The canvas holds a new sharp picture. */
 	drawn(): void {
 		this.shot = null;
+	}
+
+	/** The design is not what it was, so no earlier picture of it will do. */
+	changed(): void {
+		this.shot = this.whole = null;
+		this.cost = Infinity;
+	}
+
+	/** Copies what the canvas holds. */
+	private capture(): Shot {
+		const { canvas } = this.o;
+		const picture = canvas.doc.createElement("canvas");
+		picture.width = canvas.width;
+		picture.height = canvas.height;
+		picture.getContext("2d")?.drawImage(canvas, 0, 0);
+		return { picture, view: this.view };
+	}
+
+	private sharp(): void {
+		const start = performance.now();
+		this.o.draw();
+		this.cost = performance.now() - start;
 	}
 
 	private step(factor: number): void {
@@ -107,13 +141,9 @@ export class ZoomSurface extends Component {
 	}
 
 	private set(view: ZoomView): void {
-		if (!this.shot) {
-			const { canvas } = this.o;
-			const picture = canvas.doc.createElement("canvas");
-			picture.width = canvas.width;
-			picture.height = canvas.height;
-			picture.getContext("2d")?.drawImage(canvas, 0, 0);
-			this.shot = { picture, view: this.view };
+		if (!this.shot && (this.cost > SMOOTH_MS || (atRest(this.view) && !this.whole))) {
+			this.shot = this.capture();
+			if (atRest(this.view)) this.whole = this.shot;
 		}
 		this.view = view;
 		this.o.onChange?.();
@@ -123,21 +153,27 @@ export class ZoomSurface extends Component {
 		win.clearTimeout(this.timer);
 		this.timer = win.setTimeout(() => {
 			win.cancelAnimationFrame(this.frame);
-			this.o.draw();
+			this.sharp();
 		}, SETTLE_MS);
 	}
 
 	private quick(): void {
+		if (this.cost <= SMOOTH_MS) return this.sharp();
 		const { canvas } = this.o;
 		const ctx = canvas.getContext("2d");
 		if (!ctx || !this.shot) return;
-		const { picture, view: from } = this.shot;
 		const dpr = this.o.stage.win.devicePixelRatio || 1;
-		const k = this.view.s / from.s;
 		ctx.setTransform(1, 0, 0, 1, 0, 0);
 		ctx.clearRect(0, 0, canvas.width, canvas.height);
-		ctx.setTransform(k, 0, 0, k, (this.view.x - from.x * k) * dpr, (this.view.y - from.y * k) * dpr);
-		ctx.drawImage(picture, 0, 0);
+		for (const shot of new Set([this.whole, this.shot])) {
+			if (!shot) continue;
+			const { picture, view: from } = shot;
+			const k = this.view.s / from.s;
+			ctx.setTransform(k, 0, 0, k, (this.view.x - from.x * k) * dpr, (this.view.y - from.y * k) * dpr);
+			// See-through parts would otherwise show both pictures.
+			if (shot !== this.whole) ctx.clearRect(0, 0, picture.width, picture.height);
+			ctx.drawImage(picture, 0, 0);
+		}
 	}
 
 	private wheel(e: WheelEvent): void {

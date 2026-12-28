@@ -19,6 +19,14 @@ const measurer = new CanvasTextMeasurer();
 /** The least height a zoomed embed takes, in CSS pixels. */
 const ZOOMED_HEIGHT = 224;
 
+/** What an embed offers a plugin that saves the note, to draw any part of the design at any size. */
+export interface DrawnDesign {
+	width: number;
+	height: number;
+	/** Fills a canvas with the part of the design whose top left is (x, y), in the canvas's own pixels, at `scale` pixels to a design pixel. */
+	draw(canvas: HTMLCanvasElement, scale: number, x: number, y: number): void;
+}
+
 /** A live picture of a design, or of one page or frame in it, inside a note. */
 export class DesignEmbed extends Component {
 	private readonly images: VaultImages;
@@ -50,7 +58,11 @@ export class DesignEmbed extends Component {
 		el.setAttr("aria-label", `${file.basename}${subpath ? ` › ${decodeURIComponent(subpath.slice(1)).replace(/\/$/, "")}` : ""}`);
 		this.canvas = el.createEl("canvas", { cls: "dc-embed-canvas" });
 		this.message = el.createDiv({ cls: "dc-embed-message" });
-		this.images = new VaultImages(app, () => this.redraw());
+		this.images = new VaultImages(app, () => {
+			this.zoom?.changed();
+			this.redraw();
+		});
+		(el as HTMLElement & { drawDesign?: () => DrawnDesign | null }).drawDesign = () => this.drawn();
 	}
 
 	onload(): void {
@@ -59,6 +71,7 @@ export class DesignEmbed extends Component {
 				if (f === this.file) void this.loadFile();
 				else if (f instanceof TFile && this.uses(f.path)) {
 					this.images.forget(f.path);
+					this.zoom?.changed();
 					this.redraw();
 				}
 			}),
@@ -116,6 +129,7 @@ export class DesignEmbed extends Component {
 			return;
 		}
 		await Promise.all(imagePathsIn(this.ids.flatMap((id) => [doc.must(id), ...doc.descendants(id)])).map((p) => this.images.load(p)));
+		this.zoom?.changed();
 		this.draw();
 	}
 
@@ -239,6 +253,21 @@ export class DesignEmbed extends Component {
 		this.paint(this.canvas, cssScale * view.s, view.x, view.y);
 		this.zoom?.drawn();
 		if (Platform.isMobile) this.offerZoom();
+	}
+
+	/** The design as it can be drawn in parts, or null when there is none to show. */
+	private drawn(): DrawnDesign | null {
+		if (!this.doc || !this.ids.length) return null;
+		const b = exportBounds(this.doc, this.ids);
+		if (b.width <= 0 || b.height <= 0) return null;
+		return {
+			width: b.width,
+			height: b.height,
+			draw: (canvas, scale, x, y) => {
+				const dpr = window.devicePixelRatio || 1;
+				this.paint(canvas, scale / dpr, -x / dpr, -y / dpr);
+			},
+		};
 	}
 
 	/** Draws the design with its top left at (x, y), at `cssScale` of its own size, onto a canvas already sized. */
