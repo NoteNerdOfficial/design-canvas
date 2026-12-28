@@ -4,16 +4,17 @@ import { iconSvgBody } from "./icons";
 import { PdfPage, buildPdf, deflate, splitRgba } from "./pdf";
 import { Doc } from "./document";
 import { Rect, multiply } from "./geometry";
+import { inkBounds } from "./ink";
 import { ImageSource, imagePathsIn, imageRect } from "./images";
 import { drawNode, gradientStyle } from "./render";
 import { TextMeasurer, layoutNodeText, lineHeightOf, lineLeft, markerGap, textTop } from "./text";
 import { axesCss, featureCss } from "./text-options";
 import { DNode, GradientPaint, Paint, ShaderPaint, Stroke } from "./types";
-import { sideLines, sideRing, sideWeights, strokeAlign, strokeCap, strokeDash, strokeJoin, strokeReach } from "./stroke";
+import { sideLines, sideRing, sideWeights, strokeAlign, strokeCap, strokeDash, strokeJoin } from "./stroke";
 import { areaPathData, cachedBooleanArea } from "./boolean";
 import { gradientPoints, sortedStops } from "./paint";
-import { ShaderSource, effectReach, shaderBody, shaderClock, shaderRunner } from "./shader";
-import { headReach, openStroke, strokePartsSvg } from "./line-ends";
+import { ShaderSource, shaderBody, shaderClock, shaderRunner } from "./shader";
+import { openStroke, strokePartsSvg } from "./line-ends";
 import { arcPathData, isArc, mixedRadii, pathData, radiiOf, roundRectPath } from "./shapes";
 
 function esc(s: string): string {
@@ -24,28 +25,18 @@ function num(v: number): string {
 	return String(Math.round(v * 1000) / 1000);
 }
 
-/** Bounds of nodes in world space, including shadows and blur roughly. */
+/** Whole-pixel bounds of everything the nodes draw, strokes and shadows included. */
 export function exportBounds(doc: Doc, ids: string[]): Rect {
 	let minX = Infinity;
 	let minY = Infinity;
 	let maxX = -Infinity;
 	let maxY = -Infinity;
 	for (const id of ids) {
-		const b = doc.visualBounds(id);
-		const n = doc.must(id);
-		let pad = 0;
-		for (const e of n.effects) {
-			if (!e.visible) continue;
-			if (e.type === "drop-shadow") pad = Math.max(pad, e.blur + Math.max(0, e.spread ?? 0) + Math.max(Math.abs(e.x), Math.abs(e.y)));
-			else if (e.type === "layer-blur") pad = Math.max(pad, e.radius * 2);
-			else if (e.type === "shader") pad = Math.max(pad, effectReach(e));
-		}
-		const sw = Math.max(0, ...n.strokes.filter((s) => s.visible).map((s) => strokeReach(n, s)));
-		pad += Math.max(sw, headReach(n));
-		minX = Math.min(minX, b.x - pad);
-		minY = Math.min(minY, b.y - pad);
-		maxX = Math.max(maxX, b.x + b.width + pad);
-		maxY = Math.max(maxY, b.y + b.height + pad);
+		const b = inkBounds(doc, id);
+		minX = Math.min(minX, b.x);
+		minY = Math.min(minY, b.y);
+		maxX = Math.max(maxX, b.x + b.width);
+		maxY = Math.max(maxY, b.y + b.height);
 	}
 	return { x: Math.floor(minX), y: Math.floor(minY), width: Math.ceil(maxX - Math.floor(minX)), height: Math.ceil(maxY - Math.floor(minY)) };
 }

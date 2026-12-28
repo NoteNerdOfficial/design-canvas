@@ -3,6 +3,7 @@ import { newCanvas } from "./canvas-el";
 import { IconShape, iconFit, iconOf, iconStrokeWidth } from "./icons";
 import { Doc } from "./document";
 import { FrameCache } from "./frame-cache";
+import { inkBounds } from "./ink";
 import { Editor } from "./editor";
 import { Matrix, Point, Rect, apply, applyVector, rectCorners } from "./geometry";
 import { TextMeasurer, layoutNodeText, lineLeft, paintText, textTop } from "./text";
@@ -768,7 +769,7 @@ export function drawNode(ctx: CanvasRenderingContext2D, doc: Doc, id: string, op
 	// A mask shapes the layers above it and isn't drawn itself.
 	if (n.isMask && !opts.asMask) return;
 	if (opts.cull && n.type !== "page" && n.parent === doc.pageOf(id)?.id) {
-		const b = doc.visualBounds(id);
+		const b = inkBounds(doc, id);
 		const c = opts.cull;
 		if (b.x > c.x + c.width || b.y > c.y + c.height || b.x + b.width < c.x || b.y + b.height < c.y) return;
 	}
@@ -1021,7 +1022,7 @@ export class Renderer {
 			if (!n || !n.visible || opts.lifted?.has(id) || editor.flowHidden(n)) return;
 			// A frame with layers on the move changes every frame, so a bitmap of it would be wasted.
 			const cacheable = whole && id !== editingTop && this.cache.cacheable(doc, n);
-			const b = cacheable ? this.cache.bounds(doc, n) : doc.visualBounds(id);
+			const b = cacheable ? this.cache.bounds(doc, n) : inkBounds(doc, id);
 			if (b.x > cull.x + cull.width || b.y > cull.y + cull.height || b.x + b.width < cull.x || b.y + b.height < cull.y) return;
 			if (cacheable) {
 				// The bitmap holds the layer as drawn alone; its blend mode applies when it lands on the page.

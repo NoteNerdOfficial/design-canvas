@@ -1,7 +1,8 @@
 import { newCanvas as blankCanvas } from "./canvas-el";
 import { Doc } from "./document";
-import { effectReach as shaderReach, isBackdropProgram, shaderBody } from "./shader";
 import { Rect } from "./geometry";
+import { inkBounds } from "./ink";
+import { isBackdropProgram, shaderBody } from "./shader";
 import { DNode } from "./types";
 import { DrawOptions, drawNode } from "./render";
 
@@ -18,7 +19,7 @@ const CHEAP = 4;
 interface Entry {
 	/** The top-level layer's own properties apart from its position. */
 	key: string;
-	/** Visual bounds relative to the layer's position, including shadows. */
+	/** Visual bounds relative to the layer's position, including strokes and shadows. */
 	offset: Rect;
 	/** Holds a moving shader: its bitmaps are only good for a moment. */
 	animated?: boolean;
@@ -41,18 +42,6 @@ function newCanvas(w: number, h: number): HTMLCanvasElement | OffscreenCanvas {
 /** Zoom steps a factor of √2 apart, rounded up so bitmaps are never blurrier than the screen. */
 export function zoomStep(scale: number): number {
 	return Math.pow(2, Math.ceil(Math.log2(Math.max(scale, 1 / 256)) * 2) / 2);
-}
-
-/** How far shadows and blur reach outside the layers' bounds. */
-function effectReach(nodes: DNode[]): number {
-	let reach = 0;
-	for (const n of nodes) {
-		for (const e of n.effects) {
-			if (!e.visible) continue;
-			reach = Math.max(reach, e.type === "drop-shadow" ? e.blur + Math.max(0, e.spread ?? 0) + Math.max(Math.abs(e.x), Math.abs(e.y)) : e.type === "layer-blur" ? e.radius * 2 : e.type === "shader" ? shaderReach(e) : 0);
-		}
-	}
-	return Math.ceil(reach);
 }
 
 /**
@@ -131,11 +120,10 @@ export class FrameCache {
 	private entryFor(doc: Doc, n: DNode): Entry {
 		let e = this.entries.get(n.id);
 		if (e) return e;
-		const vb = doc.visualBounds(n.id);
-		const reach = effectReach([n, ...doc.descendants(n.id)]);
+		const b = inkBounds(doc, n.id);
 		e = {
 			key: this.keyOf(n),
-			offset: { x: vb.x - reach - n.x, y: vb.y - reach - n.y, width: vb.width + reach * 2, height: vb.height + reach * 2 },
+			offset: { x: Math.floor(b.x - n.x), y: Math.floor(b.y - n.y), width: Math.ceil(b.width) + 1, height: Math.ceil(b.height) + 1 },
 			cost: 0,
 			bitmaps: new Map(),
 		};
@@ -143,7 +131,7 @@ export class FrameCache {
 		return e;
 	}
 
-	/** World bounds of a cached layer, shadows included, for culling. */
+	/** World bounds of a cached layer, strokes and shadows included, for culling. */
 	bounds(doc: Doc, n: DNode): Rect {
 		const o = this.entryFor(doc, n).offset;
 		return { x: n.x + o.x, y: n.y + o.y, width: o.width, height: o.height };
