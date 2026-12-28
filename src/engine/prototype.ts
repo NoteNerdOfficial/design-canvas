@@ -148,7 +148,7 @@ export function triggerOf(i: Interaction): Trigger {
 
 /** The page's top-level frames in reading order: rows top to bottom, then left to right. */
 export function flowFrames(doc: Doc, pageId: string): string[] {
-	const frames = doc.must(pageId).children.map((id) => doc.must(id)).filter((n) => n.type === "frame" && n.visible);
+	const frames = doc.must(pageId).children.map((id) => doc.must(id)).filter((n) => n.type === "frame" && n.visible && !n.kit);
 	return frames
 		.sort((a, b) => {
 			const rowA = a.y + a.height / 2 < b.y ? -1 : b.y + b.height / 2 < a.y ? 1 : 0;

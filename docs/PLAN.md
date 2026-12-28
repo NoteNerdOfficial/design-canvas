@@ -137,6 +137,17 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Typography: font list with custom fonts kept in the vault, type settings (basics, a font's own features, variable axes), text options in SVG and CSS; type previews in Assets
 - [x] Modes: edit rules per mode, remembered panels, one Review list, Dev with tokens, code and export, prototype checks
 
+### Phase 10: Flows and handoff notes
+- [x] Flow mode with a Flow kit tab: flow shapes, wireframe parts, annotations, sheets, templates in three looks, My kit
+- [x] Connectors that follow what they join, with labels; pluses that add the next step or connect
+- [x] Sheets with sections and a status that can change in Dev; a readiness list
+- [x] Annotations and sheets as vault notes, both ways; notes dragged in as cards
+- [x] Connectors to prototype links and back; `.canvas` import and export
+- [x] Agents: read a flow, build one, and a handoff with the sheet, annotations and open questions
+- [x] Several linked notes on one layer
+- [x] Flow kit in four short lists with previews; wireframe tray over the toolbar with blocks, keyboards and screen sizes
+- [x] Markers, gestures and status icons; sheets with icons, chips and rows; a Handoff view with actions
+
 ## How we work
 
 - One `SPEC` note per phase; build, then verify in the Demo vault with the `obsidian-verify` skill.

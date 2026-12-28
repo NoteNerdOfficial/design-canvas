@@ -14,6 +14,8 @@ export class NoteTextSync {
 	private again = false;
 	/** The words each layer and its note last agreed on: a layer that differs from this was edited on the canvas. */
 	private agreed = new Map<string, string>();
+	/** Layers whose part of the note has links or formatting, which typing on the canvas would lose. */
+	private rich = new Set<string>();
 	readonly schedule = debounce(() => void this.run(), 250, true);
 
 	constructor(
@@ -87,6 +89,21 @@ export class NoteTextSync {
 		return r ? plainText(content.slice(r.start, r.end)) : null;
 	}
 
+	/** Whether a layer's words have links or formatting in their note. */
+	isRich(id: string): boolean {
+		return this.rich.has(id);
+	}
+
+	private async formatted(from: TextFrom): Promise<boolean> {
+		const note = from.property ? null : this.sourceOf(from);
+		if (!note) return false;
+		const content = await this.app.vault.cachedRead(note);
+		const { headings, blocks } = this.parts(note);
+		const r = copyRange(content, headings, blocks, splitLinkText(from.link).subpath);
+		const raw = r ? content.slice(r.start, r.end) : "";
+		return !!r && plainText(raw) !== raw.trim();
+	}
+
 	/** Puts a layer's words into its note. False when the note, or its heading or block, isn't there. */
 	private async writeBack(from: TextFrom, text: string): Promise<boolean> {
 		const note = this.sourceOf(from);
@@ -147,6 +164,8 @@ export class NoteTextSync {
 				const t = await this.textFor(n.textFrom);
 				if (t === null) continue;
 				this.agreed.set(key, t);
+				if (await this.formatted(n.textFrom)) this.rich.add(n.id);
+				else this.rich.delete(n.id);
 				if (t !== n.text) toLayers.push([n.id, t]);
 			}
 			const still = toLayers.filter(([id]) => this.editor.doc.get(id)?.textFrom);

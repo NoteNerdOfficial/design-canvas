@@ -33,8 +33,10 @@ export function constrain(pos: number, size: number, size0: number, size1: numbe
 export function applyConstraints(tx: Transaction, pinned: ReadonlySet<string>): void {
 	const doc = tx.doc;
 	const depth = (id: string) => doc.ancestors(id).length;
+	// A layer made in this transaction starts at the size it was made.
+	const startOf = (id: string) => tx.changes.get(id)?.before ?? tx.made.get(id);
 	const resized = (n: DNode) => {
-		const before = tx.changes.get(n.id)?.before;
+		const before = startOf(n.id);
 		return !!before && (before.width !== n.width || before.height !== n.height);
 	};
 	const queue = [...tx.changes.keys()]
@@ -47,12 +49,12 @@ export function applyConstraints(tx: Transaction, pinned: ReadonlySet<string>): 
 		const f = queue.shift() as DNode;
 		if (done.has(f.id)) continue;
 		done.add(f.id);
-		const before = tx.changes.get(f.id)?.before;
+		const before = startOf(f.id);
 		if (!before) continue;
 		for (const cid of f.children) {
 			if (pinned.has(cid)) continue;
 			const c = doc.must(cid);
-			const c0 = tx.changes.get(cid)?.before ?? c;
+			const c0 = { ...c, ...startOf(cid) };
 			const cons = c.constraints ?? { h: "left", v: "top" };
 			if (cons.h === "left" && cons.v === "top") continue;
 			// Groups move as a unit; only frames and shapes stretch.

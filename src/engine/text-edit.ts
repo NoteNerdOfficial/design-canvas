@@ -1,4 +1,5 @@
 import { Editor } from "./editor";
+import { pieceOf } from "./flow";
 import { apply, matrixRotation } from "./geometry";
 import { fontString, layoutNodeText, lineHeightOf, textTop } from "./text";
 import { axesCss, featureCss } from "./text-options";
@@ -118,7 +119,13 @@ export class TextEditOverlay {
 		const n = this.editor.doc.get(id);
 		const empty = !n || (n.text ?? "").trim() === "";
 		if (empty) {
+			const piece = this.created ? null : pieceOf(this.editor.doc, id);
 			if (this.created) this.editor.cancel();
+			else if (piece) {
+				// A piece keeps its place for words; a connector's label goes with them.
+				if (piece.kit?.kind === "label") this.editor.transact("Delete", (tx) => tx.remove(piece.id));
+				this.editor.commit();
+			}
 			else {
 				this.editor.transact("Delete", (tx) => {
 					const parent = n?.parent;
@@ -129,13 +136,16 @@ export class TextEditOverlay {
 			}
 			this.editor.select([]);
 		} else {
-			if (n && (n.name === "Text" || this.created)) {
+			if (n && ((n.name === "Text" || this.created) && !n.kitPart)) {
 				// Name new text layers after their content, as people expect.
 				const name = (n.text ?? "").split("\n")[0].slice(0, 40).trim() || "Text";
 				this.editor.transact("Edit text", (tx) => tx.update(id, { name }));
 			}
 			this.editor.commit();
 		}
+		// Back to the piece the words are in, ready for its next step.
+		const whole = pieceOf(this.editor.doc, id);
+		if (whole) this.editor.select([whole.kit?.kind === "label" && whole.kit.for ? whole.kit.for : whole.id]);
 		this.editor.emit("overlay");
 	}
 }

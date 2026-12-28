@@ -24,7 +24,7 @@ import { addInteraction } from "../engine/proto-edit";
 import { inspect, ownCss, spacing } from "../engine/inspect";
 import { colorAt, gradientCss, gradientPoints, placeGradient, shaderFallbackCss, sortedStops, turnGradient } from "../engine/paint";
 import { BUILTIN_EFFECTS, BUILTIN_SHADERS, builtinEffect, builtinShader, defaultEffect, defaultShader, isShaderFile, shaderBody, shaderParams, shaderRunner } from "../engine/shader";
-import { Field, colorField, colorFieldDefaults, formatNumber, iconButton, numberField, segmented } from "./fields";
+import { Field, colorField, colorFieldDefaults, formatNumber, iconButton, infoButton, numberField, segmented } from "./fields";
 import { type ComponentHost, PROPERTY_ICON, type PanelWindow, type RowKind, componentName, configKey, nameInput, openChooser, openConfiguration, openProperty, openVariantProperty, plainWords, rowKey, swapButton, variantValue, wordsInput } from "./component-windows";
 import { Floater } from "./floater";
 import { openFontPicker } from "./font-picker";
@@ -35,10 +35,16 @@ import { colorPicker } from "./color-picker";
 import { topColors } from "../engine/color";
 import { defaultDash, hasSides, isOpenOutline, parseDash, setSideWeights, sideWeights, SIDES, strokeAlign, strokeCap, strokeJoin, type Weights } from "../engine/stroke";
 import { registerPanelIcons } from "./stroke-icons";
+import { linksOf } from "../engine/node-links";
+import { isWebLink, linkTitle } from "../engine/references";
 import { steadyIcon, steadyText } from "./steady";
 import { LINE_CAPS, lineEndOf, setLineEnd } from "../engine/line-ends";
 import { PopMenu, dropdown } from "./popover";
 import { modeSwatches, showValue } from "./token-swatch";
+
+import { glide } from "./glide";
+import { type FlowPanel, flowSignature, handoffSignature, renderDevStatus, renderFlowSummary, renderHandoff, renderPiece } from "./flow-props";
+import type { FlowNotes } from "./flow-notes";
 
 export type ExportFormat = "png" | "jpg" | "webp" | "svg" | "pdf";
 
@@ -83,6 +89,8 @@ export interface PropertiesHost extends ComponentHost {
 	gradientPress(e: PointerEvent): boolean;
 	/** Puts back a gradient being dragged; false when none is. */
 	cancelGradient(): boolean;
+	/** Saves sheets and annotations as notes, and finds the ones saved. */
+	flowNotes: FlowNotes;
 	/** Plays the prototype, from this frame or the first one. */
 	play(from?: string): void;
 	togglePanels(): void;
@@ -407,10 +415,11 @@ const SHORTCUTS: Record<string, [string, string[], string?][]> = {
 		["Zoom to fit", ["⇧ 1"]],
 		["Zoom to selection", ["⇧ 2"]],
 		["Page map", ["⇧ M"]],
-		["Design mode", ["⌥ 1"], "Draw and edit. Layers can only be changed here."],
+		["Design mode", ["⌥ 1"], "Draw and edit."],
 		["Review mode", ["⌥ 2"], "Comments, and requests for agents."],
-		["Prototype mode", ["⌥ 3", "⇧ E"], "Link screens and play them."],
-		["Dev mode", ["⌥ 4"], "Measurements, tokens, code and export."],
+		["Flow mode", ["⌥ 3"], "User flows, wireframes and handoff notes."],
+		["Prototype mode", ["⌥ 4", "⇧ E"], "Link screens and play them."],
+		["Dev mode", ["⌥ 5"], "Measurements, tokens, code and export."],
 		["Show all prototype links", ["⇧ P"]],
 		["Show or hide pins", ["⇧ C"], "Comments and requests. Outside Review they are hidden until you show them."],
 		["Hide or show all panels", ["⌘ \\"]],
@@ -494,6 +503,7 @@ export class PropertiesPanel {
 			const ed = this.editor;
 			return JSON.stringify(["inspect-page", ed.pageId, ed.page.name, collections(ed.doc), ed.page.modes, flowFrames(ed.doc, ed.pageId).map((id) => [id, ed.doc.must(id).name, ed.doc.must(id).width, ed.doc.must(id).height])]);
 		}
+		if (mode === "flow" && (this.handoff || !nodes.length)) return JSON.stringify(["flow-page", this.handoff, this.editor.pageId, this.editor.page.name, handoffSignature({ ed: this.editor, notes: this.host.flowNotes })]);
 		// With nothing selected the panel shows the page and its tokens.
 		if (!nodes.length) {
 			const ed = this.editor;
@@ -505,6 +515,7 @@ export class PropertiesPanel {
 			this.editor.swapBlocked(),
 			nodes.length > 1 ? Object.keys(this.editor.selectionGaps()) : null,
 			this.colorsSignature(nodes),
+			flowSignature(this.editor, nodes),
 			nodes.map((n) => [n.id, n.type, n.fills.map((f) => (f.type === "gradient" ? [f.kind, f.stops.length] : f.type === "shader" ? [f.shader, f.colors.length, this.editor.shaders?.get(f.shader)?.length ?? -1] : f.type === "image" ? [f.type, f.mode] : f.type)), n.layout?.direction, !!n.cornerRadii, n.booleanOp ?? null, !!n.isMask, n.strokes.map((st) => [st.style ?? "solid", this.unevenSides(st)]), n.effects.map((e) => e.type), n.parent, !!n.layout, hasLayout(this.editor.doc.get(n.parent)), !!n.isComponent, !!n.isComponentSet, n.instanceOf, n.sourceId, this.componentSignature(n)]),
 		]);
 	}
@@ -655,17 +666,25 @@ export class PropertiesPanel {
 		this.editor.inspectMode = mode === "inspect";
 		this.editor.panelMode = mode;
 		if (mode === "agent") {
+			this.el.removeClass("has-tabs");
 			this.host.renderReview(this.el.createDiv());
 			return;
+		}
+		this.el.toggleClass("has-tabs", mode === "flow");
+		if (mode === "flow") {
+			this.renderFlowTabs();
+			if (this.handoff) return renderHandoff(this.flowPanel());
 		}
 		if (!nodes.length) {
 			if (mode === "prototype") return this.renderProtoPage();
 			if (mode === "inspect") return this.renderInspectPage();
+			if (mode === "flow") return this.renderFlowPage();
 			return this.renderEmpty();
 		}
 
 		this.renderHeader(nodes);
 		if (mode === "inspect") {
+			renderDevStatus(this.flowPanel(), nodes);
 			this.renderInspect();
 			this.renderCode(nodes);
 			this.renderCss();
@@ -674,6 +693,7 @@ export class PropertiesPanel {
 		}
 		if (mode === "prototype") return this.renderProto(nodes);
 		this.renderContext(nodes);
+		renderPiece(this.flowPanel(), nodes);
 		this.foldAll = true;
 		try {
 			this.renderLayer(nodes);
@@ -689,6 +709,12 @@ export class PropertiesPanel {
 
 	/** The sections of what is selected: where it is, how big, what kind of layer it is, then how it looks. */
 	private renderLayer(nodes: DNode[]): void {
+		// A connector is placed and shaped by what it joins: only how it looks is its own.
+		if (nodes.every((n) => n.join)) {
+			this.renderAppearance(nodes);
+			this.renderStrokes(nodes);
+			return;
+		}
 		this.renderComponent(nodes);
 		const position = this.renderAlignment();
 		this.renderPosition(position);
@@ -743,7 +769,7 @@ export class PropertiesPanel {
 		} else {
 			head.createSpan({ cls: "dc-props-name", text: `${nodes.length} selected` });
 		}
-		const canMake = nodes.every((n) => !n.isComponent && !n.isComponentSet && !n.instanceOf && !(n.sourceId && instanceRootOf(ed.doc, n.id)));
+		const canMake = nodes.every((n) => !n.kit && !n.join && !n.isComponent && !n.isComponentSet && !n.instanceOf && !(n.sourceId && instanceRootOf(ed.doc, n.id)));
 		if (canMake && this.host.panelMode() === "design") {
 			iconButton(head, "component", "Create component (⌥⌘K)", () => ed.createComponent());
 		}
@@ -1948,6 +1974,45 @@ export class PropertiesPanel {
 		btn.addEventListener("click", () => this.host.editPath(n.id));
 	}
 
+	/** What the sections about flow pieces borrow from this panel. */
+	private flowPanel(): FlowPanel {
+		return { ed: this.editor, notes: this.host.flowNotes, section: (title, actions) => this.section(title, actions), add: (f) => this.add(f), showField: (label) => this.showField(label), switchRow: (...a) => this.switchRow(...a) };
+	}
+
+	/** Whether Flow shows the handoff list, whatever is selected. */
+	private handoff = false;
+
+	/** Flow's two views: what is selected, and how far every screen is. */
+	private renderFlowTabs(): void {
+		const bar = this.el.createDiv({ cls: "dc-flow-tabs dc-co-panel" }).createDiv({ cls: "dc-co-filter", attr: { role: "tablist", "aria-label": "What this panel shows" } });
+		for (const [on, label] of [[false, "Selection"], [true, "Handoff"]] as const) {
+			const b = bar.createEl("button", { cls: `dc-co-filter-opt${on === this.handoff ? " is-active" : ""}`, text: label, attr: { role: "tab", "aria-selected": String(on === this.handoff) } });
+			b.addEventListener("click", () => this.showHandoff(on));
+		}
+		glide(bar, "flow-tabs")();
+	}
+
+	private showHandoff(on: boolean): void {
+		if (this.handoff === on) return;
+		this.handoff = on;
+		this.render();
+		this.el.scrollTop = 0;
+	}
+
+	private showField(label: string): void {
+		this.showHandoff(false);
+		const input = this.el.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+		input?.scrollIntoView({ block: "center" });
+		input?.focus();
+	}
+
+	/** Flow with nothing selected: how far each screen has got. */
+	private renderFlowPage(): void {
+		this.renderPageHead();
+		this.el.createDiv({ cls: "dc-props-lede", text: "Click a plus on a piece to add what comes next, or drag it to what it leads to." });
+		renderFlowSummary(this.flowPanel(), () => this.showHandoff(true));
+	}
+
 	/** The page's name, renamed in place, with the tab switch: the head of the panel with nothing selected. */
 	private renderPageHead(): void {
 		const ed = this.editor;
@@ -2196,18 +2261,18 @@ export class PropertiesPanel {
 			});
 		}
 		const flows = flowsOf(doc, ed.pageId);
-		const setFlows = (list: { frame: string; name: string }[]) => ed.updateNodes([ed.pageId], (p) => (list.length ? (p.flows = list) : delete p.flows), "flows", "Change flows");
-		const body = this.section("Flows", (h) => {
-			iconButton(h, "plus", "Add a flow", () => {
+		const setFlows = (list: { frame: string; name: string }[]) => ed.updateNodes([ed.pageId], (p) => (list.length ? (p.flows = list) : delete p.flows), "flows", "Change starting points");
+		const body = this.section("Starting points", (h) => {
+			iconButton(h, "plus", "Add a starting point", () => {
 				const free = frames.find((id) => !flows.some((f) => f.frame === id)) ?? frames[0];
-				setFlows([...flows, { frame: free, name: `Flow ${flows.length + 1}` }]);
+				setFlows([...flows, { frame: free, name: `Start ${flows.length + 1}` }]);
 			});
 		});
 		if (!flows.length) body.createDiv({ cls: "dc-hint", text: `Starts at ${doc.must(frames[0]).name}` });
 		flows.forEach((f, i) => {
 			const row = body.createDiv({ cls: "dc-proto-flow" });
 			setIcon(row.createSpan({ cls: "dc-proto-flow-icon" }), "play");
-			const name = row.createEl("input", { type: "text", cls: "dc-proto-flow-name", value: f.name, attr: { "aria-label": "Flow name", spellcheck: "false" } });
+			const name = row.createEl("input", { type: "text", cls: "dc-proto-flow-name", value: f.name, attr: { "aria-label": "Starting point name", spellcheck: "false" } });
 			name.addEventListener("keydown", (e) => {
 				e.stopPropagation();
 				if (e.key === "Enter") name.blur();
@@ -2215,7 +2280,7 @@ export class PropertiesPanel {
 			name.addEventListener("change", () => setFlows(flows.map((x, k) => (k === i ? { ...x, name: name.value.trim() || x.name } : x))));
 			dropdown<string>(row, frames.map((id) => ({ value: id, label: doc.must(id).name, icon: "frame" })), (id) => setFlows(flows.map((x, k) => (k === i ? { ...x, frame: id } : x))), { cls: "dc-grow", title: "Starts at" }).set(f.frame);
 			iconButton(row, "play", `Play ${f.name}`, () => this.host.play(f.frame));
-			iconButton(row, "x", "Remove flow", () => setFlows(flows.filter((_, k) => k !== i)));
+			iconButton(row, "x", "Remove starting point", () => setFlows(flows.filter((_, k) => k !== i)));
 		});
 		const issues = prototypeIssues(doc, ed.pageId);
 		// Before anything is linked there is nothing to check.
@@ -2225,7 +2290,7 @@ export class PropertiesPanel {
 			setIcon(ok.createSpan({ cls: "dc-proto-ok-icon" }), "check");
 			ok.createSpan({ text: "Every link and screen works" });
 		}
-		const WHAT = { missing: ["unlink", "A link here goes nowhere"], unreachable: ["circle-off", "No flow reaches this screen"], "dead-end": ["octagon-x", "No way onward or back"] } as const;
+		const WHAT = { missing: ["unlink", "A link here goes nowhere"], unreachable: ["circle-off", "No starting point leads to this screen"], "dead-end": ["octagon-x", "No way onward or back"] } as const;
 		for (const i of issues) {
 			const row = check.createEl("button", { cls: `dc-proto-issue is-${i.kind}` });
 			setIcon(row.createSpan({ cls: "dc-proto-issue-icon" }), WHAT[i.kind][0]);
@@ -2243,7 +2308,7 @@ export class PropertiesPanel {
 		this.add(colorField(bg, { get: () => ed.page.protoBackground ?? "#1e1e1e", set: (hex, live) => ed.updateNodes([ed.pageId], (p) => (p.protoBackground = hex), "proto-bg", live ? undefined : "Prototype background") }));
 		setTooltip(bg, "Shown around the screens while the prototype plays");
 		const tips = this.section("Tips", undefined, { key: "proto-tips", open: false });
-		for (const t of ["Click a flow's label on the canvas to play it.", "⇧P shows every link on the page while designing.", "Click an arrow to pick it; drag its end to another screen, or off any screen to remove it.", "Layers with the same name glide between screens with Smart animate."]) tips.createDiv({ cls: "dc-hint", text: t });
+		for (const t of ["Click a starting point's label on the canvas to play from it.", "⇧P shows every link on the page while designing.", "Click an arrow to pick it; drag its end to another screen, or off any screen to remove it.", "Layers with the same name glide between screens with Smart animate."]) tips.createDiv({ cls: "dc-hint", text: t });
 	}
 
 	/** The prototype tab for a selection: a frame's own settings, then what each layer does. */
@@ -2262,15 +2327,15 @@ export class PropertiesPanel {
 			const flows = flowsOf(doc, ed.pageId);
 			const own = flows.find((f) => f.frame === n.id);
 			const startRow = body.createDiv({ cls: "dc-sizing-field dc-proto-row" });
-			startRow.createSpan({ cls: "dc-sizing-label", text: "Flow start" });
-			const start = startRow.createEl("button", { cls: `dc-proto-chip${own ? " is-on" : ""}`, text: own ? own.name : "Add flow starting here" });
+			startRow.createSpan({ cls: "dc-sizing-label", text: "Starting point" });
+			const start = startRow.createEl("button", { cls: `dc-proto-chip${own ? " is-on" : ""}`, text: own ? own.name : "Start here" });
 			start.addEventListener("click", () =>
 				ed.updateNodes([ed.pageId], (p) => {
 					const list = (p.flows ?? []).filter((f) => f.frame !== n.id);
-					if (!own) list.push({ frame: n.id, name: `Flow ${list.length + 1}` });
+					if (!own) list.push({ frame: n.id, name: `Start ${list.length + 1}` });
 					if (list.length) p.flows = list;
 					else delete p.flows;
-				}, "flows", own ? "Remove flow" : "Add flow"),
+				}, "flows", own ? "Remove starting point" : "Add starting point"),
 			);
 			const scrollRow = body.createDiv({ cls: "dc-sizing-field dc-proto-row" });
 			scrollRow.createSpan({ cls: "dc-sizing-label", text: "Overflow" });
@@ -2391,7 +2456,7 @@ export class PropertiesPanel {
 		if (i.action === "navigate" || i.action === "overlay" || i.action === "swap") {
 			const r = row(i.action === "navigate" ? "To" : "Overlay");
 			const own = topFrameOf(doc, n.id);
-			const frames = (i.action === "navigate" ? flowFrames(doc, ed.pageId) : ed.page.children.filter((id: string) => doc.must(id).type === "frame")).filter((id) => id !== own);
+			const frames = (i.action === "navigate" ? flowFrames(doc, ed.pageId) : ed.page.children.filter((id: string) => doc.must(id).type === "frame" && !doc.must(id).kit)).filter((id) => id !== own);
 			dropdown<string>(r, frames.map((id) => ({ value: id, label: doc.must(id).name, icon: "frame" })), (id) => change((x) => ({ ...x, target: id })), { cls: "dc-grow", title: "Destination" }).set(i.target && doc.get(i.target) ? i.target : null);
 		}
 		if (i.action === "scroll") {
@@ -2469,54 +2534,65 @@ export class PropertiesPanel {
 		if (nodes.length === 1 && nodes[0].type === "text") this.renderTextFrom(body);
 	}
 
+	/** A field's name with an info icon that says what the field is for. Returns a way to set the words. */
+	private explained(line: HTMLElement, name: string): (tip: string) => void {
+		const el = line.createDiv({ cls: "dc-explained" });
+		el.createSpan({ cls: "dc-prop-label", text: name });
+		return infoButton(el, name);
+	}
+
+	/** The notes the selected layers link to: one a row, with a field to add another. */
 	private renderLink(body: HTMLElement): void {
 		const ed = this.editor;
 		const line = body.createDiv({ cls: "dc-context-line" });
-		const label = line.createSpan({ cls: "dc-prop-label", text: "Linked note" });
-		const row = line.createDiv({ cls: "dc-link-row" });
-		const input = row.createEl("input", { type: "text", cls: "dc-link-input", placeholder: "Search your notes…" });
+		const explain = this.explained(line, "Linked notes");
+		const col = line.createDiv({ cls: "dc-links" });
+		const list = col.createDiv({ cls: "dc-links-list" });
+		const input = col.createEl("input", { type: "text", cls: "dc-link-input" });
 		input.spellcheck = false;
-		const open = iconButton(row, "arrow-up-right", "Open link in a new tab (⌘-click to open beside)", (e) => {
-			const link = common(this.nodes(), (n) => n.link ?? "");
-			if (link) this.host.openLink(link, e.metaKey || e.ctrlKey);
-		});
-		const clear = iconButton(row, "x", "Remove link", () => ed.setLink(null));
 		const commit = (value: string) => {
+			input.value = "";
 			const v = value.trim().replace(/^\[\[|\]\]$/g, "");
-			const current = common(this.nodes(), (n) => n.link ?? "");
-			if (v !== (current ?? "")) ed.setLink(v || null);
+			if (v && ed.allowEdit()) ed.addLink(v);
 		};
 		input.addEventListener("keydown", (e) => {
 			if (e.key === "Enter") {
 				e.preventDefault();
-				input.blur();
+				commit(input.value);
 			} else if (e.key === "Escape") {
-				input.value = common(this.nodes(), (n) => n.link ?? "") ?? "";
+				input.value = "";
 				input.blur();
 			}
 			e.stopPropagation();
 		});
 		input.addEventListener("blur", () => commit(input.value));
-		this.host.attachLinkSuggest(input, (link) => {
-			input.value = link;
-			commit(link);
-		});
+		this.host.attachLinkSuggest(input, commit);
+		let drawn = "";
 		this.add({
-			el: row,
+			el: line,
 			update: () => {
-				const link = common(this.nodes(), (n) => n.link ?? "");
-				if (activeDocument.activeElement !== input) {
-					input.value = link ?? "";
-					input.placeholder = link === null ? "Mixed" : "Search your notes…";
+				const each = this.nodes().map(linksOf);
+				const all = [...new Set(each.flat())];
+				const shared = all.filter((l) => each.every((links) => links.includes(l)));
+				const some = all.length - shared.length;
+				input.placeholder = all.length ? "Add another…" : "Search your notes…";
+				explain(all.length ? "Agents read these notes before they design. They are also in the Notes tab." : "Link a brief, a spec or research, as many as you need. Agents read them before they design.");
+				const key = JSON.stringify([shared.map((l) => [l, this.host.linkResolves(l)]), some]);
+				if (key === drawn) return;
+				drawn = key;
+				list.empty();
+				for (const link of shared) {
+					const row = list.createDiv({ cls: "dc-link-item" });
+					const open = row.createEl("button", { cls: "dc-link-open" });
+					setIcon(open.createSpan({ cls: "dc-link-open-icon" }), isWebLink(link) ? "globe" : "file-text");
+					open.createSpan({ cls: "dc-link-open-name", text: linkTitle(link) });
+					const found = this.host.linkResolves(link);
+					open.toggleClass("is-unresolved", !found);
+					setTooltip(open, found ? `Open ${link} (⌘-click to open beside)` : `${link} isn't in the vault`);
+					open.addEventListener("click", (e) => this.host.openLink(link, e.metaKey || e.ctrlKey));
+					iconButton(row, "x", `Remove ${linkTitle(link)}`, () => ed.allowEdit() && ed.removeLink(link));
 				}
-				const has = !!link;
-				open.toggleClass("is-hidden", !has);
-				clear.toggleClass("is-hidden", !has && link !== null);
-				input.toggleClass("is-unresolved", has && !this.host.linkResolves(link));
-				const tip = link === null ? "These layers link to different notes" : has ? "Agents read this note before they design. It is also in the Notes tab" : "Link a brief or spec: agents read it before they design";
-				if (label.dataset.tip === tip) return;
-				label.dataset.tip = tip;
-				setTooltip(label, tip);
+				if (some) list.createDiv({ cls: "dc-links-some", text: `${some} more on some of these layers` });
 			},
 		}).update();
 	}
@@ -2525,7 +2601,7 @@ export class PropertiesPanel {
 	private renderTextFrom(body: HTMLElement): void {
 		const ed = this.editor;
 		const line = body.createDiv({ cls: "dc-context-line" });
-		setTooltip(line.createSpan({ cls: "dc-prop-label", text: "Text from" }), "Keep these words in a note, in step both ways");
+		this.explained(line, "Text from")("Use words from a note. Edit them here or in the note, and both update.");
 		const row = line.createDiv({ cls: "dc-link-row" });
 		const pick = row.createEl("button", { cls: "dc-btn dc-grow dc-text-from-pick" });
 		const pickIcon = pick.createSpan({ cls: "dc-text-from-icon" });
@@ -2546,7 +2622,7 @@ export class PropertiesPanel {
 			el: row,
 			update: () => {
 				const from = current();
-				steadyText(pickLabel, from ? describeFrom(from) : "Choose a note…");
+				steadyText(pickLabel, from ? describeFrom(from) : "Pick a note…");
 				pick.toggleClass("is-empty", !from);
 				open.toggleClass("is-hidden", !from);
 				clear.toggleClass("is-hidden", !from);
@@ -2559,7 +2635,7 @@ export class PropertiesPanel {
 				void this.host.textFromNote(from).then((t) => {
 					if (asked !== key) return;
 					status.toggleClass("is-unresolved", t === null);
-					status.setText(t === null ? (from.property ? `No “${from.property}” property in that note.` : "That note, heading or block isn't in the vault.") : "Edit here or in the note: they stay in step.");
+					status.setText(t === null ? (from.property ? `No “${from.property}” property in that note.` : "That note, heading or block isn't in the vault.") : "Edit here or in the note, and both update.");
 				});
 			},
 		}).update();

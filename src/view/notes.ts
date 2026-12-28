@@ -1,6 +1,8 @@
+import { fixLinks, setLinks } from "../engine/node-links";
 import { App, FuzzySuggestModal, Notice, TFile, TFolder, normalizePath } from "obsidian";
 import { NoteImage, noteToNodes, parseNote } from "../engine/note";
 import { linkMeant, splitLink } from "../engine/references";
+import { MY_KIT } from "./my-kit";
 import { BUILT_IN_TEMPLATES, copyWithNewIds } from "../engine/templates";
 import { libraryLinks, moveLibrary } from "../engine/libraries";
 import { DesignFile, IMAGE_EXTENSIONS, type LibraryLink } from "../engine/types";
@@ -55,7 +57,7 @@ function templateFiles(host: NotesHost): TFile[] {
 	const visit = (f: TFolder) => {
 		for (const c of f.children) {
 			if (c instanceof TFolder) visit(c);
-			else if (c instanceof TFile && c.extension === DESIGN_EXTENSION) out.push(c);
+			else if (c instanceof TFile && c.extension === DESIGN_EXTENSION && c.basename !== MY_KIT) out.push(c);
 		}
 	};
 	visit(folder);
@@ -205,12 +207,10 @@ export async function updateReferences(app: App, file: TFile | TFolder, oldPath:
 						changed = true;
 					}
 				}
-				if (n.link) {
-					const l = fix.link(n.link);
-					if (l !== null && l !== n.link) {
-						n.link = l;
-						changed = true;
-					}
+				const links = fixLinks(n, (l) => fix.link(l));
+				if (links) {
+					setLinks(n, links);
+					changed = true;
 				}
 			}
 			return changed ? JSON.stringify(parsed, null, "\t") + "\n" : data;

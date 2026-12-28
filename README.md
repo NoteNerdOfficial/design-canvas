@@ -83,8 +83,26 @@ The switch at the top of the canvas changes what the panels, toolbar and right-c
 | --- | --- | --- | --- |
 | **Design** | `⌥ 1` | Drawing and editing | Everything |
 | **Review** | `⌥ 2` | Comments, and requests for agents | Comments and requests |
-| **Prototype** | `⌥ 3` | Linking screens and playing them | Links and flows |
-| **Dev** | `⌥ 4` | Measurements, tokens, code and export | Nothing |
+| **Flow** | `⌥ 3` | User flows, wireframes and handoff notes | Everything |
+| **Prototype** | `⌥ 4` | Linking screens and playing them | Links and starting points |
+| **Dev** | `⌥ 5` | Measurements, tokens, code and export | A sheet's status |
+
+### Flows, wireframes and handoff notes
+
+**Flow** mode is for working out how a product goes from step to step, and for writing down what a developer needs to know. Its **Flow kit** tab holds the pieces: click one or drag it onto the canvas. They are ordinary layers, so you can restyle them, and they stay when you switch modes.
+
+- **Start from a template**: flows (sign up, checkout, password reset), wireframes (phones, a web page, a dashboard, one page at every size) and handoffs (every state of a screen, a flow with its sheets), in one of three looks: Ink, Citrus or Navy
+- **Wireframes from the toolbar**: a tray of screens, chunky blocks for early ideas (words, pictures, people, chats, charts) and more detailed parts, with letter and number keyboards in both styles. Click to add one after another, or drag. Phones come with or without a status bar, and every screen in the common phone, tablet and desktop sizes, which you can change later
+- **Signs to put on a screen**: markers, gestures, and a status with its own icon
+- **Pluses**: select a step or a screen and click a plus to add what comes next, already connected. Drag a plus to another layer to connect the two, or to an empty spot to choose what goes there. Connectors follow what they join, and double-clicking one gives it a label
+- **Annotations**: numbered notes, questions, markers, spacing, gestures and statuses. Drop one on a layer and it sits beside the screen with a line to that layer
+- **Sheets**: a page under a screen with its status, ticket, state, breakpoint and sections you can rename, add and remove. In Dev, a developer can change a sheet's status
+- **Notes in your vault**: save annotations and sheets as notes, and changes go both ways. Drag a note onto the canvas in Flow to make a card of it
+- **My kit**: save any selection to use again in every design
+- **Connect to the rest**: turn connectors into prototype links, or links into connectors, and import or export `.canvas` files
+- **A handoff list**: the Handoff view in the right panel shows how far each screen is and what it still needs, with buttons to add its sheet or ticket, answer its questions and approve it
+- **Out of the way**: a toolbar button hides every flow piece in the other modes
+- **Agents** can read a flow, build one, and get the sheet, annotations and open questions when a screen is handed over
 
 ### Prototypes
 
@@ -93,7 +111,7 @@ The switch at the top of the canvas changes what the panels, toolbar and right-c
 - **Every action.** Navigate, back, open an overlay, swap or close it, scroll to a layer, or open a note or web address. Overlays sit where you place them, with a dim behind and closing on an outside click if you like.
 - **Transitions.** Instant, dissolve, smart animate, move in and out, push, and slide in and out, from any side. Easings include springs (gentle, quick, bouncy, slow) with their curve shown beside them. **Smart animate** moves, resizes and recolours layers with the same name between screens, so cards expand and tabs glide.
 - **Scrolling.** Let a tall screen scroll, and pin its header or tab bar with **Fixed**.
-- **Flows.** Name starting points for each journey, and set the background shown around the screens. Click a flow's label on the canvas to play it.
+- **Starting points.** Name one for each journey, and set the background shown around the screens. Click its label on the canvas to play it.
 - **Check.** With nothing selected, the panel lists screens no flow reaches, screens with no way out, and links that go nowhere. Click one to go to it.
 
 **Play** in Prototype's toolbar runs the design full screen; the arrow beside it picks the flow, and the button after it plays from the selected screen. Back retraces your steps, playing each transition in reverse. Prototypes play inside embeds in notes too, and agents can build them, triggers, transitions and all.
@@ -177,8 +195,8 @@ The **Notes** tab in the left panel shows what a design, or the selected frame, 
 - **Decisions.** Choose **New decision for this frame** to start a note beside the design, linked to the frame. Beside a frame's name, a scales icon counts its decisions and a page icon counts its linked notes. Rest on either to read how the notes begin, then click a note to open it, or ⌘-click to open it to the right. Click the icon itself to see them all in the Notes tab. Decisions start from your own templates. The arrow beside the button lists them and has **Edit the template**, which copies the built-in one into your templates folder to change. Add more and choose between them; the folder is set in settings. Templates can use `{{frame}}`, `{{design}}`, `{{designLink}}`, `{{title}}` and `{{date}}`.
 - **Comments are notes.** Press `C`, or go to **Review**, and click a layer to pin a comment to it, with a priority if it matters. Click other layers to mention them, and use **+** to attach images, files and notes; replies take the same. Drag the box aside when it covers something. The switch in the box makes it a comment for people or a request for an agent. Commenting stays on until you press Escape or pick another tool. Each comment is a small note in a **Comments** folder beside the design, so you can open, search and link it like any other. A solid pin needs you, one with its colours swapped is waiting on someone else or on you to send it, and a sparkle marks agents. Pins show in Review, and `⇧ C` shows or hides them in any mode. Click one to read the thread with the layer it's about, reply (`⌘ ↩`), step through comments, or **Resolve & next**. Review's panel lists threads under **Agents**, **People** and **All**, what needs you first, with resolved ones a click away; the mode switch counts what needs you. Comments are signed with your name, so others syncing the vault or the repository can tell who wrote what: it comes from your Git settings until you set one from the menu at the top of Review (or in settings), and the comment box asks for it if there's none. Agents read open comments with the rest of the context, and can comment, reply and resolve; their comments are marked as written by an agent.
 - **Ask agents on the canvas.** Write a request on a layer and send it, or gather a few and send them together from the foot of Review. The agent answers on the pin and leaves it open for you to check. Reply there to ask for a change, or resolve it. In the box, `@` mentions a layer, `/` adds a skill, and **+** attaches images, files and notes. Choose where it goes: a new agent on the model you pick, any Claude session already open in Terminus, whichever group it is in, a prompt to copy, or **Don't send, add to list** to keep it for later. **Hand to agent** in a comment's thread passes a teammate's comment on, and the answer lands in the same thread.
-- **Context for every layer.** At the top of the right panel, **Linked note** links the selected layer to a note: a brief, research or a spec. Agents read it before they design, and it shows in the Notes tab.
-- **Text from notes.** Link a text layer to a note's section (`Copy deck#Hero`), block (`Copy deck#^tagline`) or property, and the two stay in step both ways: edit the copy in the note and every design that uses it follows, or edit the text on the canvas and the note is updated. Link it however suits you:
+- **Context for every layer.** At the top of the right panel, **Linked notes** links the selected layer to as many notes as you need: a brief, research, a spec. Agents read them before they design, and they show in the Notes tab.
+- **Text from notes.** Link a text layer to a note's section (`Copy deck#Hero`), block (`Copy deck#^tagline`) or property, and a change in either updates the other: edit the copy in the note and every design that uses it follows, or edit the text on the canvas and the note is updated. Link it however suits you:
   - **Choose from a list.** At the top of the right panel, **Text from** lets you pick the note, then the part of it. Each part shows the words it holds.
   - **A whole frame at once.** Right-click a frame and choose **Link text to a note…**. Every text layer gets a row, already matched to the note's headings and properties by name. Change any row, add a new heading for a layer, and pick whether the words come from the note or from the design.
   - **Drag and drop.** Drag a heading from the Outline, or a `[[Note#Heading]]` link, onto a text layer.
@@ -220,7 +238,7 @@ Design Canvas doesn't open other apps' own file formats, but most design apps ca
 
 ### Dev
 
-**Dev** (`⌥ 4`) shows sizes and positions within the frame, type, colours with the tokens behind them, effects, and the layer's own CSS, read-only. Click any value to copy it, and hover another layer to see the distance to it, or select two to see the space between them. A selected frame shows its padding and gaps on the canvas, with their token names. With nothing selected, the panel lists the page's frames and the design's tokens.
+**Dev** (`⌥ 5`) shows sizes and positions within the frame, type, colours with the tokens behind them, effects, and the layer's own CSS, read-only. Click any value to copy it, and hover another layer to see the distance to it, or select two to see the space between them. A selected frame shows its padding and gaps on the canvas, with their token names. With nothing selected, the panel lists the page's frames and the design's tokens.
 
 ### Export
 
@@ -311,8 +329,8 @@ The agents start as Claude Code sessions in Terminus. Each gets a colour, its ow
 | Comment | `C` | Paste to replace | `⇧ ⌘ R` | Page map | `⇧ M` |
 | Design mode | `⌥ 1` | Review mode | `⌥ 2` | Show all links | `⇧ P` |
 | Copy properties | `⌥ ⌘ C` | Paste properties | `⌥ ⌘ V` | Go back | `⌥ ⌘ ←` |
-| Prototype mode | `⌥ 3` | Dev mode | `⌥ 4` | Show or hide pins | `⇧ C` |
-| Icon | `I` | Pick a colour | `⌃ I` | | |
+| Prototype mode | `⌥ 4` | Dev mode | `⌥ 5` | Show or hide pins | `⇧ C` |
+| Icon | `I` | Pick a colour | `⌃ I` | Flow mode | `⌥ 3` |
 
 With nothing selected, the properties panel lists every shortcut.
 

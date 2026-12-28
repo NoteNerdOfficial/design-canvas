@@ -1,4 +1,4 @@
-import { App, TFile, TFolder } from "obsidian";
+import { App, Notice, TFile, TFolder } from "obsidian";
 import { freeName, safeName } from "../engine/capture-files";
 
 /** Makes a folder and those above it, using ones already there even if typed in another case. */
@@ -31,4 +31,13 @@ export async function saveInFolder(app: App, path: string, name: string, data: A
 	for (const f of files) if (f.extension.toLowerCase() === ext && f.stat.size === data.byteLength && sameBytes(await app.vault.readBinary(f), data)) return f;
 	const free = freeName(safeName(dot > 0 ? name.slice(0, dot) : name) || "image", ext, new Set(files.map((f) => f.name.toLowerCase())));
 	return app.vault.createBinary(folder.isRoot() ? free : `${folder.path}/${free}`, data);
+}
+
+/** A notice with a button that does something about it. */
+export function noticeWith(text: string, label: string, run: () => void): void {
+	const words = createFragment((f) => {
+		f.createSpan({ text: `${text} ` });
+		f.createEl("button", { text: label }).addEventListener("click", run);
+	});
+	new Notice(words, 8000);
 }

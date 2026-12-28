@@ -1,3 +1,4 @@
+import { linksOf, setLinks } from "./node-links";
 import { withText } from "./text-options";
 import { findDesignSystem, mergeDesignSystem } from "./design-systems";
 import { canRemoveComponent, createInstance, detachInstance, instanceRootOf, removeComponent } from "./components";
@@ -6,7 +7,11 @@ import { Editor } from "./editor";
 import { defaultLayout } from "./layout";
 import { ACTIONS, EASINGS, TRANSITION_TYPES, TRIGGERS, interactionsOf, setInteractions } from "./prototype";
 import { applyStyleIn, createStyleIn, sharedStyles } from "./styles";
-import { AutoLayout, BLEND_MODES, DNode, Effect, Interaction, NodeType, OverlaySpec, TransitionSpec, Paint, ShaderPaint, ShaderPlay, Stroke, TextStyle, Variable, VariableType } from "./types";
+import { AutoLayout, BLEND_MODES, DNode, Effect, Interaction, NodeType, OverlaySpec, TransitionSpec, Paint, ShaderPaint, ShaderPlay, Stroke, TextStyle, Variable, VariableType, JoinSide, KitTone } from "./types";
+import { canJoin, partOf, pieceText } from "./flow";
+import { answerIn, connect, freeSpot, putPiece, toneIn } from "./flow-kit";
+import { type SheetFacts, putSheet, writeSheet } from "./flow-sheets";
+import { PIECES, pieceDef } from "./kit-pieces";
 import { gradientCss, parseGradient } from "./paint";
 import { LINE_CAPS } from "./line-ends";
 import { SIDES, setSideWeights, weightText, type Weights } from "./stroke";
@@ -36,7 +41,11 @@ export type AgentOp =
 	| { op: "show_page"; id: string }
 	| { op: "add_design_system"; name: string; ref?: string }
 	| { op: "create_style"; kind: "text" | "effect"; from: string; name?: string; ref?: string }
-	| { op: "apply_style"; ids: string[]; style: string };
+	| { op: "apply_style"; ids: string[]; style: string }
+	| { op: "add_piece"; piece: string; x?: number; y?: number; parent?: string; index?: number; text?: string; for?: string; width?: number; height?: number; after?: string; side?: JoinSide; label?: string; tone?: KitTone; ref?: string }
+	| { op: "set_piece"; id: string; text?: string; tone?: KitTone; answered?: boolean }
+	| { op: "connect"; from: string; to: string; label?: string; dashed?: boolean; ref?: string }
+	| ({ op: "set_sheet"; screen: string; ref?: string } & SheetFacts);
 
 /** What an agent may set on a page with update. */
 const PAGE_PROPS = new Set(["name", "fill", "fills", "flows", "protoBackground"]);
@@ -278,6 +287,12 @@ function applyProps(n: DNode, props: AgentProps, where: string, frameRef: (targe
 				if (value === null || value === "") delete n.protoBackground;
 				else n.protoBackground = hex(value, at);
 				continue;
+			case "link": {
+				const list = value === null ? [] : Array.isArray(value) ? value : [value];
+				if (list.some((l) => typeof l !== "string")) throw new OpError(`${at}: expected link text such as "Folder/Note", a list of them, or null`);
+				setLinks(n, list as string[]);
+				continue;
+			}
 			case "textFrom": {
 				if (n.type !== "text") throw new OpError(`${at}: only text layers take their words from a note`);
 				if (value === null) {
@@ -575,6 +590,65 @@ export function applyAgentOps(ed: Editor, ops: AgentOp[]): AgentResult {
 					showAfter = id;
 					break;
 				}
+				case "add_piece": {
+					if (!pieceDef(op.piece)) throw new OpError(`${where}: piece must be one of ${PIECES.map((p) => p.id).join(", ")}`);
+					if (op.tone && !["outline", "tint", "solid"].includes(op.tone)) throw new OpError(`${where}: tone must be outline, tint or solid`);
+					const parent = op.parent ? node(op.parent, where) : undefined;
+					if (parent && parent.type !== "page" && parent.type !== "frame") throw new OpError(`${where}: parts go in a frame`);
+					const about = op.for ? node(op.for, where) : undefined;
+					const after = op.after ? node(op.after, where) : undefined;
+					const root = putPiece(ed, tx, op.piece, { at: { x: op.x ?? 0, y: op.y ?? 0 }, parent: parent?.id, index: op.index, text: op.text, for: about?.id, width: op.width, height: op.height });
+					// With no place given, it goes beside what it follows or is about, clear of the rest.
+					const beside = after ?? about;
+					if (beside && op.x === undefined && op.y === undefined) {
+						const b = doc.worldBounds(beside.id);
+						const top = [...doc.ancestors(beside.id)].reverse().find((a) => a.parent === ed.pageId) ?? beside;
+						const t = doc.worldBounds(top.id);
+						const down = op.side === "bottom";
+						const spot = freeSpot(doc, ed.pageId, { x: down ? b.x + (b.width - root.width) / 2 : t.x + t.width + 80, y: down ? t.y + t.height + 80 : b.y + (b.height - root.height) / 2, width: root.width, height: root.height }, down ? "right" : "bottom", new Set([root.id]));
+						ed.placeAt(tx, root.id, { x: Math.round(spot.x), y: Math.round(spot.y) });
+					}
+					if (after) connect(ed, tx, after.id, root.id, { label: op.label });
+					if (about && ["note", "numbered", "question"].includes(root.kit?.kind ?? "")) connect(ed, tx, root.id, about.id, { dashed: true, leader: true });
+					if (op.tone) toneIn(tx, doc, root.id, op.tone);
+					remember(op.ref, root.id);
+					break;
+				}
+				case "set_piece": {
+					const n = node(op.id, where);
+					if (!n.kit) throw new OpError(`${where}: ${n.name} is not a flow piece; use update`);
+					if (op.text !== undefined) {
+						const t = partOf(doc, n.id, "label") ?? partOf(doc, n.id, "body");
+						if (!t) throw new OpError(`${where}: ${n.name} has no words of its own; for a sheet use set_sheet`);
+						tx.update(t.id, { text: String(op.text) });
+						ed.fitText(tx, t.id);
+					}
+					if (op.tone) {
+						if (!["outline", "tint", "solid"].includes(op.tone)) throw new OpError(`${where}: tone must be outline, tint or solid`);
+						toneIn(tx, doc, n.id, op.tone);
+					}
+					if (op.answered !== undefined) answerIn(ed, tx, n.id, !!op.answered);
+					break;
+				}
+				case "connect": {
+					const [from, to] = [node(op.from, where), node(op.to, where)];
+					if (from.id === to.id || !canJoin(doc, from.id) || !canJoin(doc, to.id)) throw new OpError(`${where}: connect two different layers or pieces`);
+					remember(op.ref, connect(ed, tx, from.id, to.id, { label: op.label, dashed: op.dashed }));
+					break;
+				}
+				case "set_sheet": {
+					const n = node(op.screen, where);
+					const { state, status, ticket, breakpoint, sections } = op;
+					const facts: SheetFacts = JSON.parse(JSON.stringify({ state, status, ticket, breakpoint, sections })) as SheetFacts;
+					let id = n.kit?.kind === "sheet" ? n.id : null;
+					if (!id) {
+						if (n.parent !== ed.pageId || n.type !== "frame" || n.kit) throw new OpError(`${where}: screen must be a top-level frame on the page shown, or a sheet`);
+						id = putSheet(ed, tx, n.id, facts).id;
+					}
+					writeSheet(ed, tx, id, facts);
+					remember(op.ref, id);
+					break;
+				}
 				default:
 					throw new OpError(`${where}: unknown operation`);
 			}
@@ -626,7 +700,9 @@ export function summarize(ed: Editor, id: string, depth: number): Record<string,
 				if (Object.keys(extra).length) out.textOptions = extra;
 			}
 		}
-		if (n.link) out.link = n.link;
+		if (n.kit) out.piece = { ...n.kit, text: pieceText(doc, n.id) || undefined };
+		if (n.join) out.connects = { from: n.join.from, to: n.join.to };
+		if (n.link) out.link = n.links ? linksOf(n) : n.link;
 		if (n.textStyleId) out.textStyleName = sharedStyles(doc).find((x) => x.id === n.textStyleId)?.name ?? "(missing style)";
 		if (n.effectStyleId) out.effectStyleName = sharedStyles(doc).find((x) => x.id === n.effectStyleId)?.name ?? "(missing style)";
 		const acts = interactionsOf(n);

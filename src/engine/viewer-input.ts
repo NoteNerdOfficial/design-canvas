@@ -1,8 +1,11 @@
+import { linksOf } from "./node-links";
 import { Editor } from "./editor";
 import { Point } from "./geometry";
 
 export interface ViewerHost {
 	openLink?(link: string): void;
+	/** A layer has several links: ask which to open, at a point on the canvas. */
+	chooseLink?(links: string[], at: Point): void;
 }
 
 const TAP_SLOP = 8;
@@ -172,20 +175,21 @@ export class ViewerInput {
 			return;
 		}
 		this.lastTap = { at: screen, time };
-		const link = this.linkAt(screen);
-		if (link) this.host.openLink?.(link);
+		const links = this.linksAt(screen);
+		if (links.length > 1 && this.host.chooseLink) this.host.chooseLink(links, screen);
+		else if (links.length) this.host.openLink?.(links[0]);
 	}
 
-	/** The link of the deepest linked layer under a point, or of a frame label. */
-	linkAt(screen: Point): string | null {
+	/** The links of the deepest linked layer under a point, or of a frame label. */
+	linksAt(screen: Point): string[] {
 		const ed = this.editor;
 		const label = ed.labelAt(screen);
-		if (label) return ed.doc.get(label)?.link ?? null;
+		if (label) return linksOf(ed.doc.must(label));
 		const path = ed.hitPath(ed.screenToWorld(screen));
 		for (let i = path.length - 1; i >= 0; i--) {
-			if (path[i].link) return path[i].link ?? null;
+			if (path[i].link) return linksOf(path[i]);
 		}
-		return null;
+		return [];
 	}
 
 	/** Zooms to the frame under the point; if it already fills the view, out to everything. */

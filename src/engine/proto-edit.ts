@@ -18,6 +18,8 @@ export function screenBox(ed: Editor, id: string): Rect {
 
 /** The links to draw: every one on the page while editing prototypes or showing links, else the selection's. */
 export function visibleLinks(ed: Editor): LinkOnScreen[] {
+	// In Flow, connectors are the arrows.
+	if (ed.flowMode) return [];
 	const doc = ed.doc;
 	const all = connections(doc, ed.pageId);
 	const picked = new Set(ed.selection);
@@ -113,7 +115,7 @@ export class ProtoEditor {
 		d.at = screen;
 		const top = ed.hitPath(ed.screenToWorld(screen))[0];
 		const own = topFrameOf(ed.doc, d.from);
-		d.over = top && top.type === "frame" && top.id !== own ? top.id : null;
+		d.over = top && top.type === "frame" && !top.kit && top.id !== own ? top.id : null;
 		ed.emit("overlay");
 		return true;
 	}

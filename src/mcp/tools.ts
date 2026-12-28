@@ -1,3 +1,6 @@
+import { readFlow } from "../engine/flow";
+import { annotationText, screenFacts } from "../engine/flow-text";
+import { flowFrames } from "../engine/prototype";
 import { App, FileSystemAdapter, TFile, WorkspaceLeaf, normalizePath } from "obsidian";
 import { isEffectProgram, shaderParams, shaderRunner } from "../engine/shader";
 import { AgentOp, applyAgentOps, describeVariables, summarize } from "../engine/agent";
@@ -22,7 +25,7 @@ Layers: frame (a box that holds layers and can use auto layout), group, rect, el
 
 Before designing anything new, read guide with topic "principles", then the topic for what you are making (mobile, web, dashboard), "components" for reuse and tokens, and "review" before you finish.
 
-Context: the design lives in the user's Obsidian vault next to their notes. Before designing, call get_context: it returns the notes behind the design or a frame (the brief, the copy, research and recorded decisions). Follow links in them with read_note. Use the words from the notes rather than placeholder text, and keep to the decisions. Text layers with textFrom stay in step with their note both ways: changing their text changes the note. To keep new copy in a note, write it with create_note and point the text layers at it with textFrom. When the user settles a design choice, record it with add_decision. Open comments pinned to layers come with get_context: address them, then answer with reply_comment (resolve: true when done, but leave requests for an agent open so the user can check them).
+Context: the design lives in the user's Obsidian vault next to their notes. Before designing, call get_context: it returns the notes behind the design or a frame (the brief, the copy, research and recorded decisions). Follow links in them with read_note. Use the words from the notes rather than placeholder text, and keep to the decisions. Text layers with textFrom are linked to their note both ways: changing their text changes the note. To keep new copy in a note, write it with create_note and point the text layers at it with textFrom. When the user settles a design choice, record it with add_decision. Open comments pinned to layers come with get_context: address them, then answer with reply_comment (resolve: true when done, but leave requests for an agent open so the user can check them).
 
 Workflow: call get_tree to see the design (or get_selection to work on what the user selected), make changes with edit, then check the result with screenshot. Each edit call is one undo step for the user, and nothing changes if any operation in it fails.
 
@@ -40,6 +43,7 @@ edit operations (ids may be "$ref" to use something created earlier in the same 
 - {"op":"set_mode","id":"<frame>","mode":"Dark"} (null to inherit)
 - {"op":"select","ids":["..."]} to show the user what changed
 - {"op":"add_page","name":"Onboarding","ref":"p"} adds a page and shows it; create layers on it with "parent":"$p". {"op":"show_page","id":"<page id>"} switches to a page. {"op":"update","id":"<page id>","props":{"name":"Checkout","fill":"#f4f4f6"}} renames a page or sets its background. get_tree lists the pages; it reads the current page unless given an id
+- User flows and handoff annotations: add_piece, set_piece, connect and set_sheet. Read guide topic "flows" before using them; get_flow reads the flow on a page
 
 To bring in a drawing or a design from another app, read guide with topic "converting"; import_svg turns SVG into editable layers. To start from an existing web page, call capture_website: it adds the page as frames of editable layers that you can then read and edit. Its repeated parts become components, and its repeated colours, font sizes, radii and spacing become variables in a "Captured styles" collection (see get_variables) that the layers are bound to.
 
@@ -57,7 +61,7 @@ text, textStyle ({"fontFamily":"Inter","fontSize":16,"fontWeight":400,"lineHeigh
 textResize ("width" grows, "height" wraps at the width, "fixed"),
 layout on frames: {"direction":"vertical"|"horizontal","gap":8,"padding":16,"justify":"start"|"center"|"end"|"space-between"|"space-around","align":"start"|"center"|"end"} (null removes it; new auto-layout frames hug their content); a grid is {"direction":"grid","columns":3,"gap":16,"rowGap":16}: children fill rows of equal columns in order, justify and align place each child in its cell (start, center, end), and children with sizing fill take the whole cell (a grid of fixed height shares it between rows),
 sizing: {"h":"fixed"|"hug"|"fill","v":...} (fill takes the space left in an auto-layout parent), absolute (ignore parent auto layout),
-link: a note in the vault as link text ("Folder/Note", "Note#Heading"), or null to remove it,
+link: a note in the vault as link text ("Folder/Note", "Note#Heading"), or a list when there are several (["Brief","Research#Findings"]; it replaces the ones there), or null to remove them,
 textFrom (text layers): the words come from a note and follow it when it changes: link text such as "Copy#Hero" (the section under that heading) or "Copy#^tagline" (a block), or {"link":"Copy","property":"tagline"} for a property; null to stop. Use it when the copy is written in a note,
 interactions (prototypes): what the layer does when the design plays, a list such as [{"trigger":"click","action":"navigate","target":"<frame id, $ref or top-level frame name>","transition":{"type":"smart","easing":"gentle","duration":400}}]; null to remove. "interaction" with one object sets the one for its trigger and keeps the others. Triggers: click, hover, press, enter, leave, delay (with "delay" ms), key (with "key", e.g. "ArrowRight"). Actions: navigate, back, overlay, swap, close, scroll (target: a layer to scroll to), open (target: a note or https address). Transitions: instant, dissolve, smart, move-in, move-out, push, slide-in, slide-out, with direction left|right|up|down. Overlays take "overlay":{"position":"center|top|bottom|left|right|top-left|...","background":"#00000040","closeOnOutside":true}. Frames take protoScroll (none, vertical, horizontal, both); their children take scrollFixed: true to stay put while it scrolls. Pages take flows [{"frame":"Home","name":"Checkout"}] and protoBackground. Read the "prototypes" guide topic before building one.
 constraints for children of normal frames: {"h":"left"|"right"|"left-right"|"center"|"scale","v":"top"|"bottom"|"top-bottom"|"center"|"scale"}.
@@ -422,6 +426,20 @@ export function createTools(host: ToolHost): ToolDef[] {
 			},
 		},
 		{
+			name: "get_flow",
+			title: "Read the user flow",
+			description: "Returns the page's user flow as steps in order, each with where it leads and the label on the way there, and for each screen its handoff sheet, notes and open questions.",
+			inputSchema: { type: "object", properties: { file: FILE } },
+			annotations: { readOnlyHint: true },
+			run: async (args, ctx) => {
+				const view = await designViewFor(host.app, fileFor(ctx, str(args, "file")));
+				const ed = view.editor;
+				act(ctx, view, { doing: "Reading", target: "the flow", mood: "reading" });
+				const screens = flowFrames(ed.doc, ed.pageId);
+				return text({ file: view.file?.path, page: ed.page.name, steps: readFlow(ed.doc, ed.pageId), screens: screens.map((id) => screenFacts(ed.doc, ed.pageId, id)) });
+			},
+		},
+		{
 			name: "get_selection",
 			title: "Read the selection",
 			description: "Returns the layers the user has selected in the design, with their children.",
@@ -465,7 +483,7 @@ export function createTools(host: ToolHost): ToolDef[] {
 			name: "edit",
 			title: "Edit the design",
 			description:
-				"Applies a list of operations as one undo step: create, update, delete, move, create_component, create_instance, detach_instance, remove_component, create_style, apply_style, add_variable, set_variable, bind, set_mode, select. Nothing changes if any operation fails. Read the guide tool for properties. Returns the ids of created layers by ref, and hints when a frame it touched has layers placed by hand that auto layout should hold.",
+				"Applies a list of operations as one undo step: create, update, delete, move, create_component, create_instance, detach_instance, remove_component, create_style, apply_style, add_variable, set_variable, bind, set_mode, select, add_piece, set_piece, connect, set_sheet. Nothing changes if any operation fails. Read the guide tool for properties. Returns the ids of created layers by ref, and hints when a frame it touched has layers placed by hand that auto layout should hold.",
 			inputSchema: {
 				type: "object",
 				properties: {
@@ -638,7 +656,9 @@ export function createTools(host: ToolHost): ToolDef[] {
 				const code = toCode(ed.doc, id, { format });
 				const adapter = host.app.vault.adapter;
 				const onDisk = (p: string) => (adapter instanceof FileSystemAdapter ? adapter.getFullPath(p) : null);
-				const notes = await contextForAgent(host.app, view.file, ed.doc, id);
+				const page = ed.doc.pageOf(id)?.id;
+				const about = page && n.parent === page ? annotationText(screenFacts(ed.doc, page, id)) : "";
+				const notes = [about, await contextForAgent(host.app, view.file, ed.doc, id)].filter(Boolean).join("\n\n");
 				const shot = await pngOf(view, [id], 2);
 				return {
 					content: [

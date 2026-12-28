@@ -248,7 +248,8 @@ export function layoutRoot(doc: Doc, id: string): DNode | null {
 	let cur = doc.get(id);
 	let root: DNode | null = hasLayout(cur) ? cur : null;
 	let parent = cur ? doc.get(cur.parent) : null;
-	while (hasLayout(parent)) {
+	// A layer placed by hand in an auto-layout frame is not part of its flow: it lays out by itself.
+	while (hasLayout(parent) && !cur?.absolute) {
 		root = parent;
 		cur = parent;
 		parent = doc.get(cur.parent);
@@ -274,6 +275,13 @@ function onlyMoved(before: DNode | null, after: DNode): boolean {
 export function settleLayout(tx: Transaction, measurer: TextMeasurer, floating: ReadonlySet<string> = new Set(), slot: LayoutSlot | null = null): void {
 	const roots = new Set<string>();
 	for (const id of [...tx.changes.keys(), ...(slot ? [slot.frame] : [])]) {
+		const n = tx.doc.get(id);
+		const before = tx.changes.get(id)?.before;
+		// Taken out of its frame's flow, or put back: the others close up or make room.
+		if (n && before && !before.absolute !== !n.absolute) {
+			const around = layoutRoot(tx.doc, n.parent ?? "");
+			if (around) roots.add(around.id);
+		}
 		const r = layoutRoot(tx.doc, id);
 		if (!r) continue;
 		// A layout frame that only moved lays out the same; dragging many frames stays fast.

@@ -1,3 +1,4 @@
+import { linksOf } from "../engine/node-links";
 import { emptyState } from "./empty-state";
 import { setIcon } from "obsidian";
 import { Editor } from "../engine/editor";
@@ -123,7 +124,7 @@ export class LayersPanel {
 		return JSON.stringify(
 			this.visibleRows().map((id) => {
 				const n = ed.doc.must(id);
-				return [id, n.name, n.type, n.visible, n.locked, n.children.length, this.expanded.has(id), !!n.link, !!n.isComponent, !!n.isComponentSet, !!n.instanceOf, !!n.sourceId, n.booleanOp ?? "", !!n.isMask, n.type === "frame" ? (n.layout?.direction ?? "") : "", n.innerRadius ?? 0];
+				return [id, n.name, n.type, n.visible, n.locked, n.children.length, this.expanded.has(id), linksOf(n).join("|"), !!n.isComponent, !!n.isComponentSet, !!n.instanceOf, !!n.sourceId, n.booleanOp ?? "", !!n.isMask, n.type === "frame" ? (n.layout?.direction ?? "") : "", n.innerRadius ?? 0];
 			}),
 		);
 	}
@@ -196,7 +197,7 @@ export class LayersPanel {
 		else if (n.sourceId) row.addClass("in-instance");
 		const name = row.createSpan({ cls: "dc-layer-name", text: n.name });
 		if (n.link) {
-			const badge = row.createSpan({ cls: "dc-layer-link", attr: { "aria-label": `Links to ${n.link}` } });
+			const badge = row.createSpan({ cls: "dc-layer-link", attr: { "aria-label": `Links to ${linksOf(n).join(", ")}` } });
 			setIcon(badge, "link");
 		}
 

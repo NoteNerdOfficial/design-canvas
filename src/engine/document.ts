@@ -262,15 +262,19 @@ export class Doc {
 		return boundsOfPoints(this.worldCorners(id));
 	}
 
-	/** World bounds including visible children, for groups and export. */
+	/** World bounds including visible children, for groups and export; what a frame clips off doesn't count. */
 	visualBounds(id: string): Rect {
-		const n = this.must(id);
 		const pts = this.worldCorners(id);
-		if (!(n.type === "frame" && n.clipsContent)) {
-			for (const d of this.descendants(id)) {
-				if (d.visible) pts.push(...this.worldCorners(d.id));
+		const inside = (n: DNode) => {
+			if (n.type === "frame" && n.clipsContent) return;
+			for (const cid of n.children) {
+				const c = this.must(cid);
+				if (!c.visible) continue;
+				pts.push(...this.worldCorners(cid));
+				inside(c);
 			}
-		}
+		};
+		inside(this.must(id));
 		return boundsOfPoints(pts);
 	}
 
@@ -283,6 +287,8 @@ export class Doc {
 /** Collects every edit to the document so it can be undone as one step. */
 export class Transaction {
 	readonly changes = new Map<string, NodeChange>();
+	/** Where layers built from parts began, so what is in a frame can follow when it is given another size. */
+	readonly made = new Map<string, { x: number; y: number; width: number; height: number }>();
 	private pagesBefore: string[];
 
 	constructor(readonly doc: Doc, readonly label: string) {

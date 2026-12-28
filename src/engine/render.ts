@@ -19,6 +19,8 @@ import { invert, multiply } from "./geometry";
 import { curvePoint, flowsOf, interactionsOf, linkCurve, liveInteractions, looseCurve, triggerLabel, triggerOf, type LinkCurve } from "./prototype";
 import { findVariable } from "./variables";
 import { linkHandle, screenBox, visibleLinks } from "./proto-edit";
+import { labelOf, hintFor } from "./flow";
+import { dragRoute, flowPluses, joinEnds } from "./flow-edit";
 import { imageFillOf } from "./crop";
 import { sideLines, sideRing, sideWeights, strokeAlign, strokeCap, strokeDash, strokeJoin, type Weights } from "./stroke";
 import { gradientMarks } from "./gradient-edit";
@@ -836,6 +838,8 @@ export function selectionBox(editor: Editor): SelectionBox | null {
 	if (!ids.length) return null;
 	if (ids.length === 1) {
 		const n = editor.doc.must(ids[0]);
+		// A connector runs between what it joins: it has ends to move, not a size.
+		if (n.join) return null;
 		const m = drawnMatrix(editor, n.id);
 		if (n.type === "line") {
 			const a = editor.worldToScreen(apply(m, { x: 0, y: 0 }));
@@ -998,7 +1002,7 @@ export class Renderer {
 		const page = doc.must(editor.pageId);
 		const drawTop = (id: string, opts: DrawOptions, whole: boolean): void => {
 			const n = doc.get(id);
-			if (!n || !n.visible || opts.lifted?.has(id)) return;
+			if (!n || !n.visible || opts.lifted?.has(id) || editor.flowHidden(n)) return;
 			// A frame with layers on the move changes every frame, so a bitmap of it would be wasted.
 			const cacheable = whole && id !== editingTop && this.cache.cacheable(doc, n);
 			const b = cacheable ? this.cache.bounds(doc, n) : doc.visualBounds(id);
@@ -1311,6 +1315,89 @@ export class Renderer {
 	private outlineColor(id: string): string {
 		const n = this.editor.doc.get(id);
 		return n && (n.isComponent || n.isComponentSet || n.instanceOf) ? COMPONENT_COLOR : this.theme.accent;
+	}
+
+	/** Traces a connector as it runs on screen. */
+	private traceJoin(n: DNode): void {
+		const { ctx, editor } = this;
+		const o = editor.doc.worldBounds(n.id);
+		const z = editor.camera.zoom;
+		const by = (p?: Point) => (p ? { x: p.x * z, y: p.y * z } : undefined);
+		const pts = (n.points ?? []).map((p): PathPoint => ({ ...editor.worldToScreen({ x: o.x + p.x, y: o.y + p.y }), in: by(p.in), out: by(p.out) }));
+		ctx.beginPath();
+		tracePath(ctx, pts, false);
+	}
+
+	/** Flow: the pluses round the selection, a picked connector's ends, and the connector being drawn. */
+	private drawFlowKit(): void {
+		const { ctx, editor, theme } = this;
+		ctx.save();
+		ctx.lineCap = ctx.lineJoin = "round";
+		const d = editor.flowDrag;
+		const line = dragRoute(editor);
+		if (d && line) {
+			if (d.over) {
+				const b = screenBox(editor, d.over);
+				ctx.strokeStyle = ctx.fillStyle = theme.accent;
+				ctx.lineWidth = 2;
+				ctx.beginPath();
+				ctx.roundRect(b.x - 3, b.y - 3, b.width + 6, b.height + 6, 8);
+				ctx.stroke();
+				ctx.globalAlpha = 0.06;
+				ctx.fill();
+				ctx.globalAlpha = 1;
+			}
+			ctx.strokeStyle = ctx.fillStyle = theme.accent;
+			ctx.lineWidth = 2;
+			ctx.beginPath();
+			tracePath(ctx, line.points, false);
+			ctx.stroke();
+			const tip = d.join?.end === "from" ? line.points[0] : line.points[line.points.length - 1];
+			ctx.beginPath();
+			ctx.arc(tip.x, tip.y, 4.5, 0, Math.PI * 2);
+			ctx.fill();
+		}
+		for (const h of joinEnds(editor)) {
+			ctx.beginPath();
+			ctx.arc(h.p.x, h.p.y, 5, 0, Math.PI * 2);
+			ctx.fillStyle = theme.handleFill;
+			ctx.strokeStyle = theme.accent;
+			ctx.lineWidth = 2;
+			ctx.fill();
+			ctx.stroke();
+		}
+		for (const { side, p } of flowPluses(editor)) {
+			const on = editor.flowHover === side;
+			ctx.beginPath();
+			ctx.arc(p.x, p.y, on ? 10 : 8, 0, Math.PI * 2);
+			ctx.fillStyle = theme.accent;
+			ctx.fill();
+			ctx.strokeStyle = theme.onAccent;
+			ctx.lineWidth = 1.75;
+			ctx.beginPath();
+			ctx.moveTo(p.x - 3.5, p.y);
+			ctx.lineTo(p.x + 3.5, p.y);
+			ctx.moveTo(p.x, p.y - 3.5);
+			ctx.lineTo(p.x, p.y + 3.5);
+			ctx.stroke();
+		}
+		// Where a piece still has nothing written, once there is room to read it.
+		if (editor.flowMode && editor.camera.zoom > 0.4) {
+			for (const top of editor.page.children) {
+				const piece = editor.doc.must(top);
+				if (!piece.kit || !piece.visible || piece.type !== "frame") continue;
+				for (const n of editor.doc.descendants(top)) {
+					if (n.type !== "text" || !n.kitPart || n.text || n.id === editor.editingTextId || !n.visible || editor.doc.ancestors(n.id).some((a) => !a.visible)) continue;
+					const b = screenBox(editor, n.id);
+					ctx.font = `italic 400 ${(n.textStyle?.fontSize ?? 14) * editor.camera.zoom}px Inter, system-ui, sans-serif`;
+					ctx.textAlign = "left";
+					ctx.textBaseline = "middle";
+					ctx.fillStyle = "#8a8f98";
+					ctx.fillText(hintFor(editor.doc, n), b.x, b.y + b.height / 2, Math.max(1, b.width));
+				}
+			}
+		}
+		ctx.restore();
 	}
 
 	private drawSwap(): void {
@@ -1731,8 +1818,9 @@ export class Renderer {
 		if (hover && !editor.selection.includes(hover) && editor.doc.nodes.has(hover) && !editor.marquee) {
 			ctx.strokeStyle = this.outlineColor(hover);
 			ctx.lineWidth = 1.5;
-			const pts = this.nodeOutline(hover);
-			this.polygon(pts);
+			const over = editor.doc.must(hover);
+			if (over.join) this.traceJoin(over);
+			else this.polygon(this.nodeOutline(hover));
 			ctx.stroke();
 		}
 
@@ -1746,9 +1834,23 @@ export class Renderer {
 		for (const id of editor.selection) {
 			if (!editor.doc.nodes.has(id)) continue;
 			ctx.strokeStyle = this.outlineColor(id);
-			this.polygon(this.nodeOutline(id));
+			const n = editor.doc.must(id);
+			const label = n.join && labelOf(editor.doc, id);
+			ctx.save();
+			if (label) {
+				// The line runs behind its label, not through the words.
+				const b = screenBox(editor, label.id);
+				ctx.beginPath();
+				ctx.rect(0, 0, editor.viewport.width, editor.viewport.height);
+				ctx.rect(b.x, b.y, b.width, b.height);
+				ctx.clip("evenodd");
+			}
+			if (n.join) this.traceJoin(n);
+			else this.polygon(this.nodeOutline(id));
 			ctx.stroke();
+			ctx.restore();
 		}
+		this.drawFlowKit();
 		// Around several, and on the handles, the colour they share.
 		const outlines = new Set(editor.selection.map((id) => this.outlineColor(id)));
 		const outline = outlines.size === 1 ? [...outlines][0] : theme.accent;
@@ -1790,7 +1892,8 @@ export class Renderer {
 					ctx.restore();
 				}
 			}
-			this.drawSizeBadge(box);
+			// In Flow the plus below has that place, until a size is being changed.
+			if (!editor.flowMode || editor.activeDrag === "resize") this.drawSizeBadge(box);
 			if (!editor.activeDrag || editor.swapDrag) this.drawSwap();
 			this.drawVariantButton();
 		}

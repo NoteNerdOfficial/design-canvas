@@ -1,3 +1,4 @@
+import { linksOf } from "./node-links";
 import { keepsAspect, scaleKeepingAspect } from "./aspect";
 import { canEditAsPath } from "./path-edit";
 import { makeNode } from "./document";
@@ -12,9 +13,12 @@ import { PenController } from "./pen";
 import { CropController, imageFillOf } from "./crop";
 import { GradientController, gradientHit, gradientMarks } from "./gradient-edit";
 import { ProtoEditor } from "./proto-edit";
+import { FlowEditor, wordsToType } from "./flow-edit";
+import { labelOf, partOf } from "./flow";
+import { setLabel } from "./flow-kit";
 import { TextEditOverlay } from "./text-edit";
 import { instanceRootOf } from "./components";
-import { DNode, NodeType, TextResize } from "./types";
+import { DNode, JoinSide, NodeType, TextResize } from "./types";
 import { descendants, scaledStyle } from "./scale";
 
 interface Size {
@@ -86,8 +90,14 @@ export interface InteractionHost {
 	renameLabel?(id: string): void;
 	/** Click on a linked layer's open-link chip; split when a modifier was held. */
 	openLink?(link: string, split: boolean): void;
+	/** A layer has several links: ask which to open. */
+	chooseLink?(links: string[], e: MouseEvent): void;
 	/** Click on a flow's label, to play from its frame. */
 	playFrom?(frame: string): void;
+	/** A connector was let go over empty canvas: ask what goes there. */
+	pickNext?(from: string, side: JoinSide, at: Point): void;
+	/** Before typing on the canvas into words from a note: true when they are better changed there, and it was opened. */
+	editElsewhere?(id: string): boolean;
 	/** Click on a frame's decision or link count. */
 	openNotes?(id: string): void;
 }
@@ -103,6 +113,7 @@ export class Interaction {
 	readonly crop: CropController;
 	readonly gradient: GradientController;
 	readonly proto: ProtoEditor;
+	readonly flow: FlowEditor;
 	private drag: Drag | null = null;
 	/** With the scale tool, each layer under a handle drag as it was when the drag began. */
 	private scaleFrom: Map<string, DNode> | null = null;
@@ -121,6 +132,7 @@ export class Interaction {
 		this.crop = new CropController(editor);
 		this.gradient = new GradientController(editor);
 		this.proto = new ProtoEditor(editor);
+		this.flow = new FlowEditor(editor, { pickNext: (from, side, at) => host.pickNext?.(from, side, at), type: (id) => this.text.start(id) });
 		this.disposers.push(editor.on("selection", () => {
 			if (editor.protoLink && !editor.selection.includes(editor.protoLink.from)) editor.protoLink = null;
 		}));
@@ -233,6 +245,8 @@ export class Interaction {
 		if (rotate) return this.setCursor(ROTATE_CURSOR);
 		if (ed.swapDrag) return this.setCursor("grabbing");
 		if (swapHandleAt(ed, screen)) return this.setCursor("grab");
+		const flow = this.flow.cursor(screen);
+		if (flow) return this.setCursor(flow);
 		const proto = this.proto.cursor(screen);
 		if (proto) return this.setCursor(proto);
 		if (ed.flowMarkAt(screen)) return this.setCursor("pointer");
@@ -325,6 +339,10 @@ export class Interaction {
 			this.canvas.setPointerCapture(e.pointerId);
 			return;
 		}
+		if (!pan && !this.pen.busy && selects(ed.tool) && this.flow.down(screen)) {
+			this.canvas.setPointerCapture(e.pointerId);
+			return;
+		}
 		const flow = !pan && selects(ed.tool) ? ed.flowMarkAt(screen) : null;
 		if (flow) {
 			this.host.playFrom?.(flow);
@@ -345,9 +363,10 @@ export class Interaction {
 		}
 		if (!pan && selects(ed.tool)) {
 			const linked = ed.linkBadgeAt(screen);
-			const link = linked ? ed.doc.must(linked).link : undefined;
-			if (link) {
-				this.host.openLink?.(link, e.metaKey || e.ctrlKey);
+			const links = linked ? linksOf(ed.doc.must(linked)) : [];
+			if (links.length) {
+				if (links.length > 1 && this.host.chooseLink) this.host.chooseLink(links, e);
+				else this.host.openLink?.(links[0], e.metaKey || e.ctrlKey);
 				return;
 			}
 			const mark = this.host.openNotes ? ed.frameMarkAt(screen) : null;
@@ -418,7 +437,8 @@ export class Interaction {
 
 	private startMove(world: Point, screen: Point, clickTarget: string | null, wasSelected: boolean, insideSelection = false): void {
 		const ed = this.editor;
-		const ids = ed.topSelection().filter((id) => !ed.doc.must(id).locked);
+		// Connectors go where their ends go.
+		const ids = ed.topSelection().filter((id) => !ed.doc.must(id).locked && !ed.doc.must(id).join);
 		if (!ids.length) return;
 		this.drag = {
 			kind: "move",
@@ -519,6 +539,7 @@ export class Interaction {
 		const d = this.drag;
 		if (!d && this.crop.move(world)) return;
 		if (!d && this.gradient.move(world, { shift: e.shiftKey, free: e.ctrlKey && !e.metaKey })) return;
+		if (!d && this.flow.move(screen, e.metaKey || e.ctrlKey)) return this.updateCursor(screen);
 		if (!d && this.proto.move(screen)) return this.setCursor("grabbing");
 		if (!d && this.pen.move(world, e.shiftKey)) return;
 		if (!d) return this.updateHover(screen, world, e);
@@ -570,12 +591,13 @@ export class Interaction {
 		}
 		let hover: string | null = null;
 		let label: string | null = null;
+		const next = this.flow.hover(screen);
 		const plus = !ed.spacePan && overVariantButton(ed, screen);
 		if (plus !== ed.variantHover) {
 			ed.variantHover = plus;
 			ed.emit("overlay");
 		}
-		if (selects(ed.tool) && !ed.spacePan && !plus) {
+		if (selects(ed.tool) && !ed.spacePan && !plus && !next) {
 			label = ed.labelAt(screen);
 			if (!label && !this.handleAt(screen).handle) {
 				hover = ed.resolveTarget(ed.hitPath(world), e.metaKey || e.ctrlKey)?.id ?? null;
@@ -675,6 +697,8 @@ export class Interaction {
 	 */
 	private dropFrame(d: Extract<Drag, { kind: "move" }>, world: Point, held: Rect): DNode | null {
 		const { doc } = this.editor;
+		// Flow pieces stay on the page, over the screen they were let go on.
+		if (d.ids.every((id) => doc.must(id).kit)) return null;
 		let over = this.editor.frameAt(world, new Set(d.ids));
 		const inst = over ? instanceRootOf(doc, over.id) : null;
 		if (inst) {
@@ -976,7 +1000,7 @@ export class Interaction {
 		const d = this.drag;
 		this.drag = null;
 		ed.activeDrag = null;
-		if (!d && this.proto.up()) {
+		if (!d && (this.flow.up() || this.proto.up())) {
 			if (this.canvas.hasPointerCapture(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId);
 			this.updateCursor();
 			return;
@@ -1016,7 +1040,7 @@ export class Interaction {
 							});
 							let index = drop.index;
 							for (const id of ordered) {
-								if (id === drop.frame || ed.doc.isAncestor(id, drop.frame)) continue;
+								if (id === drop.frame || ed.doc.isAncestor(id, drop.frame) || ed.doc.must(id).kit) continue;
 								tx.reparent(id, drop.frame, index);
 								index = ed.doc.must(drop.frame).children.indexOf(id) + 1;
 							}
@@ -1033,7 +1057,7 @@ export class Interaction {
 								const n = ed.doc.must(id);
 								const parent = ed.doc.must(n.parent as string);
 								if (parent.type === "group") continue;
-								const target = drop?.id ?? ed.pageId;
+								const target = n.kit ? ed.pageId : (drop?.id ?? ed.pageId);
 								if (target !== n.parent && !ed.doc.isAncestor(id, target)) {
 									oldParents.push(n.parent as string);
 									tx.reparent(id, target);
@@ -1087,6 +1111,7 @@ export class Interaction {
 	}
 
 	private cancelDrag(): void {
+		this.flow.cancel();
 		this.gradient.cancel();
 		const d = this.drag;
 		this.drag = null;
@@ -1110,6 +1135,7 @@ export class Interaction {
 
 	/** Escape during a drag puts everything back. */
 	abortDrag(): boolean {
+		if (this.flow.cancel()) return true;
 		if (!this.drag) return false;
 		this.cancelDrag();
 		return true;
@@ -1158,6 +1184,7 @@ export class Interaction {
 			if (next) ed.select([next.id]);
 			return;
 		}
+		if (path[0]?.kit && !e.metaKey) return this.typeInPiece(path, e);
 		const single = ed.selectedNodes().length === 1 ? ed.selectedNodes()[0] : null;
 		// Double-clicking an image crops it.
 		if (single && imageFillOf(single) && path.some((n) => n.id === single.id)) {
@@ -1180,6 +1207,33 @@ export class Interaction {
 		}
 		const target = ed.resolveTarget(path, false);
 		if (target?.type === "text") this.text.start(target.id, false, false);
+	}
+
+	/** Double-clicking a flow piece types into it; a connector gets a label to type. */
+	private typeInPiece(path: DNode[], e: MouseEvent): void {
+		const ed = this.editor;
+		e.preventDefault();
+		const top = path[0];
+		const join = top.join ? top.id : top.kit?.kind === "label" ? top.kit.for : null;
+		if (join) return this.typeLabel(join);
+		const id = wordsToType(ed, top, path);
+		if (!id || this.host.editElsewhere?.(id)) return;
+		this.text.start(id, false, false);
+	}
+
+	/** Types a connector's label, adding one if it has none. */
+	typeLabel(connector: string): void {
+		const ed = this.editor;
+		const label = labelOf(ed.doc, connector);
+		let id = label && partOf(ed.doc, label.id, "label")?.id;
+		const fresh = !id;
+		if (!id) {
+			// One undo step with the typing; left as it is, or emptied, it goes again.
+			const tx = ed.begin("Add a label");
+			id = setLabel(ed, tx, connector, "Label");
+			ed.changed();
+		}
+		if (id) this.text.start(id, fresh);
 	}
 
 	private onContextMenu(e: MouseEvent): void {

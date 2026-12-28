@@ -16,10 +16,10 @@ export interface StartAction {
 export class StartCard {
 	private readonly el: HTMLElement;
 
-	constructor(stage: HTMLElement, actions: StartAction[], browse?: () => void) {
+	constructor(stage: HTMLElement, actions: StartAction[], browse?: () => void, words = { title: "An empty page", sub: "Draw, or bring something in.", foot: "Or drop images and SVG files here, or paste from another app." }) {
 		this.el = stage.createDiv({ cls: "dc-start is-hidden", attr: { role: "group", "aria-label": "Start this page" } });
-		this.el.createDiv({ cls: "dc-start-title", text: "An empty page" });
-		this.el.createDiv({ cls: "dc-start-sub", text: "Draw, or bring something in." });
+		this.el.createDiv({ cls: "dc-start-title", text: words.title });
+		this.el.createDiv({ cls: "dc-start-sub", text: words.sub });
 		const list = this.el.createDiv({ cls: "dc-start-list" });
 		for (const a of actions) {
 			const b = list.createEl("button", { cls: "dc-start-item" });
@@ -28,7 +28,7 @@ export class StartCard {
 			if (a.key) b.createEl("kbd", { cls: "dc-kbd", text: a.key });
 			b.addEventListener("click", () => a.run());
 		}
-		this.el.createDiv({ cls: "dc-start-foot", text: "Or drop images and SVG files here, or paste from another app." });
+		this.el.createDiv({ cls: "dc-start-foot", text: words.foot });
 		if (browse) {
 			const link = this.el.createEl("button", { cls: "dc-start-browse" });
 			setIcon(link.createSpan({ cls: "dc-start-icon" }), "layout-grid");

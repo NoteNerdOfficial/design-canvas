@@ -27,7 +27,7 @@ export interface KeyHost {
 	toggleLinks?(): void;
 	/** Switches the right panel to prototyping and back. */
 	togglePrototype?(): void;
-	/** Switches to a mode by its place in the mode switch: Design, Prototype, Review, Dev. */
+	/** Switches to a mode by its place in the mode switch: Design, Review, Flow, Prototype, Dev. */
 	setModeAt?(index: number): void;
 	/** Shows or hides the comment pins on the canvas. */
 	toggleCommentPins?(): void;
@@ -175,7 +175,7 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 	}
 
 	if (e.altKey) {
-		if (!e.shiftKey && /^Digit[1-4]$/.test(code) && host.setModeAt) return run(() => host.setModeAt?.(Number(code.slice(5)) - 1));
+		if (!e.shiftKey && /^Digit[1-5]$/.test(code) && host.setModeAt) return run(() => host.setModeAt?.(Number(code.slice(5)) - 1));
 		const align: Record<string, Parameters<Editor["align"]>[0]> = {
 			KeyA: "left",
 			KeyD: "right",

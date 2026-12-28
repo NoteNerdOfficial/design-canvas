@@ -1,3 +1,4 @@
+import { linksOf, setLinks } from "./node-links";
 import { DesignSystem, mergeDesignSystem } from "./design-systems";
 import { ReferenceFix, fixReferences } from "./references";
 import { Change, Doc, History, Transaction, clone, fitGroup, makeNode, newId } from "./document";
@@ -33,6 +34,9 @@ import { isOpenOutline } from "./stroke";
 import type { GradientEdit } from "./gradient-edit";
 import { TextMeasurer, fittedTextSize } from "./text";
 import type { PenOverlay } from "./pen";
+import { relinkCopies, settleFlow, settleFlowWords, withJoins } from "./flow";
+import type { FlowDrag } from "./flow-edit";
+import { adoptKit, kitNames } from "./kit-parts";
 
 /** An angle in (-180, 180]. */
 function normalizeDeg(d: number): number {
@@ -40,7 +44,7 @@ function normalizeDeg(d: number): number {
 	return Math.round((v === -180 ? 180 : v) * 100) / 100;
 }
 import { distanceToPolyline, fittedContours, flattenPath, insideOutlines, isArc, pointInArc, pointInPolygon, polygonPoints } from "./shapes";
-import { BooleanOp, DesignFile, DNode, NodeType, isContainer, VariableCollection, VariableType, PathPoint } from "./types";
+import { BooleanOp, DesignFile, DNode, NodeType, isContainer, VariableCollection, VariableType, PathPoint, JoinSide } from "./types";
 
 export type Tool = "move" | "scale" | "hand" | "frame" | "rect" | "ellipse" | "polygon" | "star" | "line" | "arrow" | "text" | "note" | "pen" | "icon";
 
@@ -107,8 +111,8 @@ export interface Place {
 	away?: { readonly path: string };
 }
 
-/** What the view is for: drawing, linking screens, inspecting (Dev) or commenting and requests (Review). */
-export type EditorMode = "design" | "prototype" | "inspect" | "agent";
+/** What the view is for: drawing, mapping flows and annotating, linking screens, inspecting (Dev) or commenting and requests (Review). */
+export type EditorMode = "design" | "flow" | "prototype" | "inspect" | "agent";
 
 export type AlignKind = "left" | "hcenter" | "right" | "top" | "vcenter" | "bottom";
 
@@ -124,6 +128,8 @@ interface ClipboardData {
 	nodes: Record<string, DNode>;
 	/** For roots that were in a frame: where they were in it, so they go to the same place in another. */
 	inFrame?: Record<string, Matrix>;
+	/** Names of the flow kit's tokens the layers use, by id. */
+	kit?: Record<string, string>;
 }
 
 export interface DocChangeInfo {
@@ -199,12 +205,29 @@ export class Editor {
 
 	/** Whether the user can change layers in this mode. */
 	get canEdit(): boolean {
-		return this.panelMode === "design";
+		return this.panelMode === "design" || this.panelMode === "flow";
+	}
+
+	/** Mapping flows: pieces grow pluses to add and connect steps. */
+	get flowMode(): boolean {
+		return this.panelMode === "flow";
+	}
+
+	/** Flow pieces are out of sight, except in Flow. */
+	hideFlow = false;
+	/** A connector being drawn or moved: where the pointer is on screen, and the layer under it. */
+	flowDrag: FlowDrag | null = null;
+	/** The plus under the pointer. */
+	flowHover: JoinSide | null = null;
+
+	/** Whether a layer on the page is a flow piece that is hidden for now. */
+	flowHidden(n: DNode): boolean {
+		return this.hideFlow && !this.flowMode && !!n.kit;
 	}
 
 	/** Whether the user can change prototype links in this mode. */
 	get canLink(): boolean {
-		return this.panelMode === "design" || this.panelMode === "prototype";
+		return this.canEdit || this.panelMode === "prototype";
 	}
 
 	/** True when layers can be changed; otherwise tells listeners an edit was tried, so they can say why nothing happened. */
@@ -434,7 +457,10 @@ export class Editor {
 		// Layout can resize a main component; its instances follow, then lay out.
 		settleComponents(tx, new Set(), this.measurer);
 		applyVariables(tx);
+		settleFlowWords(tx, (id) => this.fitText(tx, id));
 		settleLayout(tx, this.measurer, this.floating, this.slot);
+		// Connectors run between where everything has come to rest.
+		settleFlow(tx, new Set([...still, ...this.floating, ...this.named]));
 	}
 
 	/** Puts one frame or layer back as it was in another version, as one step to undo. Returns false when it is like that already. */
@@ -652,6 +678,7 @@ export class Editor {
 				if (n.instanceOf && ids.has(n.instanceOf)) tx.update(nid, { instanceOf: ids.get(n.instanceOf) });
 				if (n.sourceId && ids.has(n.sourceId)) tx.update(nid, { sourceId: ids.get(n.sourceId) });
 			}
+			relinkCopies(tx, ids);
 		});
 		this.showPage(page.id);
 		return page.id;
@@ -891,6 +918,12 @@ export class Editor {
 		return local.x >= 0 && local.y >= 0 && local.x <= n.width && local.y <= n.height;
 	}
 
+	/** Whether a point inside a layer's box is by its edge, where an area is taken hold of. */
+	private nearEdge(n: DNode, world: Point): boolean {
+		const p = apply(invert(this.doc.worldMatrix(n.id)), world);
+		return Math.min(p.x, p.y, n.width - p.x, n.height - p.y) <= 8 / this.camera.zoom;
+	}
+
 	/** Path from a page child down to the topmost node under the point. */
 	hitPath(world: Point): DNode[] {
 		const tol = 3 / this.camera.zoom;
@@ -908,11 +941,15 @@ export class Editor {
 			return this.hitsShape(n, world, n.type === "frame" ? 0 : tol) ? here : null;
 		};
 		const page = this.page;
+		// An area is behind whatever is in it, screens included.
+		let area: DNode[] | null = null;
 		for (let i = page.children.length - 1; i >= 0; i--) {
+			if (this.hideFlow && this.flowHidden(this.doc.must(page.children[i]))) continue;
 			const hit = visit(page.children[i], []);
-			if (hit) return hit;
+			if (hit && hit[0].kit?.kind !== "area") return hit;
+			if (hit && !area && (hit.length > 1 || this.nearEdge(hit[0], world))) area = hit;
 		}
-		return [];
+		return area ?? [];
 	}
 
 	/**
@@ -921,6 +958,8 @@ export class Editor {
 	 */
 	resolveTarget(path: DNode[], deep: boolean): DNode | null {
 		if (path.length === 0) return null;
+		// A label is part of its connector; the rest of the kit is picked whole, then double-clicked into.
+		if (path[0].kit?.kind === "label") return this.doc.get(path[0].kit.for) ?? path[0];
 		// Inspecting goes straight to the deepest layer; ⌘ then picks the one that holds it.
 		if (deep !== this.inspectMode) {
 			// Groups are never the deepest pick; their children are.
@@ -934,7 +973,7 @@ export class Editor {
 			if (parentAt >= 0) return path[parentAt + 1] ?? path[parentAt];
 		}
 		const top = path[0];
-		if (top.type === "frame" && top.children.length > 0 && !top.instanceOf) {
+		if (top.type === "frame" && top.children.length > 0 && !top.instanceOf && !top.kit) {
 			// A top-level frame with content behaves like a board: clicks reach its layers.
 			return path[1] ?? null;
 		}
@@ -954,7 +993,8 @@ export class Editor {
 	frameAt(world: Point, exclude: Set<string> = new Set()): DNode | null {
 		const visit = (id: string): DNode | null => {
 			const n = this.doc.get(id);
-			if (!n || !n.visible || exclude.has(id)) return null;
+			// Flow pieces hold their own words and nothing else.
+			if (!n || !n.visible || n.kit || exclude.has(id)) return null;
 			if (n.type === "frame" && !this.insideBox(n, world)) return null;
 			if (n.type !== "frame" && n.type !== "group" && n.type !== "page") return null;
 			for (let i = n.children.length - 1; i >= 0; i--) {
@@ -977,10 +1017,10 @@ export class Editor {
 		if (!parent) return [];
 		return parent.children.filter((id) => {
 			const n = this.doc.must(id);
-			if (!n.visible || n.locked) return false;
+			if (!n.visible || n.locked || n.kit?.kind === "label" || this.flowHidden(n)) return false;
 			const b = this.doc.worldBounds(id);
 			// Frames at page level must be fully covered so dragging across them selects their content instead.
-			if (n.type === "frame" && parentId === this.pageId && n.children.length > 0) return rectContainsRect(r, b);
+			if (n.type === "frame" && parentId === this.pageId && n.children.length > 0 && (!n.kit || n.kit.kind === "area")) return rectContainsRect(r, b);
 			return rectsIntersect(r, b);
 		});
 	}
@@ -988,7 +1028,7 @@ export class Editor {
 	/** Bounds of the name labels drawn above top-level frames, in screen space. */
 	frameLabelRect(id: string): Rect | null {
 		const n = this.doc.get(id);
-		if (!n || n.type !== "frame" || n.parent !== this.pageId || !n.visible) return null;
+		if (!n || n.type !== "frame" || n.parent !== this.pageId || !n.visible || n.kit) return null;
 		const tl = this.worldToScreen(apply(this.doc.worldMatrix(id), { x: 0, y: 0 }));
 		const style = { fontFamily: "system-ui", fontSize: 11, fontWeight: 500, lineHeight: null, letterSpacing: 0, align: "left" as const };
 		const width = Math.min(this.measurer.measure(n.name, style) + 2, Math.max(20, n.width * this.camera.zoom));
@@ -998,7 +1038,7 @@ export class Editor {
 	/** The open-link chip beside a linked layer that is selected or hovered, in screen space. */
 	linkBadgeRect(id: string): Rect | null {
 		const n = this.doc.get(id);
-		if (!n?.link || !n.visible || this.inGesture) return null;
+		if (!n?.link || !n.visible || this.inGesture || this.flowHidden(n)) return null;
 		if (!this.selection.includes(id) && this.hover !== id) return null;
 		const b = this.doc.worldBounds(id);
 		const tr = this.worldToScreen({ x: b.x + b.width, y: b.y });
@@ -1060,7 +1100,7 @@ export class Editor {
 	selectAll(): void {
 		const first = this.doc.get(this.selection[0]);
 		const parent = first?.parent ? this.doc.must(first.parent) : this.page;
-		this.select(parent.children.filter((id) => !this.doc.must(id).locked && this.doc.must(id).visible));
+		this.select(parent.children.filter((id) => !this.doc.must(id).locked && this.doc.must(id).visible && !this.flowHidden(this.doc.must(id)) && this.doc.must(id).kit?.kind !== "label"));
 	}
 
 	selectParent(): void {
@@ -1183,7 +1223,7 @@ export class Editor {
 	/** Renames a new top-level frame that shares its name with another one on the page. */
 	private nameCopy(tx: Transaction, id: string): void {
 		const n = this.doc.must(id);
-		if (n.parent !== this.pageId || n.type !== "frame" || n.instanceOf) return;
+		if (n.parent !== this.pageId || n.type !== "frame" || n.instanceOf || n.kit) return;
 		const name = this.copyName(n.name, this.pageId, id);
 		if (name !== n.name) tx.update(id, { name });
 	}
@@ -1200,13 +1240,14 @@ export class Editor {
 	}
 
 	/** Copies a subtree with new ids; returns the copy's nodes, root first. */
-	private cloneTree(id: string, source: (id: string) => DNode | undefined = (i) => this.doc.get(i)): DNode[] {
+	private cloneTree(id: string, source: (id: string) => DNode | undefined = (i) => this.doc.get(i), ids?: Map<string, string>): DNode[] {
 		const out: DNode[] = [];
 		const visit = (nid: string, parent: string | null) => {
 			const n = source(nid);
 			if (!n) return;
 			const copy = clone(n);
 			copy.id = newId();
+			ids?.set(nid, copy.id);
 			copy.parent = parent;
 			copy.children = [];
 			out.push(copy);
@@ -1235,11 +1276,12 @@ export class Editor {
 
 	duplicate(tx: Transaction, ids: string[], offset: Point = { x: 0, y: 0 }): string[] {
 		const out: string[] = [];
-		const ordered = this.inPaintOrder(ids);
+		const ordered = this.inPaintOrder(withJoins(this.doc, ids));
+		const copies = new Map<string, string>();
 		for (const id of ordered) {
 			const n = this.doc.must(id);
 			const parent = this.doc.must(n.parent as string);
-			const nodes = this.cloneTree(id);
+			const nodes = this.cloneTree(id, undefined, copies);
 			const root = this.insertTree(tx, nodes, parent.id, parent.children.indexOf(id) + 1);
 			// A copy of a main component is an instance of it.
 			if (n.isComponent) {
@@ -1249,8 +1291,9 @@ export class Editor {
 			}
 			if (offset.x || offset.y) this.moveBy(tx, [root.id], offset);
 			this.nameCopy(tx, root.id);
-			out.push(root.id);
+			if (root.kit?.kind !== "label") out.push(root.id);
 		}
+		relinkCopies(tx, copies);
 		return out;
 	}
 
@@ -2584,7 +2627,7 @@ export class Editor {
 	// ---------------------------------------------------------------- clipboard
 
 	copySelection(): string | null {
-		const ids = this.inPaintOrder(this.topSelection());
+		const ids = this.inPaintOrder(withJoins(this.doc, this.topSelection()));
 		if (!ids.length) return null;
 		const nodes: Record<string, DNode> = {};
 		const inFrame: Record<string, Matrix> = {};
@@ -2601,7 +2644,7 @@ export class Editor {
 			nodes[id] = root;
 			for (const d of this.doc.descendants(id)) nodes[d.id] = clone(d);
 		}
-		const data: ClipboardData = { type: CLIP_MARKER, version: 1, roots: ids, nodes, inFrame };
+		const data: ClipboardData = { type: CLIP_MARKER, version: 1, roots: ids, nodes, inFrame, kit: kitNames(this.doc, Object.values(nodes)) };
 		return JSON.stringify(data);
 	}
 
@@ -2636,9 +2679,11 @@ export class Editor {
 			return;
 		}
 		if (data.type !== CLIP_MARKER) return;
-		const target = this.pasteFrame(data.roots);
+		// Flow pieces stay on the page.
+		const target = data.roots.some((id) => data.nodes[id]?.kit) ? null : this.pasteFrame(data.roots);
 		const parentId = target?.id ?? this.page.id;
 		this.transact("Paste", (tx) => {
+			if (data.kit) adoptKit(tx, data.nodes, data.kit);
 			const pm = this.doc.worldMatrix(parentId);
 			const out: string[] = [];
 			const placed = data.roots.filter((id) => data.nodes[id]).map((id) => {
@@ -2655,8 +2700,9 @@ export class Editor {
 				const fine = placed.every((p) => p.kept) ? rectsIntersect(inside, all) : rectContainsRect(inside, all);
 				if (!fine) shift = { x: (target.width - all.width) / 2 - all.x, y: (target.height - all.height) / 2 - all.y };
 			}
+			const copies = new Map<string, string>();
 			for (const { id: rootId, local } of placed) {
-				const nodes = this.cloneTree(rootId, (id) => data.nodes[id]);
+				const nodes = this.cloneTree(rootId, (id) => data.nodes[id], copies);
 				if (!nodes.length) continue;
 				const root = nodes[0];
 				root.x = local[4] + shift.x;
@@ -2664,8 +2710,9 @@ export class Editor {
 				root.rotation = Math.round(((Math.atan2(local[1], local[0]) * 180) / Math.PI) * 100) / 100;
 				const inserted = this.insertTree(tx, nodes, parentId);
 				this.nameCopy(tx, inserted.id);
-				out.push(inserted.id);
+				if (inserted.kit?.kind !== "label") out.push(inserted.id);
 			}
+			relinkCopies(tx, copies);
 			this.selection = out;
 			this.refitGroups(tx, out);
 		});
@@ -2783,15 +2830,21 @@ export class Editor {
 		return true;
 	}
 
-	/** Sets or clears (with null) the link on the selected layers. */
-	setLink(link: string | null): void {
+	/** Links the selected layers to one more note. */
+	addLink(link: string): void {
+		this.changeLinks("Add link", (links) => [...links, link]);
+	}
+
+	/** Takes a link off the selected layers; the rest stay. */
+	removeLink(link: string): void {
+		this.changeLinks("Remove link", (links) => links.filter((l) => l !== link));
+	}
+
+	private changeLinks(label: string, change: (links: string[]) => string[]): void {
 		const ids = this.selection;
 		if (!ids.length) return;
-		this.transact(link ? "Add link" : "Remove link", (tx) => {
-			for (const id of ids) tx.mutate(id, (n) => {
-				if (link) n.link = link;
-				else delete n.link;
-			});
+		this.transact(label, (tx) => {
+			for (const id of ids) tx.mutate(id, (n) => setLinks(n, change(linksOf(n))));
 		});
 	}
 

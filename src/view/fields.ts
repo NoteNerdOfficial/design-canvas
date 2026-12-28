@@ -271,6 +271,73 @@ export function iconButton(parent: HTMLElement, icon: string, tooltip: string, o
 	return b;
 }
 
+/** Whether an info icon's words are up: Escape is then theirs. */
+export const infoOpen = (): boolean => !!activeDocument.querySelector(".dc-info-bubble");
+
+/**
+ * An info icon that explains the field beside it: at once on hover, focus, a
+ * click or a tap. A click keeps the words up until the next press elsewhere.
+ * It has its own bubble, as the app's tooltips wait and only answer to hover.
+ */
+export function infoButton(parent: HTMLElement, name: string): (words: string) => void {
+	const b = parent.createEl("button", { cls: "dc-info" });
+	setIcon(b, "info");
+	// An aria-label would bring up the app's tooltip as well.
+	b.createSpan({ cls: "dc-info-name", text: `About ${name}` });
+	let words = "";
+	let bubble: HTMLElement | null = null;
+	let kept = false;
+	const hide = () => {
+		bubble?.remove();
+		bubble = null;
+		kept = false;
+		b.doc.removeEventListener("pointerdown", away, true);
+		b.doc.removeEventListener("wheel", hide, true);
+		b.win.removeEventListener("keydown", key, true);
+	};
+	const away = (e: PointerEvent) => !b.contains(e.target as Node) && hide();
+	const key = (e: KeyboardEvent) => {
+		if (e.key !== "Escape") return;
+		e.stopPropagation();
+		hide();
+	};
+	const show = () => {
+		if (bubble) return;
+		bubble = b.doc.body.createDiv({ cls: "dc-info-bubble", text: words, attr: { role: "status" } });
+		const at = b.getBoundingClientRect();
+		const size = bubble.getBoundingClientRect();
+		const { clientWidth, clientHeight } = b.doc.documentElement;
+		const below = at.bottom + 6 + size.height <= clientHeight;
+		bubble.style.left = `${Math.max(8, Math.min(at.left + at.width / 2 - size.width / 2, clientWidth - size.width - 8))}px`;
+		bubble.style.top = `${below ? at.bottom + 6 : at.top - 6 - size.height}px`;
+		b.doc.addEventListener("pointerdown", away, true);
+		b.doc.addEventListener("wheel", hide, true);
+		// On the window, so Escape closes this before the canvas sees it.
+		b.win.addEventListener("keydown", key, true);
+		// The panel can be rebuilt while the words are up.
+		const watch = () => {
+			if (!bubble) return;
+			if (b.isConnected) b.win.requestAnimationFrame(watch);
+			else hide();
+		};
+		b.win.requestAnimationFrame(watch);
+	};
+	b.addEventListener("pointerenter", (e) => e.pointerType !== "touch" && show());
+	b.addEventListener("pointerleave", (e) => e.pointerType !== "touch" && !kept && hide());
+	b.addEventListener("focus", () => b.matches(":focus-visible") && show());
+	b.addEventListener("blur", hide);
+	b.addEventListener("click", (e) => {
+		e.stopPropagation();
+		if (kept) return hide();
+		show();
+		kept = true;
+	});
+	return (next) => {
+		words = next;
+		if (bubble && bubble.textContent !== next) bubble.setText(next);
+	};
+}
+
 /** A row of mutually exclusive icon buttons. */
 export function segmented<T extends string>(
 	parent: HTMLElement,

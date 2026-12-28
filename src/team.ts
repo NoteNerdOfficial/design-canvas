@@ -135,7 +135,7 @@ function randomToken(): string {
 export function teamFrames(ed: Editor): string[] {
 	return ed.topSelection().filter((id) => {
 		const n = ed.doc.get(id);
-		return !!n && (n.type === "frame" || n.isComponent === true) && n.parent === ed.pageId;
+		return !!n && (n.type === "frame" || n.isComponent === true) && !n.kit && n.parent === ed.pageId;
 	});
 }
 

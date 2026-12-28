@@ -1,3 +1,4 @@
+import { fixLinks, setLinks } from "./node-links";
 import { DNode } from "./types";
 
 /** Splits link text into its path and its "#heading" part. */
@@ -41,11 +42,26 @@ export function fixReferences(nodes: Iterable<DNode>, fix: ReferenceFix): Map<st
 				return p === null ? f : { ...f, path: p };
 			});
 		}
-		if (n.link) {
-			const l = fix.link(n.link);
-			if (l !== null && l !== n.link) patch.link = l;
+		const links = fixLinks(n, (l) => fix.link(l));
+		if (links) {
+			const next = { ...n };
+			setLinks(next, links);
+			patch.link = next.link;
+			if (n.links) patch.links = next.links;
 		}
+		const from = n.textFrom && fix.link(n.textFrom.link);
+		if (from && n.textFrom) patch.textFrom = { ...n.textFrom, link: from };
 		if (Object.keys(patch).length) out.set(n.id, patch);
 	}
 	return out;
+}
+
+/** Whether a link is a web address, not a note. */
+export const isWebLink = (link: string): boolean => /^[a-z][a-z0-9+.-]*:\/\//i.test(link);
+
+/** A link as people read it: the note's name, then the heading. Web addresses lose their https://. */
+export function linkTitle(link: string): string {
+	if (isWebLink(link)) return link.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "");
+	const { path, subpath } = splitLink(link.replace(/^\[\[|\]\]$/g, ""));
+	return [path.split("/").pop() ?? path, subpath.replace(/^#\^?/, "")].filter(Boolean).join(" › ");
 }

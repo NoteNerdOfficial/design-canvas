@@ -52,6 +52,8 @@ export function copyWithNewIds(file: DesignFile): DesignFile {
 		copy.children = copy.children.map((c) => map(c) as string);
 		if (copy.instanceOf) copy.instanceOf = map(copy.instanceOf) as string;
 		if (copy.sourceId) copy.sourceId = map(copy.sourceId) as string;
+		if (copy.join) copy.join = { ...copy.join, from: map(copy.join.from) as string, to: map(copy.join.to) as string };
+		if (copy.kit?.for) copy.kit = { ...copy.kit, for: map(copy.kit.for) as string };
 		nodes[copy.id] = copy;
 	}
 	return { ...file, pages: file.pages.map((p) => map(p) as string), nodes };

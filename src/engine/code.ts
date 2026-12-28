@@ -1,3 +1,4 @@
+import { linksOf } from "./node-links";
 import { Doc } from "./document";
 import { hasLayout, sizingOf } from "./layout";
 import { DNode, Paint, VariableCollection } from "./types";
@@ -513,7 +514,7 @@ class Writer {
 			if (use) return use;
 		}
 		const cls = this.className(n);
-		const linked = n.link && /^[a-z][a-z0-9+.-]*:\/\//i.test(n.link) ? n.link : null;
+		const linked = linksOf(n).find((l) => /^[a-z][a-z0-9+.-]*:\/\//i.test(l)) ?? null;
 		const tag = this.tagFor(n, ctx, !!linked);
 		const picture = this.isPicture(n);
 		const css = [...(RESETS[tag] ?? []), ...this.boxCss(n, parent), ...(picture ? this.pictureCss(n) : this.ownCss(n, tag))];

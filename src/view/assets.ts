@@ -13,6 +13,7 @@ import { textOptionsCss } from "../engine/text-options";
 import { SharedStyle, TextStyle, Variable, VariableCollection } from "../engine/types";
 import { collections, distinctValues, modeFor, modeValues, tokenFamilies, TokenFamily } from "../engine/variables";
 import { type ComponentChoice, type Libraries, type LibraryState, updatesButton } from "./libraries";
+import { HoverPeek, peekPicture } from "./peek";
 import { fitBackdrop } from "./thumb-contrast";
 import { modeSwatches, showValue } from "./token-swatch";
 
@@ -31,8 +32,6 @@ export interface AssetsHost {
 
 /** A card's preview height, in CSS pixels; its width is the card's. */
 const THUMB = 88;
-/** The most room the hover preview takes. */
-const PEEK = { width: 320, height: 240 };
 
 /** The Assets tab: the design's own components, with previews, its styles and its tokens. Or the Libraries tab: the same from each linked library. */
 export class AssetsPanel {
@@ -45,14 +44,14 @@ export class AssetsPanel {
 	private modes = "";
 	private frame = 0;
 	private visible = false;
-	private peekEl: HTMLElement | null = null;
-	private peekTimer = 0;
+	private readonly peek: HoverPeek;
 	/** A jump to another page, waiting to see whether the click becomes a double-click. */
 	private jumpTimer = 0;
 	private readonly resize: ResizeObserver;
 
 	constructor(private readonly el: HTMLElement, private readonly editor: Editor, private readonly host: AssetsHost, private readonly linked = false) {
 		el.addClass("dc-assets");
+		this.peek = new HoverPeek(el);
 		const top = el.createDiv({ cls: "dc-assets-search" });
 		setIcon(top.createSpan({ cls: "dc-assets-search-icon" }), "search");
 		this.search = top.createEl("input", { type: "text", placeholder: linked ? "Search libraries" : "Search assets" });
@@ -94,7 +93,7 @@ export class AssetsPanel {
 		if (this.frame) window.cancelAnimationFrame(this.frame);
 		this.resize.disconnect();
 		window.clearTimeout(this.jumpTimer);
-		this.hidePeek();
+		this.peek.hide();
 	}
 
 	private redrawThumbs(): void {
@@ -141,7 +140,7 @@ export class AssetsPanel {
 		}
 		this.signature = sig;
 		// What a preview is of is about to be rebuilt, so nothing would hide it.
-		this.hidePeek();
+		this.peek.hide();
 		this.body.empty();
 		if (this.linked) return this.renderLibraries(libs, styles, tokens, q);
 
@@ -160,11 +159,11 @@ export class AssetsPanel {
 			if (c.variants) label.createSpan({ cls: "dc-asset-count", text: `${c.variants}` });
 			item.title = `${c.name}${c.variants ? ` (${c.variants} variants)` : ""}\nClick to show it; drag onto the canvas, or double-click, to place an instance.`;
 			item.addEventListener("click", () => {
-				this.hidePeek();
+				this.peek.hide();
 				this.reveal(c.id, c.pageId);
 			});
 			// Resting on a card shows it larger beside the panel, where details too small for the card can be seen.
-			this.peekOnHover(item, () => this.showPeek(item, c.mainId, c.name));
+			this.peek.on(item, () => this.showPeek(item, c.mainId, c.name));
 			item.addEventListener("dblclick", () => {
 				// The instance goes on the page in view, not the component's own.
 				window.clearTimeout(this.jumpTimer);
@@ -175,7 +174,7 @@ export class AssetsPanel {
 				ed.createInstanceOf(c.mainId, main ? { x: mid.x - main.width / 2, y: mid.y - main.height / 2 } : mid, true);
 			});
 			item.addEventListener("dragstart", (e) => {
-				this.hidePeek();
+				this.peek.hide();
 				if (!ed.allowEdit()) return e.preventDefault();
 				e.dataTransfer?.setData(COMPONENT_DRAG_TYPE, c.mainId);
 				if (e.dataTransfer) e.dataTransfer.effectAllowed = "copy";
@@ -297,7 +296,7 @@ export class AssetsPanel {
 		row.createSpan({ cls: "dc-token-name", text: st.name });
 		row.createSpan({ cls: "dc-token-value", text: st.text ? `${st.text.fontFamily} ${st.text.fontSize}` : `${st.effects?.length ?? 0} effect${st.effects?.length === 1 ? "" : "s"}` });
 		const ts = st.text;
-		if (ts) this.peekOnHover(row, () => this.showTypePeek(row, st.name, ts));
+		if (ts) this.peek.on(row, () => this.showTypePeek(row, st.name, ts));
 		row.addEventListener("click", () => {
 			if (!ed.allowEdit()) return;
 			const ids = ed.selectedNodes().filter((n) => st.kind === "effect" || n.type === "text").map((n) => n.id);
@@ -331,20 +330,20 @@ export class AssetsPanel {
 		label.createSpan({ text: c.name });
 		if (c.variants) label.createSpan({ cls: "dc-asset-count", text: `${c.variants}` });
 		item.title = `${c.name}${c.variants ? ` (${c.variants} variants)` : ""}\nDrag onto the canvas, or double-click, to place an instance.`;
-		this.peekOnHover(item, () => this.showPeek(item, c.id, c.name));
+		this.peek.on(item, () => this.showPeek(item, c.id, c.name));
 		item.addEventListener("dblclick", () => {
-			this.hidePeek();
+			this.peek.hide();
 			if (ed.allowEdit()) libs.placeInView(c.id);
 		});
 		item.addEventListener("dragstart", (e) => {
-			this.hidePeek();
+			this.peek.hide();
 			if (!ed.allowEdit()) return e.preventDefault();
 			e.dataTransfer?.setData(COMPONENT_DRAG_TYPE, c.id);
 			if (e.dataTransfer) e.dataTransfer.effectAllowed = "copy";
 		});
 		item.addEventListener("contextmenu", (e) => {
 			e.preventDefault();
-			this.hidePeek();
+			this.peek.hide();
 			const s = libs.states.find((x) => x.link.name === c.from && libs.components(x).some((y) => y.id === c.id));
 			const menu = new PopMenu();
 			menu.addItem((i) => i.setTitle("Place an instance").setIcon("diamond").onClick(() => ed.allowEdit() && libs.placeInView(c.id)));
@@ -430,28 +429,26 @@ export class AssetsPanel {
 		if (col.modes.length > 1) el.setAttribute("aria-description", each.map((m) => `${m.name}: ${showValue(m.value)}`).join(", "));
 		// A size for type shows as type; anything else says its full name, and its value in each mode.
 		if (v.type === "number" && typeof value === "number" && this.isFontSize(v)) {
-			this.peekOnHover(el, () => this.showTypePeek(el, v.name, { fontFamily: this.mainFont(), fontSize: value, fontWeight: 400, lineHeight: null, letterSpacing: 0, align: "left" }, `${value} px`, values.length > 1 ? (peek) => this.modeList(peek, v, each, mode) : undefined));
+			this.peek.on(el, () => this.showTypePeek(el, v.name, { fontFamily: this.mainFont(), fontSize: value, fontWeight: 400, lineHeight: null, letterSpacing: 0, align: "left" }, `${value} px`, values.length > 1 ? (peek) => this.modeList(peek, v, each, mode) : undefined));
 		} else {
-			this.peekOnHover(el, () => {
+			this.peek.on(el, () => {
 				if (!el.isConnected) return;
-				this.peekEl?.remove();
-				const peek = el.doc.body.createDiv({ cls: "dc-asset-peek dc-mode-peek", attr: { "aria-hidden": "true" } });
-				this.peekEl = peek;
-				peek.createDiv({ cls: "dc-mode-peek-name", text: v.name });
-				const same = each.length > 1 && values.length < 2;
-				this.modeList(peek, v, same ? [{ id: mode, name: "Every mode", value }] : each, each.length > 1 && !same ? mode : "");
-				this.placePeek(peek, el);
+				this.peek.show(el, (peek) => {
+					peek.createDiv({ cls: "dc-mode-peek-name", text: v.name });
+					const same = each.length > 1 && values.length < 2;
+					this.modeList(peek, v, same ? [{ id: mode, name: "Every mode", value }] : each, each.length > 1 && !same ? mode : "");
+				}, "dc-mode-peek");
 			});
 		}
 		el.addEventListener("click", () => {
-			this.hidePeek();
+			this.peek.hide();
 			if (v.type === "color") return this.applyColor(v.id, v.name);
 			if (this.isFontSize(v)) return this.applyFontSize(v.id, v.name);
 			new Notice(`Use ${v.name} from the diamond beside a number in the panel on the right.`);
 		});
 		el.addEventListener("contextmenu", (e) => {
 			e.preventDefault();
-			this.hidePeek();
+			this.peek.hide();
 			const copy = (what: string) => {
 				void navigator.clipboard.writeText(what);
 				new Notice(`Copied ${what}`);
@@ -526,51 +523,18 @@ export class AssetsPanel {
 	/** A larger picture of a component beside the panel, with its name and size. */
 	private showPeek(card: HTMLElement, id: string, name: string): void {
 		const lib = this.drawn.get(id);
-		const from = lib?.doc ?? this.editor.doc;
-		const main = from.get(lib?.drawId ?? id);
-		if (!main || !card.isConnected) return;
-		this.peekEl?.remove();
-		const doc = card.doc;
-		const peek = doc.body.createDiv({ cls: "dc-asset-peek", attr: { "aria-hidden": "true" } });
-		this.peekEl = peek;
-		const scale = Math.min(PEEK.width / Math.max(1, main.width), PEEK.height / Math.max(1, main.height), 2);
-		const w = Math.max(120, Math.round(main.width * scale) + 24);
-		const h = Math.max(60, Math.round(main.height * scale) + 24);
-		const canvas = peek.createEl("canvas", { cls: "dc-asset-peek-canvas" });
-		canvas.setCssStyles({ width: `${w}px`, height: `${h}px` });
-		const dpr = window.devicePixelRatio || 1;
-		canvas.width = Math.round(w * dpr);
-		canvas.height = Math.round(h * dpr);
-		drawThumbnail(canvas, from, main.id, this.host.measurer, this.host.images, 12 * dpr, this.editor.shaders);
-		fitBackdrop(canvas);
-		const meta = peek.createDiv({ cls: "dc-asset-peek-meta" });
-		meta.createSpan({ cls: "dc-asset-peek-name", text: name });
-		meta.createSpan({ cls: "dc-asset-peek-size", text: `${Math.round(main.width)} × ${Math.round(main.height)}` });
-		this.placePeek(peek, card);
-	}
-
-	/** Shows a preview while the pointer rests on something. */
-	private peekOnHover(el: HTMLElement, show: () => void): void {
-		el.addEventListener("mouseenter", () => {
-			window.clearTimeout(this.peekTimer);
-			this.peekTimer = window.setTimeout(show, this.peekEl ? 0 : 350);
-		});
-		el.addEventListener("mouseleave", () => {
-			window.clearTimeout(this.peekTimer);
-			this.peekTimer = window.setTimeout(() => this.hidePeek(), 80);
-		});
-		el.addEventListener("focus", () => {
-			if (el.matches(":focus-visible")) show();
-		});
-		el.addEventListener("blur", () => this.hidePeek());
+		const doc = lib?.doc ?? this.editor.doc;
+		const main = doc.get(lib?.drawId ?? id);
+		if (!main) return;
+		this.peek.show(card, (peek) => peekPicture(peek, { doc, ids: [main.id], measurer: this.host.measurer, images: this.host.images, shaders: this.editor.shaders }, name, `${Math.round(main.width)} × ${Math.round(main.height)}`));
 	}
 
 	/** Type set in a style beside the panel, with its name and numbers. */
 	private showTypePeek(row: HTMLElement, name: string, style: TextStyle, detail?: string, more?: (peek: HTMLElement) => void): void {
-		if (!row.isConnected) return;
-		this.peekEl?.remove();
-		const peek = row.doc.body.createDiv({ cls: "dc-asset-peek dc-type-peek", attr: { "aria-hidden": "true" } });
-		this.peekEl = peek;
+		this.peek.show(row, (peek) => this.typePeek(peek, name, style, detail, more), "dc-type-peek");
+	}
+
+	private typePeek(peek: HTMLElement, name: string, style: TextStyle, detail?: string, more?: (peek: HTMLElement) => void): void {
 		// At its own size, up to what the preview has room for.
 		const size = Math.max(8, Math.min(64, style.fontSize));
 		const k = size / Math.max(1, style.fontSize);
@@ -583,26 +547,6 @@ export class AssetsPanel {
 		meta.createSpan({ cls: "dc-asset-peek-name", text: name });
 		meta.createSpan({ cls: "dc-asset-peek-size", text: detail ?? `${style.fontFamily} · ${style.fontWeight} · ${style.fontSize}/${style.lineHeight ?? "auto"}` });
 		more?.(peek);
-		this.placePeek(peek, row);
-	}
-
-	/** Puts a preview beside the panel, level with what it is of. */
-	private placePeek(peek: HTMLElement, card: HTMLElement): void {
-		// Beside the panel, level with the card, kept inside the window.
-		const panel = (this.el.closest(".dc-float") ?? this.el).getBoundingClientRect();
-		const r = card.getBoundingClientRect();
-		const box = peek.getBoundingClientRect();
-		const win = card.doc.win;
-		const room = win.innerWidth - panel.right - 12;
-		const left = room >= box.width ? panel.right + 10 : Math.max(8, panel.left - box.width - 10);
-		const top = Math.min(Math.max(8, r.top + r.height / 2 - box.height / 2), win.innerHeight - box.height - 8);
-		peek.setCssStyles({ left: `${left}px`, top: `${top}px` });
-	}
-
-	private hidePeek(): void {
-		window.clearTimeout(this.peekTimer);
-		this.peekEl?.remove();
-		this.peekEl = null;
 	}
 
 	/** Selects a component and brings it into view, on its own page. */

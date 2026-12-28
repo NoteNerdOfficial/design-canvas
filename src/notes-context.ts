@@ -1,5 +1,7 @@
+import { linksOf } from "./engine/node-links";
 import { App, TFile, normalizePath } from "obsidian";
 import type { Doc } from "./engine/document";
+import { pieceOf } from "./engine/flow";
 import type { DNode } from "./engine/types";
 import { findFrame } from "./view/embed";
 import { clip, noteSection, splitLinkText } from "./engine/note-text";
@@ -56,6 +58,12 @@ export function isComment(app: App, file: TFile): boolean {
 	return String(app.metadataCache.getFileCache(file)?.frontmatter?.type ?? "").toLowerCase() === "comment";
 }
 
+/** A note saved from a sheet or an annotation says so in its type. */
+function isAnnotation(app: App, file: TFile): boolean {
+	const type: unknown = app.metadataCache.getFileCache(file)?.frontmatter?.type;
+	return type === "screen-spec" || type === "annotation";
+}
+
 /** A note is a decision when its type or tags say so. */
 export function isDecision(app: App, file: TFile): boolean {
 	const fm = app.metadataCache.getFileCache(file)?.frontmatter;
@@ -100,21 +108,25 @@ export function designContext(app: App, design: TFile, doc: Doc, scope?: string 
 	const roots = scope ? [scope] : doc.pages;
 	for (const root of roots) {
 		for (const n of subtree(doc, root)) {
+			// A sheet or card saved as a note is one note, however many of its parts follow it.
+			const piece = n.textFrom ? pieceOf(doc, n.id) : null;
 			const links: [string, NoteVia][] = [];
-			if (n.link) links.push([n.link, "layer"]);
+			for (const l of linksOf(n)) links.push([l, "layer"]);
 			if (n.textFrom?.link) links.push([n.textFrom.link, "text"]);
 			for (const [link, via] of links) {
 				const r = resolve(app, link, design.path);
 				if (!r || r.file.extension !== "md") continue;
+				if (piece && via === "text") r.subpath = "";
 				const key = `${r.file.path}#${r.subpath}`;
 				if (seen.has(key)) continue;
 				seen.add(key);
-				fromLayers.push({ path: r.file.path, title: r.file.basename, subpath: r.subpath, via, layerId: n.id, layerName: n.name });
+				fromLayers.push({ path: r.file.path, title: r.file.basename, subpath: r.subpath, via, layerId: piece?.id ?? n.id, layerName: piece?.name ?? n.name });
 			}
 		}
 	}
 
 	const frame = scope ? topFrameOf(doc, scope) : null;
+	const annotations = new Set(fromLayers.map((r) => r.path));
 	const usedIn: NoteRef[] = [];
 	const decisions: NoteRef[] = [];
 	const comments: NoteRef[] = [];
@@ -134,6 +146,8 @@ export function designContext(app: App, design: TFile, doc: Doc, scope?: string 
 			continue;
 		}
 		const decision = isDecision(app, file);
+		// An annotation's note links back to its design; it is already listed from its layer.
+		if (!decision && annotations.has(source) && isAnnotation(app, file)) continue;
 		const all: { link: string; embed: boolean }[] = [
 			...(cache?.embeds ?? []).map((l) => ({ link: l.link, embed: true })),
 			...(cache?.links ?? []).map((l) => ({ link: l.link, embed: false })),

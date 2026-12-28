@@ -363,6 +363,38 @@ export interface LibraryLink {
 	seen: Record<string, string>;
 }
 
+/** What a piece from the flow kit is. label belongs to a connector; area is a titled region behind other pieces. */
+export type KitKind = "start" | "step" | "choice" | "dialog" | "page" | "area" | "connector" | "label" | "numbered" | "note" | "question" | "marker" | "spacing" | "gesture" | "status" | "sheet";
+
+/** How a flow shape is filled. */
+export type KitTone = "outline" | "tint" | "solid";
+
+/** Marks a layer on the page as a piece of the flow kit: part of the story about the screens, not a screen itself. */
+export interface KitPiece {
+	kind: KitKind;
+	tone?: KitTone;
+	/** The layer it is about: it moves when that layer does. A label's is its connector. */
+	for?: string;
+	/** Where it sits from that layer's top-left corner (a sheet: from the bottom-left one). */
+	at?: { x: number; y: number };
+	/** Questions: answered. */
+	done?: boolean;
+}
+
+export type JoinSide = "top" | "right" | "bottom" | "left";
+export type JoinRoute = "elbow" | "straight" | "curve";
+
+/** Makes a path a connector: it runs between two layers and follows them. */
+export interface Join {
+	from: string;
+	to: string;
+	/** The sides it leaves and arrives at; the ones that read best when left out. */
+	fromSide?: JoinSide;
+	toSide?: JoinSide;
+	/** Default elbow. */
+	route?: JoinRoute;
+}
+
 export interface DNode {
 	id: string;
 	type: NodeType;
@@ -432,6 +464,8 @@ export interface DNode {
 	modes?: Record<string, string>;
 	/** A link to a note or other file, as link text such as "Folder/Note" or "Note#Heading". */
 	link?: string;
+	/** The links after the first, when there are several. Read them all with linksOf. */
+	links?: string[];
 	/** Pages only (the first page): the file's shared text and effect styles. */
 	styles?: SharedStyle[];
 	/** Text layers: the shared text style they use. */
@@ -478,6 +512,12 @@ export interface DNode {
 	iconSet?: string;
 	/** Icons: stroke weight in the icon's own units (24 across for most sets); default the set's own. */
 	iconStroke?: number;
+	/** A piece of the flow kit. */
+	kit?: KitPiece;
+	/** Paths: a connector between two layers. */
+	join?: Join;
+	/** Layers in a kit piece: what they hold, such as "label", "number", "status" or "section:Notes". */
+	kitPart?: string;
 }
 
 export interface VariableMode {

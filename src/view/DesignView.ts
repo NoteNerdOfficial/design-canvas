@@ -16,7 +16,9 @@ import { Floater } from "./floater";
 import { renderWords } from "./reply-text";
 import { Renderer, Theme } from "../engine/render";
 import { CanvasTextMeasurer } from "../engine/text";
-import { splitLink } from "../engine/references";
+import { isWebLink, linkTitle, splitLink } from "../engine/references";
+import { infoOpen } from "./fields";
+import { linksOf } from "../engine/node-links";
 import { DesignFile } from "../engine/types";
 import type DesignCanvasPlugin from "../main";
 import { findFrame } from "./embed";
@@ -82,12 +84,32 @@ import { decisionCounts } from "../notes-context";
 import { linkCounts } from "../engine/frame-links";
 import { VariablesModal } from "./variables-modal";
 import { PropertiesPanel } from "./properties";
+import { KitPanel, type KitView } from "./kit-panel";
+import { KIT_DRAG_TYPE, KitPictures, placeFromKit } from "./kit-pictures";
+import { WirePalette } from "./wire-palette";
+import { MyKit } from "./my-kit";
+import { FlowNotes } from "./flow-notes";
+import { pieceOf } from "../engine/flow";
+import { addNext, dropPiece } from "../engine/flow-kit";
+import { addSheets, sheetFor } from "../engine/flow-sheets";
+import { FLOW_TEMPLATES, addTemplate } from "../engine/flow-templates";
+import { pieceDef } from "../engine/kit-pieces";
+import { connectorsToLinks, linkable, linksToConnectors } from "../engine/flow-links";
+import { canvasToFlow, flowToCanvas, parseCanvas } from "../engine/json-canvas";
+import { CanvasPicker } from "./canvas-picker";
+import { splitLinkText } from "../engine/note-text";
+import type { DNode, JoinSide } from "../engine/types";
+import { availablePath } from "./notes";
+
+/** The templates offered on an empty page; the Flow kit has the rest. */
+const FLOW_ICONS: Record<string, string> = { "user-flow": "waypoints", "sign-up": "user-plus", "simple-wireframe": "shapes", wireframe: "smartphone", "handoff-set": "clipboard-list" };
 
 
 /** The modes, in the order of the switch; each maps to what the right panel shows. */
 const MODES: { id: string; mode: PanelMode; label: string; icon: string; what: string }[] = [
 	{ id: "design", mode: "design", label: "Design", icon: "pencil-ruler", what: "draw and edit" },
 	{ id: "review", mode: "agent", label: "Review", icon: "message-circle", what: "comments and requests for agents" },
+	{ id: "flow", mode: "flow", label: "Flow", icon: "waypoints", what: "map user flows and annotate screens" },
 	{ id: "prototype", mode: "prototype", label: "Prototype", icon: "workflow", what: "link screens and play them" },
 	{ id: "dev", mode: "inspect", label: "Dev", icon: "code-xml", what: "measurements, tokens, code and export" },
 ];
@@ -224,6 +246,7 @@ export class DesignView extends TextFileView {
 		this.editor.motion.still = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 		this.editor.noteAuthor = () => this.plugin.commentAuthor();
 		this.noteText = new NoteTextSync(this.app, this.editor, () => this.file);
+		this.flowNotes = new FlowNotes(this.app, this.editor, this.noteText, () => this.file);
 		this.editor.setViewOptions(plugin.settings.view);
 		this.images = new VaultImages(this.app, () => {
 			// Cached frames drawn before the image arrived show a placeholder.
@@ -247,6 +270,7 @@ export class DesignView extends TextFileView {
 		this.scope.register(null, null, (evt) => {
 			if (!this.interaction || this.loadError) return undefined;
 			// A floating panel or menu takes Escape and its own keys.
+			if (evt.key === "Escape" && infoOpen()) return undefined;
 			// The canvas keeps the rest while a gradient's handles show on it, such as undo after a drag.
 			const onGradient = !PopMenu.open && !!this.editor.gradientEdit && document.activeElement === this.canvasEl && evt.key !== "Escape";
 			if ((Floater.open || PopMenu.open) && !onGradient) return undefined;
@@ -370,6 +394,13 @@ export class DesignView extends TextFileView {
 	/** Draws the properties panel again when it shows the page, which is where news about the plugin is. */
 	redrawPanel(): void {
 		if (!this.editor?.selection.length) this.props?.render();
+	}
+
+	/** Which of a layer's notes to open. */
+	private linkMenu(links: string[]): PopMenu {
+		const menu = new PopMenu();
+		for (const l of links) menu.addItem((i) => i.setTitle(linkTitle(l)).setIcon(isWebLink(l) ? "globe" : "file-text").onClick((e) => this.openLink(l, !!e && (e.metaKey || e.ctrlKey))));
+		return menu;
 	}
 
 	openLink(link: string, split: boolean): void {
@@ -666,6 +697,8 @@ export class DesignView extends TextFileView {
 		const onFonts = () => {
 			this.renderer?.cache.clear();
 			this.renderer?.schedule();
+			this.pictures?.clear();
+			this.wire?.redraw();
 		};
 		fonts.addEventListener("loadingdone", onFonts);
 		this.register(() => fonts.removeEventListener("loadingdone", onFonts));
@@ -676,13 +709,13 @@ export class DesignView extends TextFileView {
 				if (e.dataTransfer) e.dataTransfer.dropEffect = "link";
 				return;
 			}
-			if (e.dataTransfer?.types.includes(COMPONENT_DRAG_TYPE)) {
+			if (e.dataTransfer?.types.includes(COMPONENT_DRAG_TYPE) || e.dataTransfer?.types.includes(KIT_DRAG_TYPE)) {
 				e.preventDefault();
 				e.dataTransfer.dropEffect = "copy";
 				return;
 			}
 			const hasFiles = e.dataTransfer?.types.includes("Files");
-			if (!hasFiles && !this.draggedVaultImages().length) return;
+			if (!hasFiles && !this.draggedVaultImages().length && !this.draggedNotes().length) return;
 			e.preventDefault();
 			if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
 			stage.addClass("is-drop-target");
@@ -702,6 +735,21 @@ export class DesignView extends TextFileView {
 				this.editor.updateNodes([onto], (n) => (n.textFrom = copy), "text-from");
 				this.editor.select([onto]);
 				new Notice(`“${this.editor.doc.get(onto)?.name}” now takes its words from ${copy.link.replace("#", " › ")}.`);
+				return;
+			}
+			const piece = e.dataTransfer?.getData(KIT_DRAG_TYPE);
+			if (piece && at) {
+				e.preventDefault();
+				placeFromKit(this.editor, this.mine, piece, at);
+				this.canvasEl?.focus();
+				return;
+			}
+			const notes = this.draggedNotes();
+			if (notes.length && at) {
+				e.preventDefault();
+				e.stopPropagation();
+				if (!this.editor.canEdit) this.setPanelMode("flow");
+				void this.dropNotes(notes, at);
 				return;
 			}
 			// A component dragged from the assets list becomes an instance where it is dropped.
@@ -755,7 +803,13 @@ export class DesignView extends TextFileView {
 			const canvas = stage.createEl("canvas", { cls: "dc-canvas" });
 			this.canvasEl = canvas;
 			this.renderer = new Renderer(canvas, this.editor);
-			this.viewerInput = new ViewerInput(canvas, this.editor, { openLink: (link) => this.openLink(link, false) });
+			this.viewerInput = new ViewerInput(canvas, this.editor, {
+				openLink: (link) => this.openLink(link, false),
+				chooseLink: (links, at) => {
+					const r = canvas.getBoundingClientRect();
+					this.linkMenu(links).showAtPosition({ x: r.left + at.x, y: r.top + at.y }, canvas.doc);
+				},
+			});
 			this.buildZoomControl(stage);
 			this.watch(stage);
 			return;
@@ -822,7 +876,10 @@ export class DesignView extends TextFileView {
 			contextMenu: (e) => this.showContextMenu(e),
 			renameLabel: (id) => this.renameFrame(id),
 			openLink: (link, split) => this.openLink(link, split),
+			chooseLink: (links, e) => this.linkMenu(links).showAtMouseEvent(e),
 			playFrom: (frame) => this.play(frame),
+			pickNext: (from, side, at) => this.pickNext(from, side, at),
+			editElsewhere: (id) => this.editInNote(id),
 			openNotes: () => {
 				this.openLeft("notes");
 			},
@@ -893,6 +950,7 @@ export class DesignView extends TextFileView {
 				const file = this.app.vault.getAbstractFileByPath(path);
 				if (file instanceof TFile) void this.app.workspace.getLeaf("split").openFile(file);
 			},
+			flowNotes: this.flowNotes,
 			attachLinkSuggest: (input, onChoose) => new LinkSuggest(this.app, input, () => this.file?.path ?? "", onChoose),
 			openLink: (link, split) => this.openLink(link, split),
 			textFromNote: (from) => this.noteText.textFor(from),
@@ -915,7 +973,7 @@ export class DesignView extends TextFileView {
 			showNotes: () => {
 				this.openLeft("notes");
 			},
-			linkResolves: (link) => /^[a-z][a-z0-9+.-]*:\/\//i.test(link) || !!this.app.metadataCache.getFirstLinkpathDest(splitLink(link).path, this.file?.path ?? ""),
+			linkResolves: (link) => isWebLink(link) || !!this.app.metadataCache.getFirstLinkpathDest(splitLink(link).path, this.file?.path ?? ""),
 			imageUrl: (path) => {
 				const file = this.app.vault.getAbstractFileByPath(path);
 				return file instanceof TFile ? this.app.vault.getResourcePath(file) : null;
@@ -1028,6 +1086,7 @@ export class DesignView extends TextFileView {
 					this.images.forget(file.path);
 					redraw();
 				}
+				if (file instanceof TFile && file.path === this.mine.file?.path) this.kit?.refreshMine();
 				// A shader file saved by hand or by an agent shows straight away.
 				if (file instanceof TFile && this.shaders.uses(file.path)) {
 					this.shaders.forget(file.path);
@@ -1107,6 +1166,8 @@ export class DesignView extends TextFileView {
 		if (!w || !h) return;
 		canvas.setCssStyles({ width: `${w}px`, height: `${h}px` });
 		this.renderer.resize(w, h, window.devicePixelRatio || 1);
+		// A frame later: moving the panels while sizes are being reported would report them again.
+		canvas.win.requestAnimationFrame(() => this.updateInsets());
 		if (!this.themed) this.applyTheme();
 		if (!this.placedCamera && this.file && this.loaded) this.placeCamera();
 		this.focusPendingFrame();
@@ -1371,7 +1432,7 @@ export class DesignView extends TextFileView {
 		};
 		const sep = () => inModes(bar.createDiv({ cls: "dc-toolbar-sep" }));
 		for (const t of NAV_TOOLS) this.toolButtons.set(t.tool, button(t.icon, tip(t), () => pick(t.tool)));
-		modes = "design";
+		modes = "design flow";
 		this.toolButtons.set("scale", button(SCALE_TOOL.icon, tip(SCALE_TOOL), () => pick("scale")));
 		sep();
 		this.toolButtons.set("frame", button("frame", "Frame (F)", () => pick("frame")));
@@ -1420,7 +1481,9 @@ export class DesignView extends TextFileView {
 			menu.onClose(() => el.removeClass("is-open"));
 			menu.showAt(el, this.toolbarDockNow() === "bottom" ? "above" : "below");
 		};
+		modes = "design";
 		const comps = button("component", "Components", () => openFrom(comps, this.componentMenu()));
+		modes = "design flow";
 		const insert = button("plus", "Insert: image, icon, sticky note or website", () => {
 			const menu = new PopMenu();
 			menu.addItem((i) => i.setTitle("Image…").setIcon("image").setHint("⇧⌘K").onClick(() => void this.placeImage()));
@@ -1430,6 +1493,20 @@ export class DesignView extends TextFileView {
 			openFrom(insert, menu);
 		});
 		insert.setAttr("aria-label", "Insert");
+		const wireButton = button("panels-top-left", "Wireframe screens and parts", () => this.wire?.toggle());
+		const wire = new WirePalette(stage, this.editor, {
+			pictures: this.kitPictures(),
+			focus: () => this.canvasEl?.focus({ preventScroll: true }),
+			onToggle: (open) => {
+				wireButton.toggleClass("is-active", open);
+				wireButton.setAttr("aria-expanded", String(open));
+				this.updateInsets();
+			},
+		});
+		this.wire = wire;
+		this.register(() => wire.dispose());
+		this.register(this.editor.on("doc", () => wire.refresh()));
+		this.register(this.editor.on("selection", () => wire.refresh()));
 		this.insertButton = insert;
 		// What each mode is for sits in the middle, between moving around and looking things up.
 		modes = "review";
@@ -1445,7 +1522,7 @@ export class DesignView extends TextFileView {
 		sep();
 		const playGroup = inModes(bar.createDiv({ cls: "dc-tool-group" }));
 		const playButton = button("play", "Play", () => this.play(this.flowToPlay()));
-		const flowsButton = button("chevron-down", "Choose a flow to play", () => openFrom(playGroup, this.flowMenu()));
+		const flowsButton = button("chevron-down", "Choose where to play from", () => openFrom(playGroup, this.flowMenu()));
 		flowsButton.removeClass("dc-tool");
 		flowsButton.addClass("dc-tool-more");
 		playGroup.append(playButton, flowsButton);
@@ -1470,7 +1547,9 @@ export class DesignView extends TextFileView {
 		modes = "";
 		sep();
 		button("search", "Find (⌘F)", () => this.openFind());
-		modes = "design dev";
+		modes = "design review prototype dev";
+		this.flowButton = button("waypoints", "Show or hide flow pieces and annotations", () => this.toggleFlow(), "dc-flow-toggle");
+		modes = "design dev flow";
 		button("history", "Version history", () => this.showHistory());
 		this.updateToolbar();
 		this.applyToolbarDock();
@@ -1582,7 +1661,7 @@ export class DesignView extends TextFileView {
 	/** Which tab the right panel shows, remembered across designs. */
 	panelMode(): PanelMode {
 		const f = this.plugin.settings.panels.folded;
-		return f?.["mode-prototype"] ? "prototype" : f?.inspect ? "inspect" : f?.["mode-agent"] ? "agent" : "design";
+		return f?.["mode-flow"] ? "flow" : f?.["mode-prototype"] ? "prototype" : f?.inspect ? "inspect" : f?.["mode-agent"] ? "agent" : "design";
 	}
 
 	/** Goes to a mode the user picked. Review starts ready to comment. */
@@ -1600,10 +1679,10 @@ export class DesignView extends TextFileView {
 		const p = this.plugin.settings.panels;
 		const from = this.panelMode();
 		if (mode !== from) {
-			const next = p.modes?.[mode] ?? { left: p.left, right: true, tab: p.tab };
+			const next = p.modes?.[mode] ?? (mode === "flow" ? { left: true, right: true, tab: "kit" } : { left: p.left, right: true, tab: p.tab });
 			p.modes = { ...p.modes, [from]: { left: p.left, right: p.right, tab: p.tab } };
 			Object.assign(p, next);
-			p.folded = { ...p.folded, inspect: mode === "inspect", "mode-prototype": mode === "prototype", "mode-agent": mode === "agent" };
+			p.folded = { ...p.folded, inspect: mode === "inspect", "mode-prototype": mode === "prototype", "mode-agent": mode === "agent", "mode-flow": mode === "flow" };
 			void this.plugin.saveSettings();
 		}
 		this.eachView((v) => v.enterMode(mode));
@@ -1625,6 +1704,7 @@ export class DesignView extends TextFileView {
 				this.review?.setResolved(false);
 			}
 			if (mode !== "prototype") ed.protoLink = null;
+			ed.flowHover = null;
 		}
 		ed.panelMode = mode;
 		ed.inspectMode = mode === "inspect";
@@ -1636,6 +1716,7 @@ export class DesignView extends TextFileView {
 		this.applyPins();
 		this.placeAgentHandle();
 		this.startCard?.();
+		this.dropHidden();
 		ed.measures = [];
 		ed.measureTarget = null;
 		ed.emit("overlay");
@@ -1780,13 +1861,106 @@ export class DesignView extends TextFileView {
 		return (flows.find((f) => f.frame === this.playFlow) ?? flows[0])?.frame ?? flowFrames(ed.doc, ed.pageId)[0];
 	}
 
+	/** The user's own pieces, shared by every design. */
+	private pictures: KitPictures | null = null;
+	/** The wireframe palette, over the toolbar. */
+	private wire: WirePalette | null = null;
+
+	/** Pictures of the kit's pieces, shared by the Kit tab and the wireframe palette. */
+	private kitPictures(): KitPictures {
+		return (this.pictures ??= new KitPictures(this.measurer, this.images, this.mine));
+	}
+
+	private readonly mine = new MyKit(this.app, () => this.plugin.templateFolder(), this.measurer);
+	private kit: KitPanel | null = null;
+	private flowButton: HTMLElement | null = null;
+	/** Sheets and annotations kept in notes. */
+	private readonly flowNotes: FlowNotes;
+
+	/** Hides the flow pieces for a clean look at the screens, or brings them back. */
+	private toggleFlow(): void {
+		this.editor.hideFlow = !this.editor.hideFlow;
+		this.dropHidden();
+		this.updateFlowButton();
+		this.editor.emit("overlay");
+	}
+
+	/** Lets go of flow pieces that have just been hidden. */
+	private dropHidden(): void {
+		const ed = this.editor;
+		const kept = ed.selection.filter((id) => {
+			const piece = pieceOf(ed.doc, id);
+			return !piece || !ed.flowHidden(piece);
+		});
+		if (kept.length !== ed.selection.length) ed.select(kept);
+	}
+
+	/** The button is there only when the page has something to hide. */
+	private updateFlowButton(): void {
+		const ed = this.editor;
+		this.flowButton?.toggleClass("is-hidden", !ed.page.children.some((id) => ed.doc.get(id)?.kit));
+		this.flowButton?.toggleClass("is-active", !ed.hideFlow);
+		this.flowButton?.setAttr("aria-pressed", String(!ed.hideFlow));
+	}
+
+	/** Asks what a connector let go over empty canvas leads to, and puts it there. */
+	private pickNext(from: string, side: JoinSide, at: Point): void {
+		const ed = this.editor;
+		const r = this.canvasEl?.getBoundingClientRect();
+		if (!r) return;
+		const p = ed.worldToScreen(at);
+		const add = (piece: string) => {
+			const made = addNext(ed, from, side, piece, at);
+			if (made.text) this.interaction?.text.start(made.text);
+		};
+		const menu = new PopMenu();
+		menu.addHeading("What comes next?");
+		for (const [id, icon] of [["step", "square"], ["choice", "diamond"], ["dialog", "app-window"], ["page", "file"], ["start", "circle"]]) menu.addItem((i) => i.setTitle(id === "start" ? "End" : (pieceDef(id)?.name ?? id)).setIcon(icon).onClick(() => add(id)));
+		menu.addSeparator();
+		menu.addItem((i) => i.setTitle("Phone screen").setIcon("smartphone").onClick(() => add("phone")));
+		menu.addItem((i) => i.setTitle("Note").setIcon("sticky-note").onClick(() => add("note")));
+		menu.showAtPosition({ x: r.left + p.x, y: r.top + p.y });
+	}
+
+	/** Opens the note some synced words are in when they have links or formatting, which typing here would lose. */
+	private editInNote(id: string): boolean {
+		const from = this.editor.doc.get(id)?.textFrom;
+		const note = from && this.noteText.isRich(id) ? this.noteText.sourceOf(from) : null;
+		if (!from || !note) return false;
+		this.flowNotes.open(note, splitLinkText(from.link).subpath);
+		new Notice("These words have links or formatting, so they are edited in their note.");
+		return true;
+	}
+
+	/** Notes dragged from Obsidian's file list. */
+	private draggedNotes(): TFile[] {
+		const d = (this.app as unknown as { dragManager?: DragManagerLike }).dragManager?.draggable;
+		const files = d?.type === "file" ? [d.file] : d?.type === "files" ? (d.files ?? []) : [];
+		return files.filter((f): f is TFile => f instanceof TFile && f.extension === "md");
+	}
+
+	/** Shows dropped notes as cards. A long one asks which part to show. */
+	private async dropNotes(notes: TFile[], at: Point): Promise<void> {
+		const here = this.file?.path ?? "";
+		let y = at.y;
+		for (const n of notes) {
+			const from = { link: this.app.metadataCache.fileToLinktext(n, here, true) };
+			const spot = { x: at.x, y };
+			const text = (await this.noteText.textFor(from)) ?? "";
+			if (text.length > 600 && notes.length === 1) return chooseCopy(this.app, here, from, (part) => void this.flowNotes.card(part, spot));
+			await this.flowNotes.card(from, spot);
+			const b = this.editor.selectionBounds();
+			if (b) y = b.y + b.height + 24;
+		}
+	}
+
 	private flowMenu(): PopMenu {
 		const ed = this.editor;
 		const menu = new PopMenu();
 		const flows = flowsOf(ed.doc, ed.pageId);
 		const now = this.flowToPlay();
-		if (flows.length) menu.addHeading("Play a flow");
-		else menu.addItem((i) => i.setTitle("No flows yet").setDescription("Play starts at the first screen. Add flows in the panel, with nothing selected.").setDisabled(true));
+		if (flows.length) menu.addHeading("Play from");
+		else menu.addItem((i) => i.setTitle("No starting points yet").setDescription("Play starts at the first screen. Add starting points in the panel, with nothing selected.").setDisabled(true));
 		for (const f of flows)
 			menu.addItem((i) =>
 				i
@@ -1824,7 +1998,7 @@ export class DesignView extends TextFileView {
 		if (anchor) menu.showAt(anchor, this.toolbarDockNow() === "bottom" ? "above" : "below");
 	}
 
-	/** The mode switch, on the canvas at the top: Design, Prototype, Review and Dev. */
+	/** The mode switch, on the canvas at the top. */
 	private modeSwitch: HTMLElement | null = null;
 	/** The pill behind the mode in use, which glides from one to the next. */
 	private modePill: HTMLElement | null = null;
@@ -1859,6 +2033,7 @@ export class DesignView extends TextFileView {
 		const root = this.modeSwitch?.closest<HTMLElement>(".dc-root");
 		const name = MODES.find((m) => m.mode === mode)?.id ?? "design";
 		if (root) root.dataset.mode = name;
+		if (name !== "flow" && name !== "design") this.wire?.close();
 		for (const b of Array.from(this.modeSwitch?.querySelectorAll<HTMLElement>(".dc-mode") ?? [])) {
 			const on = b.dataset.mode === mode;
 			b.toggleClass("is-active", on);
@@ -1962,6 +2137,28 @@ export class DesignView extends TextFileView {
 		const propsEl = right.createDiv({ cls: "dc-float-body" });
 		this.panelEls = { left, right, title, actions, tabs, bodies: new Map([["layers", layersEl]]), labels: new Map() };
 		this.addPanelTab("layers", "Layers", "layers");
+		const kitEl = left.createDiv({ cls: "dc-float-body is-hidden" });
+		this.kit = new KitPanel(kitEl, this.editor, {
+			app: this.app,
+			pictures: this.kitPictures(),
+			mine: this.mine,
+			view: () => (this.plugin.settings.panels.kit as KitView | undefined) ?? "flow",
+			setView: (view) => {
+				this.plugin.settings.panels.kit = view;
+				void this.plugin.saveSettings();
+			},
+			openWireframe: () => this.wire?.show(),
+			folded: (key) => !!this.plugin.settings.panels.folded?.[key],
+			setFolded: (key, folded) => {
+				const p = this.plugin.settings.panels;
+				p.folded = { ...p.folded, [key]: folded };
+				void this.plugin.saveSettings();
+			},
+			openFile: (path) => void this.openNotePath(path),
+			focus: () => this.canvasEl?.focus({ preventScroll: true }),
+		});
+		this.register(() => this.kit?.dispose());
+		this.addPanelTab("kit", "Flow kit", "blocks", kitEl);
 		const assetsEl = left.createDiv({ cls: "dc-float-body is-hidden" });
 		const assetsHost = { app: this.app, measurer: this.measurer, images: this.images, openVariables: (at?: { set: string; find?: string }) => this.openVariables(at), openDesignSystems: () => this.openDesignSystems(), libraries: this.libraries };
 		this.assets = new AssetsPanel(assetsEl, this.editor, assetsHost);
@@ -2209,11 +2406,13 @@ export class DesignView extends TextFileView {
 	showTab(id: string, save = true): void {
 		const p = this.panelEls;
 		if (!p) return;
-		if (!p.bodies.has(id)) id = "layers";
+		// The kit belongs to Flow; what is made with it stays in every mode.
+		if (!p.bodies.has(id) || (id === "kit" && this.panelMode() !== "flow")) id = "layers";
 		for (const [k, el] of p.bodies) el.toggleClass("is-hidden", k !== id);
 		this.assets?.setVisible(id === "assets");
 		this.libraryPanel?.setVisible(id === "libraries");
 		this.notes?.setVisible(id === "notes");
+		this.kit?.setVisible(id === "kit");
 		this.currentTab = id;
 		this.updatePanelTitle();
 		for (const b of Array.from(p.tabs.children) as HTMLElement[]) b.toggleClass("is-active", b.dataset.tab === id);
@@ -2455,8 +2654,19 @@ export class DesignView extends TextFileView {
 		stage.style.setProperty("--dc-inset-right", narrow ? "0px" : `${right}px`);
 		// Without room beside the mode switch, the zoom button goes to the bottom corner.
 		const free = stage.clientWidth - (narrow ? 0 : (parseFloat(stage.style.getPropertyValue("--dc-inset-left")) || 0) + right);
-		stage.toggleClass("is-tight", free < 600);
+		stage.toggleClass("is-tight", free < 660);
+		stage.toggleClass("is-snug", free < 460);
 		this.applyToolbarDock();
+		// What is being built is kept clear of the wireframe tray.
+		if (this.wire?.isOpen) {
+			const w = this.wire.el.getBoundingClientRect();
+			const dock = this.toolbarDockNow();
+			const inset = this.editor.insets;
+			if (dock === "top") inset.top = w.bottom - s.top;
+			else if (dock === "left") inset.left = w.right - s.left;
+			else if (dock === "right") inset.right = s.right - w.left;
+			else inset.bottom = s.bottom - w.top;
+		}
 		this.placeAgentHandle();
 	}
 
@@ -2468,10 +2678,22 @@ export class DesignView extends TextFileView {
 			{ icon: "type", title: "Write text", key: "T", run: () => ed.setTool("text") },
 			{ icon: "image", title: "Place an image…", run: () => void this.placeImage() },
 			{ icon: "file-code", title: "Import an SVG as layers…", run: () => void this.pickSvg() },
+			{ icon: "waypoints", title: "Map a user flow", key: "⌥3", run: () => this.setPanelMode("flow") },
 		];
 		if (Platform.isDesktopApp) actions.push({ icon: "globe", title: "Capture a website…", run: () => void this.plugin.openCapture(this.file?.path) });
 		const card = new StartCard(stage, actions, () => void this.plugin.openGallery());
-		const update = () => card.show(ed.canEdit && !ed.page.children.length && ed.tool === "move");
+		const flowCard = new StartCard(
+			stage,
+			[...FLOW_TEMPLATES.filter((t) => FLOW_ICONS[t.id]).map((t) => ({ icon: FLOW_ICONS[t.id], title: t.name, run: () => addTemplate(ed, t.id) })), { icon: "square", title: "Just one step", run: () => void dropPiece(ed, "step", ed.screenToWorld(ed.visibleCenter())) }],
+			undefined,
+			{ title: "Map a flow", sub: "Start from a template, or piece by piece.", foot: "Everything in the Flow kit can be clicked or dragged here." },
+		);
+		const update = () => {
+			const empty = ed.canEdit && !ed.page.children.length && ed.tool === "move";
+			card.show(empty && !ed.flowMode);
+			flowCard.show(empty && ed.flowMode);
+			this.updateFlowButton();
+		};
 		this.startCard = update;
 		this.register(ed.on("doc", update));
 		this.register(ed.on("page", update));
@@ -2570,16 +2792,15 @@ export class DesignView extends TextFileView {
 		if (nodes.length === 1) menu.addItem((i) => i.setTitle("Copy properties").setHint("⌥⌘C").setIcon("pipette").onClick(() => this.copyProperties()));
 		if (has && DesignView.copiedProperties) menu.addItem((i) => i.setTitle("Paste properties").setHint("⌥⌘V").setIcon("paintbrush").onClick(() => this.pasteProperties()));
 		menu.addItem((i) => i.setTitle("Place image…").setIcon("image").onClick(() => void this.placeImage(this.worldAt(e))));
+		if (has) this.addFlowItems(menu, nodes);
 		if (!has) {
 			menu.addSeparator();
 			menu.addItem((i) => i.setTitle("Version history").setIcon("history").onClick(() => this.showHistory()));
 		}
 		if (has) {
-			const linked = nodes.length === 1 ? nodes[0].link : undefined;
-			if (linked) {
-				menu.addItem((i) => i.setTitle(`Open ${splitLink(linked).path.split("/").pop() ?? "link"}`).setIcon("arrow-up-right").onClick(() => this.openLink(linked, false)));
-				menu.addSeparator();
-			}
+			const linked = nodes.length === 1 ? linksOf(nodes[0]) : [];
+			for (const l of linked) menu.addItem((i) => i.setTitle(`Open ${linkTitle(l)}`).setIcon("arrow-up-right").onClick(() => this.openLink(l, false)));
+			if (linked.length) menu.addSeparator();
 			menu.addItem((i) => i.setTitle("Duplicate").setHint("⌘D").setIcon("copy-plus").onClick(() => ed.duplicateSelection()));
 			menu.addItem((i) => i.setTitle("Delete").setHint("⌫").setIcon("trash-2").onClick(() => ed.deleteSelection()));
 			menu.addSeparator();
@@ -2656,9 +2877,77 @@ export class DesignView extends TextFileView {
 			menu.addItem((i) => i.setTitle("Export as PNG").setIcon("image").onClick(() => void this.exportSelection("png")));
 			menu.addItem((i) => i.setTitle("Export as SVG").setIcon("file-code").onClick(() => void this.exportSelection("svg")));
 		} else {
+			if (ed.flowMode) {
+				if (linkable(ed).length) menu.addItem((i) => i.setTitle("Make prototype links from connectors").setIcon("workflow").onClick(() => this.linkConnectors()));
+				menu.addItem((i) => i.setTitle("Draw connectors from prototype links").setIcon("waypoints").onClick(() => this.drawLinks()));
+				menu.addItem((i) => i.setTitle("Save as an Obsidian canvas").setIcon("layout-dashboard").onClick(() => void this.exportCanvas()));
+				menu.addItem((i) => i.setTitle("Bring in an Obsidian canvas…").setIcon("import").onClick(() => this.importCanvas()));
+				menu.addSeparator();
+			}
 			menu.addItem((i) => i.setTitle("Zoom to fit").setIcon("scan").onClick(() => ed.zoomToFit()));
 		}
 		menu.showAtMouseEvent(e);
+	}
+
+	/** What the flow kit offers for the selection. */
+	private addFlowItems(menu: PopMenu, nodes: DNode[]): void {
+		const ed = this.editor;
+		const ids = ed.topSelection();
+		const pieces = nodes.some((n) => pieceOf(ed.doc, n.id));
+		const { sheets, cards } = this.flowNotes.unsaved(ids);
+		const notes = sheets.length + cards.length;
+		const screens = ids.filter((id) => flowFrames(ed.doc, ed.pageId).includes(id) && !sheetFor(ed.doc, id));
+		if (!ed.flowMode && !pieces) return;
+		menu.addSeparator();
+		menu.addHeading("Flow");
+		if (notes) menu.addItem((i) => i.setTitle(notes > 1 ? "Save as notes" : "Save as a note").setIcon("file-plus-2").onClick(() => void this.flowNotes.save(ids)));
+		if (screens.length) menu.addItem((i) => i.setTitle(screens.length > 1 ? `Add ${screens.length} sheets` : "Add a sheet").setIcon("clipboard-list").onClick(() => addSheets(ed, screens)));
+		if (linkable(ed).length) menu.addItem((i) => i.setTitle("Make prototype links from connectors").setIcon("workflow").onClick(() => this.linkConnectors()));
+		menu.addItem((i) => i.setTitle("Save to My kit…").setIcon("package-plus").onClick(() => void this.kit?.saveSelection()));
+	}
+
+	/** Turns the connectors between screens into prototype links. */
+	private linkConnectors(): void {
+		const n = connectorsToLinks(this.editor);
+		new Notice(n ? `Made ${n} prototype link${n === 1 ? "" : "s"}. Try them with Play in Prototype.` : "Those screens are already linked.");
+	}
+
+	private drawLinks(): void {
+		const n = linksToConnectors(this.editor);
+		new Notice(n ? `Drew ${n} connector${n === 1 ? "" : "s"}.` : "There are no prototype links on this page that aren't drawn already.");
+	}
+
+	/** Saves the page's flow as a canvas file beside the design. */
+	async exportCanvas(): Promise<void> {
+		const ed = this.editor;
+		const link = this.file;
+		const data = flowToCanvas(ed.doc, ed.pageId, link?.path ?? "", (id) => this.flowNotes.placeOf(id));
+		if (!data.nodes.length) return void new Notice("There is no flow on this page to save.");
+		try {
+			const path = normalizePath(availablePath(this.app, link?.parent?.path ?? "", `${link?.basename ?? "Design"} flow`, "canvas"));
+			await this.app.vault.create(path, JSON.stringify(data, null, "\t"));
+			new Notice(`Saved ${path}`);
+		} catch (err) {
+			new Notice(`Couldn't save the canvas: ${err instanceof Error ? err.message : String(err)}`);
+		}
+	}
+
+	/** Adds the cards and arrows of a canvas file as a flow. */
+	importCanvas(): void {
+		if (!this.editor.canEdit) this.setPanelMode("flow");
+		new CanvasPicker(this.app, (file) => void this.addCanvas(file)).open();
+	}
+
+	private async addCanvas(file: TFile): Promise<void> {
+		try {
+			const data = parseCanvas(await this.app.vault.cachedRead(file));
+			const words = new Map<string, string>();
+			for (const n of data.nodes) if (n.type === "file" && n.file) words.set(n.file, this.app.vault.getAbstractFileByPath(n.file)?.name.replace(/\.md$/, "") ?? n.file);
+			const n = canvasToFlow(this.editor, data, (path) => words.get(path) ?? path);
+			new Notice(n ? `Brought in ${n} piece${n === 1 ? "" : "s"} from ${file.basename}.` : "That canvas is empty.");
+		} catch (err) {
+			new Notice(`Couldn't read that canvas: ${err instanceof Error ? err.message : String(err)}`);
+		}
 	}
 
 	/** The right-click menu outside Design: what this mode is for, and the way back to editing. */
@@ -2771,13 +3060,16 @@ export class DesignView extends TextFileView {
 		const ed = this.editor;
 		const r = ed.selectionBounds();
 		const probe = new PopMenu();
-		const show = !!r && !this.viewer && ed.tool === "move" && ed.panelMode !== "prototype" && !ed.editingTextId && !this.comments?.active && !this.picker?.active && this.addAgentItems(probe);
+		const show = !!r && !this.viewer && ed.tool === "move" && ed.panelMode !== "prototype" && !ed.editingTextId && !ed.selectedNodes().every((n) => n.join) && !(ed.flowMode && r.height * ed.camera.zoom < 90) && !this.comments?.active && !this.picker?.active && this.addAgentItems(probe);
 		const stage = b.parentElement;
 		const from = r && ed.worldToScreen({ x: r.x, y: r.y });
 		const to = r && ed.worldToScreen({ x: r.x + r.width, y: r.y });
 		const spot = show && from && to && stage ? handleSpot({ left: from.x, right: to.x, top: from.y }, { left: ed.insets.left, right: stage.clientWidth - ed.insets.right }) : null;
 		b.toggleClass("is-hidden", !spot);
-		if (spot) b.setCssStyles({ left: `${Math.round(spot.x)}px`, top: `${Math.round(spot.y)}px` });
+		if (!spot) return;
+		// The chip that opens a layer's notes has the same corner: go below it.
+		const chip = ed.selection.map((id) => ed.linkBadgeRect(id)).find((c) => c && spot.x < c.x + c.width && spot.x + b.offsetWidth > c.x && spot.y < c.y + c.height && spot.y + b.offsetHeight > c.y);
+		b.setCssStyles({ left: `${Math.round(spot.x)}px`, top: `${Math.round(chip ? chip.y + chip.height + 4 : spot.y)}px` });
 	}
 
 	private renameFrame(id: string): void {

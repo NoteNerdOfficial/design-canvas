@@ -178,7 +178,7 @@ class LinkTextModal extends Modal {
 
 		const source = new Setting(contentEl)
 			.setName("Words come from")
-			.setDesc(this.fromDesign ? "Each layer's words are written into the note, then the two stay in step." : "Each layer takes the note's words, then the two stay in step.");
+			.setDesc(this.fromDesign ? "Each layer's words are written into the note. After that, a change in either updates the other." : "Each layer takes the note's words. After that, a change in either updates the other.");
 		dropdown<"note" | "design">(
 			source.controlEl,
 			[

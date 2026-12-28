@@ -46,6 +46,19 @@ export function scopeRefusal(doc: Doc, ops: AgentOp[], roots: readonly string[])
 				break;
 			case "select":
 				break;
+			// Annotations sit on the page beside the frame they are about.
+			case "add_piece":
+				if (!inside(op.parent ?? op.for)) return outside(`${at}: what it is for`);
+				break;
+			case "set_piece":
+				if (!inside(op.id) && !inside(doc.get(op.id)?.kit?.for)) return outside(`${at}: ${op.id}`);
+				break;
+			case "connect":
+				if (!inside(op.from) || !inside(op.to)) return outside(at);
+				break;
+			case "set_sheet":
+				if (!inside(op.screen) && !inside(doc.get(op.screen)?.kit?.for)) return outside(`${at}: ${op.screen}`);
+				break;
 			case "add_variable":
 			case "set_variable":
 			case "add_design_system":

@@ -21,6 +21,7 @@ export const GUIDE_TOPICS: Record<string, { title: string; text: string | (() =>
 - Tokens: the reference's CSS custom properties are the design's variables, with a block for each mode (light and dark). Use the codebase's matching tokens; add new ones only where there is no match.
 - Sizes: the design has fixed sizes where the screen was drawn at one width. Keep widths fluid (flex, grid, max-width) unless the design fixed them on purpose, such as icons and avatars.
 - Images: copy them from their paths on disk into the codebase's assets.
+- The sheet and annotations, when the frame has them, say how it should behave and what is still undecided. Don't guess at an open question: raise it.
 - Prototype links (interactions) say where buttons and links go; wire them to the codebase's routes.
 4. Run the app if you can, look at the screen and compare it with the picture. Fix spacing, type and colour that differ.
 5. Say which files you added or changed. If something in the design can't be built as drawn, say what and why, rather than leaving it out quietly.`,
@@ -227,6 +228,31 @@ Other details
 - Links out: action open with a note name or https address.
 
 Tell the user they can play it with the play button, pick links on the canvas in Prototype mode, and press ⇧P to see every link.`,
+	},
+	flows: {
+		title: "User flows, wireframes and handoff annotations",
+		text: `Flows are drawn with pieces: ready-made layers joined by connectors that follow them. The user edits them in Flow mode. Read what is there first with get_flow.
+
+Pieces (add_piece with "piece"):
+- Flow: start (also the end), step, choice (a question the flow splits on), dialog, page, area (a labelled box behind other pieces).
+- Wireframe screens: phone, phone-status (with the time and battery), tablet, browser, and simple-phone and simple-browser for plain ones. They take "width" and "height": 390 × 844, 402 × 874 and 412 × 915 are common phones, 768 × 1024 and 820 × 1180 tablets, 1280 × 800 and 1440 × 900 laptops.
+- Parts go inside a screen with "parent" and stack in order, so leave out x and y. In a browser, the parent is its Content frame. Detailed: heading, text, button, input, search, select, checkbox, radio, toggle, alert, image, avatar, list-row, card, navigation, tabs, table, chart, loading, keyboard, number-keyboard, bottom-bar, status-bar.
+- Blocks, with no words to read, for early ideas: simple-title, simple-text, simple-block (a picture), simple-button, simple-search, simple-row, simple-toggle, simple-media (picture and words), simple-strip (pictures to swipe), simple-people, simple-card, simple-grid (stickers), simple-chat, simple-progress, simple-chart, simple-tabs, simple-sheet, simple-keyboard, simple-numbers; for web pages simple-header, simple-hero, simple-columns. They belong in simple-phone and simple-browser. Keep one screen all blocks or all detailed.
+- Annotate: numbered, note, question, marker (a number), spacing; gesture-tap, gesture-swipe, gesture-scroll and so on; status-in-review and so on; marker-good, marker-careful, marker-problem, marker-key-point and so on. Give "for" the layer it is about: the card goes beside the screen with a line to that layer.
+
+Operations:
+- {"op":"add_piece","piece":"start","x":0,"y":0,"text":"Opens the app","ref":"a"}
+- {"op":"add_piece","piece":"choice","after":"$a","text":"First visit?","ref":"b"} places it to the right of what it follows and connects the two ("side":"bottom" goes down instead; "label" names the connector).
+- {"op":"connect","from":"$b","to":"$c","label":"Yes"} joins any two pieces, screens or layers; "dashed":true for a secondary path.
+- {"op":"set_piece","id":"...","text":"...","tone":"outline"|"tint"|"solid","answered":true} changes a piece; answered is for questions.
+- {"op":"set_sheet","screen":"<top-level frame>","status":"In review","ticket":"ABC-12","state":"Default","breakpoint":"Phone","sections":{"User story":"...","Notes":"..."}} adds the sheet under a screen, or changes what it says. Statuses: Draft, In progress, In review, Approved, In development, Done. Usual sections: Notes, Questions, What's changed, Custom parts, User story, States.
+
+Good flows:
+- One start, one thing per step, written as what the person does ("Picks a date"). Put decisions in a choice and label every way out of it.
+- Leave room: add_piece finds a free place when you give "after" and no x or y. Go left to right; use side "bottom" for a branch.
+- When the screens exist, connect the screens (or the button that leads on) rather than drawing boxes for them.
+- Ask what you don't know with a question piece on the layer in doubt, rather than guessing. Don't change a status to Approved yourself while questions are open.
+- Words that come from a note (textFrom) go back into the note when you change them.`,
 	},
 	review: {
 		title: "Checking your work",

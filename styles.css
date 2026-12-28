@@ -3294,6 +3294,78 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
 	display: none;
 }
 
+.dc-links,
+.dc-links-list {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+}
+
+.dc-links-list:empty {
+	display: none;
+}
+
+.dc-links .dc-link-input {
+	width: 100%;
+	height: 26px;
+	font-size: var(--font-ui-small);
+}
+
+.dc-link-item {
+	display: flex;
+	align-items: center;
+	min-width: 0;
+	border-radius: 6px;
+	background: var(--dc-well);
+}
+
+.dc-props button.dc-link-open {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	justify-content: flex-start;
+	gap: 6px;
+	min-width: 0;
+	height: 26px;
+	padding: 0 0 0 8px;
+	background: none;
+	box-shadow: none;
+	color: var(--text-normal);
+	font-size: var(--font-ui-small);
+}
+
+.dc-props button.dc-link-open:hover {
+	color: var(--text-accent);
+}
+
+.dc-link-open-icon {
+	display: flex;
+	flex: none;
+	color: var(--text-muted);
+}
+
+.dc-link-open-icon svg {
+	width: 13px;
+	height: 13px;
+}
+
+.dc-link-open-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.dc-link-open.is-unresolved .dc-link-open-name {
+	color: var(--text-muted);
+	text-decoration: underline dotted;
+}
+
+.dc-links-some {
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
 .dc-layer-link {
 	display: inline-flex;
 	color: var(--text-faint);
@@ -6286,9 +6358,75 @@ button.dc-point-done:hover {
 
 .dc-context-line {
 	display: grid;
-	grid-template-columns: 76px minmax(0, 1fr);
+	grid-template-columns: auto minmax(0, 1fr);
 	align-items: center;
 	gap: 6px;
+}
+
+/* A name with an info icon, for fields whose worth isn't plain from the name. */
+.dc-explained {
+	align-self: start;
+	min-height: 26px;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	width: 96px;
+	white-space: nowrap;
+}
+
+.dc-props button.dc-info {
+	position: relative;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	min-width: 0;
+	padding: 0;
+	margin: 0 -3px;
+	border-radius: 50%;
+	background: none;
+	box-shadow: none;
+	color: var(--text-muted);
+	cursor: var(--cursor);
+}
+
+.dc-props button.dc-info:hover {
+	color: var(--text-accent);
+}
+
+.dc-props button.dc-info:focus-visible {
+	box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
+}
+
+.dc-info svg {
+	width: 13px;
+	height: 13px;
+}
+
+/* For screen readers only. */
+.dc-info-name {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+.dc-info-bubble {
+	position: fixed;
+	z-index: var(--layer-tooltip);
+	max-width: 240px;
+	padding: 8px 10px;
+	border-radius: 8px;
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-primary);
+	box-shadow: var(--shadow-s);
+	color: var(--text-normal);
+	font-size: var(--font-ui-smaller);
+	line-height: 1.4;
+	pointer-events: none;
 }
 
 /* Which version this is, pinned to the foot of the empty properties panel while it scrolls. */
@@ -10172,6 +10310,10 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 	--dc-mode-colour: #2fb383;
 }
 
+.dc-modes button.dc-mode[data-mode="flow"] {
+	--dc-mode-colour: #e0903a;
+}
+
 .dc-modes button.dc-mode:not(.clickable-icon):hover {
 	color: var(--text-normal);
 }
@@ -10254,7 +10396,8 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 	display: none;
 }
 
-/* A narrow tab: icons only. */
+/* A narrow tab, or panels that leave little between them: icons only. */
+.is-snug .dc-mode-label,
 .dc-root.is-narrow .dc-mode-label {
 	display: none;
 }
@@ -10263,7 +10406,8 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 .dc-root[data-mode="design"] .dc-toolbar [data-modes]:not([data-modes~="design"]),
 .dc-root[data-mode="prototype"] .dc-toolbar [data-modes]:not([data-modes~="prototype"]),
 .dc-root[data-mode="review"] .dc-toolbar [data-modes]:not([data-modes~="review"]),
-.dc-root[data-mode="dev"] .dc-toolbar [data-modes]:not([data-modes~="dev"]) {
+.dc-root[data-mode="dev"] .dc-toolbar [data-modes]:not([data-modes~="dev"]),
+.dc-root[data-mode="flow"] .dc-toolbar [data-modes]:not([data-modes~="flow"]) {
 	display: none;
 }
 
@@ -10284,10 +10428,10 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 	background: var(--background-modifier-hover);
 }
 
-/* Layers and pages can't change outside Design: their controls go, and what is hidden or locked still says so. */
-.dc-root:not([data-mode="design"]) .dc-layer-tool:not(.is-on),
-.dc-root:not([data-mode="design"]) .dc-page-more,
-.dc-root:not([data-mode="design"]) .dc-pages-add {
+/* Layers and pages change in Design and Flow only: elsewhere their controls go, and what is hidden or locked still says so. */
+.dc-root:not([data-mode="design"], [data-mode="flow"]) .dc-layer-tool:not(.is-on),
+.dc-root:not([data-mode="design"], [data-mode="flow"]) .dc-page-more,
+.dc-root:not([data-mode="design"], [data-mode="flow"]) .dc-pages-add {
 	display: none;
 }
 
@@ -11714,4 +11858,736 @@ button.dc-agents-clear.is-hidden:not(.clickable-icon) {
 textarea.dc-prop-words {
 	min-height: 28px;
 	resize: none;
+}
+
+/* ---------------------------------------------------------- flow mode */
+
+/* The Kit tab is there in Flow only. */
+.dc-root:not([data-mode="flow"]) .dc-float-tab[data-tab="kit"] {
+	display: none;
+}
+
+.dc-toolbar .dc-flow-toggle.is-hidden {
+	display: none;
+}
+
+.dc-kit .dc-section-toggle.dc-kit-head {
+	justify-content: flex-start;
+	width: 100%;
+	min-height: 28px;
+	padding: 0 2px;
+	margin: 0;
+}
+
+.dc-kit-head:hover .dc-asset-title {
+	color: var(--text-accent);
+}
+
+.dc-kit .dc-asset-section.is-folded .dc-kit-body {
+	display: none;
+}
+
+.dc-kit-body > .dc-btn {
+	margin-top: 6px;
+}
+
+.dc-kit-body > .dc-hint {
+	padding: 0 4px 2px;
+}
+
+.dc-kit-grid {
+	grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+	gap: 4px;
+}
+
+.dc-kit button.dc-asset-card {
+	align-items: stretch;
+	height: auto;
+	background: none;
+	box-shadow: none;
+	color: var(--text-normal);
+	font-weight: var(--font-normal);
+	text-align: left;
+}
+
+.dc-kit button.dc-asset-card:hover {
+	background: var(--background-modifier-hover);
+}
+
+.dc-kit button.dc-asset-card:active {
+	cursor: grabbing;
+}
+
+.dc-kit button.dc-asset-card:focus-visible {
+	box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
+}
+
+/* Pieces are drawn on the colour the canvas usually is, so white shapes show in a dark theme too. */
+.dc-kit .dc-asset-thumb {
+	height: 92px;
+	background: #eeeef1;
+}
+
+.dc-kit-grid .dc-asset-thumb {
+	height: 56px;
+}
+
+.dc-kit-grid .dc-asset-name {
+	justify-content: center;
+}
+
+.dc-kit-look-dot {
+	width: 14px;
+	height: 14px;
+	border-radius: 50%;
+	corner-shape: round;
+	border: 2px solid var(--text-muted);
+	background: #17171c;
+}
+
+.dc-kit-look[data-look="citrus"] .dc-kit-look-dot,
+.dc-kit-look-dot[data-look="citrus"] {
+	background: #d4f34a;
+}
+
+.dc-kit-look[data-look="navy"] .dc-kit-look-dot,
+.dc-kit-look-dot[data-look="navy"] {
+	background: #14213d;
+}
+
+/* Settings of flow pieces, in the properties panel. */
+.dc-flow-row .dc-prop-control {
+	height: auto;
+	min-height: 28px;
+	gap: 6px;
+	min-width: 0;
+}
+
+.dc-flow-row .dc-prop-control > :first-child {
+	height: auto;
+}
+
+.dc-flow-row .dc-prop-control > .dc-dropdown,
+.dc-flow-row .dc-prop-control > .dc-text-input {
+	height: 28px;
+	min-width: 0;
+}
+
+.dc-flow-row .dc-segmented {
+	flex: 1;
+}
+
+.dc-flow-row .dc-segmented > .dc-icon-btn {
+	flex: 1;
+}
+
+button.dc-flow-link {
+	min-width: 0;
+	height: 26px;
+	padding: 0 2px;
+	background: none;
+	box-shadow: none;
+	color: var(--text-accent);
+	font-size: var(--font-ui-small);
+	text-align: left;
+	justify-content: flex-start;
+	display: block;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+button.dc-flow-link:hover {
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+.dc-flow-section {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	margin-bottom: 4px;
+}
+
+.dc-flow-section .dc-text-input {
+	min-width: 0;
+	margin-right: 4px;
+}
+
+/* A button's words wrap rather than run out of it. */
+button.dc-btn.dc-wide {
+	height: auto;
+	min-height: 28px;
+	padding: 5px 10px;
+	line-height: 1.3;
+	white-space: normal;
+	text-wrap: balance;
+}
+
+.dc-btn.dc-wide .dc-btn-icon {
+	flex: none;
+}
+
+/* A sign on its colour: a status, a marker, a gesture. */
+.dc-status-tile {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	border-radius: 7px;
+	background: var(--dc-swatch);
+	color: var(--dc-swatch-ink);
+}
+
+.dc-status-tile.is-round {
+	border-radius: 50%;
+	corner-shape: round;
+}
+
+.dc-status-tile svg {
+	width: 14px;
+	height: 14px;
+}
+
+.dc-status-tile.is-none {
+	border: 1px dashed var(--background-modifier-border-hover);
+	background: none;
+	color: var(--text-faint);
+}
+
+/* The Kit tab's search and its lists stay in view while a list scrolls. */
+.dc-kit-top {
+	position: sticky;
+	top: 0;
+	z-index: 3;
+	padding-bottom: 8px;
+	background: var(--background-primary);
+}
+
+.dc-kit-find {
+	display: flex;
+	align-items: center;
+	padding-right: 8px;
+}
+
+.dc-kit-find .dc-assets-search {
+	flex: 1;
+	min-width: 0;
+}
+
+.dc-kit-top > .dc-co-filter {
+	margin: 0 8px;
+}
+
+.dc-kit button.dc-co-filter-opt,
+.dc-flow-tabs button.dc-co-filter-opt {
+	flex: 1 1 auto;
+	min-width: 0;
+	height: 26px;
+	padding: 0 6px;
+	border-radius: 6px;
+	background: none;
+	box-shadow: none;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	white-space: nowrap;
+}
+
+.dc-kit button.dc-co-filter-opt:hover,
+.dc-kit button.dc-co-filter-opt.is-active,
+.dc-flow-tabs button.dc-co-filter-opt:hover,
+.dc-flow-tabs button.dc-co-filter-opt.is-active {
+	color: var(--text-normal);
+}
+
+.dc-kit button.dc-co-filter-opt:focus-visible,
+.dc-flow-tabs button.dc-co-filter-opt:focus-visible {
+	box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
+}
+
+.dc-kit-more {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 10px 8px;
+}
+
+.dc-kit-signs {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(36px, 1fr));
+	gap: 2px;
+}
+
+.dc-kit button.dc-kit-sign,
+.dc-kit button.dc-kit-status {
+	display: flex;
+	align-items: center;
+	height: 36px;
+	padding: 0;
+	border-radius: 8px;
+	background: none;
+	box-shadow: none;
+	color: var(--text-normal);
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-normal);
+}
+
+.dc-kit button.dc-kit-sign {
+	justify-content: center;
+}
+
+.dc-kit button.dc-kit-status {
+	justify-content: flex-start;
+	gap: 8px;
+	min-width: 0;
+	height: 30px;
+	padding: 0 6px;
+}
+
+.dc-kit-statuses {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+	gap: 2px;
+}
+
+.dc-kit button.dc-kit-sign:hover,
+.dc-kit button.dc-kit-status:hover {
+	background: var(--background-modifier-hover);
+}
+
+.dc-kit button.dc-kit-sign:focus-visible,
+.dc-kit button.dc-kit-status:focus-visible {
+	box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
+}
+
+.dc-kit-peek .dc-asset-peek-canvas {
+	background: #eeeef1;
+}
+
+.dc-kit-peek-about {
+	max-width: 320px;
+	padding: 0 4px 2px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	line-height: 1.4;
+}
+
+/* The wireframe tray: everything of a kind as pictures, over the toolbar. */
+.dc-tray {
+	position: absolute;
+	z-index: 21;
+	left: calc(var(--dc-inset-left, 0px) + (100% - var(--dc-inset-left, 0px) - var(--dc-inset-right, 0px)) / 2);
+	bottom: 70px;
+	transform: translateX(-50%);
+	display: flex;
+	flex-direction: column;
+	width: min(920px, calc(100% - var(--dc-inset-left, 0px) - var(--dc-inset-right, 0px) - 24px));
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 18px;
+	background: var(--background-primary);
+	box-shadow: 0 18px 44px -18px rgba(0, 0, 0, 0.45);
+	transition: opacity 120ms ease-out;
+	animation: dc-tray-in 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes dc-tray-in {
+	from { opacity: 0; translate: 0 12px; }
+	to { opacity: 1; translate: 0 0; }
+}
+
+.dc-tray.is-hidden {
+	display: none;
+}
+
+.dc-tray.is-dragging {
+	opacity: 0;
+	pointer-events: none;
+}
+
+.dc-tray-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 8px 0;
+}
+
+.dc-tray .dc-tray-tabs {
+	flex: none;
+}
+
+.dc-tray button.dc-co-filter-opt {
+	height: 26px;
+	padding: 0 12px;
+	border-radius: 6px;
+	background: none;
+	box-shadow: none;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+	white-space: nowrap;
+}
+
+.dc-tray button.dc-co-filter-opt:hover,
+.dc-tray button.dc-co-filter-opt.is-active {
+	color: var(--text-normal);
+}
+
+.dc-tray-side {
+	flex: 1;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+
+.dc-tray-side .dc-dropdown {
+	flex: 0 1 auto;
+	min-width: 0;
+	height: 28px;
+}
+
+.dc-tray-where {
+	overflow: hidden;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.dc-tray .dc-tray-search {
+	flex: 0 1 150px;
+	min-width: 84px;
+	margin: 0;
+}
+
+.dc-tray-body {
+	overflow: auto hidden;
+	padding: 8px;
+	scrollbar-width: thin;
+}
+
+.dc-tray-grid {
+	display: grid;
+	grid-template-columns: repeat(var(--dc-cols), minmax(62px, 1fr));
+	gap: 4px;
+}
+
+.dc-tray-grid.is-tall {
+	grid-template-columns: repeat(var(--dc-cols), minmax(96px, 1fr));
+}
+
+.dc-tray button.dc-tray-tile {
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	gap: 5px;
+	min-width: 0;
+	height: auto;
+	padding: 4px 4px 5px;
+	border-radius: 12px;
+	background: none;
+	box-shadow: none;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	font-weight: var(--font-normal);
+	cursor: grab;
+}
+
+.dc-tray button.dc-tray-tile:hover {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+}
+
+.dc-tray button.dc-tray-tile:active {
+	cursor: grabbing;
+}
+
+.dc-tray button:focus-visible {
+	box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
+}
+
+/* On white in both themes, so the pale greys and tints of the parts show. */
+.dc-tray-peek .dc-asset-peek-canvas {
+	background: #ffffff;
+}
+
+.dc-tray-picture {
+	width: 100%;
+	height: 58px;
+	border-radius: 9px;
+	background: #ffffff;
+	box-shadow: inset 0 0 0 1px var(--background-modifier-border);
+	transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dc-tray-tile:hover .dc-tray-picture {
+	transform: translateY(-2px);
+}
+
+.is-tall .dc-tray-picture {
+	height: 145px;
+}
+
+.dc-tray-name {
+	overflow: hidden;
+	line-height: 1.3;
+	text-align: center;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.dc-root[data-toolbar="top"] .dc-tray {
+	top: 110px;
+	bottom: auto;
+}
+
+/* Beside a toolbar at the side, a column of its own. */
+.dc-root[data-toolbar="left"] .dc-tray,
+.dc-root[data-toolbar="right"] .dc-tray {
+	top: 64px;
+	bottom: calc(var(--dc-status-room, 28px) + 12px);
+	transform: none;
+	width: 216px;
+}
+
+.dc-root[data-toolbar="left"] .dc-tray {
+	left: calc(var(--dc-inset-left, 0px) + 66px);
+}
+
+.dc-root[data-toolbar="right"] .dc-tray {
+	left: auto;
+	right: calc(var(--dc-inset-right, 0px) + 66px);
+}
+
+.dc-root[data-toolbar="left"] .dc-tray-head,
+.dc-root[data-toolbar="right"] .dc-tray-head {
+	flex-wrap: wrap;
+}
+
+.dc-root[data-toolbar="left"] .dc-tray .dc-tray-tabs,
+.dc-root[data-toolbar="right"] .dc-tray .dc-tray-tabs,
+.dc-root[data-toolbar="left"] .dc-tray-side,
+.dc-root[data-toolbar="right"] .dc-tray-side {
+	flex: 1 0 100%;
+	flex-wrap: wrap;
+}
+
+.dc-root[data-toolbar="left"] .dc-tray button.dc-co-filter-opt,
+.dc-root[data-toolbar="right"] .dc-tray button.dc-co-filter-opt {
+	padding: 0 4px;
+}
+
+.dc-root[data-toolbar="left"] .dc-tray .dc-tray-search,
+.dc-root[data-toolbar="right"] .dc-tray .dc-tray-search {
+	flex: 1;
+}
+
+.dc-root[data-toolbar="left"] .dc-tray-body,
+.dc-root[data-toolbar="right"] .dc-tray-body {
+	flex: 1;
+	min-height: 0;
+	overflow: hidden auto;
+}
+
+.dc-root[data-toolbar="left"] .dc-tray-grid,
+.dc-root[data-toolbar="right"] .dc-tray-grid {
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.is-tight .dc-tray-head {
+	flex-wrap: wrap;
+}
+
+.is-tight .dc-tray-side {
+	order: 4;
+	flex: 1 0 100%;
+}
+
+.is-tight .dc-tray .dc-tray-search {
+	flex: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.dc-tray {
+		animation: none;
+	}
+
+	.dc-tray-picture {
+		transition: none;
+	}
+}
+
+/* Flow's right panel: what is selected, or the handoff. */
+.dc-flow-tabs {
+	position: sticky;
+	top: 0;
+	z-index: 4;
+	padding: 8px 12px;
+	background: var(--background-primary);
+}
+
+.has-tabs > .dc-props-head {
+	top: 46px;
+}
+
+.dc-status-sign {
+	display: flex;
+	flex: none;
+}
+
+.dc-ho-count {
+	font-weight: var(--font-medium);
+}
+
+.dc-ho-bar {
+	height: 4px;
+	margin: 6px 0 10px;
+	overflow: hidden;
+	border-radius: 2px;
+	background: var(--background-modifier-border);
+}
+
+.dc-ho-bar > div {
+	height: 100%;
+	border-radius: 2px;
+	background: var(--color-green);
+	transition: width 200ms ease-out;
+}
+
+.dc-ho-screen {
+	padding: 8px 0;
+	border-top: 1px solid var(--background-modifier-border);
+}
+
+.dc-ho-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.dc-ho-screen .dc-status-tile {
+	width: 28px;
+	height: 28px;
+	border-radius: 8px;
+}
+
+button.dc-ho-status,
+button.dc-ho-name,
+button.dc-ho-text {
+	height: auto;
+	padding: 0;
+	background: none;
+	box-shadow: none;
+	color: var(--text-normal);
+}
+
+button.dc-ho-status {
+	flex: none;
+	border-radius: 8px;
+}
+
+button.dc-ho-status:hover .dc-status-tile {
+	filter: brightness(1.12);
+}
+
+button.dc-ho-name {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	justify-content: center;
+	line-height: 1.35;
+	text-align: left;
+}
+
+.dc-ho-title,
+.dc-ho-sub {
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.dc-ho-title {
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-medium);
+}
+
+button.dc-ho-name:hover .dc-ho-title,
+button.dc-ho-text:hover {
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+.dc-ho-sub {
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	font-weight: var(--font-normal);
+}
+
+.dc-ho-question {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	margin: 6px 0 0 36px;
+}
+
+.dc-ho-icon {
+	display: flex;
+	flex: none;
+	color: var(--color-orange);
+}
+
+.dc-ho-icon svg {
+	width: 14px;
+	height: 14px;
+}
+
+button.dc-ho-text {
+	flex: 1 1 150px;
+	min-width: 0;
+	display: block;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	font-size: var(--font-ui-smaller);
+	font-weight: var(--font-normal);
+	line-height: 1.35;
+	text-align: left;
+	white-space: normal;
+}
+
+.dc-ho-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin: 8px 0 0 36px;
+}
+
+button.dc-ho-action {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 5px;
+	height: 24px;
+	padding: 0 8px;
+	font-size: var(--font-ui-smaller);
+}
+
+.dc-ho-action svg {
+	width: 13px;
+	height: 13px;
+}
+
+button.dc-ho-status:focus-visible,
+button.dc-ho-name:focus-visible,
+button.dc-ho-text:focus-visible,
+button.dc-ho-action:focus-visible {
+	box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
+}
+
+.dc-flow-row .dc-prop-control > .dc-status-sign {
+	flex: none;
 }
