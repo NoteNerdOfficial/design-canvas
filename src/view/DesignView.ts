@@ -21,7 +21,7 @@ import { infoOpen } from "./fields";
 import { linksOf } from "../engine/node-links";
 import { DesignFile } from "../engine/types";
 import type DesignCanvasPlugin from "../main";
-import { findFrame } from "./embed";
+import { findTarget } from "../engine/find-target";
 import { CodeModal, codeText, saveCode } from "./code-modal";
 import { FindBox } from "./find";
 import { PopMenu, closeMenus } from "./popover";
@@ -1208,22 +1208,27 @@ export class DesignView extends TextFileView {
 		const stage = this.canvasEl?.parentElement;
 		if (!(this.pendingFrame || this.pendingFrom || this.pendingPlace) || !this.loaded || !stage?.clientWidth || !stage.clientHeight) return;
 		const { pendingFrom: from, pendingPlace: place } = this;
-		const id = this.pendingFrame ? findFrame(this.editor.doc, this.pendingFrame) : null;
+		const target = this.pendingFrame ? findTarget(this.editor.doc, this.pendingFrame) : null;
 		this.pendingFrame = this.pendingFrom = this.pendingPlace = null;
 		if (place) {
 			this.placedCamera = true;
 			this.editor.showPlace(place);
 			this.canvasEl?.focus({ preventScroll: true });
 		}
-		if (!id) {
+		if (!target) {
 			if (from) this.editor.cameFrom(from);
 			return;
 		}
 		this.placedCamera = true;
 		const go = () => {
-			const page = this.editor.pageOf(id);
+			if ("page" in target) {
+				this.editor.showPage(target.page);
+				this.editor.zoomToFit();
+				return;
+			}
+			const page = this.editor.pageOf(target.layer);
 			if (page) this.editor.showPage(page);
-			this.editor.select([id]);
+			this.editor.select([target.layer]);
 			this.editor.zoomToSelection();
 		};
 		// A design just opened has nowhere to go back to.
@@ -2182,7 +2187,7 @@ export class DesignView extends TextFileView {
 		this.libraryPanel = new AssetsPanel(librariesEl, this.editor, assetsHost, true);
 		this.addPanelTab("libraries", "Libraries", "library", librariesEl);
 		const notesEl = left.createDiv({ cls: "dc-float-body is-hidden" });
-		this.notes = new NotesPanel(notesEl, this.app, this.editor, () => this.file, this, (frame) => this.file && startDecision(this.app, this.file, frame, this.plugin.decisionTemplateFolder()), () => this.plugin.decisionTemplateFolder());
+		this.notes = new NotesPanel(notesEl, this.app, this.editor, () => this.file, this, (frame, at) => this.file && startDecision(this.app, this.file, frame, this.plugin.decisionTemplateFolder(), at), () => this.plugin.decisionTemplateFolder());
 		this.addPanelTab("notes", "Notes", "notebook-text", notesEl);
 		this.review = new ReviewList(this.app, this.editor, {
 			comments: () => this.comments,

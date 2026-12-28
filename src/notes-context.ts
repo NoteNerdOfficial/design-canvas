@@ -2,7 +2,7 @@ import { type LinkEnd, noteTargets } from "./engine/frame-links";
 import { App, TFile, normalizePath } from "obsidian";
 import type { Doc } from "./engine/document";
 import { isWebLink } from "./engine/references";
-import { findFrame } from "./view/embed";
+import { findFrame } from "./engine/find-target";
 import { clip, noteSection, splitLinkText } from "./engine/note-text";
 
 /**

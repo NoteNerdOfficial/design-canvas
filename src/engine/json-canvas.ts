@@ -1,3 +1,4 @@
+import { targetName } from "./find-target";
 import type { Doc } from "./document";
 import type { Editor } from "./editor";
 import { labelOf, pieceText } from "./flow";
@@ -67,7 +68,7 @@ export function flowToCanvas(doc: Doc, pageId: string, design: string, noteOf: (
 		const file = noteOf(id);
 		if (kind === "area") nodes.unshift({ ...at, type: "group", label: pieceText(doc, id) });
 		else if (file) nodes.push({ ...at, type: "file", ...file });
-		else if (!kind && design) nodes.push({ ...at, type: "file", file: design, subpath: `#${n.name}` });
+		else if (!kind && design) nodes.push({ ...at, type: "file", file: design, subpath: `#${targetName(doc, id)}` });
 		else nodes.push({ ...at, type: "text", text: pieceText(doc, id) || n.name });
 	}
 	const there = new Set(nodes.map((n) => n.id));

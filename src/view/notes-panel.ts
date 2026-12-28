@@ -1,3 +1,4 @@
+import { targetName } from "../engine/find-target";
 import { emptyState } from "./empty-state";
 import { App, FuzzySuggestModal, Keymap, Menu, Notice, PaneType, TFile, TFolder, WorkspaceLeaf, normalizePath, setIcon, setTooltip } from "obsidian";
 import { DEFAULT_DECISION_TEMPLATE, type DecisionBody, fillDecisionBody, fillDecisionTemplate } from "../engine/decision-template";
@@ -23,7 +24,7 @@ export class NotesPanel {
 		private readonly file: () => TFile | null,
 		private readonly hoverParent: unknown,
 		/** Starts a decision about a frame (or the whole design), from a template. */
-		private readonly onNewDecision: (frame: string | null) => void,
+		private readonly onNewDecision: (frame: string | null, at: string | null) => void,
 		/** The folder decision templates are kept in. */
 		private readonly templateFolder: () => string,
 	) {
@@ -70,30 +71,31 @@ export class NotesPanel {
 		head.createDiv({ cls: "dc-notes-hint", text: scope ? "Notes about this frame, and about the whole design." : "Select a frame to see the notes about it." });
 
 		const frame = scope ? ed.doc.must(scope).name : null;
+		const at = scope ? targetName(ed.doc, scope) : null;
 		const split = head.createDiv({ cls: "dc-notes-decide-split" });
 		const add = split.createEl("button", { cls: "dc-notes-decide" });
 		setIcon(add.createSpan(), "scale");
 		add.createSpan({ text: scope ? "New decision for this frame" : "New decision" });
-		add.addEventListener("click", () => this.onNewDecision(frame));
+		add.addEventListener("click", () => this.onNewDecision(frame, at));
 		// Which template to start from, and the way to change the template: where decisions are made, not only in settings.
 		const more = split.createEl("button", { cls: "dc-notes-decide-more", attr: { "aria-label": "Decision templates" } });
 		setIcon(more, "chevron-down");
-		more.addEventListener("click", () => this.templateMenu(more, frame));
+		more.addEventListener("click", () => this.templateMenu(more, frame, at));
 
 		const total = ctx.decisions.length + ctx.usedIn.length + ctx.fromLayers.length;
-		if (!total) return this.renderEmpty(frame);
+		if (!total) return this.renderEmpty(at);
 		this.group("Decisions", "scale", ctx.decisions);
 		this.group("Used in", "file-text", ctx.usedIn);
 		this.group("Linked from layers", "link", ctx.fromLayers);
 	}
 
 	/** Start from a chosen template, or edit the templates, from beside the New decision button. */
-	private templateMenu(anchor: HTMLElement, frame: string | null): void {
+	private templateMenu(anchor: HTMLElement, frame: string | null, at: string | null): void {
 		const design = this.file();
 		if (!design) return;
 		const folder = this.templateFolder();
 		const templates = decisionTemplates(this.app, folder);
-		const go = (t: TFile | null) => void newDecision(this.app, design, frame, t).catch((err) => new Notice(`Couldn't start the decision: ${err instanceof Error ? err.message : String(err)}`));
+		const go = (t: TFile | null) => void newDecision(this.app, design, frame, t, at).catch((err) => new Notice(`Couldn't start the decision: ${err instanceof Error ? err.message : String(err)}`));
 		const menu = new PopMenu();
 		for (const t of templates) menu.addItem((i) => i.setTitle(`Start from ${t.basename}`).setIcon("file-text").onClick(() => go(t)));
 		if (!templates.length) menu.addItem((i) => i.setTitle("Start from the built-in template").setIcon("file-text").onClick(() => go(null)));
@@ -268,16 +270,16 @@ class TemplatePicker extends FuzzySuggestModal<TFile | null> {
  * Starts a decision about a frame or the whole design: from the only
  * template, or one the user picks when there are several, or the built-in one.
  */
-export function startDecision(app: App, design: TFile, frame: string | null, folder: string): void {
+export function startDecision(app: App, design: TFile, frame: string | null, folder: string, at = frame): void {
 	const templates = decisionTemplates(app, folder);
-	const go = (t: TFile | null) => void newDecision(app, design, frame, t).catch((err) => new Notice(`Couldn't start the decision: ${err instanceof Error ? err.message : String(err)}`));
+	const go = (t: TFile | null) => void newDecision(app, design, frame, t, at).catch((err) => new Notice(`Couldn't start the decision: ${err instanceof Error ? err.message : String(err)}`));
 	if (templates.length > 1) new TemplatePicker(app, templates, go).open();
 	else go(templates[0] ?? null);
 }
 
-/** Writes a decision note beside the design from a template, linked to it (or to one frame). */
-export async function makeDecision(app: App, design: TFile, frame: string | null, template: TFile | null, body?: DecisionBody): Promise<TFile> {
-	const target = `${design.path}${frame ? `#${frame}` : ""}`;
+/** Writes a decision note beside the design from a template, linked to it (or to one frame, found at `at`). */
+export async function makeDecision(app: App, design: TFile, frame: string | null, template: TFile | null, body?: DecisionBody, at = frame): Promise<TFile> {
+	const target = `${design.path}${at ? `#${at}` : ""}`;
 	const source = template ? await app.vault.read(template) : DEFAULT_DECISION_TEMPLATE;
 	let text = fillDecisionTemplate(source, { frame, design: design.basename, target, formatDate: (p) => window.moment().format(p) });
 	if (body) text = fillDecisionBody(text, body);
@@ -293,8 +295,8 @@ export async function makeDecision(app: App, design: TFile, frame: string | null
 }
 
 /** Makes a decision note and opens it for writing. */
-export async function newDecision(app: App, design: TFile, frame: string | null, template: TFile | null): Promise<TFile> {
-	const file = await makeDecision(app, design, frame, template);
+export async function newDecision(app: App, design: TFile, frame: string | null, template: TFile | null, at = frame): Promise<TFile> {
+	const file = await makeDecision(app, design, frame, template, undefined, at);
 	const leaf = app.workspace.getLeaf("tab");
 	await leaf.openFile(file, { active: true, state: { mode: "source" } });
 	return file;

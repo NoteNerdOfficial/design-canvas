@@ -1,3 +1,4 @@
+import { targetName } from "./engine/find-target";
 import { App, TFile, normalizePath } from "obsidian";
 import type { Doc } from "./engine/document";
 import { addReply, commentNote, commentTitle, parseThread, type CommentPriority, type CommentThread } from "./engine/comment-text";
@@ -31,7 +32,7 @@ export async function makeComment(app: App, design: TFile, doc: Doc, layerId: st
 	const folder = commentFolder(design);
 	if (!app.vault.getAbstractFileByPath(folder)) await app.vault.createFolder(folder);
 	const content = commentNote({
-		designLink: `${design.path}${frameId ? `#${frame}` : ""}`,
+		designLink: `${design.path}${frameId ? `#${targetName(doc, frameId)}` : ""}`,
 		layerId,
 		frame,
 		x: at.x,

@@ -1,6 +1,7 @@
 import { App, Component, Keymap, MarkdownPostProcessorContext, MarkdownRenderChild, TFile, debounce } from "obsidian";
 import { Doc } from "../engine/document";
 import { exportBounds } from "../engine/export";
+import { findTarget, targetName } from "../engine/find-target";
 import { multiply } from "../engine/geometry";
 import { imagePathsIn } from "../engine/images";
 import { drawNode } from "../engine/render";
@@ -14,25 +15,11 @@ import { ZoomModal } from "./zoom-modal";
 import { ZoomSurface, barButton } from "./zoom-surface";
 import { Platform } from "obsidian";
 
-/** Finds what "#Frame name" means in a design: a top-level layer by name, then any layer by name or id. */
-export function findFrame(doc: Doc, subpath: string): string | null {
-	const name = decodeURIComponent(subpath.replace(/^#/, "")).trim().toLowerCase();
-	if (!name) return null;
-	for (const page of doc.pages) {
-		for (const id of doc.must(page).children) if (doc.must(id).name.trim().toLowerCase() === name) return id;
-	}
-	// Copies of a library's components aren't on any page to show.
-	const shown = (id: string) => !doc.pageOf(id)?.libraryOf;
-	for (const n of doc.nodes.values()) if (n.type !== "page" && n.name.trim().toLowerCase() === name && shown(n.id)) return n.id;
-	const id = subpath.replace(/^#/, "");
-	return doc.nodes.has(id) && shown(id) ? id : null;
-}
-
 const measurer = new CanvasTextMeasurer();
 /** The least height a zoomed embed takes, in CSS pixels. */
 const ZOOMED_HEIGHT = 224;
 
-/** A live picture of a design, or of one frame in it, inside a note. */
+/** A live picture of a design, or of one page or frame in it, inside a note. */
 export class DesignEmbed extends Component {
 	private readonly images: VaultImages;
 	private readonly canvas: HTMLCanvasElement;
@@ -60,7 +47,7 @@ export class DesignEmbed extends Component {
 	) {
 		super();
 		el.addClass("dc-embed");
-		el.setAttr("aria-label", `${file.basename}${subpath ? ` › ${decodeURIComponent(subpath.slice(1))}` : ""}`);
+		el.setAttr("aria-label", `${file.basename}${subpath ? ` › ${decodeURIComponent(subpath.slice(1)).replace(/\/$/, "")}` : ""}`);
 		this.canvas = el.createEl("canvas", { cls: "dc-embed-canvas" });
 		this.message = el.createDiv({ cls: "dc-embed-message" });
 		this.images = new VaultImages(app, () => this.redraw());
@@ -109,24 +96,23 @@ export class DesignEmbed extends Component {
 			return;
 		}
 		const doc = this.doc;
-		if (this.subpath) {
-			const id = findFrame(doc, this.subpath);
-			if (!id) {
-				this.show(`No frame named "${decodeURIComponent(this.subpath.slice(1))}" in ${this.file.basename}.`);
-				return;
-			}
+		const target = this.subpath ? findTarget(doc, this.subpath) : { page: doc.pages[0] };
+		if (!target) {
+			this.show(`No page or frame named "${decodeURIComponent(this.subpath.slice(1))}" in ${this.file.basename}.`);
+			return;
+		}
+		if ("layer" in target) {
+			const id = target.layer;
 			this.ids = [id];
 			const page = doc.pageOf(id);
 			if (page && topFrameOf(doc, id) === id && connections(doc, page.id).length) {
 				await this.startPrototype(doc, id);
 				return;
 			}
-		} else {
-			this.ids = doc.must(doc.pages[0]).children.filter((id) => doc.must(id).visible);
-		}
+		} else this.ids = doc.must(target.page).children.filter((id) => doc.must(id).visible);
 		this.stopPrototype();
 		if (!this.ids.length) {
-			this.show(`${this.file.basename} is empty.`);
+			this.show(this.subpath ? `The page "${decodeURIComponent(this.subpath.slice(1)).replace(/\/$/, "")}" in ${this.file.basename} is empty.` : `${this.file.basename} is empty.`);
 			return;
 		}
 		await Promise.all(imagePathsIn(this.ids.flatMap((id) => [doc.must(id), ...doc.descendants(id)])).map((p) => this.images.load(p)));
@@ -153,14 +139,21 @@ export class DesignEmbed extends Component {
 		const open = (target: string) => openPrototypeLink(this.app, target, this.sourcePath);
 		const player = new Player(doc, doc.get(start) ? start : id, proto, this.images, { openLink: open, onChange: () => tools.update(), maxScale: 1 });
 		this.player = player;
-		const bar = proto.createDiv({ cls: "dc-embed-tools" });
-		const button = (icon: string, label: string, run: () => void) => barButton(bar, icon, label, run);
-		const back = button("undo-2", "Back", () => void player.back());
-		button("rotate-ccw", "Restart", () => player.restart(id));
-		button("maximize-2", "Play full screen", () => new PlayModal(this.app, doc, player.current, this.images, open).open());
-		button("pen-tool", "Open design", () => void this.app.workspace.openLinkText(`${this.file.path}#${doc.must(player.current).name}`, this.sourcePath, "tab"));
-		const tools = { update: () => back.toggleClass("is-disabled", !player.flow.canGoBack) };
-		tools.update();
+		let back: HTMLElement | null = null;
+		const tools = { update: () => back?.toggleClass("is-disabled", !player.flow.canGoBack) };
+		// Made when first wanted, so a note that is only rendered (to export or publish) has no buttons in it.
+		const offer = () => {
+			if (back) return;
+			const bar = proto.createDiv({ cls: "dc-embed-tools" });
+			const button = (icon: string, label: string, run: () => void) => barButton(bar, icon, label, run);
+			back = button("undo-2", "Back", () => void player.back());
+			button("rotate-ccw", "Restart", () => player.restart(id));
+			button("maximize-2", "Play full screen", () => new PlayModal(this.app, doc, player.current, this.images, open).open());
+			button("pen-tool", "Open design", () => void this.app.workspace.openLinkText(`${this.file.path}#${targetName(doc, player.current)}`, this.sourcePath, "tab"));
+			tools.update();
+		};
+		for (const ev of ["pointerenter", "pointermove", "focusin"] as const) proto.addEventListener(ev, offer);
+		if (Platform.isMobile) offer();
 		this.sizePrototype();
 		await player.load();
 	}
@@ -281,7 +274,7 @@ interface EmbedRegistry {
 }
 
 /**
- * Shows "![[file.design]]" and "![[file.design#Frame]]" as live pictures in
+ * Shows "![[file.design]]" and "![[file.design#Page or frame]]" as live pictures in
  * notes. Uses the app's embed registry where it exists (reading view, live
  * preview and canvases), otherwise reading view only.
  */

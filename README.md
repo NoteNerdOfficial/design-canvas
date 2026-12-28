@@ -213,7 +213,19 @@ Commit however you like: from here, from the terminal, or with a Git plugin that
 
 ### Embed designs in notes
 
-Put `![[Showcase.design#Agent scene]]` in a note and the frame shows there, effects and all. Change the design and the note follows. When the frame is part of a prototype, it plays right in the note: its buttons move between frames, and a small bar goes back, restarts, plays full screen or opens the design.
+Put an embed in a note and the design shows there, effects and all. Change the design and the note follows.
+
+| To show | Write |
+| --- | --- |
+| A design's first page | `![[Showcase.design]]` |
+| Another page | `![[Showcase.design#Checkout/]]` |
+| One frame, sheet or other layer | `![[Showcase.design#Home]]` |
+| A frame on a certain page | `![[Showcase.design#Checkout/Home]]` |
+| Any of these at a set width, in pixels | `![[Showcase.design#Home\|400]]` |
+
+Names are the ones in the Layers panel, and capitals don't matter. A slash after a name means a page, so `#Checkout/` is the page and `#Checkout` is a frame of that name if there is one. When frames on different pages share a name, put the page in front, or you get the one on the first page. Without the `!` you get a link that opens the design there.
+
+When the frame is part of a prototype, it plays right in the note: its buttons move between frames, and a small bar goes back, restarts, plays full screen or opens the design.
 
 A design much larger than the note, such as a user flow, gets zoom buttons when you point at it. Hold Ctrl or Cmd and scroll, or pinch, to zoom; drag to pan once zoomed; or open it full screen, where scrolling zooms by itself and `+`, `-` and `0` work too. It is drawn afresh at every zoom, so small text stays sharp.
 
@@ -274,7 +286,7 @@ With Terminus, choose who builds it: a new agent on the model you pick, which as
 
 - Link layers to notes, keep templates, and turn a note into a design
 - A read-only viewer on mobile
-- With [Vault Publisher](https://community.obsidian.md/plugins/vault-publisher), notes that embed a frame publish with the picture in place
+- With [Vault Publisher](https://community.obsidian.md/plugins/vault-publisher), notes that embed a design, page or frame publish with the picture in place. Prototypes publish as a picture of their first screen
 
 ## Working with agents
 

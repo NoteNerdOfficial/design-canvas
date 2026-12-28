@@ -1,3 +1,4 @@
+import { targetName } from "../engine/find-target";
 import { readFlow } from "../engine/flow";
 import { annotationText, screenFacts } from "../engine/flow-text";
 import { flowFrames } from "../engine/prototype";
@@ -66,7 +67,7 @@ textFrom (text layers): the words come from a note and follow it when it changes
 interactions (prototypes): what the layer does when the design plays, a list such as [{"trigger":"click","action":"navigate","target":"<frame id, $ref or top-level frame name>","transition":{"type":"smart","easing":"gentle","duration":400}}]; null to remove. "interaction" with one object sets the one for its trigger and keeps the others. Triggers: click, hover, press, enter, leave, delay (with "delay" ms), key (with "key", e.g. "ArrowRight"). Actions: navigate, back, overlay, swap, close, scroll (target: a layer to scroll to), open (target: a note or https address). Transitions: instant, dissolve, smart, move-in, move-out, push, slide-in, slide-out, with direction left|right|up|down. Overlays take "overlay":{"position":"center|top|bottom|left|right|top-left|...","background":"#00000040","closeOnOutside":true}. Frames take protoScroll (none, vertical, horizontal, both); their children take scrollFixed: true to stay put while it scrolls. Pages take flows [{"frame":"Home","name":"Checkout"}] and protoBackground. Read the "prototypes" guide topic before building one.
 constraints for children of normal frames: {"h":"left"|"right"|"left-right"|"center"|"scale","v":"top"|"bottom"|"top-bottom"|"center"|"scale"}.
 
-Notes can show a design or one top-level frame with an embed such as ![[Designs/App.design#Sign in]] (the frame's name after #), and the picture updates as the design changes.
+Notes can show a design's first page, another page or one frame with an embed: ![[Designs/App.design#Sign in]] is the frame Sign in, ![[Designs/App.design#Onboarding/]] the page Onboarding, and ![[Designs/App.design#Onboarding/Sign in]] the frame on that page, and the picture updates as the design changes.
 
 Tips: build screens as frames with auto layout so spacing stays consistent (edit's hints name frames left laid out by hand: act on them); give layers clear names; colours are #rrggbb.`;
 
@@ -339,7 +340,7 @@ export function createTools(host: ToolHost): ToolDef[] {
 				const template = want ? templates.find((t) => t.basename.toLowerCase() === want.toLowerCase()) : templates[0];
 				if (want && !template) throw new Error(`No decision template "${want}". Templates: ${templates.map((t) => t.basename).join(", ") || "none (the built-in one is used)"}`);
 				const considered = Array.isArray(args.considered) ? (args.considered as unknown[]).map(String) : undefined;
-				const file = await makeDecision(host.app, view.file, frame ? ed.doc.must(frame).name : null, template ?? null, { decided, why: str(args, "why"), considered });
+				const file = await makeDecision(host.app, view.file, frame ? ed.doc.must(frame).name : null, template ?? null, { decided, why: str(args, "why"), considered }, frame ? targetName(ed.doc, frame) : null);
 				act(ctx, view, { doing: "Noting the decision for", target: frame ? quote(ed.doc.must(frame).name) : quote(view.file.basename), ids: frame ? [frame] : [] });
 				return text({ path: file.path, about: frame ? ed.doc.must(frame).name : "the whole design" });
 			},
