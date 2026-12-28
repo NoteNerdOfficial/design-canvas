@@ -97,7 +97,7 @@ The switch at the top of the canvas changes what the panels, toolbar and right-c
 - **Pluses**: select a step or a screen and click a plus to add what comes next, already connected. Drag a plus to another layer to connect the two, or to an empty spot to choose what goes there. Connectors follow what they join, and double-clicking one gives it a label
 - **Annotations**: numbered notes, questions, markers, spacing, gestures and statuses. Drop one on a layer and it sits beside the screen with a line to that layer
 - **Sheets**: a page under a screen with its status, ticket, state, breakpoint and sections you can rename, add and remove. In Dev, a developer can change a sheet's status
-- **Notes in your vault**: save annotations and sheets as notes, and changes go both ways. Select a sheet and click the note button beside it to save it, or to open its note once it has one Drag a note onto the canvas in Flow to make a card of it
+- **Notes in your vault**: save annotations and sheets as notes, and changes go both ways. Select a sheet and click the note button beside it to save it, or to open its note once it has one. Drag a note onto the canvas in Flow to make a card of it
 - **My kit**: save any selection to use again in every design
 - **Connect to the rest**: turn connectors into prototype links, or links into connectors, and import or export `.canvas` files
 - **A short right-click menu**: the flow actions and the basics, with everything else under **More options…**
