@@ -3646,6 +3646,21 @@ export class PropertiesPanel {
 		);
 		this.add({ el: styleDd.el, update: () => styleDd.set(get((s) => s.style ?? "solid")) }).update();
 
+		const wobble = numberField(this.captioned(more, "Wobble"), ed, {
+			label: "icon:pen-line",
+			tooltip: "How far the line wanders, as if drawn by hand",
+			min: 0,
+			max: 10,
+			step: 0.5,
+			get: () => get((s) => s.wobble ?? 0),
+			set: (v) =>
+				set((s) => {
+					if (v > 0) s.wobble = v;
+					else if (s.wobble !== undefined) s.wobble = 0;
+				}, "stroke-wobble"),
+		});
+		this.add(wobble);
+
 		if (style === "dashed") {
 			const len = (k: 0 | 1, caption: string, letter: string, tip: string) =>
 				this.add(

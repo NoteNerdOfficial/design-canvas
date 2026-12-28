@@ -773,6 +773,10 @@ function strokeOptions(s: Partial<Stroke>, at: string): Partial<Stroke> {
 	pick("join", ["miter", "round", "bevel"]);
 	pick("cap", ["butt", "round", "square"]);
 	pick("style", ["solid", "dashed", "custom"]);
+	if (s.wobble !== undefined) {
+		if (typeof s.wobble !== "number" || !(s.wobble >= 0)) throw new OpError(`${at}.wobble: expected how far the line wanders in px, such as 1.5`);
+		out.wobble = Math.min(10, s.wobble);
+	}
 	if (s.dash !== undefined) {
 		if (!Array.isArray(s.dash) || s.dash.some((v) => typeof v !== "number" || !(v >= 0))) throw new OpError(`${at}.dash: expected a list of lengths, such as [4, 2]`);
 		out.dash = s.dash.slice(0, 16);

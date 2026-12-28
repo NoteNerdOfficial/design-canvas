@@ -82,7 +82,8 @@ export function peekPicture(peek: HTMLElement, from: PeekSource, name: string, d
 	const w = Math.max(120, Math.round(b.width * scale) + 24);
 	const h = Math.max(60, Math.round(b.height * scale) + 24);
 	const canvas = peek.createEl("canvas", { cls: "dc-asset-peek-canvas" });
-	canvas.setCssStyles({ width: `${w}px`, height: `${h}px` });
+	// As wide as the words under it need, with the picture in the middle.
+	canvas.setCssStyles({ minWidth: `${w}px`, height: `${h}px` });
 	const dpr = window.devicePixelRatio || 1;
 	canvas.width = Math.round(w * dpr);
 	canvas.height = Math.round(h * dpr);

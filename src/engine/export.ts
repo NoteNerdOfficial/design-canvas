@@ -1,3 +1,4 @@
+import { wobblyOutline } from "./wobble";
 import { newCanvas } from "./canvas-el";
 import { iconSvgBody } from "./icons";
 import { PdfPage, buildPdf, deflate, splitRgba } from "./pdf";
@@ -262,6 +263,8 @@ export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, image
 			const drawn = strokePartsSvg(parts, s.width, (kind) => paintAttr(s.color, whole ? 1 : s.opacity, kind)).join("");
 			return whole ? `<g opacity="${num(s.opacity)}">${drawn}</g>` : drawn;
 		}
+		const hand = wobblyOutline(n, s);
+		if (hand) return `<path d="${hand}" fill="none" ${paintAttr(s.color, s.opacity, "stroke")} stroke-width="${num(s.width)}" stroke-linejoin="round" stroke-linecap="${dash ? cap : "round"}"${dash ? ` stroke-dasharray="${dash.map(num).join(" ")}"` : ""}/>`;
 		const attrs = [
 			'fill="none"',
 			paintAttr(s.color, s.opacity, "stroke"),

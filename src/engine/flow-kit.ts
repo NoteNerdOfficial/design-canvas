@@ -4,7 +4,7 @@ import type { Editor } from "./editor";
 import { breakpointFor } from "./devices";
 import { isFlowShape, joinsOf, labelOf, makeConnector, partOf, pieceOf } from "./flow";
 import type { Point, Rect } from "./geometry";
-import { type KitToken, type Part, HUG, box, ensureKit, kitCollection, layersOf, pad, plainColor, row, words } from "./kit-parts";
+import { type KitToken, type Part, HUG, box, ensureBlocks, ensureKit, kitCollection, layersOf, pad, plainColor, renewBlocks, row, tokensFor, words } from "./kit-parts";
 import { GESTURES, MARKERS, PIECES, TONES, isScreenPiece, kit, pieceDef, staysOnPage, type PieceDef } from "./kit-pieces";
 import { dropTarget, hasLayout } from "./layout";
 import type { DNode, JoinSide, KitKind, KitTone } from "./types";
@@ -25,11 +25,21 @@ export function setLook(ed: Editor, name: string): void {
 	});
 }
 
+/** Gives the page's wireframe blocks a style, those from before there were styles too. */
+export function setBlockStyle(ed: Editor, name: string): void {
+	ed.transact("Change the style of blocks", (tx) => {
+		renewBlocks(tx, ed.doc.descendants(ed.pageId).map((n) => n.id));
+		const c = ensureBlocks(tx);
+		const mode = c.modes.find((m) => m.name === name);
+		if (mode) tx.update(ed.pageId, { modes: { ...ed.page.modes, [c.id]: mode.id } });
+	});
+}
+
 // -------------------------------------------------------------- placing
 
 /** Adds built layers to the design; text is fitted once it is in place. */
 export function insertParts(ed: Editor, tx: Transaction, part: Part, parentId: string, index?: number): DNode {
-	const nodes = layersOf(part, ensureKit(tx));
+	const nodes = layersOf(part, tokensFor(tx, part));
 	const [root, ...rest] = nodes;
 	for (const n of nodes) n.children = [];
 	tx.insert(root, parentId, index);

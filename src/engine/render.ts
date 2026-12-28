@@ -1,3 +1,4 @@
+import { wobblyOutline } from "./wobble";
 import { newCanvas } from "./canvas-el";
 import { IconShape, iconFit, iconOf, iconStrokeWidth } from "./icons";
 import { Doc } from "./document";
@@ -532,6 +533,18 @@ function strokeShape(ctx: CanvasRenderingContext2D, doc: Doc, n: DNode): void {
 		const parts = openStroke(n, s);
 		if (parts) {
 			strokeOpen(ctx, s, parts);
+			continue;
+		}
+		const hand = wobblyOutline(n, s);
+		if (hand) {
+			ctx.save();
+			ctx.lineJoin = "round";
+			ctx.lineCap = strokeDash(s) ? strokeCap(n, s) : "round";
+			ctx.setLineDash(strokeDash(s) ?? []);
+			ctx.strokeStyle = rgba(s.color, s.opacity);
+			ctx.lineWidth = s.width;
+			ctx.stroke(new Path2D(hand));
+			ctx.restore();
 			continue;
 		}
 		if (!outline(ctx, doc, n)) return;

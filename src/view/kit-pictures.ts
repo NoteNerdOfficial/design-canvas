@@ -1,7 +1,7 @@
 import { emptyFile } from "../engine/document";
 import { Editor } from "../engine/editor";
 import { drawThumbnail } from "../engine/export";
-import { dropPiece, setLook } from "../engine/flow-kit";
+import { dropPiece, setBlockStyle, setLook } from "../engine/flow-kit";
 import { addTemplate } from "../engine/flow-templates";
 import type { Point } from "../engine/geometry";
 import type { ImageSource } from "../engine/images";
@@ -28,7 +28,7 @@ export function placeFromKit(ed: Editor, mine: MyKit, what: string, at: Point, a
 /** How wide parts are drawn for a small picture. */
 const SMALL = 170;
 
-/** Pictures of the kit's pieces, each built once per look. */
+/** Pictures of the kit's pieces, each built once per look and block style. */
 export class KitPictures {
 	private readonly made = new Map<string, Editor>();
 
@@ -44,13 +44,15 @@ export class KitPictures {
 	}
 
 	/** A piece drawn by itself; for a small picture, parts that fill a screen are drawn narrower so they can be made out. */
-	of(what: string, look: string, small = false): PeekSource {
-		const key = `${look}|${small}|${what}`;
+	of(what: string, skin: string, small = false): PeekSource {
+		const key = `${skin}|${small}|${what}`;
 		let ed = this.made.get(key);
 		if (!ed) {
 			ed = new Editor(emptyFile(), this.measurer);
 			placeFromKit(ed, this.mine, what, { x: 0, y: 0 });
+			const [look, style] = skin.split("|");
 			setLook(ed, look);
+			setBlockStyle(ed, style);
 			const root = ed.doc.get(ed.page.children[0]);
 			if (small && ed.page.children.length === 1 && root && pieceDef(what.replace("piece:", ""))?.set === "parts" && root.width > SMALL && !root.kitPart) ed.updateNodes([root.id], (n) => (n.width = SMALL));
 			this.made.set(key, ed);
@@ -58,12 +60,12 @@ export class KitPictures {
 		return { doc: ed.doc, ids: [...ed.page.children], measurer: this.measurer, images: this.images };
 	}
 
-	draw(c: HTMLCanvasElement, what: string, look: string, pad = 10, small = false): void {
+	draw(c: HTMLCanvasElement, what: string, skin: string, pad = 10, small = false): void {
 		if (!c.clientWidth) return;
 		const dpr = window.devicePixelRatio || 1;
 		c.width = Math.round(c.clientWidth * dpr);
 		c.height = Math.round(c.clientHeight * dpr);
-		const from = this.of(what, look, small);
+		const from = this.of(what, skin, small);
 		drawThumbnail(c, from.doc, from.ids, this.measurer, this.images, pad * dpr);
 	}
 }

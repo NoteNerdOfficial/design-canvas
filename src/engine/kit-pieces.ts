@@ -1,6 +1,7 @@
 import { STATUSES, statusLook } from "./flow";
 import { type KitToken, type Look, type Part, FILL_HUG, HUG, box, label, pad, paint, picture, row, shape, stack, tile, words } from "./kit-parts";
-import type { AutoLayout, DNode, KitKind, KitPiece, KitTone, TextStyle } from "./types";
+import { pathBox } from "./shapes";
+import type { AutoLayout, DNode, KitKind, KitPiece, KitTone, PathPoint, TextStyle } from "./types";
 
 /** Everything in the flow kit: flow shapes, wireframe screens and parts, and annotations. */
 
@@ -104,7 +105,7 @@ const wireText = (text: string, style: Partial<TextStyle> = {}, props: Partial<D
  * Blocks: early ideas in chunky shapes, with no words to read. Text is one
  * block per word, a picture is a small scene, and people have faces.
  */
-const RIM: Look = { fill: "block-ground", stroke: "block-rim", weight: 10 };
+const RIM: Look = { fill: "block-ground", stroke: "block-edge", weight: 10 };
 const FIXED = { h: "fixed", v: "fixed" } as const;
 const WIDE = { h: "fill", v: "fixed" } as const;
 const word = (width: number, height: number, color: KitToken): Part => shape("rect", { name: "Word", width, height }, { fill: color, corners: "radius-word" });
@@ -128,9 +129,9 @@ const person = (size: number, color: KitToken): Part => box({ name: "Person", wi
 
 type Scene = "day" | "dusk" | "night";
 const SCENES: Record<Scene, { sky: KitToken; sun: KitToken; back: KitToken; front: KitToken; at: number; size: number }> = {
-	day: { sky: "block-rim", sun: "block-sun", back: "block-fresh", front: "block-main", at: 0.68, size: 0.24 },
-	dusk: { sky: "block-warm", sun: "block-sun", back: "block-main", front: "block-ink", at: 0.4, size: 0.42 },
-	night: { sky: "block-ink", sun: "block-ground", back: "block-main", front: "block-fresh", at: 0.2, size: 0.18 },
+	day: { sky: "block-rim", sun: "block-sun", back: "block-fresh", front: "block-hill", at: 0.68, size: 0.24 },
+	dusk: { sky: "block-warm", sun: "block-sun", back: "block-hill", front: "block-ink", at: 0.4, size: 0.42 },
+	night: { sky: "block-ink", sun: "block-ground", back: "block-hill", front: "block-fresh", at: 0.2, size: 0.18 },
 };
 
 /** Where a picture goes: a sun over two hills, which spread as it gets wider. */
@@ -157,7 +158,7 @@ const keyboard = (name: string, look: Look, rows: Part[][], gap: number, sides: 
 	box({ name, kitPart: "dock-bottom", absolute: true, width: 390, height: 280, layout: stack({ gap: gap + 4, padding: { top: 12, right: 6, bottom: 34, left: 6 } }), sizing: { h: "fixed", v: "hug" } }, look, rows.map((keys, i) => box({ name: `Row ${i + 1}`, layout: row({ gap, padding: pad(0, sides[i] ?? 0) }), sizing: FILL_HUG }, {}, keys)));
 const LETTERS = ["QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"];
 const key = (name: string, inside: Part | null, fill: KitToken, height: number, cornerRadius: number, width = 0): Part => box({ name, width: width || 32, height, cornerRadius, layout: row({ justify: "center" }), sizing: width ? FIXED : WIDE }, { fill }, inside ? [inside] : []);
-const typed = (text: string, color: KitToken, size: number, fontWeight = 400) => words(text, color, { fontSize: size, fontWeight, lineHeight: Math.round(size * 1.3) }, { name: "Key", sizing: HUG, textResize: "width" });
+const typed = (text: string, color: KitToken, size: number) => words(text, color, { fontSize: size, lineHeight: Math.round(size * 1.3) }, { name: "Key", sizing: HUG, textResize: "width" });
 
 /** A keyboard with its letters or numbers on it. */
 function plainKeyboard(kind: "letters" | "numbers"): Part {
@@ -168,12 +169,44 @@ function plainKeyboard(kind: "letters" | "numbers"): Part {
 	return keyboard("Keyboard", { fill: "wire-fill" }, [a, b, [sign("Shift", "arrow-big-up", 44), ...c, sign("Delete", "delete", 44)], [key("Numbers", typed("123", "wire-ink", 14), "wire-line", 44, 6, 88), k("space"), key("Return", typed("return", "wire-ground", 14), "wire-strong", 44, 6, 88)]], 6, [0, 18]);
 }
 
+/** The numbers as pen strokes, in points on a 10 by 14 grid; one with a third value is a corner. */
+const DIGITS: number[][][] = [
+	[[5, 0], [1, 7], [5, 14], [9, 7], [5, 0]],
+	[[2, 3, 1], [6, 0, 1], [6, 14, 1]],
+	[[1, 3.6], [4.8, 0], [8.8, 3.8], [6.2, 8.2], [1, 14, 1], [9.2, 14, 1]],
+	[[1.4, 1.8], [5, 0], [8.4, 3.4], [4.4, 6.6, 1], [9, 10.2], [5, 14], [1, 12]],
+	[[7, 14, 1], [7, 0, 1], [1, 9.6, 1], [10, 9.6, 1]],
+	[[8.6, 0, 1], [2.2, 0, 1], [1.6, 6.4, 1], [5.4, 5.2], [9.2, 9.4], [5.2, 14], [1, 12.2]],
+	[[7.6, 0], [2.6, 4.6], [1, 9.8], [5, 14], [9, 9.8], [5.2, 6], [1.2, 9.2]],
+	[[1, 0, 1], [9, 0, 1], [4, 14, 1]],
+	[[5, 6.6], [1.8, 3.2], [5, 0], [8.2, 3.2], [5, 6.6], [0.9, 10.4], [5, 14], [9.1, 10.4], [5, 6.6]],
+	[[8.8, 4.4], [5, 0], [1, 4.2], [4.8, 8], [8.8, 4.4], [8.4, 9.6], [6.4, 14]],
+];
+
+/** A number drawn with a thick round pen, so it needs no font. */
+function digit(d: number): Part {
+	const at = DIGITS[d].map(([x, y, corner]) => ({ x: x * 1.35, y: y * 1.35, corner: !!corner }));
+	const last = at.length - 1;
+	const loop = at[0].x === at[last].x && at[0].y === at[last].y;
+	const points = at.map(({ x, y, corner }, i): PathPoint => {
+		const before = at[i - 1] ?? (loop ? at[last - 1] : at[i]);
+		const after = at[i + 1] ?? (loop ? at[1] : at[i]);
+		if (corner) return { x, y };
+		const [dx, dy] = [(after.x - before.x) / 5, (after.y - before.y) / 5];
+		return { x, y, in: { x: -dx, y: -dy }, out: { x: dx, y: dy } };
+	});
+	const b = pathBox(points, false);
+	const p = shape("path", { name: `Number ${d}`, closed: false, points: points.map((q) => ({ ...q, x: q.x - b.x, y: q.y - b.y })), width: b.width, height: b.height }, { stroke: "block-ink", weight: 3.5 });
+	Object.assign(p.props.strokes?.[0] ?? {}, { align: "center", cap: "round", join: "round" });
+	return p;
+}
+
 /** A keyboard in blocks: bare keys and a cheerful space bar, or big numbers. */
 function blockKeyboard(kind: "letters" | "numbers"): Part {
 	const panel: Look = { fill: "block-rim" };
 	const sign = (name: string, icon: string, fill: KitToken, height: number, width = 0) => key(name, picture(icon, fill === "block-main" ? "block-ground" : "block-ink", 22), fill, height, 12, width);
 	if (kind === "numbers") {
-		const n = (t: string) => key(t, typed(t, "block-ink", 24, 800), "block-ground", 50, 16);
+		const n = (t: string) => key(t, digit(Number(t)), "block-ground", 50, 16);
 		return keyboard("Number keyboard", panel, [["1", "2", "3"].map(n), ["4", "5", "6"].map(n), ["7", "8", "9"].map(n), [sign("Delete", "delete", "block-warm", 50), n("0"), sign("Done", "check", "block-main", 50)]], 8, [10, 10, 10, 10]);
 	}
 	const [a, b, c] = LETTERS.map((r) => [...r].map((t) => key(t, null, "block-ground", 42, 10)));
@@ -183,7 +216,7 @@ function blockKeyboard(kind: "letters" | "numbers"): Part {
 
 const statusBar = (): Part => box({ name: "Status bar", kitPart: "dock-top", absolute: true, width: 390, height: 50, layout: row({ justify: "space-between", padding: { top: 14, right: 26, bottom: 6, left: 34 } }), sizing: { h: "fixed", v: "fixed" } }, {}, [words("9:41", "wire-ink", { fontSize: 16, fontWeight: 600, lineHeight: 20 }, { name: "Time", sizing: HUG, textResize: "width" }), box({ name: "Signal and battery", layout: row({ gap: 6 }), sizing: HUG }, {}, [picture("signal", "wire-ink", 17), picture("wifi", "wire-ink", 17), picture("battery-full", "wire-ink", 24)])]);
 const homeBar = (): Part => box({ name: "Home bar", kitPart: "dock-bottom", absolute: true, width: 390, height: 24, layout: row({ justify: "center" }), sizing: { h: "fixed", v: "fixed" } }, {}, [bar(136, 5, "wire-ink", { name: "Indicator" })]);
-const phone = (name: string, bars: Part[] = []): Part => box({ name, width: 390, height: 844, cornerRadius: 32, clipsContent: true, layout: stack({ gap: 16, padding: { top: 56, right: 20, bottom: 24, left: 20 } }) }, { fill: "wire-ground", stroke: "wire-line" }, bars);
+const phone = (name: string, bars: Part[] = []): Part => box({ name, width: 390, height: 844, cornerRadius: 32, clipsContent: true, layout: stack({ gap: 16, padding: { top: 56, right: 20, bottom: 24, left: 20 } }) }, { fill: "wire-ground", stroke: "wire-line", weight: 2 }, bars);
 const browser = (name: string, look: Look): Part =>
 	box({ name, width: 1280, height: 800, cornerRadius: 12, clipsContent: true, layout: stack({ gap: 0 }) }, look, [
 		box({ name: "Browser bar", height: 44, width: 1280, layout: row({ gap: 8, padding: pad(10, 16) }), sizing: { h: "fill", v: "fixed" } }, { fill: "wire-fill" }, [...[0, 1, 2].map(() => shape("ellipse", { name: "Dot", width: 10, height: 10 }, { fill: "wire-line" })), bar(400, 24, "wire-ground", { name: "Address", cornerRadius: 12, sizing: { h: "fill", v: "fixed" } })]),
@@ -279,7 +312,7 @@ export const PIECES: PieceDef[] = [
 	{ id: "simple-progress", name: "Progress", ...BLOCK, about: "How far along something is", also: "goal level bar steps", build: () => block("Progress", stack({ gap: 12 }), [sentence("Title", 13, "block-ink", [[70, 42]]), box({ name: "Track", width: 334, height: 28, layout: row({ gap: 0 }), sizing: WIDE }, { fill: "block-rim", corners: "radius-word" }, [box({ name: "Done", width: 208, height: 28, layout: row({ justify: "end", padding: pad(4) }), sizing: FIXED }, { fill: "block-main", corners: "radius-word" }, [picture("star", "block-sun", 18)])])]) },
 	{ id: "simple-chart", name: "Chart", ...BLOCK, about: "Numbers as bars, with a happy winner", also: "graph data dashboard bars", build: () => box({ name: "Chart", width: 334, height: 230, layout: row({ align: "end", justify: "space-between", padding: { top: 22, right: 22, bottom: 0, left: 22 } }), sizing: WIDE }, { fill: "block-soft", corners: "radius-block" }, ([[84, "block-rim"], [128, "block-fresh"], [186, "block-sun"], [104, "block-warm"], [148, "block-main"]] as [number, KitToken][]).map(([h, c]) => box({ name: "Bar", width: 46, height: h, cornerRadii: [16, 16, 0, 0], sizing: FIXED }, { fill: c }, h === 186 ? smile(46, 6) : []))) },
 	{ id: "simple-tabs", name: "Tab bar", ...BLOCK, about: "Floats at the bottom of a phone", also: "navigation bottom dock menu", build: () => box({ name: "Tab bar", kitPart: "dock-bottom", absolute: true, width: 390, height: 98, layout: row({ padding: { top: 6, right: 28, bottom: 28, left: 28 } }), sizing: FIXED }, {}, [box({ name: "Dock", height: 64, layout: row({ justify: "space-between", padding: pad(8, 10) }), sizing: WIDE }, { fill: "block-ink", corners: "radius-word" }, ["house", "compass", "heart", "smile"].map((icon, i) => box({ name: i ? "Tab" : "Current tab", width: i ? 48 : 76, height: 48, layout: row({ justify: "center" }), sizing: FIXED }, i ? {} : { fill: "block-sun", corners: "radius-word" }, [picture(icon, i ? "block-word" : "block-ink", 24)])))]) },
-	{ id: "simple-sheet", name: "Sheet", ...BLOCK, about: "Slides over the bottom of a screen", also: "drawer modal panel bottom", build: () => box({ name: "Bottom sheet", kitPart: "dock-bottom", absolute: true, width: 390, height: 360, cornerRadii: [36, 36, 44, 44], layout: stack({ gap: 22, padding: { top: 22, right: 32, bottom: 36, left: 32 }, align: "center" }), sizing: { h: "fixed", v: "hug" } }, { fill: "block-soft", stroke: "block-rim", weight: 10 }, [word(56, 7, "block-rim"), settingRow(true, [82, 36], [44, 60, 30]), settingRow(false, [58, 70], [66, 38]), pill(326, 58, [64, 38], { sizing: WIDE })]) },
+	{ id: "simple-sheet", name: "Sheet", ...BLOCK, about: "Slides over the bottom of a screen", also: "drawer modal panel bottom", build: () => box({ name: "Bottom sheet", kitPart: "dock-bottom", absolute: true, width: 390, height: 360, cornerRadii: [36, 36, 44, 44], layout: stack({ gap: 22, padding: { top: 22, right: 32, bottom: 36, left: 32 }, align: "center" }), sizing: { h: "fixed", v: "hug" } }, { fill: "block-soft", stroke: "block-edge", weight: 10 }, [word(56, 7, "block-rim"), settingRow(true, [82, 36], [44, 60, 30]), settingRow(false, [58, 70], [66, 38]), pill(326, 58, [64, 38], { sizing: WIDE })]) },
 	{ id: "simple-keyboard", name: "Letters", ...BLOCK, about: "A keyboard for typing words, at the bottom of a phone", also: "keyboard keys type input", build: () => blockKeyboard("letters") },
 	{ id: "simple-numbers", name: "Numbers", ...BLOCK, about: "A number pad for codes and amounts, at the bottom of a phone", also: "keyboard keypad digits pin input", build: () => blockKeyboard("numbers") },
 	{ id: "simple-header", name: "Header", ...BLOCK, about: "The top of a web page: logo, links and a button", also: "page navigation website top", build: () => block("Header", row({ gap: 28 }), [person(48, "block-warm"), box({ name: "Links", layout: row({ gap: 28 }), sizing: FILL_HUG }, {}, [62, 84, 54].map((w) => word(w, 12, "block-ink"))), pill(132, 48, [44])], 1160) },

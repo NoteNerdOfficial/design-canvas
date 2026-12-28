@@ -3,10 +3,10 @@ import { emptyFile } from "../src/engine/document";
 import { Editor } from "../src/engine/editor";
 import { bestSides, elbow, joinsOf, labelOf, partOf, readFlow } from "../src/engine/flow";
 import { flowPluses } from "../src/engine/flow-edit";
-import { addNext, addPart, connectLayers, dropPiece, putPiece, screenBars, setAnswered, setGesture, setLook, setMarker, setPart, setScreenSize, setShape, setStatusBar, setTone } from "../src/engine/flow-kit";
+import { addNext, addPart, connectLayers, dropPiece, putPiece, screenBars, setAnswered, setBlockStyle, setGesture, setLook, setMarker, setPart, setScreenSize, setShape, setStatusBar, setTone } from "../src/engine/flow-kit";
 import { SECTIONS, addSection, addSheets, isPlainSheet, moveSection, readiness, renewSheets, sheetFor, sheetSections } from "../src/engine/flow-sheets";
 import { FLOW_TEMPLATES, addTemplate } from "../src/engine/flow-templates";
-import { KIT_TOKENS, kitCollection } from "../src/engine/kit-parts";
+import { KIT_TOKENS, blockCollection, blockStyleOf, kitCollection } from "../src/engine/kit-parts";
 import { PIECES } from "../src/engine/kit-pieces";
 import { flowFrames, prototypeIssues } from "../src/engine/prototype";
 import { applyAgentOps } from "../src/engine/agent";
@@ -464,6 +464,48 @@ describe("screens", () => {
 		expect(ed.doc.visualBounds(card.id).width).toBe(card.width);
 		// The sun stays round.
 		expect(sun.width).toBe(sun.height);
+	});
+
+	it("change style as a page, down to how they are outlined", () => {
+		const ed = editor();
+		const phone = dropPiece(ed, "simple-phone", { x: 0, y: 0 });
+		ed.select([phone.id]);
+		const button = addPart(ed, "simple-button");
+		const word = ed.doc.must(button.children[0]);
+		expect(blockStyleOf(ed.doc, ed.pageId)).toBe("Muted");
+		expect([button.strokes[0].width, button.strokes[0].wobble]).toEqual([0, 0]);
+		setBlockStyle(ed, "Paper");
+		const now = ed.doc.must(button.id);
+		expect([now.strokes[0].width, now.strokes[0].wobble]).toEqual([2.5, 1.4]);
+		expect(ed.doc.must(word.id).strokes[0].color).toBe(ed.doc.must(word.id).fills[0].type === "solid" ? "#fefefc" : "");
+		expect(ed.doc.must(phone.id).strokes[0]).toMatchObject({ width: 10, wobble: 1.4, color: "#1f1f1e" });
+		// A look is chosen apart from it.
+		setLook(ed, "Navy");
+		expect(blockStyleOf(ed.doc, ed.pageId)).toBe("Paper");
+		setBlockStyle(ed, "Bright");
+		expect(ed.doc.must(button.id).strokes[0].width).toBe(0);
+		ed.undo();
+		expect(ed.doc.must(button.id).strokes[0].width).toBe(2.5);
+	});
+
+	it("take a style even when made before there were any", () => {
+		const ed = editor();
+		const phone = dropPiece(ed, "simple-phone", { x: 0, y: 0 });
+		ed.select([phone.id]);
+		const button = addPart(ed, "simple-button");
+		// As they were: tokens in the kit's own set, and no strokes but the border.
+		ed.transact("", (tx) => {
+			const blocks = blockCollection(ed.doc)!;
+			tx.mutate(ed.pageId, (p) => (p.variables = p.variables!.filter((c) => c !== blocks).map((c) => (c.name === KIT_TOKENS ? { ...c, variables: [...c.variables, ...blocks.variables] } : c))));
+			tx.mutate(button.id, (n) => {
+				n.strokes = [];
+				n.bindings = { "fills.0.color": n.bindings!["fills.0.color"] };
+			});
+		});
+		setBlockStyle(ed, "Paper");
+		expect(ed.doc.must(button.id).strokes[0]).toMatchObject({ width: 2.5, wobble: 1.4 });
+		expect(ed.doc.must(button.id).fills[0]).toMatchObject({ color: "#1f1f1e" });
+		expect(ed.doc.must(phone.id).strokes[0]).toMatchObject({ width: 10, wobble: 1.4 });
 	});
 
 	it("show a phone's bottom edge over a keyboard", () => {

@@ -3846,6 +3846,8 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
 
 .dc-asset-peek-canvas {
 	display: block;
+	width: 100%;
+	object-fit: contain;
 	border-radius: 6px;
 	background: var(--dc-soft);
 }
@@ -12312,6 +12314,11 @@ button.dc-btn.dc-wide {
 	background: #ffffff;
 }
 
+/* Screens are white themselves, so they stand on grey. */
+.dc-tray-peek.is-screen .dc-asset-peek-canvas {
+	background: #cfcfd8;
+}
+
 .dc-tray-picture {
 	width: 100%;
 	height: 58px;
@@ -12319,6 +12326,15 @@ button.dc-btn.dc-wide {
 	background: #ffffff;
 	box-shadow: inset 0 0 0 1px var(--background-modifier-border);
 	transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dc-tray-picture.is-screen {
+	background: #cfcfd8;
+}
+
+.dc-tray .dc-tray-side .dc-tray-style {
+	flex: none;
+	margin-left: auto;
 }
 
 .dc-tray-tile:hover .dc-tray-picture {

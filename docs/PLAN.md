@@ -146,6 +146,7 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Agents: read a flow, build one, and a handoff with the sheet, annotations and open questions
 - [x] Several linked notes on one layer
 - [x] Flow kit in four short lists with previews; wireframe tray over the toolbar with blocks, keyboards and screen sizes
+- [x] Block styles (Muted, Paper, Bright) and hand-drawn strokes with a wobble setting
 - [x] Markers, gestures and status icons; sheets with icons, chips and rows; a Handoff view with actions
 
 ## How we work

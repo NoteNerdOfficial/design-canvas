@@ -135,6 +135,8 @@ export interface Stroke {
 	cap?: StrokeCap;
 	/** Solid when left out. */
 	style?: StrokeStyle;
+	/** How far the line wanders from the outline, in px, as if drawn by hand. Straight when left out or 0. Not drawn for sides of their own or arrowheads. */
+	wobble?: number;
 	/** Dashed or custom: the lengths of dash, gap, dash, gap… repeated along the outline. */
 	dash?: number[];
 }

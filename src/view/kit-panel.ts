@@ -5,7 +5,7 @@ import { connect, setLook } from "../engine/flow-kit";
 import { addSheets, sheetFor } from "../engine/flow-sheets";
 import { FLOW_TEMPLATES, type FlowTemplate, TEMPLATE_GROUPS } from "../engine/flow-templates";
 import type { Point } from "../engine/geometry";
-import { LOOKS, lookOf } from "../engine/kit-parts";
+import { LOOKS, lookOf, skinOf } from "../engine/kit-parts";
 import { GESTURES, MARKERS, PIECES, type PieceDef, type PieceSet, pieceDef } from "../engine/kit-pieces";
 import { flowFrames, topFrameOf } from "../engine/prototype";
 import { emptyState } from "./empty-state";
@@ -158,12 +158,13 @@ export class KitPanel {
 		if (!this.visible) return;
 		const ed = this.ed;
 		const look = lookOf(ed.doc, ed.pageId);
+		const skin = skinOf(ed.doc, ed.pageId);
 		const q = this.search.value.trim().toLowerCase();
 		const s = this.screens();
 		const row = this.joinable();
 		const mine = this.host.mine.items;
 		const view = this.host.view();
-		const sig = JSON.stringify([view, look, q, s, row, mine.map((m) => [m.id, m.name]), ed.selection.length > 0]);
+		const sig = JSON.stringify([view, skin, q, s, row, mine.map((m) => [m.id, m.name]), ed.selection.length > 0]);
 		if (sig === this.signature) return;
 		this.signature = sig;
 		this.peek.hide();
@@ -335,7 +336,7 @@ export class KitPanel {
 		item.createDiv({ cls: "dc-asset-name" }).createSpan({ text: name });
 		this.peek.on(item, () =>
 			this.peek.show(item, (el) => {
-				peekPicture(el, this.host.pictures.of(what, lookOf(this.ed.doc, this.ed.pageId)), name, what.startsWith("piece:") ? undefined : "");
+				peekPicture(el, this.host.pictures.of(what, skinOf(this.ed.doc, this.ed.pageId)), name, what.startsWith("piece:") ? undefined : "");
 				if (about) el.createDiv({ cls: "dc-kit-peek-about", text: about });
 			}, "dc-kit-peek"),
 		);
@@ -443,7 +444,7 @@ export class KitPanel {
 
 	private draw(): void {
 		if (!this.visible) return;
-		const look = lookOf(this.ed.doc, this.ed.pageId);
+		const look = skinOf(this.ed.doc, this.ed.pageId);
 		this.body.querySelectorAll<HTMLCanvasElement>("canvas[data-what]").forEach((c) => this.host.pictures.draw(c, c.dataset.what ?? "", look));
 	}
 }

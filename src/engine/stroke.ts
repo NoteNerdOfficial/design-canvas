@@ -60,7 +60,7 @@ export function parseDash(input: string): number[] | null {
 export function strokeReach(n: DNode, s: Stroke): number {
 	const a = strokeAlign(n, s);
 	const width = Math.max(...(sideWeights(n, s) ?? [s.width]));
-	return a === "inside" ? 0 : a === "outside" ? width : width / 2;
+	return (a === "inside" ? 0 : a === "outside" ? width : width / 2) + Math.max(0, s.wobble ?? 0) * 2;
 }
 
 // ------------------------------------------------------------------ sides

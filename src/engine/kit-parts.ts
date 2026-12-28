@@ -1,5 +1,5 @@
 import { type Doc, type Transaction, makeNode, newId } from "./document";
-import type { AutoLayout, DNode, NodeType, TextStyle, Variable, VariableCollection } from "./types";
+import type { AutoLayout, DNode, NodeType, Stroke, TextStyle, Variable, VariableCollection } from "./types";
 import { collections, variableHolder } from "./variables";
 
 /**
@@ -30,15 +30,6 @@ const COLORS = {
 	"wire-line": ["#b9b9c6", "#b3bba1", "#a9b4cc"],
 	"wire-ink": ["#3a3a45", "#3a4429", "#2c3a58"],
 	"wire-strong": ["#4a4a57", "#465233", "#33456b"],
-	"block-ground": ["#ffffff", "#ffffff", "#ffffff"],
-	"block-soft": ["#f3f0ff", "#f5fadc", "#ecf2fd"],
-	"block-rim": ["#d9d1ff", "#dcec9c", "#c6d6f7"],
-	"block-ink": ["#2a2350", "#2b3516", "#14213d"],
-	"block-word": ["#b3a9dc", "#b3c083", "#9db0d6"],
-	"block-main": ["#7c5cff", "#86ab12", "#3566d6"],
-	"block-warm": ["#ff8a65", "#ff9142", "#ee6c5c"],
-	"block-sun": ["#ffc94d", "#ffd23f", "#f5c451"],
-	"block-fresh": ["#58c9a6", "#3fae7c", "#6bb8e8"],
 	section: ["#f5f5f7", "#f8fce8", "#ffffff"],
 	"section-line": ["#e4e4ea", "#dfe9b4", "#1c2b57"],
 	chip: ["#e9e9ed", "#ecf6c4", "#dfe7f5"],
@@ -46,55 +37,108 @@ const COLORS = {
 	"on-chip": ["#ffffff", "#d9f56a", "#ffffff"],
 } satisfies Record<string, [string, string, string]>;
 
-export type KitToken = keyof typeof COLORS;
+/** The wireframe blocks' own tokens. Each mode is a style, chosen apart from the look, down to how their outlines are drawn. */
+export const BLOCK_TOKENS = "Blocks";
+export const BLOCK_STYLES = ["Muted", "Paper", "Bright"] as const;
+
+/** Each token's colour in the styles, in order. */
+const BLOCK_COLORS = {
+	"block-ground": ["#ffffff", "#fefefc", "#ffffff"],
+	"block-soft": ["#f3f1ed", "#f4f4f1", "#f3f0ff"],
+	"block-rim": ["#ddd8d0", "#dcdbd6", "#d9d1ff"],
+	"block-ink": ["#3a3a42", "#1f1f1e", "#2a2350"],
+	"block-word": ["#b4aea5", "#8d8c88", "#b3a9dc"],
+	"block-main": ["#5f7186", "#1f1f1e", "#7c5cff"],
+	"block-warm": ["#d0a898", "#fefefc", "#ff8a65"],
+	"block-sun": ["#dcc794", "#e8e7e2", "#ffc94d"],
+	"block-fresh": ["#a3b8a6", "#c6c5c0", "#58c9a6"],
+	/** A picture's darker hill, and a screen's border. */
+	"block-hill": ["#7f91a3", "#a09f9a", "#7c5cff"],
+	"block-edge": ["#ddd8d0", "#1f1f1e", "#d9d1ff"],
+} satisfies Record<string, [string, string, string]>;
+
+/** Each number in the styles, in order: corners, and the pen outlines are drawn with, which only Paper has. */
+const BLOCK_NUMBERS = {
+	"radius-block": [22, 14, 22],
+	"radius-word": [99, 99, 99],
+	"block-pen": [0, 2.5, 0],
+	"block-wobble": [0, 1.4, 0],
+} satisfies Record<string, [number, number, number]>;
+
+export type BlockToken = keyof typeof BLOCK_COLORS;
+export type KitToken = keyof typeof COLORS | BlockToken;
+
+const isBlockToken = (name: string): boolean => name in BLOCK_COLORS || name in BLOCK_NUMBERS;
 
 /** Each corner's roundness in the looks, in order. */
 const CORNERS = {
 	radius: [16, 16, 0],
 	"radius-tile": [10, 10, 0],
 	"radius-chip": [7, 7, 0],
-	"radius-block": [22, 22, 6],
-	"radius-word": [99, 99, 3],
 } satisfies Record<string, [number, number, number]>;
 
-export type CornerToken = keyof typeof CORNERS;
+export type CornerToken = keyof typeof CORNERS | keyof typeof BLOCK_NUMBERS;
 
 /** A colour as the first look has it, for a layer whose token is gone. */
-export const plainColor = (token: KitToken): string => COLORS[token][0];
+export const plainColor = (token: KitToken): string => ({ ...COLORS, ...BLOCK_COLORS })[token][0];
 
 /** The design's kit tokens, if it has any yet. */
 export function kitCollection(doc: Doc): VariableCollection | null {
 	return collections(doc).find((c) => c.name === KIT_TOKENS) ?? null;
 }
 
-/** Every token with its values in a set's modes, matched by name. */
-function kitVariables(modes: VariableCollection["modes"]): Variable[] {
-	const at = (name: string) => Math.max(0, LOOKS.findIndex((l) => l === name));
-	const make = (type: Variable["type"]) => ([name, values]: [string, (string | number)[]]): Variable => ({ id: newId(), name, type, values: Object.fromEntries(modes.map((m) => [m.id, values[at(m.name)]])) });
-	return [...Object.entries(COLORS).map(make("color")), ...Object.entries(CORNERS).map(make("number"))];
+/** The design's block tokens, if it has any yet. */
+export function blockCollection(doc: Doc): VariableCollection | null {
+	return collections(doc).find((c) => c.name === BLOCK_TOKENS) ?? null;
 }
 
-/** Adds the kit's tokens to the design the first time a piece needs them, and later ones it doesn't have yet. */
-export function ensureKit(tx: Transaction): VariableCollection {
-	const had = kitCollection(tx.doc);
+interface TokenSet {
+	name: string;
+	modes: readonly string[];
+	colors: Record<string, string[]>;
+	numbers: Record<string, number[]>;
+}
+const KIT_SET: TokenSet = { name: KIT_TOKENS, modes: LOOKS, colors: COLORS, numbers: CORNERS };
+const BLOCK_SET: TokenSet = { name: BLOCK_TOKENS, modes: BLOCK_STYLES, colors: BLOCK_COLORS, numbers: BLOCK_NUMBERS };
+
+/** Every token of a set with its values in a collection's modes, matched by name. */
+function variablesOf(set: TokenSet, modes: VariableCollection["modes"]): Variable[] {
+	const at = (name: string) => Math.max(0, set.modes.indexOf(name));
+	const make = (type: Variable["type"]) => ([name, values]: [string, (string | number)[]]): Variable => ({ id: newId(), name, type, values: Object.fromEntries(modes.map((m) => [m.id, values[at(m.name)]])) });
+	return [...Object.entries(set.colors).map(make("color")), ...Object.entries(set.numbers).map(make("number"))];
+}
+
+/** Adds a set of tokens to the design the first time a piece needs them, and later ones it doesn't have yet. */
+function ensureSet(tx: Transaction, set: TokenSet): VariableCollection {
+	const had = collections(tx.doc).find((c) => c.name === set.name);
 	const holder = variableHolder(tx.doc) as DNode;
 	if (had) {
 		const names = new Set(had.variables.map((v) => v.name));
-		const missing = kitVariables(had.modes).filter((v) => !names.has(v.name));
+		const missing = variablesOf(set, had.modes).filter((v) => !names.has(v.name));
 		if (!missing.length) return had;
 		const next = { ...had, variables: [...had.variables, ...missing] };
 		tx.update(holder.id, { variables: (holder.variables ?? []).map((c) => (c.id === had.id ? next : c)) });
 		return next;
 	}
-	const modes = LOOKS.map((name) => ({ id: newId(), name }));
-	const made: VariableCollection = { id: newId(), name: KIT_TOKENS, modes, variables: kitVariables(modes) };
+	const modes = set.modes.map((name) => ({ id: newId(), name }));
+	const made: VariableCollection = { id: newId(), name: set.name, modes, variables: variablesOf(set, modes) };
 	tx.update(holder.id, { variables: [...(holder.variables ?? []), made] });
 	return made;
 }
 
+export const ensureKit = (tx: Transaction): VariableCollection => ensureSet(tx, KIT_SET);
+export const ensureBlocks = (tx: Transaction): VariableCollection => ensureSet(tx, BLOCK_SET);
+
+/** The tokens a piece needs: the blocks' own only when it has any. */
+export function tokensFor(tx: Transaction, part: Part): Variable[] {
+	const block = (p: Part): boolean => Object.values(p.bind).some(isBlockToken) || p.kids.some(block);
+	const kit = ensureKit(tx).variables.filter((v) => !isBlockToken(v.name));
+	return block(part) ? [...kit, ...ensureBlocks(tx).variables] : kit;
+}
+
 /** The kit tokens some layers use, by id, so they can be found by name in another design. */
 export function kitNames(doc: Doc, nodes: Iterable<DNode>): Record<string, string> | undefined {
-	const names = new Map(kitCollection(doc)?.variables.map((v) => [v.id, v.name]));
+	const names = new Map([...(kitCollection(doc)?.variables ?? []), ...(blockCollection(doc)?.variables ?? [])].map((v) => [v.id, v.name]));
 	const out: Record<string, string> = {};
 	for (const n of nodes) for (const id of Object.values(n.bindings ?? {})) if (names.has(id)) out[id] = names.get(id) as string;
 	return Object.keys(out).length ? out : undefined;
@@ -103,6 +147,7 @@ export function kitNames(doc: Doc, nodes: Iterable<DNode>): Record<string, strin
 /** Ties pasted layers to this design's kit tokens of the same names. */
 export function adoptKit(tx: Transaction, nodes: Record<string, DNode>, names: Record<string, string>): void {
 	const own = new Map(ensureKit(tx).variables.map((v) => [v.name, v.id]));
+	if (Object.values(names).some(isBlockToken)) for (const v of ensureBlocks(tx).variables) own.set(v.name, v.id);
 	for (const n of Object.values(nodes)) for (const [path, id] of Object.entries(n.bindings ?? {})) if (names[id] && own.has(names[id])) (n.bindings as Record<string, string>)[path] = own.get(names[id]) as string;
 }
 
@@ -111,6 +156,58 @@ export function lookOf(doc: Doc, pageId: string): string {
 	const c = kitCollection(doc);
 	const m = c && doc.get(pageId)?.modes?.[c.id];
 	return c?.modes.find((x) => x.id === m)?.name ?? c?.modes[0]?.name ?? LOOKS[0];
+}
+
+/** The style a page's wireframe blocks take. */
+export function blockStyleOf(doc: Doc, pageId: string): string {
+	const c = blockCollection(doc);
+	const m = c && doc.get(pageId)?.modes?.[c.id];
+	return c?.modes.find((x) => x.id === m)?.name ?? c?.modes[0]?.name ?? BLOCK_STYLES[0];
+}
+
+/** The look and the block style of a page as one name, for pictures of the kit's pieces. */
+export const skinOf = (doc: Doc, pageId: string): string => `${lookOf(doc, pageId)}|${blockStyleOf(doc, pageId)}`;
+
+/**
+ * The stroke a filled block has, and its tokens: nothing to see until a style
+ * gives it a pen. A word is outlined in its own colour, which leaves it a
+ * marker stroke; the rest in ink.
+ */
+export function penOf(n: Pick<DNode, "type" | "name">, fill: string): { stroke: Stroke; bind: Record<string, KitToken | CornerToken> } | null {
+	if (!(fill in BLOCK_COLORS) || !["rect", "ellipse", "frame"].includes(n.type) || n.name === "Eye" || n.name === "Smile") return null;
+	const color = n.name === "Word" ? (fill as BlockToken) : "block-ink";
+	return { stroke: { color: plainColor(color), opacity: 1, width: 0, visible: true, align: "inside", wobble: 0 }, bind: { "strokes.0.color": color, "strokes.0.width": "block-pen", "strokes.0.wobble": "block-wobble" } };
+}
+
+/**
+ * Brings blocks from before they had styles up to date: ties them to the
+ * blocks' own tokens and gives them their strokes.
+ */
+export function renewBlocks(tx: Transaction, ids: Iterable<string>): void {
+	const old = new Map((kitCollection(tx.doc)?.variables ?? []).filter((v) => isBlockToken(v.name)).map((v) => [v.id, v.name]));
+	if (!old.size) return;
+	const own = new Map(ensureBlocks(tx).variables.map((v) => [v.name, v.id]));
+	for (const id of ids) {
+		const n = tx.doc.get(id);
+		const uses = Object.entries(n?.bindings ?? {}).filter(([, v]) => old.has(v));
+		if (!n || !uses.length) continue;
+		tx.mutate(id, (x) => {
+			const names: Record<string, string> = Object.fromEntries(uses.map(([path, v]) => [path, old.get(v) as string]));
+			// A screen's border was the pale tint, and has its own colour now.
+			if (names["strokes.0.color"] && x.strokes[0]) {
+				names["strokes.0.color"] = "block-edge";
+				names["strokes.0.wobble"] = "block-wobble";
+				x.strokes[0].wobble = 0;
+			}
+			if (x.name.endsWith(" hill") && names["fills.0.color"] === "block-main") names["fills.0.color"] = "block-hill";
+			const pen = x.strokes.length ? null : penOf(x, names["fills.0.color"] ?? "");
+			if (pen) {
+				x.strokes = [pen.stroke];
+				Object.assign(names, pen.bind);
+			}
+			x.bindings = { ...x.bindings, ...Object.fromEntries(Object.entries(names).map(([path, name]) => [path, own.get(name) as string])) };
+		});
+	}
 }
 
 // ------------------------------------------------------------- building
@@ -152,10 +249,14 @@ export function shape(type: NodeType, props: Partial<DNode>, look: Look = {}, ki
 	if (look.stroke) {
 		p.strokes = [{ color: "#000000", opacity: 1, width: look.weight ?? 1, visible: true, align: "inside", ...(look.dashed ? { style: "dashed" as const, dash: [6, 5] } : {}) }];
 		bind["strokes.0.color"] = look.stroke;
+		if (look.stroke in BLOCK_COLORS) {
+			p.strokes[0].wobble = 0;
+			bind["strokes.0.wobble"] = "block-wobble";
+		}
 	}
 	if (look.topOnly && p.strokes?.[0]) p.strokes[0].widths = [look.weight ?? 1, 0, 0, 0];
 	if (look.corners) {
-		p.cornerRadius = CORNERS[look.corners][0];
+		p.cornerRadius = { ...CORNERS, ...BLOCK_NUMBERS }[look.corners][0];
 		bind.cornerRadius = look.corners;
 	}
 	return { type, props: p, bind, kids };
@@ -185,16 +286,18 @@ export const label = (text: string, color: KitToken, style: Partial<TextStyle> =
 export const picture = (icon: string, color: KitToken, size = 16): Part => ({ type: "icon", props: { name: "Icon", icon, width: size, height: size, fills: [paint()], kitPart: "icon" }, bind: { "fills.0.color": color }, kids: [] });
 
 /** Turns parts into layers, the outermost first, with their tokens bound. */
-export function layersOf(p: Part, tokens: VariableCollection): DNode[] {
+export function layersOf(p: Part, tokens: Variable[]): DNode[] {
 	const bindings: Record<string, string> = {};
+	const pen = p.props.strokes?.length ? null : penOf({ type: p.type, name: p.props.name ?? "" }, p.bind["fills.0.color"] ?? "");
+	if (pen) p = { ...p, props: { ...p.props, strokes: [pen.stroke] }, bind: { ...p.bind, ...pen.bind } };
 	for (const [path, token] of Object.entries(p.bind)) {
-		const v = tokens.variables.find((x) => x.name === token);
+		const v = tokens.find((x) => x.name === token);
 		if (v) bindings[path] = v.id;
 	}
 	const root = makeNode(p.type, structuredClone(p.props));
 	// Without its token (deleted from the design) a colour is the first look's.
 	for (const [path, token] of Object.entries(p.bind)) {
-		if (!(token in COLORS)) continue;
+		if (!(token in COLORS || token in BLOCK_COLORS)) continue;
 		const target = path.startsWith("fills") ? root.fills[0] : root.strokes[0];
 		if (target && "color" in target) target.color = plainColor(token as KitToken);
 	}
