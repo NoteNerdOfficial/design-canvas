@@ -4,10 +4,10 @@ import type { Editor } from "./editor";
 import { breakpointFor } from "./devices";
 import { isFlowShape, joinsOf, labelOf, makeConnector, partOf, pieceOf } from "./flow";
 import type { Point, Rect } from "./geometry";
-import { type KitToken, type Part, HUG, box, ensureBlocks, ensureKit, kitCollection, layersOf, pad, plainColor, renewBlocks, row, tokensFor, words } from "./kit-parts";
-import { GESTURES, MARKERS, PIECES, TONES, isScreenPiece, kit, pieceDef, staysOnPage, type PieceDef } from "./kit-pieces";
+import { type KitToken, type Part, HUG, blockCollection, blockStyleOf, box, ensureBlocks, ensureKit, kitCollection, layersOf, pad, plainColor, renewBlocks, row, tokensFor, words } from "./kit-parts";
+import { ART_LAYERS, GESTURES, MARKERS, PIECES, TONES, drawArt, guessArt, isScreenPiece, kit, pieceDef, staysOnPage, tag, type PieceDef, wordLengths } from "./kit-pieces";
 import { dropTarget, hasLayout } from "./layout";
-import type { DNode, JoinSide, KitKind, KitTone } from "./types";
+import type { BlockArt, DNode, JoinSide, KitKind, KitTone } from "./types";
 import { resolveVariable } from "./variables";
 
 /**
@@ -32,7 +32,49 @@ export function setBlockStyle(ed: Editor, name: string): void {
 		const c = ensureBlocks(tx);
 		const mode = c.modes.find((m) => m.name === name);
 		if (mode) tx.update(ed.pageId, { modes: { ...ed.page.modes, [c.id]: mode.id } });
+		for (const n of ed.doc.descendants(ed.pageId)) learnArt(ed, tx, n.id);
+		for (const n of ed.doc.descendants(ed.pageId)) redraw(ed, tx, n.id, name === "Paper");
 	});
+}
+
+/** Notes what a block from before there was handwriting stands for, gathering loose words into a layer of their own. */
+function learnArt(ed: Editor, tx: Transaction, id: string): void {
+	const n = ed.doc.get(id);
+	if (n?.type !== "frame" || n.art) return;
+	const names = new Map((blockCollection(ed.doc)?.variables ?? []).map((v) => [v.id, v.name]));
+	const token = (x: DNode) => names.get(x.bindings?.["fills.0.color"] ?? "");
+	const kidsOf = (x: DNode) => x.children.map((c) => ed.doc.must(c));
+	const wordsIn = (kids: DNode[]) => (kids.length && kids.every((k) => k.name === "Word" && token(k)) ? { widths: kids.map((k) => k.width), height: kids[0].height, color: token(kids[0]) as string } : null);
+	const art = guessArt(n, kidsOf(n), token(n), (line) => wordsIn(kidsOf(ed.doc.must(line))));
+	if (art) {
+		tx.update(id, { art, ...(art.kind === "person" ? { clipsContent: true } : {}) });
+		return;
+	}
+	const loose = /^Line \d+$/.test(n.name) ? [] : kidsOf(n).filter((k) => k.name === "Word");
+	const found = wordsIn(loose);
+	if (!found) return;
+	const at = n.children.indexOf(loose[0].id);
+	for (const k of loose) tx.remove(k.id);
+	const say = n.name === "Links" ? "Home   Prices   Help" : ["Button", "Search"].includes(n.name) ? n.name : "Label";
+	insertParts(ed, tx, tag(say, found.height, found.color as KitToken, found.widths), id, at);
+}
+
+/** Draws a block's words, picture, person or key as shapes or by hand; what was written is kept. */
+function redraw(ed: Editor, tx: Transaction, id: string, hand: boolean): void {
+	const n = ed.doc.get(id);
+	if (!n?.art || !!n.art.hand === hand) return;
+	const art: BlockArt = { ...n.art, hand };
+	const kids = n.children.map((c) => ed.doc.must(c)).filter((c) => ART_LAYERS.test(c.name));
+	const said = kids.find((c) => c.name === "Handwriting")?.text;
+	if (!hand && said !== undefined && said !== art.text) {
+		art.text = said;
+		if (art.kind === "words") art.lines = wordLengths(said, art.height ?? 10);
+		if (art.digit && !/^\d$/.test(said)) delete art.digit;
+	}
+	const at = kids.length ? n.children.indexOf(kids[0].id) : n.children.length;
+	for (const c of kids) tx.remove(c.id);
+	tx.update(id, { art });
+	drawArt(art, n.width, n.height).forEach((p, i) => insertParts(ed, tx, p, id, at + i));
 }
 
 // -------------------------------------------------------------- placing
@@ -48,6 +90,7 @@ export function insertParts(ed: Editor, tx: Transaction, part: Part, parentId: s
 		ed.fitText(tx, n.id);
 		tx.made.set(n.id, { x: n.x, y: n.y, width: n.width, height: n.height });
 	}
+	if (nodes.some((n) => n.art) && blockStyleOf(ed.doc, ed.pageId) === "Paper") for (const n of nodes) redraw(ed, tx, n.id, true);
 	return root;
 }
 

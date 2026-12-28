@@ -514,6 +514,8 @@ export interface DNode {
 	iconSet?: string;
 	/** Icons: stroke weight in the icon's own units (24 across for most sets); default the set's own. */
 	iconStroke?: number;
+	/** A wireframe block's words, picture, person or key, which each style draws its own way. */
+	art?: BlockArt;
 	/** A piece of the flow kit. */
 	kit?: KitPiece;
 	/** Paths: a connector between two layers. */
@@ -558,4 +560,23 @@ export const CONTAINER_TYPES: ReadonlySet<NodeType> = new Set<NodeType>(["page",
 
 export function isContainer(node: DNode): boolean {
 	return CONTAINER_TYPES.has(node.type);
+}
+
+/** What part of a wireframe block stands for, so a style can draw it as shapes or by hand. */
+export interface BlockArt {
+	kind: "words" | "person" | "picture" | "key";
+	/** Words and keys: what it says by hand. */
+	text?: string;
+	/** Words: how long each is on each line, and how tall, as shapes. */
+	lines?: number[][];
+	height?: number;
+	/** Words: the token of their colour. */
+	color?: string;
+	/** Pictures: the scene shown as shapes. */
+	scene?: "day" | "dusk" | "night";
+	/** Keys: a number is drawn as shapes too; a face, this wide, is only drawn as shapes. */
+	digit?: boolean;
+	face?: number;
+	/** It is drawn by hand now. */
+	hand?: boolean;
 }

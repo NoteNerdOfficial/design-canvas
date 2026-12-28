@@ -41,28 +41,47 @@ const COLORS = {
 export const BLOCK_TOKENS = "Blocks";
 export const BLOCK_STYLES = ["Muted", "Paper", "Bright"] as const;
 
-/** Each token's colour in the styles, in order. */
+/** The handwriting Paper is written in, which comes with the plugin. */
+export const HAND_FONT = "Patrick Hand";
+
+/** Each token's colour in the styles, in order. Muted is one blue, from pale to deep. */
 const BLOCK_COLORS = {
-	"block-ground": ["#ffffff", "#fefefc", "#ffffff"],
-	"block-soft": ["#f3f1ed", "#f4f4f1", "#f3f0ff"],
-	"block-rim": ["#ddd8d0", "#dcdbd6", "#d9d1ff"],
-	"block-ink": ["#3a3a42", "#1f1f1e", "#2a2350"],
-	"block-word": ["#b4aea5", "#8d8c88", "#b3a9dc"],
-	"block-main": ["#5f7186", "#1f1f1e", "#7c5cff"],
-	"block-warm": ["#d0a898", "#fefefc", "#ff8a65"],
-	"block-sun": ["#dcc794", "#e8e7e2", "#ffc94d"],
-	"block-fresh": ["#a3b8a6", "#c6c5c0", "#58c9a6"],
+	"block-ground": ["#ffffff", "#ffffff", "#ffffff"],
+	"block-soft": ["#eff4fa", "#ffffff", "#f3f0ff"],
+	"block-rim": ["#d3e0ef", "#e8e8e6", "#d9d1ff"],
+	"block-ink": ["#1f3553", "#1f1f1e", "#2a2350"],
+	"block-word": ["#a2b8d3", "#5f5f5c", "#b3a9dc"],
+	"block-main": ["#3d6699", "#1f1f1e", "#7c5cff"],
+	"block-warm": ["#86a6cc", "#ffffff", "#ff8a65"],
+	"block-sun": ["#c3d6eb", "#ffffff", "#ffc94d"],
+	"block-fresh": ["#a5bedb", "#e8e8e6", "#58c9a6"],
 	/** A picture's darker hill, and a screen's border. */
-	"block-hill": ["#7f91a3", "#a09f9a", "#7c5cff"],
-	"block-edge": ["#ddd8d0", "#1f1f1e", "#d9d1ff"],
+	"block-hill": ["#6588b3", "#a09f9a", "#7c5cff"],
+	"block-edge": ["#c6d6e8", "#1f1f1e", "#d9d1ff"],
 } satisfies Record<string, [string, string, string]>;
+
+/** What Muted and Paper were at first; a design that still has these gets the new ones. */
+const BLOCKS_BEFORE: Record<string, (string | number)[]> = {
+	"block-ground": ["#ffffff", "#fefefc"],
+	"block-soft": ["#f3f1ed", "#f4f4f1"],
+	"block-rim": ["#ddd8d0", "#dcdbd6"],
+	"block-ink": ["#3a3a42", "#1f1f1e"],
+	"block-word": ["#b4aea5", "#8d8c88"],
+	"block-main": ["#5f7186", "#1f1f1e"],
+	"block-warm": ["#d0a898", "#fefefc"],
+	"block-sun": ["#dcc794", "#e8e7e2"],
+	"block-fresh": ["#a3b8a6", "#c6c5c0"],
+	"block-hill": ["#7f91a3", "#a09f9a"],
+	"block-edge": ["#ddd8d0", "#1f1f1e"],
+	"block-wobble": [0, 1.4],
+};
 
 /** Each number in the styles, in order: corners, and the pen outlines are drawn with, which only Paper has. */
 const BLOCK_NUMBERS = {
 	"radius-block": [22, 14, 22],
 	"radius-word": [99, 99, 99],
 	"block-pen": [0, 2.5, 0],
-	"block-wobble": [0, 1.4, 0],
+	"block-wobble": [0, 0.5, 0],
 } satisfies Record<string, [number, number, number]>;
 
 export type BlockToken = keyof typeof BLOCK_COLORS;
@@ -127,7 +146,28 @@ function ensureSet(tx: Transaction, set: TokenSet): VariableCollection {
 }
 
 export const ensureKit = (tx: Transaction): VariableCollection => ensureSet(tx, KIT_SET);
-export const ensureBlocks = (tx: Transaction): VariableCollection => ensureSet(tx, BLOCK_SET);
+
+export function ensureBlocks(tx: Transaction): VariableCollection {
+	const c = ensureSet(tx, BLOCK_SET);
+	const now: Record<string, (string | number)[]> = { ...BLOCK_COLORS, ...BLOCK_NUMBERS };
+	let stale = false;
+	const variables = c.variables.map((v) => {
+		const values = { ...v.values };
+		c.modes.forEach((m) => {
+			const i = (BLOCK_STYLES as readonly string[]).indexOf(m.name);
+			const was = BLOCKS_BEFORE[v.name]?.[i];
+			if (was === undefined || values[m.id] !== was || was === now[v.name][i]) return;
+			values[m.id] = now[v.name][i];
+			stale = true;
+		});
+		return { ...v, values };
+	});
+	if (!stale) return c;
+	const next = { ...c, variables };
+	const holder = variableHolder(tx.doc) as DNode;
+	tx.update(holder.id, { variables: (holder.variables ?? []).map((x) => (x.id === c.id ? next : x)) });
+	return next;
+}
 
 /** The tokens a piece needs: the blocks' own only when it has any. */
 export function tokensFor(tx: Transaction, part: Part): Variable[] {
@@ -173,8 +213,8 @@ export const skinOf = (doc: Doc, pageId: string): string => `${lookOf(doc, pageI
  * gives it a pen. A word is outlined in its own colour, which leaves it a
  * marker stroke; the rest in ink.
  */
-export function penOf(n: Pick<DNode, "type" | "name">, fill: string): { stroke: Stroke; bind: Record<string, KitToken | CornerToken> } | null {
-	if (!(fill in BLOCK_COLORS) || !["rect", "ellipse", "frame"].includes(n.type) || n.name === "Eye" || n.name === "Smile") return null;
+export function penOf(n: Pick<DNode, "type" | "name" | "kitPart">, fill: string): { stroke: Stroke; bind: Record<string, KitToken | CornerToken> } | null {
+	if (!(fill in BLOCK_COLORS) || !["rect", "ellipse", "frame"].includes(n.type) || ["Eye", "Smile", "Handle"].includes(n.name) || n.kitPart === "key") return null;
 	const color = n.name === "Word" ? (fill as BlockToken) : "block-ink";
 	return { stroke: { color: plainColor(color), opacity: 1, width: 0, visible: true, align: "inside", wobble: 0 }, bind: { "strokes.0.color": color, "strokes.0.width": "block-pen", "strokes.0.wobble": "block-wobble" } };
 }
@@ -288,7 +328,7 @@ export const picture = (icon: string, color: KitToken, size = 16): Part => ({ ty
 /** Turns parts into layers, the outermost first, with their tokens bound. */
 export function layersOf(p: Part, tokens: Variable[]): DNode[] {
 	const bindings: Record<string, string> = {};
-	const pen = p.props.strokes?.length ? null : penOf({ type: p.type, name: p.props.name ?? "" }, p.bind["fills.0.color"] ?? "");
+	const pen = p.props.strokes?.length ? null : penOf({ type: p.type, name: p.props.name ?? "", kitPart: p.props.kitPart }, p.bind["fills.0.color"] ?? "");
 	if (pen) p = { ...p, props: { ...p.props, strokes: [pen.stroke] }, bind: { ...p.bind, ...pen.bind } };
 	for (const [path, token] of Object.entries(p.bind)) {
 		const v = tokens.find((x) => x.name === token);

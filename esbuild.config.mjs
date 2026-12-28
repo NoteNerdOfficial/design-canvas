@@ -34,6 +34,7 @@ const context = await esbuild.context({
     "@lezer/lr",
     ...builtinModules,
   ],
+  loader: { ".woff2": "binary" },
   format: "cjs",
   target: "es2020",
   logLevel: "info",

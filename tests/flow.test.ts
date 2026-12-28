@@ -6,7 +6,7 @@ import { flowPluses } from "../src/engine/flow-edit";
 import { addNext, addPart, connectLayers, dropPiece, putPiece, screenBars, setAnswered, setBlockStyle, setGesture, setLook, setMarker, setPart, setScreenSize, setShape, setStatusBar, setTone } from "../src/engine/flow-kit";
 import { SECTIONS, addSection, addSheets, isPlainSheet, moveSection, readiness, renewSheets, sheetFor, sheetSections } from "../src/engine/flow-sheets";
 import { FLOW_TEMPLATES, addTemplate } from "../src/engine/flow-templates";
-import { KIT_TOKENS, blockCollection, blockStyleOf, kitCollection } from "../src/engine/kit-parts";
+import { HAND_FONT, KIT_TOKENS, blockCollection, blockStyleOf, kitCollection } from "../src/engine/kit-parts";
 import { PIECES } from "../src/engine/kit-pieces";
 import { flowFrames, prototypeIssues } from "../src/engine/prototype";
 import { applyAgentOps } from "../src/engine/agent";
@@ -471,21 +471,40 @@ describe("screens", () => {
 		const phone = dropPiece(ed, "simple-phone", { x: 0, y: 0 });
 		ed.select([phone.id]);
 		const button = addPart(ed, "simple-button");
-		const word = ed.doc.must(button.children[0]);
 		expect(blockStyleOf(ed.doc, ed.pageId)).toBe("Muted");
 		expect([button.strokes[0].width, button.strokes[0].wobble]).toEqual([0, 0]);
 		setBlockStyle(ed, "Paper");
 		const now = ed.doc.must(button.id);
-		expect([now.strokes[0].width, now.strokes[0].wobble]).toEqual([2.5, 1.4]);
-		expect(ed.doc.must(word.id).strokes[0].color).toBe(ed.doc.must(word.id).fills[0].type === "solid" ? "#fefefc" : "");
-		expect(ed.doc.must(phone.id).strokes[0]).toMatchObject({ width: 10, wobble: 1.4, color: "#1f1f1e" });
+		expect([now.strokes[0].width, now.strokes[0].wobble]).toEqual([2.5, 0.5]);
+		const label = () => ed.doc.must(now.children[0]);
+		const said = () => ed.doc.must(label().children[0]);
+		expect(said()).toMatchObject({ type: "text", text: "Button", textStyle: { fontFamily: HAND_FONT } });
+		ed.updateNodes([said().id], (n) => (n.text = "Buy it now"));
+		expect(ed.doc.must(phone.id).strokes[0]).toMatchObject({ width: 10, wobble: 0.5, color: "#1f1f1e" });
 		// A look is chosen apart from it.
 		setLook(ed, "Navy");
 		expect(blockStyleOf(ed.doc, ed.pageId)).toBe("Paper");
 		setBlockStyle(ed, "Bright");
 		expect(ed.doc.must(button.id).strokes[0].width).toBe(0);
+		// Shapes again, one for each word that was written.
+		expect(ed.doc.must(ed.doc.must(label().children[0]).children[0]).type).toBe("rect");
+		expect(said().children).toHaveLength(3);
+		setBlockStyle(ed, "Paper");
+		expect(said().text).toBe("Buy it now");
+		ed.undo();
 		ed.undo();
 		expect(ed.doc.must(button.id).strokes[0].width).toBe(2.5);
+	});
+
+	it("have no faces on paper, and handwriting where words go", () => {
+		const ed = editor();
+		setBlockStyle(ed, "Paper");
+		PIECES.filter((p) => p.set === "simple").forEach((p, i) => dropPiece(ed, p.id, { x: i * 1500, y: 0 }));
+		const names = () => ed.doc.descendants(ed.pageId).map((n) => n.name);
+		expect(names().filter((n) => ["Eye", "Smile", "Word", "Sun", "Near hill"].includes(n))).toEqual([]);
+		expect(names()).toEqual(expect.arrayContaining(["Head", "Shoulders", "Image", "Handwriting"]));
+		setBlockStyle(ed, "Muted");
+		expect(names().filter((n) => ["Head", "Shoulders", "Image", "Handwriting"].includes(n))).toEqual([]);
 	});
 
 	it("take a style even when made before there were any", () => {
@@ -503,9 +522,9 @@ describe("screens", () => {
 			});
 		});
 		setBlockStyle(ed, "Paper");
-		expect(ed.doc.must(button.id).strokes[0]).toMatchObject({ width: 2.5, wobble: 1.4 });
+		expect(ed.doc.must(button.id).strokes[0]).toMatchObject({ width: 2.5, wobble: 0.5 });
 		expect(ed.doc.must(button.id).fills[0]).toMatchObject({ color: "#1f1f1e" });
-		expect(ed.doc.must(phone.id).strokes[0]).toMatchObject({ width: 10, wobble: 1.4 });
+		expect(ed.doc.must(phone.id).strokes[0]).toMatchObject({ width: 10, wobble: 0.5 });
 	});
 
 	it("show a phone's bottom edge over a keyboard", () => {

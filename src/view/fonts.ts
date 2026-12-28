@@ -1,4 +1,6 @@
 import { App, Notice, Platform, TAbstractFile, TFile, TFolder, normalizePath } from "obsidian";
+import { HAND_FONT } from "../engine/kit-parts";
+import handFont from "./patrick-hand.woff2";
 import { type FontInfo, type Inflaters, readFont } from "../engine/font-info";
 
 /**
@@ -22,7 +24,7 @@ interface LocalFont {
 
 export const FONT_EXTENSIONS = ["ttf", "otf", "woff", "woff2"];
 /** Always offered, installed or not: they work everywhere, or fall back well. */
-const BASICS = ["Inter", "system-ui", "Arial", "Georgia", "Helvetica Neue", "Menlo", "Times New Roman"];
+const BASICS = ["Inter", "system-ui", "Arial", "Georgia", "Helvetica Neue", "Menlo", HAND_FONT, "Times New Roman"];
 
 let app: App | null = null;
 let folder = "Design fonts";
@@ -85,6 +87,7 @@ export async function allFamilies(): Promise<string[]> {
 export async function familyFaces(family: string): Promise<FontStyle[] | null> {
 	const own = custom.get(family);
 	if (own) return own.info.axes.some((a) => a.tag === "wght") ? null : own.faces;
+	if (family === HAND_FONT) return [{ weight: 400, italic: false }];
 	if (bundledUrl(family)) return null;
 	const styles = (await installed()).filter((f) => f.family === family).map((f) => ({ weight: weightOf(f.style), italic: /italic|oblique/i.test(f.style) }));
 	return styles.length ? styles : null;
@@ -139,7 +142,8 @@ export async function loadCustomFonts(a: App, fontFolder: string, changed: () =>
 	const mine = ++run;
 	const had = loaded.length > 0;
 	const found = new Map<string, { info: FontInfo; faces: FontStyle[] }>();
-	const faces: FontFace[] = [];
+	// The handwriting comes with the plugin.
+	const faces: FontFace[] = [await new FontFace(HAND_FONT, handFont.slice().buffer, { weight: "400" }).load()];
 	const root = a.vault.getAbstractFileByPath(folder);
 	const files: TFile[] = [];
 	const walk = (f: TAbstractFile) => {

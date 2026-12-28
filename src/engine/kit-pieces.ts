@@ -1,7 +1,7 @@
 import { STATUSES, statusLook } from "./flow";
-import { type KitToken, type Look, type Part, FILL_HUG, HUG, box, label, pad, paint, picture, row, shape, stack, tile, words } from "./kit-parts";
+import { type KitToken, type Look, type Part, FILL_HUG, HAND_FONT, HUG, box, label, pad, paint, picture, row, shape, stack, tile, words } from "./kit-parts";
 import { pathBox } from "./shapes";
-import type { AutoLayout, DNode, KitKind, KitPiece, KitTone, PathPoint, TextStyle } from "./types";
+import type { AutoLayout, BlockArt, DNode, KitKind, KitPiece, KitTone, PathPoint, TextStyle } from "./types";
 
 /** Everything in the flow kit: flow shapes, wireframe screens and parts, and annotations. */
 
@@ -110,48 +110,112 @@ const FIXED = { h: "fixed", v: "fixed" } as const;
 const WIDE = { h: "fill", v: "fixed" } as const;
 const word = (width: number, height: number, color: KitToken): Part => shape("rect", { name: "Word", width, height }, { fill: color, corners: "radius-word" });
 
-/** Lines of text, each a list of word lengths. */
-function sentence(name: string, height: number, color: KitToken, lines: number[][], props: Partial<DNode> = {}): Part {
-	const gap = Math.max(4, Math.round(height * 0.45));
-	return box({ name, layout: stack({ gap: Math.round(height * 0.7) }), sizing: HUG, ...props }, {}, lines.map((widths, i) => box({ name: `Line ${i + 1}`, layout: row({ gap }), sizing: HUG }, {}, widths.map((w) => word(w, height, color)))));
+/** What words say by hand when a piece has nothing better, a line each. */
+const FILLER = ["Something short that", "says what this is", "and why it matters", "to you"];
+
+/** Lines of text, each a list of word lengths, and what they say by hand. */
+function sentence(name: string, height: number, color: KitToken, lines: number[][], text = FILLER.slice(0, lines.length).join("\n")): Part {
+	const art: BlockArt = { kind: "words", text, lines, height, color };
+	return box({ name, art, layout: stack({ gap: Math.round(height * 0.7) }), sizing: HUG }, {}, drawArt(art, 0, 0));
 }
-const say = (lines: number[][]): Part => sentence("Text", 10, "block-word", lines);
+const say = (lines: number[][], text?: string): Part => sentence("Text", 10, "block-word", lines, text);
+/** A few words on one line. */
+export const tag = (text: string, height: number, color: KitToken, widths: number[]): Part => sentence("Label", height, color, [widths], text);
 /** A name with something smaller under it. */
-const named = (a: number[], b: number[]): Part => box({ name: "Words", layout: stack({ gap: 9 }), sizing: FILL_HUG }, {}, [sentence("Name", 13, "block-ink", [a]), say([b])]);
+const named = (a: number[], b: number[], name: string, about: string): Part => box({ name: "Words", layout: stack({ gap: 9 }), sizing: FILL_HUG }, {}, [sentence("Name", 13, "block-ink", [a], name), say([b], about)]);
 const block = (name: string, layout: AutoLayout, kids: Part[], width = 334): Part => box({ name, width, height: 60, layout, sizing: FILL_HUG }, {}, kids);
 
 /** Two eyes and a smile, for something this wide. */
-const smile = (size: number, top = 0): Part[] => [
-	...[0.3, 0.59].map((x) => shape("ellipse", { name: "Eye", x: size * x, y: top + size * 0.36, width: size * 0.11, height: size * 0.13 }, { fill: "block-ink" })),
-	shape("rect", { name: "Smile", x: size * 0.36, y: top + size * 0.58, width: size * 0.28, height: size * 0.15, cornerRadii: [1, 1, size * 0.14, size * 0.14] }, { fill: "block-ink" }),
+const smile = (size: number): Part[] => [
+	...[0.3, 0.59].map((x) => shape("ellipse", { name: "Eye", x: size * x, y: size * 0.36, width: size * 0.11, height: size * 0.13 }, { fill: "block-ink" })),
+	shape("rect", { name: "Smile", x: size * 0.36, y: size * 0.58, width: size * 0.28, height: size * 0.15, cornerRadii: [1, 1, size * 0.14, size * 0.14] }, { fill: "block-ink" }),
 ];
-const person = (size: number, color: KitToken): Part => box({ name: "Person", width: size, height: size, cornerRadius: size / 2, sizing: FIXED }, { fill: color }, smile(size));
+const PERSON: BlockArt = { kind: "person" };
+const person = (size: number, color: KitToken): Part => box({ name: "Person", art: PERSON, width: size, height: size, cornerRadius: size / 2, clipsContent: true, sizing: FIXED }, { fill: color }, drawArt(PERSON, size, size));
 
-type Scene = "day" | "dusk" | "night";
+type Scene = NonNullable<BlockArt["scene"]>;
 const SCENES: Record<Scene, { sky: KitToken; sun: KitToken; back: KitToken; front: KitToken; at: number; size: number }> = {
 	day: { sky: "block-rim", sun: "block-sun", back: "block-fresh", front: "block-hill", at: 0.68, size: 0.24 },
 	dusk: { sky: "block-warm", sun: "block-sun", back: "block-hill", front: "block-ink", at: 0.4, size: 0.42 },
 	night: { sky: "block-ink", sun: "block-ground", back: "block-hill", front: "block-fresh", at: 0.2, size: 0.18 },
 };
 
-/** Where a picture goes: a sun over two hills, which spread as it gets wider. */
+/** Where a picture goes. As shapes it is a sun over two hills, which spread as it gets wider. */
 function scene(kind: Scene, width: number, height: number, props: Partial<DNode> = {}): Part {
-	const { sky, sun, back, front, at, size } = SCENES[kind];
+	const art: BlockArt = { kind: "picture", scene: kind };
+	return box({ name: "Picture", art, width, height, clipsContent: true, sizing: FIXED, ...props }, { fill: SCENES[kind].sky, corners: "radius-block" }, drawArt(art, width, height));
+}
+
+function hills(kind: Scene, width: number, height: number): Part[] {
+	const { sun, back, front, at, size } = SCENES[kind];
 	const d = Math.min(width, height) * size;
 	const hill = (name: string, color: KitToken, x: number, y: number, w: number) => shape("ellipse", { name, x: width * x, y: height * y, width: width * w, height: height * 0.9, constraints: { h: "scale", v: "bottom" } }, { fill: color });
-	return box({ name: "Picture", width, height, clipsContent: true, sizing: FIXED, ...props }, { fill: sky, corners: "radius-block" }, [
+	return [
 		shape("ellipse", { name: kind === "night" ? "Moon" : "Sun", x: width * at, y: height * (kind === "dusk" ? 0.26 : 0.16), width: d, height: d, constraints: { h: at > 0.5 ? "right" : at < 0.3 ? "left" : "center", v: "top" } }, { fill: sun }),
 		hill("Far hill", back, 0.32, 0.56, 0.95),
 		hill("Near hill", front, -0.25, 0.68, 0.95),
-	]);
+	];
 }
+
+/** Handwriting about as big as blocks of a height. */
+function handwriting(text: string, color: KitToken, height: number): Part {
+	const fontSize = Math.round(height * 1.35 + 7);
+	return words(text, color, { fontFamily: HAND_FONT, fontSize, lineHeight: Math.round(fontSize * 1.2) }, { name: "Handwriting", sizing: HUG, textResize: "width" });
+}
+
+/** Works out what blocks from before there was handwriting stand for. */
+export function guessArt(n: DNode, kids: DNode[], fill: string | undefined, wordsIn: (id: string) => { widths: number[]; height: number; color: string } | null): BlockArt | null {
+	if (n.art) return null;
+	if (n.name === "Person" && kids.some((k) => k.name === "Eye")) return PERSON;
+	if (n.name === "Bar" && kids.some((k) => k.name === "Eye")) return { kind: "key", face: 46 };
+	if (n.name === "Picture" && kids.some((k) => k.name === "Near hill")) return { kind: "picture", scene: fill === "block-ink" ? "night" : fill === "block-warm" ? "dusk" : "day" };
+	if (n.name === "Space" && kids[0]?.name === "Face") return { kind: "key", text: "space", face: 40 };
+	if (/^\d$/.test(n.name) && kids[0]?.name.startsWith("Number ")) return { kind: "key", text: n.name, digit: true };
+	if (/^[A-Z]$/.test(n.name) && !kids.length) return { kind: "key", text: n.name.toLowerCase() };
+	if (!kids.length || !kids.every((k) => /^Line \d+$/.test(k.name))) return null;
+	const lines = kids.map((k) => wordsIn(k.id));
+	const first = lines[0];
+	if (!first || lines.some((l) => !l)) return null;
+	const text = n.name === "Name" ? "A name" : first.height >= 13 ? ["A short title", "for this part", "of the page"].slice(0, lines.length).join("\n") : FILLER.slice(0, lines.length).join("\n");
+	return { kind: "words", text, lines: lines.map((l) => l?.widths ?? []), height: first.height, color: first.color };
+}
+
+/** The names of layers a style draws, so changing style leaves anything else in a block alone. */
+export const ART_LAYERS = /^(Line \d+|Word|Handwriting|Eye|Smile|Face|Head|Shoulders|Sun|Moon|Far hill|Near hill|Image|Number \d)$/;
+
+/** What a block's words, picture, person or key is made of, in something this big: as shapes, or by hand. */
+export function drawArt(art: BlockArt, width: number, height: number): Part[] {
+	if (art.kind === "words") {
+		const color = (art.color ?? "block-word") as KitToken;
+		const h = art.height ?? 10;
+		if (art.hand) return [handwriting(art.text ?? "", color, h)];
+		return (art.lines ?? []).map((widths, i) => box({ name: `Line ${i + 1}`, layout: row({ gap: Math.max(4, Math.round(h * 0.45)) }), sizing: HUG }, {}, widths.map((w) => word(w, h, color))));
+	}
+	if (art.kind === "person") {
+		if (!art.hand) return smile(width);
+		return [shape("ellipse", { name: "Head", x: width * 0.32, y: height * 0.2, width: width * 0.36, height: height * 0.36 }, { fill: "block-main" }), shape("ellipse", { name: "Shoulders", x: width * 0.14, y: height * 0.64, width: width * 0.72, height: height * 0.7 }, { fill: "block-main" })];
+	}
+	if (art.kind === "picture") {
+		if (!art.hand) return hills(art.scene ?? "day", width, height);
+		const size = Math.round(Math.min(64, Math.max(24, Math.min(width, height) * 0.28)));
+		const icon = picture("image", art.scene === "night" ? "block-ground" : "block-ink", size);
+		Object.assign(icon.props, { name: "Image", x: (width - size) / 2, y: (height - size) / 2, constraints: { h: "center", v: "center" } });
+		return [icon];
+	}
+	if (art.hand) return art.text ? [handwriting(art.text, "block-ink", art.text.length > 1 ? 9 : 13)] : [];
+	if (art.digit) return [digit(Number(art.text))];
+	return art.face ? [box({ name: "Face", width: art.face, height: art.face, sizing: FIXED }, {}, smile(art.face))] : [];
+}
+
+/** How long each word is as a shape, from what was written by hand. */
+export const wordLengths = (text: string, height: number): number[][] => text.split("\n").map((line) => line.split(/\s+/).filter(Boolean).map((w) => Math.round((w.length + 0.6) * height * 0.62)));
 
 /** A coloured square with an icon. */
 const sticker = (icon: string, color: KitToken, size = 56): Part => box({ name: "Sticker", width: size, height: size, cornerRadius: Math.round(size * 0.32), layout: row({ justify: "center" }), sizing: FIXED }, { fill: color }, [picture(icon, "block-ink", Math.round(size * 0.46))]);
-const pill = (width: number, height: number, widths: number[], props: Partial<DNode> = {}): Part => box({ name: "Button", width, height, layout: row({ gap: 7, justify: "center" }), sizing: FIXED, ...props }, { fill: "block-main", corners: "radius-word" }, [...widths.map((w) => word(w, 12, "block-ground")), picture("arrow-right", "block-ground", 20)]);
+const pill = (width: number, height: number, text: string, widths: number[], props: Partial<DNode> = {}): Part => box({ name: "Button", width, height, layout: row({ gap: 7, justify: "center" }), sizing: FIXED, ...props }, { fill: "block-main", corners: "radius-word" }, [tag(text, 12, "block-ground", widths), picture("arrow-right", "block-ground", 20)]);
 const toggle = (on: boolean): Part => box({ name: "Switch", width: 56, height: 32, layout: row({ justify: on ? "end" : "start", padding: pad(4) }), sizing: FIXED }, { fill: on ? "block-main" : "block-rim", corners: "radius-word" }, [shape("rect", { name: "Knob", width: 24, height: 24 }, { fill: "block-ground", corners: "radius-word" })]);
-const settingRow = (on: boolean, a: number[], b: number[]): Part => block("Toggle", row({ gap: 14, padding: pad(6, 0) }), [named(a, b), toggle(on)]);
-const listRow = (who: Part): Part => block("Row", row({ gap: 14, padding: pad(12) }), [who, named([74, 40], [52, 30, 44]), picture("chevron-right", "block-main", 22)]);
+const settingRow = (on: boolean, a: number[], b: number[], name: string, about: string): Part => block("Toggle", row({ gap: 14, padding: pad(6, 0) }), [named(a, b, name, about), toggle(on)]);
+const listRow = (who: Part): Part => block("Row", row({ gap: 14, padding: pad(12) }), [who, named([74, 40], [52, 30, 44], "Sam Rivers", "See you at noon"), picture("chevron-right", "block-main", 22)]);
 
 /** Keys along the bottom of a screen, in rows that share its width. */
 const keyboard = (name: string, look: Look, rows: Part[][], gap: number, sides: number[] = []): Part =>
@@ -201,16 +265,26 @@ function digit(d: number): Part {
 	return p;
 }
 
+const asKey = (p: Part): Part => ({ ...p, props: { ...p.props, kitPart: "key" } });
+
+/** A key each style draws its own way. */
+function drawnKey(art: BlockArt, fill: KitToken, height: number, cornerRadius: number): Part {
+	const p = key((art.text ?? "").toUpperCase(), null, fill, height, cornerRadius);
+	p.props.art = art;
+	p.kids = drawArt(art, 32, height);
+	return asKey(p);
+}
+
 /** A keyboard in blocks: bare keys and a cheerful space bar, or big numbers. */
 function blockKeyboard(kind: "letters" | "numbers"): Part {
 	const panel: Look = { fill: "block-rim" };
-	const sign = (name: string, icon: string, fill: KitToken, height: number, width = 0) => key(name, picture(icon, fill === "block-main" ? "block-ground" : "block-ink", 22), fill, height, 12, width);
+	const sign = (name: string, icon: string, fill: KitToken, height: number, width = 0) => asKey(key(name, picture(icon, fill === "block-main" ? "block-ground" : "block-ink", 22), fill, height, 12, width));
 	if (kind === "numbers") {
-		const n = (t: string) => key(t, digit(Number(t)), "block-ground", 50, 16);
+		const n = (t: string) => drawnKey({ kind: "key", text: t, digit: true }, "block-ground", 50, 16);
 		return keyboard("Number keyboard", panel, [["1", "2", "3"].map(n), ["4", "5", "6"].map(n), ["7", "8", "9"].map(n), [sign("Delete", "delete", "block-warm", 50), n("0"), sign("Done", "check", "block-main", 50)]], 8, [10, 10, 10, 10]);
 	}
-	const [a, b, c] = LETTERS.map((r) => [...r].map((t) => key(t, null, "block-ground", 42, 10)));
-	const space = box({ name: "Space", width: 180, height: 42, cornerRadius: 12, layout: row({ justify: "center" }), sizing: WIDE }, { fill: "block-sun" }, [box({ name: "Face", width: 40, height: 40, sizing: FIXED }, {}, smile(40, -2))]);
+	const [a, b, c] = LETTERS.map((r) => [...r].map((t) => drawnKey({ kind: "key", text: t.toLowerCase() }, "block-ground", 42, 10)));
+	const space = drawnKey({ kind: "key", text: "space", face: 40 }, "block-sun", 42, 12);
 	return keyboard("Keyboard", panel, [a, b, [sign("Shift", "arrow-big-up", "block-fresh", 42, 46), ...c, sign("Delete", "delete", "block-warm", 42, 46)], [sign("Numbers", "hash", "block-ground", 42, 70), space, sign("Return", "arrow-right", "block-main", 42, 70)]], 5, [6, 22, 6, 6]);
 }
 
@@ -222,6 +296,9 @@ const browser = (name: string, look: Look): Part =>
 		box({ name: "Browser bar", height: 44, width: 1280, layout: row({ gap: 8, padding: pad(10, 16) }), sizing: { h: "fill", v: "fixed" } }, { fill: "wire-fill" }, [...[0, 1, 2].map(() => shape("ellipse", { name: "Dot", width: 10, height: 10 }, { fill: "wire-line" })), bar(400, 24, "wire-ground", { name: "Address", cornerRadius: 12, sizing: { h: "fill", v: "fixed" } })]),
 		box({ name: "Content", kitPart: "content", width: 1280, height: 756, layout: stack({ gap: 24, padding: pad(40) }), sizing: { h: "fill", v: "fill" } }),
 	]);
+
+/** The tallest bar of a chart, pleased with itself as shapes. */
+const WINNER: BlockArt = { kind: "key", face: 46 };
 
 /** What every block has in common. */
 const BLOCK = { group: "wireframe", set: "simple" } as const;
@@ -296,28 +373,28 @@ export const PIECES: PieceDef[] = [
 			]),
 	},
 
-	{ id: "simple-title", name: "Title", ...BLOCK, about: "A headline, one block for each word", also: "heading words", build: () => sentence("Title", 24, "block-ink", [[128, 64, 88], [96, 140]]) },
+	{ id: "simple-title", name: "Title", ...BLOCK, about: "A headline, one block for each word", also: "heading words", build: () => sentence("Title", 24, "block-ink", [[128, 64, 88], [96, 140]], "A title that says\nwhat this is") },
 	{ id: "simple-text", name: "Text", ...BLOCK, about: "A paragraph, one block for each word", also: "copy words paragraph", build: () => say([[48, 26, 66, 38, 54], [30, 74, 44, 22, 58], [62, 36, 28, 70], [40, 56]]) },
 	{ id: "simple-block", name: "Picture", ...BLOCK, about: "Where a photo or drawing goes", also: "image photo illustration placeholder block", build: () => scene("day", 334, 220, { sizing: WIDE }) },
-	{ id: "simple-button", name: "Button", ...BLOCK, about: "The main thing to press", also: "cta pill action", build: () => pill(334, 58, [64, 38], { sizing: WIDE }) },
-	{ id: "simple-search", name: "Search", ...BLOCK, about: "Somewhere to look things up", also: "field input bar find", build: () => box({ name: "Search", width: 334, height: 54, layout: row({ gap: 12, padding: pad(0, 18) }), sizing: WIDE }, { fill: "block-soft", corners: "radius-word" }, [picture("search", "block-main", 22), word(58, 11, "block-word"), word(34, 11, "block-word")]) },
+	{ id: "simple-button", name: "Button", ...BLOCK, about: "The main thing to press", also: "cta pill action", build: () => pill(334, 58, "Button", [64, 38], { sizing: WIDE }) },
+	{ id: "simple-search", name: "Search", ...BLOCK, about: "Somewhere to look things up", also: "field input bar find", build: () => box({ name: "Search", width: 334, height: 54, layout: row({ gap: 12, padding: pad(0, 18) }), sizing: WIDE }, { fill: "block-soft", corners: "radius-word" }, [picture("search", "block-main", 22), tag("Search", 11, "block-word", [58, 34])]) },
 	{ id: "simple-row", name: "Row", ...BLOCK, about: "One of a list, with a person or a thing", also: "list item", build: () => listRow(person(48, "block-sun")) },
-	{ id: "simple-toggle", name: "Toggle", ...BLOCK, about: "A setting to switch on or off", also: "setting switch", build: () => settingRow(true, [82, 36], [44, 60, 30]) },
-	{ id: "simple-media", name: "Story", ...BLOCK, about: "A small picture with words beside it", also: "article media list picture text", build: () => block("Story", row({ gap: 16 }), [scene("dusk", 112, 112), box({ name: "Words", layout: stack({ gap: 14 }), sizing: FILL_HUG }, {}, [sentence("Title", 15, "block-ink", [[80, 48], [58]]), say([[46, 30, 58], [64, 36]])])]) },
+	{ id: "simple-toggle", name: "Toggle", ...BLOCK, about: "A setting to switch on or off", also: "setting switch", build: () => settingRow(true, [82, 36], [44, 60, 30], "Reminders", "Every day at nine") },
+	{ id: "simple-media", name: "Story", ...BLOCK, about: "A small picture with words beside it", also: "article media list picture text", build: () => block("Story", row({ gap: 16 }), [scene("dusk", 112, 112), box({ name: "Words", layout: stack({ gap: 14 }), sizing: FILL_HUG }, {}, [sentence("Title", 15, "block-ink", [[80, 48], [58]], "A walk by\nthe sea"), say([[46, 30, 58], [64, 36]], "Three hours, and\nworth it")])]) },
 	{ id: "simple-strip", name: "Carousel", ...BLOCK, about: "Pictures to swipe through", also: "strip stories row gallery", build: () => block("Carousel", row({ gap: 14 }), (["dusk", "day", "night"] as const).map((k) => scene(k, 136, 168))) },
-	{ id: "simple-people", name: "People", ...BLOCK, about: "Faces to swipe through", also: "stories avatars friends carousel", build: () => block("People", row({ gap: 18 }), (["block-warm", "block-sun", "block-fresh", "block-rim", "block-warm"] as const).map((c, i) => box({ name: "Friend", layout: stack({ gap: 10, align: "center" }), sizing: HUG }, {}, [person(62, c), word([40, 52, 34, 46, 38][i], 9, "block-word")]))) },
-	{ id: "simple-card", name: "Card", ...BLOCK, about: "A picture, who it is from, and a heart", also: "post tile", build: () => box({ name: "Card", width: 334, height: 380, layout: stack({ gap: 16, padding: pad(14) }), sizing: FILL_HUG }, { fill: "block-soft", corners: "radius-block" }, [scene("day", 306, 200, { sizing: WIDE }), box({ name: "Words", layout: stack({ gap: 14, padding: pad(0, 4) }), sizing: FILL_HUG }, {}, [sentence("Title", 17, "block-ink", [[96, 54, 70]]), say([[52, 34, 66, 40], [38, 60]])]), box({ name: "From", layout: row({ gap: 10, padding: pad(0, 4) }), sizing: FILL_HUG }, {}, [person(36, "block-fresh"), box({ name: "Name", layout: row({ gap: 5 }), sizing: FILL_HUG }, {}, [word(44, 10, "block-ink"), word(28, 10, "block-ink")]), sticker("heart", "block-warm", 40)])]) },
-	{ id: "simple-grid", name: "Stickers", ...BLOCK, about: "Six things to choose from", also: "grid icons apps menu categories", build: () => block("Stickers", stack({ gap: 20 }), ([[["music", "block-warm"], ["camera", "block-fresh"], ["map-pin", "block-sun"]], [["gift", "block-rim"], ["star", "block-warm"], ["leaf", "block-fresh"]]] as [string, KitToken][][]).map((r, i) => box({ name: `Row ${i + 1}`, layout: row({ justify: "space-between", padding: pad(0, 10) }), sizing: FILL_HUG }, {}, r.map(([icon, c], j) => box({ name: "Item", layout: stack({ gap: 10, align: "center" }), sizing: HUG }, {}, [sticker(icon, c, 72), word([44, 58, 38, 52, 40, 48][i * 3 + j], 9, "block-word")]))))) },
-	{ id: "simple-chat", name: "Chat", ...BLOCK, about: "Two people talking", also: "message bubble conversation comment", build: () => block("Chat", stack({ gap: 12 }), [box({ name: "Theirs", layout: row({ gap: 10, align: "end" }), sizing: FILL_HUG }, {}, [person(40, "block-sun"), box({ name: "Bubble", cornerRadii: [22, 22, 22, 6], layout: stack({ padding: pad(16) }), sizing: HUG }, { fill: "block-soft" }, [say([[46, 30, 62], [54, 38]])])]), box({ name: "Mine", layout: row({ justify: "end" }), sizing: FILL_HUG }, {}, [box({ name: "Bubble", cornerRadii: [22, 22, 6, 22], layout: stack({ padding: pad(16) }), sizing: HUG }, { fill: "block-main" }, [sentence("Text", 10, "block-ground", [[38, 56, 28]])])])]) },
-	{ id: "simple-progress", name: "Progress", ...BLOCK, about: "How far along something is", also: "goal level bar steps", build: () => block("Progress", stack({ gap: 12 }), [sentence("Title", 13, "block-ink", [[70, 42]]), box({ name: "Track", width: 334, height: 28, layout: row({ gap: 0 }), sizing: WIDE }, { fill: "block-rim", corners: "radius-word" }, [box({ name: "Done", width: 208, height: 28, layout: row({ justify: "end", padding: pad(4) }), sizing: FIXED }, { fill: "block-main", corners: "radius-word" }, [picture("star", "block-sun", 18)])])]) },
-	{ id: "simple-chart", name: "Chart", ...BLOCK, about: "Numbers as bars, with a happy winner", also: "graph data dashboard bars", build: () => box({ name: "Chart", width: 334, height: 230, layout: row({ align: "end", justify: "space-between", padding: { top: 22, right: 22, bottom: 0, left: 22 } }), sizing: WIDE }, { fill: "block-soft", corners: "radius-block" }, ([[84, "block-rim"], [128, "block-fresh"], [186, "block-sun"], [104, "block-warm"], [148, "block-main"]] as [number, KitToken][]).map(([h, c]) => box({ name: "Bar", width: 46, height: h, cornerRadii: [16, 16, 0, 0], sizing: FIXED }, { fill: c }, h === 186 ? smile(46, 6) : []))) },
-	{ id: "simple-tabs", name: "Tab bar", ...BLOCK, about: "Floats at the bottom of a phone", also: "navigation bottom dock menu", build: () => box({ name: "Tab bar", kitPart: "dock-bottom", absolute: true, width: 390, height: 98, layout: row({ padding: { top: 6, right: 28, bottom: 28, left: 28 } }), sizing: FIXED }, {}, [box({ name: "Dock", height: 64, layout: row({ justify: "space-between", padding: pad(8, 10) }), sizing: WIDE }, { fill: "block-ink", corners: "radius-word" }, ["house", "compass", "heart", "smile"].map((icon, i) => box({ name: i ? "Tab" : "Current tab", width: i ? 48 : 76, height: 48, layout: row({ justify: "center" }), sizing: FIXED }, i ? {} : { fill: "block-sun", corners: "radius-word" }, [picture(icon, i ? "block-word" : "block-ink", 24)])))]) },
-	{ id: "simple-sheet", name: "Sheet", ...BLOCK, about: "Slides over the bottom of a screen", also: "drawer modal panel bottom", build: () => box({ name: "Bottom sheet", kitPart: "dock-bottom", absolute: true, width: 390, height: 360, cornerRadii: [36, 36, 44, 44], layout: stack({ gap: 22, padding: { top: 22, right: 32, bottom: 36, left: 32 }, align: "center" }), sizing: { h: "fixed", v: "hug" } }, { fill: "block-soft", stroke: "block-edge", weight: 10 }, [word(56, 7, "block-rim"), settingRow(true, [82, 36], [44, 60, 30]), settingRow(false, [58, 70], [66, 38]), pill(326, 58, [64, 38], { sizing: WIDE })]) },
+	{ id: "simple-people", name: "People", ...BLOCK, about: "People to swipe through", also: "stories avatars friends carousel", build: () => block("People", row({ gap: 18 }), (["block-warm", "block-sun", "block-fresh", "block-rim", "block-warm"] as const).map((c, i) => box({ name: "Friend", layout: stack({ gap: 10, align: "center" }), sizing: HUG }, {}, [person(62, c), tag(["Ana", "Theo", "Mia", "Sam", "Jo"][i], 9, "block-word", [[40, 52, 34, 46, 38][i]])]))) },
+	{ id: "simple-card", name: "Card", ...BLOCK, about: "A picture, who it is from, and a heart", also: "post tile", build: () => box({ name: "Card", width: 334, height: 380, layout: stack({ gap: 16, padding: pad(14) }), sizing: FILL_HUG }, { fill: "block-soft", corners: "radius-block" }, [scene("day", 306, 200, { sizing: WIDE }), box({ name: "Words", layout: stack({ gap: 14, padding: pad(0, 4) }), sizing: FILL_HUG }, {}, [sentence("Title", 17, "block-ink", [[96, 54, 70]], "Sunday by the lake"), say([[52, 34, 66, 40], [38, 60]], "We packed lunch and\nstayed until dark")]), box({ name: "From", layout: row({ gap: 10, padding: pad(0, 4) }), sizing: FILL_HUG }, {}, [person(36, "block-fresh"), box({ name: "Words", layout: stack(), sizing: FILL_HUG }, {}, [tag("Mia Lopez", 10, "block-ink", [44, 28])]), sticker("heart", "block-warm", 40)])]) },
+	{ id: "simple-grid", name: "Stickers", ...BLOCK, about: "Six things to choose from", also: "grid icons apps menu categories", build: () => block("Stickers", stack({ gap: 20 }), ([[["music", "block-warm"], ["camera", "block-fresh"], ["map-pin", "block-sun"]], [["gift", "block-rim"], ["star", "block-warm"], ["leaf", "block-fresh"]]] as [string, KitToken][][]).map((r, i) => box({ name: `Row ${i + 1}`, layout: row({ justify: "space-between", padding: pad(0, 10) }), sizing: FILL_HUG }, {}, r.map(([icon, c], j) => box({ name: "Item", layout: stack({ gap: 10, align: "center" }), sizing: HUG }, {}, [sticker(icon, c, 72), tag(["Music", "Photos", "Places", "Gifts", "Saved", "Garden"][i * 3 + j], 9, "block-word", [[44, 58, 38, 52, 40, 48][i * 3 + j]])]))))) },
+	{ id: "simple-chat", name: "Chat", ...BLOCK, about: "Two people talking", also: "message bubble conversation comment", build: () => block("Chat", stack({ gap: 12 }), [box({ name: "Theirs", layout: row({ gap: 10, align: "end" }), sizing: FILL_HUG }, {}, [person(40, "block-sun"), box({ name: "Bubble", cornerRadii: [22, 22, 22, 6], layout: stack({ padding: pad(16) }), sizing: HUG }, { fill: "block-soft" }, [say([[46, 30, 62], [54, 38]], "Are you coming\ntonight?")])]), box({ name: "Mine", layout: row({ justify: "end" }), sizing: FILL_HUG }, {}, [box({ name: "Bubble", cornerRadii: [22, 22, 6, 22], layout: stack({ padding: pad(16) }), sizing: HUG }, { fill: "block-main" }, [sentence("Text", 10, "block-ground", [[38, 56, 28]], "On my way!")])])]) },
+	{ id: "simple-progress", name: "Progress", ...BLOCK, about: "How far along something is", also: "goal level bar steps", build: () => block("Progress", stack({ gap: 12 }), [sentence("Title", 13, "block-ink", [[70, 42]], "Nearly there"), box({ name: "Track", width: 334, height: 28, layout: row({ gap: 0 }), sizing: WIDE }, { fill: "block-rim", corners: "radius-word" }, [box({ name: "Done", width: 208, height: 28, layout: row({ justify: "end", padding: pad(4) }), sizing: FIXED }, { fill: "block-main", corners: "radius-word" }, [picture("star", "block-sun", 18)])])]) },
+	{ id: "simple-chart", name: "Chart", ...BLOCK, about: "Numbers as bars", also: "graph data dashboard bars", build: () => box({ name: "Chart", width: 334, height: 230, layout: row({ align: "end", justify: "space-between", padding: { top: 22, right: 22, bottom: 0, left: 22 } }), sizing: WIDE }, { fill: "block-soft", corners: "radius-block" }, ([[84, "block-rim"], [128, "block-fresh"], [186, "block-sun"], [104, "block-warm"], [148, "block-main"]] as [number, KitToken][]).map(([h, c]) => box({ name: "Bar", width: 46, height: h, cornerRadii: [16, 16, 0, 0], sizing: FIXED, ...(h === 186 ? { art: WINNER } : {}) }, { fill: c }, h === 186 ? drawArt(WINNER, 46, h) : []))) },
+	{ id: "simple-tabs", name: "Tab bar", ...BLOCK, about: "Floats at the bottom of a phone", also: "navigation bottom dock menu", build: () => box({ name: "Tab bar", kitPart: "dock-bottom", absolute: true, width: 390, height: 98, layout: row({ padding: { top: 6, right: 28, bottom: 28, left: 28 } }), sizing: FIXED }, {}, [box({ name: "Dock", height: 64, layout: row({ justify: "space-between", padding: pad(8, 10) }), sizing: WIDE }, { fill: "block-ink", corners: "radius-word" }, ["house", "search", "heart", "user"].map((icon, i) => box({ name: i ? "Tab" : "Current tab", width: i ? 48 : 76, height: 48, layout: row({ justify: "center" }), sizing: FIXED }, i ? {} : { fill: "block-sun", corners: "radius-word" }, [picture(icon, i ? "block-rim" : "block-ink", 24)])))]) },
+	{ id: "simple-sheet", name: "Sheet", ...BLOCK, about: "Slides over the bottom of a screen", also: "drawer modal panel bottom", build: () => box({ name: "Bottom sheet", kitPart: "dock-bottom", absolute: true, width: 390, height: 360, cornerRadii: [36, 36, 44, 44], layout: stack({ gap: 22, padding: { top: 22, right: 32, bottom: 36, left: 32 }, align: "center" }), sizing: { h: "fixed", v: "hug" } }, { fill: "block-soft", stroke: "block-edge", weight: 10 }, [shape("rect", { name: "Handle", width: 56, height: 7, cornerRadius: 4 }, { fill: "block-rim" }), settingRow(true, [82, 36], [44, 60, 30], "Reminders", "Every day at nine"), settingRow(false, [58, 70], [66, 38], "Quiet hours", "Off for now"), pill(326, 58, "Save", [64, 38], { sizing: WIDE })]) },
 	{ id: "simple-keyboard", name: "Letters", ...BLOCK, about: "A keyboard for typing words, at the bottom of a phone", also: "keyboard keys type input", build: () => blockKeyboard("letters") },
 	{ id: "simple-numbers", name: "Numbers", ...BLOCK, about: "A number pad for codes and amounts, at the bottom of a phone", also: "keyboard keypad digits pin input", build: () => blockKeyboard("numbers") },
-	{ id: "simple-header", name: "Header", ...BLOCK, about: "The top of a web page: logo, links and a button", also: "page navigation website top", build: () => block("Header", row({ gap: 28 }), [person(48, "block-warm"), box({ name: "Links", layout: row({ gap: 28 }), sizing: FILL_HUG }, {}, [62, 84, 54].map((w) => word(w, 12, "block-ink"))), pill(132, 48, [44])], 1160) },
-	{ id: "simple-hero", name: "Opening", ...BLOCK, about: "What a web page starts with: a headline and a picture", also: "hero banner website page", build: () => block("Opening", row({ gap: 56 }), [box({ name: "Words", layout: stack({ gap: 28 }), sizing: FILL_HUG }, {}, [sentence("Title", 40, "block-ink", [[210, 110], [130, 240], [180]]), say([[70, 40, 96, 54, 80], [48, 88, 62, 36]]), pill(190, 58, [70, 34])]), scene("day", 540, 340)], 1160) },
-	{ id: "simple-columns", name: "Columns", ...BLOCK, about: "Three things side by side on a web page", also: "cards features website three", build: () => block("Columns", row({ gap: 24, align: "start" }), ([["star", "block-sun"], ["heart", "block-warm"], ["leaf", "block-fresh"]] as [string, KitToken][]).map(([icon, c], i) => box({ name: `Column ${i + 1}`, layout: stack({ gap: 18, padding: pad(24) }), sizing: FILL_HUG }, { fill: "block-soft", corners: "radius-block" }, [sticker(icon, c, 60), sentence("Title", 16, "block-ink", [[[92, 56], [64, 88], [110, 40]][i]]), say([[56, 34, 78], [44, 68]])])), 1160) },
+	{ id: "simple-header", name: "Header", ...BLOCK, about: "The top of a web page: logo, links and a button", also: "page navigation website top", build: () => block("Header", row({ gap: 28 }), [person(48, "block-warm"), box({ name: "Links", layout: row({ gap: 28 }), sizing: FILL_HUG }, {}, [62, 84, 54].map((w, i) => tag(["Home", "Prices", "Help"][i], 12, "block-ink", [w]))), pill(132, 48, "Join", [44])], 1160) },
+	{ id: "simple-hero", name: "Opening", ...BLOCK, about: "What a web page starts with: a headline and a picture", also: "hero banner website page", build: () => block("Opening", row({ gap: 56 }), [box({ name: "Words", layout: stack({ gap: 28 }), sizing: FILL_HUG }, {}, [sentence("Title", 40, "block-ink", [[210, 110], [130, 240], [180]], "Plan your week\nin five minutes"), say([[70, 40, 96, 54, 80], [48, 88, 62, 36]], "One place for lists, dates and\neverything in between"), pill(190, 58, "Get started", [70, 34])]), scene("day", 540, 340)], 1160) },
+	{ id: "simple-columns", name: "Columns", ...BLOCK, about: "Three things side by side on a web page", also: "cards features website three", build: () => block("Columns", row({ gap: 24, align: "start" }), ([["star", "block-sun"], ["heart", "block-warm"], ["leaf", "block-fresh"]] as [string, KitToken][]).map(([icon, c], i) => box({ name: `Column ${i + 1}`, layout: stack({ gap: 18, padding: pad(24) }), sizing: FILL_HUG }, { fill: "block-soft", corners: "radius-block" }, [sticker(icon, c, 60), sentence("Title", 16, "block-ink", [[[92, 56], [64, 88], [110, 40]][i]], ["Easy to start", "Made with care", "Room to grow"][i]), say([[56, 34, 78], [44, 68]], "A line or two that\nsays a bit more")])), 1160) },
 
 	{ id: "heading", name: "Heading", group: "wireframe", set: "parts", about: "A title", also: "title text h1", build: (t) => wireText(t ?? "Heading", { fontSize: 24, fontWeight: 700, lineHeight: 30 }, { name: "Heading", width: 350 }) },
 	{ id: "text", name: "Text", group: "wireframe", set: "parts", about: "A paragraph", also: "copy body paragraph", build: (t) => wireText(t ?? "A sentence or two that says what this part is for.", { fontSize: 15 }, { name: "Text", width: 350 }) },
