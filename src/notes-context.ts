@@ -1,8 +1,7 @@
-import { linksOf } from "./engine/node-links";
+import { type LinkEnd, noteTargets } from "./engine/frame-links";
 import { App, TFile, normalizePath } from "obsidian";
 import type { Doc } from "./engine/document";
-import { pieceOf } from "./engine/flow";
-import type { DNode } from "./engine/types";
+import { isWebLink } from "./engine/references";
 import { findFrame } from "./view/embed";
 import { clip, noteSection, splitLinkText } from "./engine/note-text";
 
@@ -79,11 +78,11 @@ function resolve(app: App, link: string, from: string): { file: TFile; subpath: 
 	return file ? { file, subpath } : null;
 }
 
-function* subtree(doc: Doc, id: string): Generator<DNode> {
-	const n = doc.get(id);
-	if (!n) return;
-	yield n;
-	for (const c of n.children) yield* subtree(doc, c);
+/** Where a design's link leads: a file in the vault, or the web. Null when the vault has no such file. */
+export function linkEnd(app: App, link: string, from: string): LinkEnd | null {
+	if (isWebLink(link)) return { path: null, subpath: "" };
+	const r = resolve(app, link, from);
+	return r ? { path: r.file.path, subpath: r.subpath } : null;
 }
 
 /** The top-level frame a layer sits in, or the layer itself when it is one. */
@@ -104,25 +103,9 @@ export function topFrameOf(doc: Doc, id: string): string | null {
  */
 export function designContext(app: App, design: TFile, doc: Doc, scope?: string | null): DesignContext {
 	const fromLayers: NoteRef[] = [];
-	const seen = new Set<string>();
-	const roots = scope ? [scope] : doc.pages;
-	for (const root of roots) {
-		for (const n of subtree(doc, root)) {
-			// A sheet or card saved as a note is one note, however many of its parts follow it.
-			const piece = n.textFrom ? pieceOf(doc, n.id) : null;
-			const links: [string, NoteVia][] = [];
-			for (const l of linksOf(n)) links.push([l, "layer"]);
-			if (n.textFrom?.link) links.push([n.textFrom.link, "text"]);
-			for (const [link, via] of links) {
-				const r = resolve(app, link, design.path);
-				if (!r || r.file.extension !== "md") continue;
-				if (piece && via === "text") r.subpath = "";
-				const key = `${r.file.path}#${r.subpath}`;
-				if (seen.has(key)) continue;
-				seen.add(key);
-				fromLayers.push({ path: r.file.path, title: r.file.basename, subpath: r.subpath, via, layerId: piece?.id ?? n.id, layerName: piece?.name ?? n.name });
-			}
-		}
+	for (const t of noteTargets(doc, scope ? [scope] : doc.pages, (l) => linkEnd(app, l, design.path))) {
+		const file = t.path === null ? null : app.vault.getAbstractFileByPath(t.path);
+		if (file instanceof TFile && file.extension === "md") fromLayers.push({ path: file.path, title: file.basename, subpath: t.subpath, via: t.via, layerId: t.layerId, layerName: t.layerName });
 	}
 
 	const frame = scope ? topFrameOf(doc, scope) : null;

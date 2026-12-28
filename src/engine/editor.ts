@@ -1035,11 +1035,11 @@ export class Editor {
 		return { x: tl.x, y: tl.y - 18, width, height: 16 };
 	}
 
-	/** The open-link chip beside a linked layer that is selected or hovered, in screen space. */
+	/** The note chip beside a linked layer under the pointer, in screen space. A selected layer has the note button instead, and a top-level one its own mark. */
 	linkBadgeRect(id: string): Rect | null {
 		const n = this.doc.get(id);
 		if (!n?.link || !n.visible || this.inGesture || this.flowHidden(n)) return null;
-		if (!this.selection.includes(id) && this.hover !== id) return null;
+		if (this.hover !== id || this.selection.includes(id) || this.frameMarks.has(`${id}|links`)) return null;
 		const b = this.doc.worldBounds(id);
 		const tr = this.worldToScreen({ x: b.x + b.width, y: b.y });
 		return { x: tr.x + 6, y: tr.y, width: 20, height: 20 };
@@ -1047,12 +1047,8 @@ export class Editor {
 
 	/** The linked layer whose chip is under a screen point. */
 	linkBadgeAt(screen: Point): string | null {
-		const ids = new Set([...this.selection, ...(this.hover ? [this.hover] : [])]);
-		for (const id of ids) {
-			const r = this.linkBadgeRect(id);
-			if (r && screen.x >= r.x && screen.x <= r.x + r.width && screen.y >= r.y && screen.y <= r.y + r.height) return id;
-		}
-		return null;
+		const r = this.hover && this.linkBadgeRect(this.hover);
+		return r && screen.x >= r.x && screen.x <= r.x + r.width && screen.y >= r.y && screen.y <= r.y + r.height ? this.hover : null;
 	}
 
 	/** Where the note marks after frame names were last drawn, in screen space, keyed "frameId|kind". */

@@ -3312,6 +3312,17 @@ button.dc-capture-empty-cta:not(.clickable-icon):hover {
 	font-size: var(--font-ui-small);
 }
 
+.dc-context-line.has-links {
+	grid-template-columns: minmax(0, 1fr);
+	gap: 2px;
+}
+
+.dc-links .dc-link-input:focus,
+.dc-links .dc-link-input:focus-visible {
+	border-color: var(--interactive-accent);
+	box-shadow: none;
+}
+
 .dc-link-item {
 	display: flex;
 	align-items: center;
@@ -7614,6 +7625,10 @@ button.dc-inspect-row:hover {
 	cursor: crosshair;
 }
 
+.dc-comment-capture.is-on-mark {
+	cursor: pointer;
+}
+
 .dc-comment-capture.is-hidden {
 	display: none;
 }
@@ -9535,6 +9550,22 @@ button.dc-agent-handle.is-open:not(.clickable-icon) {
 	display: none;
 }
 
+/* How many notes the note button opens, when there are several. */
+.dc-note-count {
+	position: absolute;
+	right: -6px;
+	bottom: -5px;
+	min-width: 14px;
+	padding: 0 3px;
+	border-radius: 7px;
+	background: var(--text-normal);
+	color: var(--background-primary);
+	font-size: 9px;
+	font-weight: 600;
+	line-height: 14px;
+	text-align: center;
+}
+
 /* ------------------------------------------------------------------
  * Requests for agents: the box beside the selection, review pins,
  * the review banner and the Agent tab.
@@ -10023,7 +10054,7 @@ button.dc-mention:not(.clickable-icon):hover {
 }
 
 button.dc-agent-handle.is-hidden:not(.clickable-icon),
-.is-reviewing button.dc-agent-handle:not(.clickable-icon) {
+.is-reviewing button.dc-agent-handle:not(.clickable-icon, .dc-note-handle) {
 	display: none;
 }
 

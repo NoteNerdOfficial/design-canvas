@@ -99,7 +99,7 @@ export interface InteractionHost {
 	/** Before typing on the canvas into words from a note: true when they are better changed there, and it was opened. */
 	editElsewhere?(id: string): boolean;
 	/** Click on a frame's decision or link count. */
-	openNotes?(id: string): void;
+	openMark?(key: string, beside: boolean): void;
 }
 
 /** A sticky note's card and writing. */
@@ -369,13 +369,8 @@ export class Interaction {
 				else this.host.openLink?.(links[0], e.metaKey || e.ctrlKey);
 				return;
 			}
-			const mark = this.host.openNotes ? ed.frameMarkAt(screen) : null;
-			if (mark) {
-				const frame = mark.split("|")[0];
-				ed.select([frame]);
-				this.host.openNotes?.(frame);
-				return;
-			}
+			const mark = this.host.openMark ? ed.frameMarkAt(screen) : null;
+			if (mark) return this.host.openMark?.(mark, e.metaKey || e.ctrlKey);
 		}
 		this.canvas.setPointerCapture(e.pointerId);
 

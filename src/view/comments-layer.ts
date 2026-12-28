@@ -175,16 +175,31 @@ export class CommentsLayer {
 			if (e.button !== 0) return;
 			e.preventDefault();
 			e.stopPropagation();
+			const mark = this.markAt(e);
+			if (mark) return this.onMark?.(mark, e.metaKey || e.ctrlKey);
 			this.place(e);
 		});
 		// What a click would be about.
-		this.captureEl.addEventListener("pointermove", (e) => this.hover(this.layersAt(e).pop()?.id ?? null));
+		this.captureEl.addEventListener("pointermove", (e) => {
+			const mark = this.markAt(e);
+			this.captureEl.toggleClass("is-on-mark", !!mark);
+			this.hover(mark ? null : (this.layersAt(e).pop()?.id ?? null), mark);
+		});
 		this.captureEl.addEventListener("pointerleave", () => this.hover(null));
 	}
 
-	private hover(id: string | null): void {
-		if (this.editor.hover === id) return;
+	/** Opens the notes behind a mark on the canvas, which can be read while commenting. */
+	onMark: ((key: string, beside: boolean) => void) | null = null;
+
+	private markAt(e: MouseEvent): string | null {
+		const box = this.stage.getBoundingClientRect();
+		return this.onMark ? this.editor.frameMarkAt({ x: e.clientX - box.left, y: e.clientY - box.top }) : null;
+	}
+
+	private hover(id: string | null, mark: string | null = null): void {
+		if (this.editor.hover === id && this.editor.hoverFrameMark === mark) return;
 		this.editor.hover = id;
+		this.editor.hoverFrameMark = mark;
 		this.editor.emit("overlay");
 	}
 

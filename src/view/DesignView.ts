@@ -35,7 +35,7 @@ import { saveInFolder } from "./save-files";
 import { canPickFromScreen, pickFromScreen } from "./color-picker";
 import { AgentMarks } from "./agent-marks";
 import { glide } from "./glide";
-import { NotePeek } from "./note-peek";
+import { NotePeek, type PeekNote } from "./note-peek";
 import { AgentCompanion, Expression, Mood } from "./agent-companion";
 import type { AgentIdentity } from "../mcp/protocol";
 import { TERMINUS_FIX, fixTerminus, teamFrames, terminusState } from "../team";
@@ -80,8 +80,8 @@ import { type ReviewTab, inTab } from "../engine/review";
 import { MATCH_LABELS, matchOptions, matchingLayers } from "../engine/matching";
 import { flowFrames, flowsOf, topFrameOf } from "../engine/prototype";
 import { NoteTextSync } from "./note-sync";
-import { decisionCounts } from "../notes-context";
-import { linkCounts } from "../engine/frame-links";
+import { decisionCounts, linkEnd } from "../notes-context";
+import { type NoteTarget, linkCounts, noteTargets } from "../engine/frame-links";
 import { VariablesModal } from "./variables-modal";
 import { PropertiesPanel } from "./properties";
 import { KitPanel, type KitView } from "./kit-panel";
@@ -880,9 +880,7 @@ export class DesignView extends TextFileView {
 			playFrom: (frame) => this.play(frame),
 			pickNext: (from, side, at) => this.pickNext(from, side, at),
 			editElsewhere: (id) => this.editInNote(id),
-			openNotes: () => {
-				this.openLeft("notes");
-			},
+			openMark: (key, beside) => this.notePeek?.click(key, beside),
 		});
 		// The Layers tab: pages on top (fixed), the layer list under them (scrolls).
 		layersEl.addClass("dc-layers-tab");
@@ -991,7 +989,12 @@ export class DesignView extends TextFileView {
 			const marks = (this.agentMarks = new AgentMarks(this.canvasEl, this.editor));
 			this.register(() => marks.dispose());
 			for (const ev of ["camera", "doc", "page"] as const) this.register(this.editor.on(ev, () => marks.place()));
-			const peek = new NotePeek(this.app, stage, this.editor, () => this.file, (ref, beside) => void this.notes?.open(ref, beside ? "split" : null));
+			const peek = (this.notePeek = new NotePeek(this.app, stage, this.editor, () => this.file, (note, beside) => this.openNote(note, beside), (id) => {
+				this.editor.select([id]);
+				this.openLeft("notes");
+			}));
+			if (this.comments) this.comments.onMark = (key, beside) => peek.click(key, beside);
+			if (this.renderer) this.renderer.onMarks = () => this.placeNoteHandle();
 			this.register(() => peek.hide());
 			this.register(this.editor.on("overlay", () => peek.update()));
 			for (const ev of ["camera", "page", "selection"] as const) this.register(this.editor.on(ev, () => peek.hide()));
@@ -1328,12 +1331,24 @@ export class DesignView extends TextFileView {
 		const frames = JSON.stringify(this.editor.doc.pages.flatMap((p) => this.editor.doc.must(p).children.map((id) => [id, this.editor.doc.get(id)?.name])));
 		const counts = decisions || frames !== this.framesSeen ? decisionCounts(this.app, this.file, this.editor.doc) : this.renderer.frameBadges;
 		this.framesSeen = frames;
-		const links = linkCounts(this.editor.doc);
+		const links = linkCounts(this.editor.doc, this.linkEnd);
 		const sig = JSON.stringify([[...counts], [...links]]);
 		if (sig === JSON.stringify([[...this.renderer.frameBadges], [...this.renderer.frameLinks]])) return;
 		this.renderer.frameBadges = counts;
 		this.renderer.frameLinks = links;
 		this.renderer.schedule();
+		this.placeNoteHandle();
+	}
+
+	private notePeek: NotePeek | null = null;
+	private readonly linkEnd = (link: string) => linkEnd(this.app, link, this.file?.path ?? "");
+
+	/** Opens a note behind a layer. The one a sheet is kept in opens beside it, as the two are edited together. */
+	private openNote(note: PeekNote, beside: boolean): void {
+		const file = note.path === null ? null : this.app.vault.getFileByPath(note.path);
+		if (file && note.saved) this.flowNotes.open(file);
+		else if (file?.extension === "md") void this.notes?.open({ path: file.path, title: file.basename, subpath: note.subpath, via: "layer" }, beside ? "split" : null);
+		else this.openLink(note.link, beside);
 	}
 	/** The top-level frames and their names when decisions were last counted. */
 	private framesSeen = "";
@@ -2770,9 +2785,10 @@ export class DesignView extends TextFileView {
 
 	// ------------------------------------------------------------ menus
 
-	private showContextMenu(e: MouseEvent): void {
+	private showContextMenu(e: MouseEvent, all = false): void {
 		const ed = this.editor;
 		if (!ed.canEdit) return this.showModeMenu(e);
+		if (ed.flowMode && ed.selection.length && !all) return this.showFlowMenu(e);
 		const has = ed.selection.length > 0;
 		const nodes = ed.selectedNodes();
 		const menu = new PopMenu();
@@ -2889,8 +2905,27 @@ export class DesignView extends TextFileView {
 		menu.showAtMouseEvent(e);
 	}
 
+	/** The short right-click menu in Flow: what a flow needs, with everything else one click away. */
+	private showFlowMenu(e: MouseEvent): void {
+		const ed = this.editor;
+		const menu = new PopMenu();
+		this.addFlowItems(menu, ed.selectedNodes(), false);
+		if (this.requests && !this.viewer) menu.addItem((i) => i.setTitle(this.asking ? "Stop asking for changes" : "Ask an agent…").setIcon("sparkles").onClick(() => this.askAgents()));
+		menu.addSeparator();
+		menu.addItem((i) => i.setTitle("Copy").setHint("⌘C").setIcon("copy").onClick(() => {
+			const t = ed.copySelection();
+			if (t) this.keyHost.copy(t);
+		}));
+		menu.addItem((i) => i.setTitle("Paste").setHint("⌘V").setIcon("clipboard-paste").onClick(() => void this.paste()));
+		menu.addItem((i) => i.setTitle("Duplicate").setHint("⌘D").setIcon("copy-plus").onClick(() => ed.duplicateSelection()));
+		menu.addItem((i) => i.setTitle("Delete").setHint("⌫").setIcon("trash-2").onClick(() => ed.deleteSelection()));
+		menu.addSeparator();
+		menu.addItem((i) => i.setTitle("More options…").setIcon("ellipsis").onClick(() => this.showContextMenu(e, true)));
+		menu.showAtMouseEvent(e);
+	}
+
 	/** What the flow kit offers for the selection. */
-	private addFlowItems(menu: PopMenu, nodes: DNode[]): void {
+	private addFlowItems(menu: PopMenu, nodes: DNode[], heading = true): void {
 		const ed = this.editor;
 		const ids = ed.topSelection();
 		const pieces = nodes.some((n) => pieceOf(ed.doc, n.id));
@@ -2898,8 +2933,13 @@ export class DesignView extends TextFileView {
 		const notes = sheets.length + cards.length;
 		const screens = ids.filter((id) => flowFrames(ed.doc, ed.pageId).includes(id) && !sheetFor(ed.doc, id));
 		if (!ed.flowMode && !pieces) return;
-		menu.addSeparator();
-		menu.addHeading("Flow");
+		if (heading) {
+			menu.addSeparator();
+			menu.addHeading("Flow");
+		}
+		const piece = ids.length === 1 ? pieceOf(ed.doc, ids[0]) : null;
+		const saved = piece && this.flowNotes.noteOf(piece.id);
+		if (saved) menu.addItem((i) => i.setTitle("Open its note").setIcon("file-text").onClick(() => this.flowNotes.open(saved)));
 		if (notes) menu.addItem((i) => i.setTitle(notes > 1 ? "Save as notes" : "Save as a note").setIcon("file-plus-2").onClick(() => void this.flowNotes.save(ids)));
 		if (screens.length) menu.addItem((i) => i.setTitle(screens.length > 1 ? `Add ${screens.length} sheets` : "Add a sheet").setIcon("clipboard-list").onClick(() => addSheets(ed, screens)));
 		if (linkable(ed).length) menu.addItem((i) => i.setTitle("Make prototype links from connectors").setIcon("workflow").onClick(() => this.linkConnectors()));
@@ -3036,6 +3076,7 @@ export class DesignView extends TextFileView {
 		setIcon(b, "sparkles");
 		setTooltip(b, "Agent actions");
 		this.agentHandle = b;
+		this.buildNoteHandle(stage);
 		b.addEventListener("pointerdown", (e) => e.stopPropagation());
 		b.addEventListener("click", (e) => {
 			e.stopPropagation();
@@ -3055,6 +3096,11 @@ export class DesignView extends TextFileView {
 
 	/** Keeps the agent button by the selection's top-right corner, clear of the panels, or hides it. */
 	private placeAgentHandle(): void {
+		this.placeAgentButton();
+		this.placeNoteHandle();
+	}
+
+	private placeAgentButton(): void {
 		const b = this.agentHandle;
 		if (!b) return;
 		const ed = this.editor;
@@ -3067,9 +3113,84 @@ export class DesignView extends TextFileView {
 		const spot = show && from && to && stage ? handleSpot({ left: from.x, right: to.x, top: from.y }, { left: ed.insets.left, right: stage.clientWidth - ed.insets.right }) : null;
 		b.toggleClass("is-hidden", !spot);
 		if (!spot) return;
-		// The chip that opens a layer's notes has the same corner: go below it.
-		const chip = ed.selection.map((id) => ed.linkBadgeRect(id)).find((c) => c && spot.x < c.x + c.width && spot.x + b.offsetWidth > c.x && spot.y < c.y + c.height && spot.y + b.offsetHeight > c.y);
-		b.setCssStyles({ left: `${Math.round(spot.x)}px`, top: `${Math.round(chip ? chip.y + chip.height + 4 : spot.y)}px` });
+		b.setCssStyles({ left: `${Math.round(spot.x)}px`, top: `${Math.round(spot.y)}px` });
+	}
+
+	/** The button under the agent one that opens the selection's notes, or saves a sheet as one. */
+	private noteHandle: HTMLButtonElement | null = null;
+	/** What the note button last showed, so it is only drawn again when that changes. */
+	private noteHandleSays = "";
+
+	private buildNoteHandle(stage: HTMLElement): void {
+		const b = stage.createEl("button", { cls: "dc-agent-handle dc-note-handle is-hidden" });
+		this.noteHandle = b;
+		this.noteHandleSays = "";
+		b.addEventListener("pointerdown", (e) => e.stopPropagation());
+		b.addEventListener("click", (e) => {
+			e.stopPropagation();
+			const { notes, unsaved } = this.selectionNotes();
+			const save = () => {
+				if (!unsaved) return;
+				b.disabled = true;
+				void this.flowNotes.save([unsaved]).finally(() => {
+					b.disabled = false;
+					this.placeNoteHandle();
+				});
+			};
+			if (!notes.length) return save();
+			if (notes.length === 1 && !unsaved) return this.openNote(notes[0], e.metaKey || e.ctrlKey);
+			const menu = new PopMenu();
+			for (const n of notes) menu.addItem((i) => i.setTitle(linkTitle(n.saved && n.path ? n.path.replace(/\.md$/, "") : n.link)).setIcon(n.path ? "file-text" : "globe").onClick((ev) => this.openNote(n, !!ev && (ev.metaKey || ev.ctrlKey))));
+			if (unsaved) menu.addSeparator().addItem((i) => i.setTitle("Save as a note").setIcon("file-plus-2").onClick(save));
+			b.addClass("is-open");
+			menu.onClose(() => b.removeClass("is-open"));
+			menu.showAt(b, "below");
+		});
+	}
+
+	/** The notes behind the selection, and the sheet that could be saved as one. */
+	private selectionNotes(): { notes: NoteTarget[]; unsaved: string | null } {
+		const ed = this.editor;
+		const piece = ed.selection.length === 1 ? pieceOf(ed.doc, ed.selection[0]) : null;
+		return {
+			notes: noteTargets(ed.doc, piece ? [piece.id] : ed.selection, this.linkEnd),
+			unsaved: piece?.kit?.kind === "sheet" && ed.canEdit && !this.flowNotes.noteOf(piece.id) ? piece.id : null,
+		};
+	}
+
+	/** Keeps the note button by the selection's corner in every mode, or hides it when there is nothing to open or save. */
+	private placeNoteHandle(): void {
+		const b = this.noteHandle;
+		const stage = b?.parentElement;
+		if (!b || !stage) return;
+		const ed = this.editor;
+		// Review always has its comment tool on, so there it only stops saving, not opening.
+		const commenting = !!this.comments?.active;
+		const free = ed.selection.length > 0 && !this.viewer && ed.tool === "move" && !ed.editingTextId && (!commenting || ed.panelMode === "agent") && !this.picker?.active;
+		// A screen has its mark by its name, which says the same.
+		const marked = ed.selection.every((id) => ed.frameLabelRect(id) && ed.frameMarks.has(`${id}|links`));
+		const { notes, unsaved } = free && !marked ? this.selectionNotes() : { notes: [], unsaved: null };
+		const count = notes.length;
+		const r = count || unsaved ? ed.selectionBounds() : null;
+		const from = r && ed.worldToScreen({ x: r.x, y: r.y });
+		const to = r && ed.worldToScreen({ x: r.x + r.width, y: r.y });
+		// Saving is only offered at a size where the sheet can be read. Notes that are there can always be opened.
+		const show = !!r && (count > 0 || r.height * ed.camera.zoom >= 90);
+		const spot = show && from && to ? handleSpot({ left: from.x, right: to.x, top: from.y }, { left: ed.insets.left, right: stage.clientWidth - ed.insets.right }) : null;
+		b.toggleClass("is-hidden", !spot);
+		if (!spot) return;
+		const says = count > 1 ? `Open one of ${count} notes` : count ? `Open ${linkTitle(notes[0].path?.replace(/\.md$/, "") ?? notes[0].link)}` : "Save as a note";
+		if (says !== this.noteHandleSays) {
+			this.noteHandleSays = says;
+			b.empty();
+			setIcon(b, count ? "file-text" : "file-plus-2");
+			if (count > 1) b.createSpan({ cls: "dc-note-count", text: String(count) });
+			setTooltip(b, says);
+			b.setAttr("aria-label", says);
+		}
+		// Under the agent button when it is showing, and in its place when it isn't.
+		const agent = this.agentHandle && !this.agentHandle.hasClass("is-hidden") && this.agentHandle.offsetParent ? this.agentHandle : null;
+		b.setCssStyles({ left: `${Math.round(spot.x)}px`, top: `${Math.round(spot.y) + (agent ? 30 : 0)}px` });
 	}
 
 	private renameFrame(id: string): void {

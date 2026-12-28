@@ -2575,6 +2575,8 @@ export class PropertiesPanel {
 				const all = [...new Set(each.flat())];
 				const shared = all.filter((l) => each.every((links) => links.includes(l)));
 				const some = all.length - shared.length;
+				// With notes to show, the names get the panel's whole width, under the label.
+				line.toggleClass("has-links", all.length > 0);
 				input.placeholder = all.length ? "Add another…" : "Search your notes…";
 				explain(all.length ? "Agents read these notes before they design. They are also in the Notes tab." : "Link a brief, a spec or research, as many as you need. Agents read them before they design.");
 				const key = JSON.stringify([shared.map((l) => [l, this.host.linkResolves(l)]), some]);

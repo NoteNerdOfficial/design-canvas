@@ -900,8 +900,11 @@ export class Renderer {
 	theme: Theme = DEFAULT_THEME;
 	/** Top-level frames with decision notes, and how many: a small mark after the frame's name. */
 	frameBadges = new Map<string, number>();
-	/** Per top-level frame, how many of its layers are tied to a note. */
+	/** How many notes are behind each top-level layer. */
 	frameLinks = new Map<string, number>();
+	/** Told when the marks on the canvas come or go. */
+	onMarks: (() => void) | null = null;
+	private marksDrawn = "";
 	private dpr = 1;
 	private frame = 0;
 	readonly cache = new FrameCache();
@@ -1470,19 +1473,34 @@ export class Renderer {
 		return w;
 	}
 
-	/** A scales or a note with a count, after a frame's name: decisions about it, or layers tied to notes. Opens the Notes tab. Returns where it was drawn, in screen space. */
-	private drawFrameMark(x: number, y: number, kind: string, count: string, color: string, hot: boolean): Rect {
+	/** The note mark of a sheet or anything else with no name above it: outside its top-right corner, where the note button is once it is selected. */
+	private drawCornerMark(id: string): void {
+		const { editor } = this;
+		const count = this.frameLinks.get(id);
+		const n = editor.doc.must(id);
+		if (!count || !n.visible || n.join || editor.flowHidden(n) || editor.selection.includes(id)) return;
+		const b = editor.doc.worldBounds(id);
+		// Too small to read, it would only be clutter.
+		if (b.width * editor.camera.zoom < 90) return;
+		const at = editor.worldToScreen({ x: b.x + b.width, y: b.y });
+		const key = `${id}|links`;
+		editor.frameMarks.set(key, this.drawFrameMark(at.x + 8, at.y + 8, "links", String(count), this.theme.label, editor.hoverFrameMark === key));
+	}
+
+	/** A scales or a note with a count: decisions about a frame, or the notes behind it. In the accent colour when the frame is selected. Returns where it was drawn, in screen space. */
+	private drawFrameMark(x: number, y: number, kind: string, count: string, color: string, hot: boolean, on = false): Rect {
 		const { ctx } = this;
 		const w = this.frameMarkWidth(count);
 		ctx.save();
 		ctx.font = MARK_FONT;
-		ctx.fillStyle = ctx.strokeStyle = color;
-		ctx.globalAlpha = hot ? 0.3 : 0.16;
+		ctx.fillStyle = on ? this.theme.accent : color;
+		ctx.globalAlpha = on ? 1 : hot ? 0.3 : 0.16;
 		// The pin's shape: a sharp corner at the frame's name.
 		ctx.beginPath();
 		ctx.roundRect(x, y - 8, w, 16, [5, 5, 5, 1]);
 		ctx.fill();
 		ctx.globalAlpha = 1;
+		ctx.fillStyle = ctx.strokeStyle = on ? "#ffffff" : color;
 		ctx.textBaseline = "middle";
 		ctx.fillText(count, x + 17, y + 0.5);
 		// Icons are drawn on a 24 grid, shown at 11.
@@ -1794,33 +1812,43 @@ export class Renderer {
 		editor.frameMarks.clear();
 		for (const id of editor.page.children) {
 			const r = editor.frameLabelRect(id);
-			if (!r) continue;
+			if (!r) {
+				this.drawCornerMark(id);
+				continue;
+			}
 			const n = editor.doc.must(id);
 			const selected = editor.selection.includes(id);
 			const hovered = editor.hover === id || editor.hoverLabel === id;
-			const isComponentish = n.isComponent || n.isComponentSet || !!n.instanceOf;
-			ctx.fillStyle = isComponentish ? COMPONENT_COLOR : selected || hovered ? theme.accent : theme.label;
-			ctx.save();
-			ctx.beginPath();
-			ctx.rect(r.x, r.y - 2, r.width, r.height + 4);
-			ctx.clip();
-			ctx.fillText(n.name, r.x, r.y + 12);
-			ctx.restore();
-			let mx = r.x + r.width + 6;
 			const marks: [kind: string, count: string][] = [];
 			const decided = this.frameBadges.get(id);
 			if (decided) marks.push(["decisions", String(decided)]);
 			const linked = this.frameLinks.get(id);
 			if (linked) marks.push(["links", String(linked)]);
-			// Only within the frame's width, so zoomed out they don't run over the frame beside it.
-			const right = r.x + Math.max(r.width, n.width * editor.camera.zoom);
+			// Zoomed out they may hang a little past the frame, and a long name gives way to them, so what has notes always shows.
+			const right = r.x + Math.max(r.width, n.width * editor.camera.zoom) + 20;
+			const room = right - r.x - marks.reduce((w, [, count]) => w + this.frameMarkWidth(count) + 4, 2);
+			const nameWidth = marks.length && room >= 24 ? Math.min(r.width, room) : r.width;
+			const isComponentish = n.isComponent || n.isComponentSet || !!n.instanceOf;
+			ctx.fillStyle = isComponentish ? COMPONENT_COLOR : selected || hovered ? theme.accent : theme.label;
+			ctx.save();
+			ctx.beginPath();
+			ctx.rect(r.x, r.y - 2, nameWidth, r.height + 4);
+			ctx.clip();
+			ctx.fillText(n.name, r.x, r.y + 12);
+			ctx.restore();
+			let mx = r.x + nameWidth + 6;
 			for (const [kind, count] of marks) {
 				if (mx + this.frameMarkWidth(count) > right) break;
 				const key = `${id}|${kind}`;
-				const rect = this.drawFrameMark(mx, r.y + 8, kind, count, theme.label, editor.hoverFrameMark === key);
+				const rect = this.drawFrameMark(mx, r.y + 8, kind, count, theme.label, editor.hoverFrameMark === key, selected);
 				editor.frameMarks.set(key, rect);
 				mx += rect.width + 4;
 			}
+		}
+		const drawn = [...editor.frameMarks.keys()].join();
+		if (drawn !== this.marksDrawn) {
+			this.marksDrawn = drawn;
+			this.onMarks?.();
 		}
 
 		// Hover outline.
@@ -1954,25 +1982,23 @@ export class Renderer {
 		}
 		for (const m of editor.measures) this.drawMeasure(m);
 
-		// Open-link chips beside linked layers.
-		for (const id of new Set([...editor.selection, ...(editor.hover ? [editor.hover] : [])])) {
-			const r = editor.linkBadgeRect(id);
-			if (!r) continue;
+		// The note chip beside a linked layer under the pointer: a page with two lines of text.
+		const chip = editor.hover ? editor.linkBadgeRect(editor.hover) : null;
+		if (chip) {
 			ctx.fillStyle = theme.accent;
 			ctx.beginPath();
-			ctx.roundRect(r.x, r.y, r.width, r.height, 5);
+			ctx.roundRect(chip.x, chip.y, chip.width, chip.height, 6);
 			ctx.fill();
-			// An arrow pointing up and to the right.
 			ctx.strokeStyle = "#ffffff";
-			ctx.lineWidth = 1.6;
+			ctx.lineWidth = 1.4;
 			ctx.lineCap = "round";
 			ctx.lineJoin = "round";
 			ctx.beginPath();
-			ctx.moveTo(r.x + 6.5, r.y + 13.5);
-			ctx.lineTo(r.x + 13.5, r.y + 6.5);
-			ctx.moveTo(r.x + 8, r.y + 6.5);
-			ctx.lineTo(r.x + 13.5, r.y + 6.5);
-			ctx.lineTo(r.x + 13.5, r.y + 12);
+			ctx.roundRect(chip.x + 5.5, chip.y + 4.5, 9, 11, 1.5);
+			ctx.moveTo(chip.x + 8, chip.y + 8.5);
+			ctx.lineTo(chip.x + 12, chip.y + 8.5);
+			ctx.moveTo(chip.x + 8, chip.y + 11.5);
+			ctx.lineTo(chip.x + 12, chip.y + 11.5);
 			ctx.stroke();
 			ctx.lineCap = "butt";
 			ctx.lineJoin = "miter";
