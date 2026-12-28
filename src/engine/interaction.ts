@@ -1167,6 +1167,7 @@ export class Interaction {
 		const screen = this.screenPoint(e);
 		if (this.pen.doubleClick(ed.screenToWorld(screen))) return;
 		if (!selects(ed.tool)) return;
+		if (ed.frameMarkAt(screen)) return;
 		const label = ed.labelAt(screen);
 		if (label) {
 			if (ed.allowEdit()) this.host.renameLabel?.(label);

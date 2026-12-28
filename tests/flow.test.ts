@@ -638,3 +638,21 @@ describe("designs from before", () => {
 		expect(partOf(ed.doc, sheet, "ticket")?.textFrom?.property).toBe("ticket");
 	});
 });
+
+describe("changing style after a layer was renamed", () => {
+	it("draws the words once and keeps them", () => {
+		const ed = new Editor(emptyFile(), { measure: (t: string, st: { fontSize: number }) => t.length * st.fontSize * 0.5 });
+		const piece = PIECES.find((p) => p.set === "simple" && p.id.includes("button"));
+		setBlockStyle(ed, "Paper");
+		dropPiece(ed, piece?.id ?? "", { x: 0, y: 0 });
+		const texts = () => ed.doc.descendants(ed.pageId).filter((n) => n.type === "text");
+		ed.updateNodes([texts()[0].id], (n) => {
+			n.name = "My label";
+			n.text = "Buy now";
+		});
+		setBlockStyle(ed, "Muted");
+		expect(texts()).toHaveLength(0);
+		setBlockStyle(ed, "Paper");
+		expect(texts().map((n) => n.text)).toEqual(["Buy now"]);
+	});
+});

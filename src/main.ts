@@ -283,7 +283,8 @@ export default class DesignCanvasPlugin extends Plugin {
 		this.registerEvent(
 			this.app.vault.on("rename", (file, oldPath) => {
 				// Designs keep pointing at images and notes that move or get renamed.
-				if (file instanceof TFile || file instanceof TFolder) void updateReferences(this.app, file, oldPath);
+				// Started with the app, this hears of a rename before the link index does, which would still find the old name.
+				if (file instanceof TFile || file instanceof TFolder) window.setTimeout(() => void updateReferences(this.app, file, oldPath), 0);
 				const cam = this.cameras.get(oldPath);
 				if (cam) {
 					this.cameras.delete(oldPath);

@@ -64,8 +64,9 @@ function redraw(ed: Editor, tx: Transaction, id: string, hand: boolean): void {
 	const n = ed.doc.get(id);
 	if (!n?.art || !!n.art.hand === hand) return;
 	const art: BlockArt = { ...n.art, hand };
-	const kids = n.children.map((c) => ed.doc.must(c)).filter((c) => ART_LAYERS.test(c.name));
-	const said = kids.find((c) => c.name === "Handwriting")?.text;
+	// Handwriting is known by being text, since its layer may have been renamed.
+	const kids = n.children.map((c) => ed.doc.must(c)).filter((c) => ART_LAYERS.test(c.name) || (n.art?.hand && c.type === "text"));
+	const said = kids.find((c) => c.type === "text")?.text;
 	if (!hand && said !== undefined && said !== art.text) {
 		art.text = said;
 		if (art.kind === "words") art.lines = wordLengths(said, art.height ?? 10);
