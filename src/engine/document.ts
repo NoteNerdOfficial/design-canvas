@@ -159,6 +159,16 @@ export class Doc {
 				parent.children.push(node.id);
 			}
 		}
+		// Areas once had their name in a text layer inside them; it is the layer's own name now, shown above it.
+		for (const node of this.nodes.values()) {
+			const label = node.kit?.kind === "area" ? this.nodes.get(node.children.find((c) => this.nodes.get(c)?.kitPart === "label") ?? "") : undefined;
+			if (!label) continue;
+			node.name = label.text?.trim() || node.name;
+			node.children = node.children.filter((c) => c !== label.id);
+			delete node.layout;
+			delete node.sizing;
+			this.nodes.delete(label.id);
+		}
 	}
 
 	toFile(): DesignFile {

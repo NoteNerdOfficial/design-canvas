@@ -91,6 +91,7 @@ import { MyKit } from "./my-kit";
 import { FlowNotes } from "./flow-notes";
 import { pieceOf } from "../engine/flow";
 import { addNext, dropPiece } from "../engine/flow-kit";
+import { canBeArea, isArea, topLayer } from "../engine/areas";
 import { addSheets, sheetFor } from "../engine/flow-sheets";
 import { FLOW_TEMPLATES, addTemplate } from "../engine/flow-templates";
 import { pieceDef } from "../engine/kit-pieces";
@@ -1456,6 +1457,7 @@ export class DesignView extends TextFileView {
 		this.toolButtons.set("scale", button(SCALE_TOOL.icon, tip(SCALE_TOOL), () => pick("scale")));
 		sep();
 		this.toolButtons.set("frame", button("frame", "Frame (F)", () => pick("frame")));
+		this.toolButtons.set("area", button("square-dashed", "Area: a region behind your frames that moves with them (⇧S)", () => pick("area")));
 
 		// Shapes: the button draws the last shape used; the arrow beside it lists them all.
 		const group = inModes(bar.createDiv({ cls: "dc-tool-group" }));
@@ -1918,7 +1920,7 @@ export class DesignView extends TextFileView {
 	/** The button is there only when the page has something to hide. */
 	private updateFlowButton(): void {
 		const ed = this.editor;
-		this.flowButton?.toggleClass("is-hidden", !ed.page.children.some((id) => ed.doc.get(id)?.kit));
+		this.flowButton?.toggleClass("is-hidden", !ed.page.children.some((id) => ed.doc.get(id)?.kit && !isArea(ed.doc.get(id))));
 		this.flowButton?.toggleClass("is-active", !ed.hideFlow);
 		this.flowButton?.setAttr("aria-pressed", String(!ed.hideFlow));
 	}
@@ -2835,7 +2837,12 @@ export class DesignView extends TextFileView {
 			menu.addHeading("Group and combine");
 			menu.addItem((i) => i.setTitle("Group selection").setHint("⌘G").setIcon("group").onClick(() => ed.groupSelection()));
 			menu.addItem((i) => i.setTitle("Frame selection").setHint("⌘⌥G").setIcon("frame").onClick(() => ed.frameSelection()));
-			if (nodes.some((n) => n.type === "group" || n.type === "frame")) menu.addItem((i) => i.setTitle("Ungroup").setHint("⌘⇧G").setIcon("ungroup").onClick(() => ed.ungroupSelection()));
+			if (!nodes.some(isArea)) menu.addItem((i) => i.setTitle("Put an area around it").setIcon("square-dashed").onClick(() => ed.areaSelection()));
+			if (nodes.every((n) => canBeArea(ed.doc, n.id))) menu.addItem((i) => i.setTitle(nodes.length > 1 ? "Turn into areas" : "Turn into an area").setIcon("square-dashed").onClick(() => {
+				const gone = ed.turnIntoAreas();
+				if (gone) new Notice(`Removed ${gone} connector${gone === 1 ? "" : "s"}, since nothing can be joined to an area. Undo brings ${gone === 1 ? "it" : "them"} back.`);
+			}));
+			if (nodes.some((n) => n.type === "group" || n.type === "frame")) menu.addItem((i) => i.setTitle(nodes.every(isArea) ? "Remove area, keep what is in it" : "Ungroup").setHint("⌘⇧G").setIcon("ungroup").onClick(() => ed.ungroupSelection()));
 			const maskOne = nodes.length === 1 && ed.doc.get(nodes[0].parent)?.type !== "page";
 			if (nodes.length > 1 || maskOne)
 				menu.addItem((i) =>
@@ -2859,8 +2866,9 @@ export class DesignView extends TextFileView {
 				}
 			}
 			menu.addSeparator();
-			menu.addHeading("Components and layout");
 			const one = nodes.length === 1 ? nodes[0] : null;
+			const areas = nodes.some(isArea);
+			if (!areas) menu.addHeading("Components and layout");
 			if (one?.isComponent) menu.addItem((i) => i.setTitle("Create instance").setIcon("diamond").onClick(() => ed.createInstanceOf(one.id)));
 			if (nodes.length > 1 && nodes.every((n) => n.isComponent)) menu.addItem((i) => i.setTitle("Combine as variants").setIcon("boxes").onClick(() => ed.combineAsVariants()));
 			if (one?.isComponentSet || one?.isComponent) menu.addItem((i) => i.setTitle("Add variant").setIcon("plus").onClick(() => ed.addVariant(one.id)));
@@ -2871,11 +2879,11 @@ export class DesignView extends TextFileView {
 			if (nodes.some((n) => n.instanceOf || n.sourceId)) menu.addItem((i) => i.setTitle("Reset instance").setIcon("rotate-ccw").onClick(() => ed.resetSelection()));
 			if (nodes.some((n) => n.instanceOf)) menu.addItem((i) => i.setTitle("Detach instance").setHint("⌥⌘B").setIcon("unlink").onClick(() => ed.detachSelection()));
 			if (nodes.some((n) => canRemoveComponent(ed.doc, n))) menu.addItem((i) => i.setTitle("Remove component").setIcon("component").onClick(() => this.removeComponents()));
-			if (!nodes.some((n) => n.isComponent || n.instanceOf || n.isComponentSet)) menu.addItem((i) => i.setTitle("Create component").setHint("⌥⌘K").setIcon("component").onClick(() => ed.createComponent()));
+			if (!areas && !nodes.some((n) => n.isComponent || n.instanceOf || n.isComponentSet)) menu.addItem((i) => i.setTitle("Create component").setHint("⌥⌘K").setIcon("component").onClick(() => ed.createComponent()));
 			const laidOut = nodes.every((n) => n.type === "frame" && n.layout);
 			// Several layers can always be put in a new auto layout frame, whatever is set inside each.
 			if (laidOut) menu.addItem((i) => i.setTitle(nodes.length > 1 ? "Remove auto layout inside each" : "Remove auto layout").setIcon("layout-template").onClick(() => ed.removeAutoLayout()));
-			if (nodes.length > 1 || !laidOut) menu.addItem((i) => i.setTitle("Add auto layout").setHint("⇧A").setIcon("layout-template").onClick(() => ed.addAutoLayout()));
+			if (!areas && (nodes.length > 1 || !laidOut)) menu.addItem((i) => i.setTitle("Add auto layout").setHint("⇧A").setIcon("layout-template").onClick(() => ed.addAutoLayout()));
 			menu.addSeparator();
 			menu.addHeading("Layer");
 			const allVisible = nodes.every((n) => n.visible);
@@ -2933,7 +2941,7 @@ export class DesignView extends TextFileView {
 	private addFlowItems(menu: PopMenu, nodes: DNode[], heading = true): void {
 		const ed = this.editor;
 		const ids = ed.topSelection();
-		const pieces = nodes.some((n) => pieceOf(ed.doc, n.id));
+		const pieces = nodes.some((n) => { const p = pieceOf(ed.doc, n.id); return !!p && !isArea(p); });
 		const { sheets, cards } = this.flowNotes.unsaved(ids);
 		const notes = sheets.length + cards.length;
 		const screens = ids.filter((id) => flowFrames(ed.doc, ed.pageId).includes(id) && !sheetFor(ed.doc, id));
@@ -3230,7 +3238,7 @@ export class DesignView extends TextFileView {
 	private codeTarget(): string | null {
 		const ed = this.editor;
 		const sel = ed.topSelection();
-		const id = sel.length >= 1 ? sel[0] : ed.page.children[ed.page.children.length - 1];
+		const id = sel.length >= 1 ? sel[0] : topLayer(ed.doc, ed.pageId);
 		if (!id) new Notice("Nothing to turn into code yet.");
 		return id ?? null;
 	}
@@ -3273,7 +3281,7 @@ export class DesignView extends TextFileView {
 	showCode(): void {
 		const ed = this.editor;
 		const sel = ed.topSelection();
-		const id = sel.length === 1 ? sel[0] : ed.page.children[ed.page.children.length - 1];
+		const id = sel.length === 1 ? sel[0] : topLayer(ed.doc, ed.pageId);
 		if (!id) {
 			new Notice("Nothing to turn into code yet.");
 			return;

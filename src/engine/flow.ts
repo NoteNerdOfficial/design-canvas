@@ -1,5 +1,6 @@
 import { Doc, Transaction, makeNode } from "./document";
 import type { Point, Rect } from "./geometry";
+import { isArea } from "./areas";
 import { pathBox } from "./shapes";
 import type { DNode, Join, JoinRoute, JoinSide, KitKind, PathPoint } from "./types";
 
@@ -29,7 +30,7 @@ export const isFlowShape = (k: KitKind | undefined): boolean => k === "start" ||
 /** Whether a connector can end at a layer. */
 export function canJoin(doc: Doc, id: string | null | undefined): boolean {
 	const n = doc.get(id);
-	return !!n && n.type !== "page" && !n.join && n.kit?.kind !== "label";
+	return !!n && n.type !== "page" && !n.join && n.kit?.kind !== "label" && !isArea(n);
 }
 
 export function sidePoint(r: Rect, side: JoinSide): Point {
@@ -203,7 +204,7 @@ export function obstaclesFor(doc: Doc, from: string, to: string): Rect[] {
 	const out: Rect[] = [];
 	for (const id of page.children) {
 		const n = doc.get(id);
-		if (!n?.visible || skip.has(id) || n.join || n.kit?.kind === "label" || n.kit?.kind === "area" || n.kit?.kind === "marker" || n.kit?.kind === "spacing") continue;
+		if (!n?.visible || skip.has(id) || n.join || n.kit?.kind === "label" || isArea(n) || n.kit?.kind === "marker" || n.kit?.kind === "spacing") continue;
 		out.push(doc.worldBounds(id));
 	}
 	return out;
@@ -226,6 +227,7 @@ export function partOf(doc: Doc, piece: string, part: string): DNode | null {
 
 /** The words a piece is known by, on one line. */
 export function pieceText(doc: Doc, id: string): string {
+	if (isArea(doc.get(id))) return doc.must(id).name;
 	const n = doc.get(id);
 	if (!n) return "";
 	const t = n.type === "text" ? n : (partOf(doc, id, "label") ?? partOf(doc, id, "title") ?? partOf(doc, id, "body"));

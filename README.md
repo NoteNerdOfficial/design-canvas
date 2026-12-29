@@ -75,6 +75,14 @@ Build a part once and reuse it: edit the main component and every instance follo
 - Boolean shapes (union, subtract, intersect, exclude) that stay editable
 - Masks, including gradient masks, and blend modes per layer
 
+### Areas
+
+An area (⇧S, beside Frame in the toolbar) marks out a part of the page, such as one feature or one flow. It is always behind everything else, and whatever lies fully inside it moves, copies, exports and is deleted with it. Frames in an area are still screens, with their own names, links and sheets.
+
+- Select an area by its name or its edge; dragging on its empty space selects what is in it. Double-click the name to change it
+- Right-click a selection to put an area around it, or a large frame to turn it into an area
+- **Remove area, keep what is in it** (⇧⌘G) takes only the area away
+
 ### Modes
 
 The switch at the top of the canvas changes what the panels, toolbar and right-click menu are for. Each mode remembers which panels you had open, and every open design follows.
@@ -94,7 +102,7 @@ The switch at the top of the canvas changes what the panels, toolbar and right-c
 - **Start from a template**: flows (sign up, checkout, password reset), wireframes (phones, a web page, a dashboard, one page at every size) and handoffs (every state of a screen, a flow with its sheets), in one of three looks: Ink, Citrus or Navy
 - **Wireframes from the toolbar**: a tray of screens, chunky blocks for early ideas (words, pictures, people, chats, charts) and more detailed parts, with letter and number keyboards in both. Blocks come in three styles: Muted in blues, Paper with pen lines and handwriting, and Bright. Click to add one after another, or drag. Phones come with or without a status bar, and every screen in the common phone, tablet and desktop sizes, which you can change later
 - **Signs to put on a screen**: markers, gestures, and a status with its own icon
-- **Pluses**: select a step or a screen and click a plus to add what comes next, already connected. Drag a plus to another layer to connect the two, or to an empty spot to choose what goes there. Connectors follow what they join, and double-clicking one gives it a label
+- **Pluses**: select a step or a screen and click a plus to add what comes next, already connected. Drag a plus to a frame, or to an item inside one, to connect the two (hold `⌘` for the whole frame), or to an empty spot to choose what goes there. Connectors follow what they join and are always on top, and double-clicking one gives it a label
 - **Annotations**: numbered notes, questions, markers, spacing, gestures and statuses. Drop one on a layer and it sits beside the screen with a line to that layer
 - **Sheets**: a page under a screen with its status, ticket, state, breakpoint and sections you can rename, add and remove. In Dev, a developer can change a sheet's status
 - **Notes in your vault**: save annotations and sheets as notes, and changes go both ways. Select a sheet and click the note button beside it to save it, or to open its note once it has one. Drag a note onto the canvas in Flow to make a card of it

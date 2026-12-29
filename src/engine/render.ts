@@ -337,10 +337,12 @@ function paintShape(ctx: CanvasRenderingContext2D, doc: Doc, n: DNode, opts: Dra
 			ctx.clip("evenodd");
 		}
 		// The shape casting the shadow is drawn far off the canvas and its shadow moved back, so only
-		// the shadow lands here: never the shape itself, which would show through see-through fills.
+		// the shadow lands here: never the shape itself, which would show through see-through fills. How far
+		// counts the shape's own size, or a large one zoomed in would still reach the canvas from there.
 		const m = ctx.getTransform();
 		const unit = Math.hypot(m.a, m.b) || 1;
-		const away = (Math.max(ctx.canvas.width, ctx.canvas.height) * 2 + s.blur * opts.scale * 4 + 1000) / unit;
+		const reach = n.width + Math.abs(spread) * 2 + (strokes[0]?.width ?? 0) * 8;
+		const away = (Math.max(ctx.canvas.width, ctx.canvas.height) * 2 + s.blur * opts.scale * 4 + 1000) / unit + reach;
 		ctx.shadowColor = rgba(s.color, s.opacity);
 		ctx.shadowBlur = s.blur * opts.scale;
 		ctx.shadowOffsetX = s.x * opts.scale + away * m.a;

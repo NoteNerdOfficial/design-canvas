@@ -72,7 +72,7 @@ function changesLayers(e: KeyboardEvent, editor: Editor, key: string): boolean {
 	if (key === "Delete" || key === "Backspace") return some && !(editor.protoLink && editor.canLink);
 	if (key.startsWith("Arrow")) return some;
 	if (key === "Enter") return editor.selection.length === 1 && editor.doc.get(editor.selection[0])?.type === "text";
-	if (e.shiftKey) return ["KeyA", "KeyH", "KeyV", "KeyL"].includes(code);
+	if (e.shiftKey) return ["KeyA", "KeyH", "KeyV", "KeyL", "KeyS"].includes(code);
 	return key in TOOL_KEYS && key !== "v" && key !== "h";
 }
 
@@ -246,6 +246,10 @@ export function handleKeyDown(e: KeyboardEvent, editor: Editor, interaction: Int
 	if (code === "KeyV" && e.shiftKey && !mod && !e.altKey) return run(() => editor.flipSelection("y"));
 	if (code === "KeyM" && e.shiftKey && !mod && !e.altKey && host.toggleMinimap) return run(() => host.toggleMinimap?.());
 	if (code === "KeyL" && e.shiftKey && !mod && !e.altKey) return run(() => editor.setTool("arrow"));
+	if (code === "KeyS" && e.shiftKey && !mod && !e.altKey) {
+		host.endPlacing?.();
+		return run(() => editor.setTool("area"));
+	}
 	if (!e.shiftKey && TOOL_KEYS[key]) {
 		host.endPlacing?.();
 		return run(() => editor.setTool(TOOL_KEYS[key]));

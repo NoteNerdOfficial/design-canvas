@@ -1,3 +1,4 @@
+import { areaProps } from "./areas";
 import { STATUSES, statusLook } from "./flow";
 import { type KitToken, type Look, type Part, FILL_HUG, HAND_FONT, HUG, box, label, pad, paint, picture, row, shape, stack, tile, words } from "./kit-parts";
 import { pathBox } from "./shapes";
@@ -349,9 +350,9 @@ export const PIECES: PieceDef[] = [
 		id: "area",
 		name: "Area",
 		group: "flow",
-		about: "A titled region to put part of a flow in",
+		about: "A region behind your screens that moves with them",
 		also: "group section lane region",
-		build: (t) => box({ name: "Area", ...kit("area"), width: 640, height: 400, cornerRadius: 16, layout: stack({ padding: pad(16, 20) }), sizing: { h: "fixed", v: "fixed" } }, { stroke: "connector", weight: 1.5, dashed: true }, [label(t ?? "Area", "connector", { align: "left", fontWeight: 600 })]),
+		build: (t) => box({ name: t || "Area", ...areaProps(), width: 640, height: 400 }),
 	},
 
 	{ id: "phone", name: "Phone", group: "wireframe", set: "screens", about: "A phone screen; parts dropped on it stack up", also: "mobile screen frame", build: (t) => phone(t ?? "Phone") },

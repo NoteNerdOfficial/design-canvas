@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { emptyFile } from "../src/engine/document";
+import { emptyFile, makeNode } from "../src/engine/document";
 import { Editor } from "../src/engine/editor";
 import { applyAgentOps } from "../src/engine/agent";
+import { drawNode } from "../src/engine/render";
 import { TextMeasurer } from "../src/engine/text";
 import { TextStyle } from "../src/engine/types";
 import { gradientCss, linearEnds } from "../src/engine/paint";
@@ -245,6 +246,21 @@ describe("shadows and blurs", () => {
 		const css = JSON.stringify(toCode(ed.doc, id));
 		expect(css).toContain("box-shadow: 0px 8px 24px -4px rgba(0, 0, 0, 0.25), inset 0px 1px 0px rgba(0, 0, 0, 0.25)");
 		expect(css).toContain("backdrop-filter: blur(12px)");
+	});
+
+	it("casts a drop shadow from off the canvas, however large the shape is on screen", () => {
+		for (const [size, zoom] of [[100, 1], [2000, 4], [20000, 2]]) {
+			const n = makeNode("frame", { width: size, height: size, fills: [{ type: "solid", color: "#ffffff", opacity: 1, visible: true }], effects: [{ type: "drop-shadow", color: "#000000", opacity: 0.5, x: 0, y: 4, blur: 8, visible: true }] });
+			const ed = new Editor(emptyFile(), measurer);
+			ed.transact("Add", (tx) => tx.insert(n, ed.pageId));
+			const moves: number[] = [];
+			const state: Record<string, unknown> = { canvas: { width: 2400, height: 1600 }, getTransform: () => ({ a: zoom, b: 0, c: 0, d: zoom, e: 1200, f: 0 }), translate: (x: number) => moves.push(x) };
+			const ctx = new Proxy(state, { get: (t, k) => t[k as string] ?? (() => undefined) }) as unknown as CanvasRenderingContext2D;
+			drawNode(ctx, ed.doc, n.id, { measurer, scale: zoom });
+			// The copy's right edge, with the frame starting in the middle of the canvas.
+			expect(moves).toHaveLength(1);
+			expect(1200 + (size + moves[0]) * zoom).toBeLessThan(0);
+		}
 	});
 
 	it("can keep a drop shadow from showing through see-through fills", () => {

@@ -3,6 +3,7 @@ import { emptyState } from "./empty-state";
 import { setIcon } from "obsidian";
 import { Editor } from "../engine/editor";
 import { hasLayout, listedChildren } from "../engine/layout";
+import { isArea } from "../engine/areas";
 import { DNode, isContainer } from "../engine/types";
 
 const ICONS: Record<string, string> = {
@@ -24,6 +25,7 @@ const BOOLEAN_ICONS = { union: "squares-unite", subtract: "squares-subtract", in
 
 /** The icon for a layer, in the layers list and at the top of the properties panel. */
 export function layerIcon(n: DNode): string {
+	if (isArea(n)) return "square-dashed";
 	if (n.isMask) return "venetian-mask";
 	if (n.booleanOp) return BOOLEAN_ICONS[n.booleanOp];
 	if (n.isComponentSet) return "boxes";
@@ -36,6 +38,7 @@ export function layerIcon(n: DNode): string {
 
 /** What the icon means, for its tooltip: auto layout and its direction, or the kind of layer. */
 export function layerKind(n: DNode): string {
+	if (isArea(n)) return "Area";
 	if (n.type === "frame" && n.layout) return n.layout.direction === "grid" ? "Auto layout: grid" : `Auto layout: ${n.layout.direction}`;
 	if (n.isComponentSet) return "Component set";
 	if (n.isComponent) return "Component";

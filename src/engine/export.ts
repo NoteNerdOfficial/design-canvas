@@ -5,6 +5,7 @@ import { PdfPage, buildPdf, deflate, splitRgba } from "./pdf";
 import { Doc } from "./document";
 import { Rect, multiply } from "./geometry";
 import { inkBounds } from "./ink";
+import { pictured } from "./areas";
 import { ImageSource, imagePathsIn, imageRect } from "./images";
 import { drawNode, gradientStyle } from "./render";
 import { TextMeasurer, layoutNodeText, lineHeightOf, lineLeft, markerGap, textTop } from "./text";
@@ -41,9 +42,9 @@ export function exportBounds(doc: Doc, ids: string[]): Rect {
 	return { x: Math.floor(minX), y: Math.floor(minY), width: Math.ceil(maxX - Math.floor(minX)), height: Math.ceil(maxY - Math.floor(minY)) };
 }
 
-/** Nodes and everything inside them. */
+/** Nodes and everything inside them, or in them on the page for areas. */
 function subtree(doc: Doc, ids: string[]): DNode[] {
-	return ids.flatMap((id) => [doc.must(id), ...doc.descendants(id)]);
+	return pictured(doc, ids).flatMap((id) => [doc.must(id), ...doc.descendants(id)]);
 }
 
 /** Renders nodes to a PNG at the given scale, after their images have loaded. */
@@ -64,8 +65,9 @@ export async function exportPng(doc: Doc, ids: string[], measurer: TextMeasurer,
 export async function exportPdf(doc: Doc, ids: string[], measurer: TextMeasurer, scale = 2, images: ImageSource | null = null, shaders: ShaderSource | null = null, title = ""): Promise<ArrayBuffer> {
 	const pages: PdfPage[] = [];
 	for (const id of ids) {
-		const b = exportBounds(doc, [id]);
-		const canvas = await renderToCanvas(doc, [id], measurer, scale, images, false, shaders);
+		const layers = pictured(doc, [id]);
+		const b = exportBounds(doc, layers);
+		const canvas = await renderToCanvas(doc, layers, measurer, scale, images, false, shaders);
 		const ctx = canvas.getContext("2d");
 		if (!ctx) throw new Error("Canvas 2D is not available");
 		const px = splitRgba(ctx.getImageData(0, 0, canvas.width, canvas.height).data);
@@ -84,6 +86,7 @@ export async function exportPdf(doc: Doc, ids: string[], measurer: TextMeasurer,
 
 /** Draws layers onto a fresh canvas the size of their bounds times the scale. */
 async function renderToCanvas(doc: Doc, ids: string[], measurer: TextMeasurer, scale: number, images: ImageSource | null, opaque: boolean, shaders: ShaderSource | null): Promise<HTMLCanvasElement> {
+	ids = pictured(doc, ids);
 	if (images) await Promise.all(imagePathsIn(subtree(doc, ids)).map((p) => images.load(p)));
 	if (shaders) await loadShaders(doc, ids, shaders);
 	const b = exportBounds(doc, ids);
@@ -159,6 +162,7 @@ export interface SvgOptions {
 
 /** Builds an SVG of nodes, keeping layers as groups so it opens editable elsewhere. */
 export function exportSvg(doc: Doc, ids: string[], measurer: TextMeasurer, imageData: Map<string, { url: string; w: number; h: number }> = new Map(), svgOpts: SvgOptions = {}): string {
+	ids = pictured(doc, ids);
 	const b = exportBounds(doc, ids);
 	const defs: string[] = [];
 	let uid = 0;

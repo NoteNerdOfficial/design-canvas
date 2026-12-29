@@ -1,4 +1,5 @@
 import { linksOf } from "./node-links";
+import { isArea, areaProps, withContents } from "./areas";
 import { keepsAspect, scaleKeepingAspect } from "./aspect";
 import { canEditAsPath } from "./path-edit";
 import { makeNode } from "./document";
@@ -433,7 +434,7 @@ export class Interaction {
 	private startMove(world: Point, screen: Point, clickTarget: string | null, wasSelected: boolean, insideSelection = false): void {
 		const ed = this.editor;
 		// Connectors go where their ends go.
-		const ids = ed.topSelection().filter((id) => !ed.doc.must(id).locked && !ed.doc.must(id).join);
+		const ids = withContents(ed.doc, ed.topSelection().filter((id) => !ed.doc.must(id).locked && !ed.doc.must(id).join));
 		if (!ids.length) return;
 		this.drag = {
 			kind: "move",
@@ -692,6 +693,8 @@ export class Interaction {
 	 */
 	private dropFrame(d: Extract<Drag, { kind: "move" }>, world: Point, held: Rect): DNode | null {
 		const { doc } = this.editor;
+		// An area stays on the page, with what is in it.
+		if (d.ids.some((id) => isArea(doc.must(id)))) return null;
 		// Flow pieces stay on the page, over the screen they were let go on.
 		if (d.ids.every((id) => doc.must(id).kit)) return null;
 		let over = this.editor.frameAt(world, new Set(d.ids));
@@ -943,14 +946,15 @@ export class Interaction {
 	private insertNew(tool: Tool, at: Point, size: Point): string {
 		const ed = this.editor;
 		const type = toolLayerType(tool) ?? "rect";
-		const tx = ed.begin(`Create ${tool === "note" ? "note" : type}`);
-		const parent = ed.frameAt(at) ?? ed.page;
+		const tx = ed.begin(`Create ${tool === "note" || tool === "area" ? tool : type}`);
+		const parent = (tool === "area" ? null : ed.frameAt(at)) ?? ed.page;
 		const node = makeNode(type, { width: size.x, height: size.y });
 		if (type === "text") node.fills = [{ type: "solid", color: ed.textColorFor(parent.id), opacity: 1, visible: true }];
 		// Lines and arrows take the colour that stands out against what they are drawn on, as text does.
 		if (type === "line") node.strokes = [{ color: ed.textColorFor(parent.id), opacity: 1, width: 1, visible: true }];
 		if (type === "icon") node.fills = [{ type: "solid", color: ed.textColorFor(parent.id), opacity: 1, visible: true }];
 		if (tool === "frame" && parent.type === "page") node.name = ed.nextName("Frame");
+		if (tool === "area") Object.assign(node, areaProps(), { name: ed.nextName("Area") });
 		if (tool === "star") Object.assign(node, { name: "Star", pointCount: 5, innerRadius: 0.4 });
 		if (tool === "arrow") Object.assign(node, { name: "Arrow", lineEnd: "arrow" });
 		if (tool === "note") {
@@ -969,7 +973,7 @@ export class Interaction {
 				effects: [{ type: "drop-shadow", x: 0, y: 8, blur: 24, color: "#000000", opacity: 0.22, visible: true }],
 			});
 		}
-		tx.insert(node, parent.id);
+		tx.insert(node, parent.id, tool === "area" ? 0 : undefined);
 		if (tool === "note") {
 			const text = makeNode("text", { name: "Text", textResize: "height", sizing: { h: "fill", v: "hug" } });
 			text.fills = [{ type: "solid", color: NOTE_INK, opacity: 1, visible: true }];
@@ -1081,7 +1085,7 @@ export class Interaction {
 				let id = d.id;
 				if (!id) {
 					// A click without a drag makes a default-sized layer.
-					const size = d.type === "text" ? { x: 1, y: 1 } : d.type === "line" ? { x: 100, y: 0 } : d.tool === "note" ? { x: 240, y: 240 } : d.type === "icon" ? { x: 24, y: 24 } : { x: 100, y: 100 };
+					const size = d.type === "text" ? { x: 1, y: 1 } : d.type === "line" ? { x: 100, y: 0 } : d.tool === "note" ? { x: 240, y: 240 } : d.tool === "area" ? { x: 800, y: 600 } : d.type === "icon" ? { x: 24, y: 24 } : { x: 100, y: 100 };
 					id = this.insertNew(d.tool, d.start, size);
 					if (d.type === "text") ed.transact("Create", (tx) => ed.fitText(tx, id as string));
 				}

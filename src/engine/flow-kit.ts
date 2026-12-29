@@ -4,6 +4,7 @@ import type { Editor } from "./editor";
 import { breakpointFor } from "./devices";
 import { isFlowShape, joinsOf, labelOf, makeConnector, partOf, pieceOf } from "./flow";
 import type { Point, Rect } from "./geometry";
+import { isArea } from "./areas";
 import { type KitToken, type Part, HUG, blockCollection, blockStyleOf, box, ensureBlocks, ensureKit, kitCollection, layersOf, pad, plainColor, renewBlocks, row, tokensFor, words } from "./kit-parts";
 import { ART_LAYERS, GESTURES, MARKERS, PIECES, TONES, drawArt, guessArt, isScreenPiece, kit, pieceDef, staysOnPage, tag, type PieceDef, wordLengths } from "./kit-pieces";
 import { dropTarget, hasLayout } from "./layout";
@@ -141,6 +142,7 @@ export function putPiece(ed: Editor, tx: Transaction, id: string, o: PlaceOption
 		if (home >= 0) index = home;
 	}
 	const root = insertParts(ed, tx, part, parent, index);
+	if (kind === "area" && !o.text) tx.update(root.id, { name: ed.nextName("Area") });
 	if (o.for && root.kit) tx.update(root.id, { kit: { ...root.kit, for: o.for } });
 	ed.placeAt(tx, root.id, { x: Math.round(o.at.x), y: Math.round(o.at.y) });
 	if (!root.kit && !root.kitPart && staysOnPage(id)) tx.update(root.id, { name: ed.copyName(root.name, ed.pageId, root.id) });
@@ -149,7 +151,7 @@ export function putPiece(ed: Editor, tx: Transaction, id: string, o: PlaceOption
 
 /** The layer an annotation dropped at a point is about: the deepest one there that isn't a flow piece. */
 function annotated(ed: Editor, at: Point): DNode | null {
-	const path = ed.hitPath(at);
+	const path = ed.hitPath(at, true);
 	let hit = path[path.length - 1];
 	// The words on a button stand for the button.
 	const holder = hit && path[path.length - 2];
@@ -271,7 +273,7 @@ export function setStatusBar(ed: Editor, screen: string, on: boolean): void {
 export function freeSpot(doc: Doc, pageId: string, r: Rect, along: "right" | "bottom", skip: ReadonlySet<string> = new Set(), gap = 24): Rect {
 	const taken = (doc.get(pageId)?.children ?? [])
 		.map((id) => doc.must(id))
-		.filter((n) => n.visible && !skip.has(n.id) && !n.join && n.kit?.kind !== "label" && n.kit?.kind !== "area")
+		.filter((n) => n.visible && !skip.has(n.id) && !n.join && n.kit?.kind !== "label" && !isArea(n))
 		.map((n) => doc.worldBounds(n.id));
 	const spot = { ...r };
 	for (let i = 0; i < 200; i++) {
@@ -311,10 +313,7 @@ export function connect(ed: Editor, tx: Transaction, from: string, to: string, o
 		n.lineStart = "none";
 		n.lineEnd = "circle";
 	}
-	// Behind the pieces, but above any area they are in.
-	const kids = ed.page.children;
-	const above = kids.reduce((k, id, i) => (ed.doc.get(id)?.kit?.kind === "area" ? i + 1 : k), 0);
-	tx.insert(n, ed.pageId, above);
+	tx.insert(n, ed.pageId);
 	if (o.label) setLabel(ed, tx, n.id, o.label);
 	return n.id;
 }

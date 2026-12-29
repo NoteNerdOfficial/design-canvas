@@ -43,6 +43,7 @@ import { PopMenu, dropdown } from "./popover";
 import { modeSwatches, showValue } from "./token-swatch";
 
 import { glide } from "./glide";
+import { isArea } from "../engine/areas";
 import { type FlowPanel, flowSignature, handoffSignature, renderDevStatus, renderFlowSummary, renderHandoff, renderPiece } from "./flow-props";
 import type { FlowNotes } from "./flow-notes";
 
@@ -843,6 +844,8 @@ export class PropertiesPanel {
 	 */
 	private renderLayoutSection(nodes: DNode[]): void {
 		const ed = this.editor;
+		// An area holds what lies in it where it is: it has a size, and no layout to set.
+		if (nodes.some(isArea)) return this.renderDimensions(this.section("Layout"), nodes);
 		const frames = nodes.every((n) => n.type === "frame");
 		const on = frames && nodes.every((n) => hasLayout(n));
 		// Several layers aren't laid out together, whatever is set inside each: the button puts them in a new frame that does it.

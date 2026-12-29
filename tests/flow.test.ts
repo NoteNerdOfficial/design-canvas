@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { emptyFile } from "../src/engine/document";
+import { emptyFile, makeNode } from "../src/engine/document";
 import { Editor } from "../src/engine/editor";
+import { topLayer } from "../src/engine/areas";
 import { bestSides, elbow, joinsOf, labelOf, partOf, readFlow } from "../src/engine/flow";
-import { flowPluses } from "../src/engine/flow-edit";
+import { FlowEditor, flowPluses } from "../src/engine/flow-edit";
 import { addNext, addPart, connectLayers, dropPiece, putPiece, screenBars, setAnswered, setBlockStyle, setGesture, setLook, setMarker, setPart, setScreenSize, setShape, setStatusBar, setTone } from "../src/engine/flow-kit";
 import { SECTIONS, addSection, addSheets, isPlainSheet, moveSection, readiness, renewSheets, sheetFor, sheetSections } from "../src/engine/flow-sheets";
 import { FLOW_TEMPLATES, addTemplate } from "../src/engine/flow-templates";
@@ -205,6 +206,148 @@ describe("adding steps", () => {
 		const next = addNext(ed, phone.id, "right");
 		expect(ed.doc.must(next.id)).toMatchObject({ width: 390, height: 844, name: "Phone 2" });
 		expect(flowFrames(ed.doc, ed.pageId)).toHaveLength(2);
+	});
+});
+
+describe("connectors over large frames", () => {
+	/** Two frames in, or lying on, a large frame. */
+	const board = (inside: boolean) => {
+		const ed = editor();
+		const [big, a, b] = ed.transact("Set up", (tx) => {
+			const fills = [{ type: "solid" as const, color: "#ffffff", opacity: 1, visible: true }];
+			const big = tx.insert(makeNode("frame", { width: 4000, height: 3000, fills }), ed.pageId);
+			const small = (x: number) => tx.insert(makeNode("frame", { x, y: 200, width: 300, height: 400, fills }), inside ? big.id : ed.pageId);
+			return [big.id, small(200).id, small(1000).id];
+		});
+		ed.select([a]);
+		return { ed, big, a, b };
+	};
+	const dragPlus = (ed: Editor, to: { x: number; y: number }) => {
+		const asked: string[] = [];
+		const flow = new FlowEditor(ed, { pickNext: (from) => asked.push(from), type: () => undefined });
+		flow.down(flowPluses(ed).find((h) => h.side === "right")!.p);
+		flow.move(ed.worldToScreen(to), false);
+		flow.up();
+		return asked;
+	};
+
+	it("are always on top, with their labels over them, whatever is added or brought forward", () => {
+		for (const inside of [true, false]) {
+			const { ed, big, a, b } = board(inside);
+			const join = connectLayers(ed, a, b, { label: "Next" });
+			const label = labelOf(ed.doc, join)!.id;
+			const top = () => expect(ed.page.children.slice(-2)).toEqual([join, label]);
+			top();
+			ed.transact("Add", (tx) => tx.insert(makeNode("frame", { width: 5000, height: 5000 }), ed.pageId));
+			top();
+			ed.select([big]);
+			ed.reorder("front");
+			top();
+			ed.select([join]);
+			ed.reorder("back");
+			top();
+		}
+	});
+
+	it("that an older design has at the back come forward with the next edit", () => {
+		const { ed, a, b } = board(true);
+		const join = connectLayers(ed, a, b);
+		const page = ed.doc.must(ed.pageId);
+		page.children = [join, ...page.children.filter((id) => id !== join)];
+		ed.select([a]);
+		ed.nudge(10, 0);
+		expect(ed.page.children.at(-1)).toBe(join);
+		ed.undo();
+		expect(ed.page.children[0]).toBe(join);
+	});
+
+	it("join two frames in the same frame by dragging a plus from one to the other", () => {
+		const { ed, a, b } = board(true);
+		expect(dragPlus(ed, { x: 1150, y: 400 })).toEqual([]);
+		expect(joinsOf(ed.doc, a).map((j) => j.join?.to)).toEqual([b]);
+	});
+
+	it("join an item in another frame, or the frame over its empty space or with the key held", () => {
+		const ed = editor();
+		const [a, screen, button, card] = ed.transact("Set up", (tx) => {
+			const fills = [{ type: "solid" as const, color: "#ffffff", opacity: 1, visible: true }];
+			const frame = (x: number, y: number, width: number, height: number, parent: string) => tx.insert(makeNode("frame", { x, y, width, height, fills }), parent).id;
+			const a = frame(0, 0, 200, 400, ed.pageId);
+			const screen = frame(600, 0, 400, 800, ed.pageId);
+			const content = frame(0, 0, 400, 800, screen);
+			const button = frame(50, 50, 200, 60, content);
+			tx.insert(makeNode("text", { x: 20, y: 10, width: 160, height: 40, text: "Pay" }), button);
+			const card = frame(50, 200, 300, 200, content);
+			tx.insert(makeNode("text", { x: 10, y: 10, width: 100, height: 20, text: "One" }), card);
+			frame(10, 100, 50, 50, card);
+			return [a, screen, button, card];
+		});
+		const drop = (x: number, y: number, whole = false) => {
+			ed.select([a]);
+			const flow = new FlowEditor(ed, { type: () => undefined });
+			flow.down(flowPluses(ed).find((h) => h.side === "right")!.p);
+			flow.move(ed.worldToScreen({ x, y }), whole);
+			flow.up();
+			const to = ed.doc.must(ed.selection[0]).join?.to;
+			ed.undo();
+			return to;
+		};
+		expect(drop(700, 80)).toBe(button);
+		expect(drop(900, 300)).toBe(card);
+		expect(drop(700, 600)).toBe(screen);
+		expect(drop(700, 80, true)).toBe(screen);
+	});
+
+	it("join what is under a connector that crosses it", () => {
+		const { ed, a, b } = board(false);
+		const item = ed.transact("Add", (tx) => tx.insert(makeNode("rect", { x: 200, y: 180, width: 60, height: 40 }), b).id);
+		const first = connectLayers(ed, a, item);
+		const line = ed.doc.worldBounds(first);
+		const from = dropPiece(ed, "step", { x: 100, y: 1500 }).id;
+		ed.select([from]);
+		const at = { x: 1100, y: line.y + line.height / 2 };
+		expect(ed.hitPath(at)[0].id).toBe(first);
+		expect(dragPlus(ed, at)).toEqual([]);
+		expect(joinsOf(ed.doc, from).map((j) => j.join?.to)).toEqual([b]);
+	});
+
+	it("find the item in a frame that is itself in a large frame", () => {
+		const { ed, big, a, b } = board(true);
+		const [button, outside] = ed.transact("Add", (tx) => {
+			tx.insert(makeNode("rect", { name: "Background", width: 300, height: 400 }), b);
+			const button = tx.insert(makeNode("frame", { x: 1500, y: 200, width: 200, height: 60 }), big).id;
+			tx.insert(makeNode("text", { x: 20, y: 10, width: 160, height: 40, text: "Pay" }), button);
+			return [button, tx.insert(makeNode("frame", { x: -900, y: 200, width: 300, height: 400 }), ed.pageId).id];
+		});
+		dragPlus(ed, { x: 1600, y: 230 });
+		expect(joinsOf(ed.doc, a).map((j) => j.join?.to)).toEqual([button]);
+		ed.select([outside]);
+		dragPlus(ed, { x: 1150, y: 400 });
+		expect(joinsOf(ed.doc, outside).map((j) => j.join?.to)).toEqual([b]);
+	});
+
+	it("stay on the page when what they join is grouped, and aren't taken for the page's last layer", () => {
+		const { ed, a, b } = board(false);
+		const join = connectLayers(ed, a, b);
+		expect(topLayer(ed.doc, ed.pageId)).toBe(b);
+		ed.select([a, b, join]);
+		ed.groupSelection();
+		expect(ed.doc.must(ed.selection[0]).children).toEqual([a, b]);
+		expect(ed.page.children.at(-1)).toBe(join);
+	});
+
+	it("start from an item in a frame", () => {
+		const { ed, a, b } = board(true);
+		const inner = ed.transact("Add", (tx) => tx.insert(makeNode("rect", { x: 20, y: 20, width: 100, height: 40 }), a).id);
+		ed.select([inner]);
+		expect(dragPlus(ed, { x: 1150, y: 400 })).toEqual([]);
+		expect(joinsOf(ed.doc, inner).map((j) => j.join?.to)).toEqual([b]);
+	});
+
+	it("still ask what comes next over the empty part of that frame", () => {
+		const { ed, a } = board(true);
+		expect(dragPlus(ed, { x: 700, y: 1500 })).toEqual([a]);
+		expect(joinsOf(ed.doc, a)).toEqual([]);
 	});
 });
 

@@ -365,7 +365,7 @@ export interface LibraryLink {
 	seen: Record<string, string>;
 }
 
-/** What a piece from the flow kit is. label belongs to a connector; area is a titled region behind other pieces. */
+/** What a piece from the flow kit is. label belongs to a connector; area is a region behind the whole page, which carries what is in it. */
 export type KitKind = "start" | "step" | "choice" | "dialog" | "page" | "area" | "connector" | "label" | "numbered" | "note" | "question" | "marker" | "spacing" | "gesture" | "status" | "sheet";
 
 /** How a flow shape is filled. */

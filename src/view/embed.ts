@@ -5,6 +5,7 @@ import { findTarget, targetName } from "../engine/find-target";
 import { multiply } from "../engine/geometry";
 import { imagePathsIn } from "../engine/images";
 import { drawNode } from "../engine/render";
+import { pictured } from "../engine/areas";
 import { CanvasTextMeasurer } from "../engine/text";
 import { ZOOM_WORTH, atRest, maxZoom } from "../engine/zoom";
 import { DESIGN_EXTENSION, parseFile } from "./DesignView";
@@ -116,7 +117,7 @@ export class DesignEmbed extends Component {
 		}
 		if ("layer" in target) {
 			const id = target.layer;
-			this.ids = [id];
+			this.ids = pictured(doc, [id]);
 			const page = doc.pageOf(id);
 			if (page && topFrameOf(doc, id) === id && connections(doc, page.id).length) {
 				await this.startPrototype(doc, id);

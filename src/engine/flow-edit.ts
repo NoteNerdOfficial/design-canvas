@@ -41,7 +41,7 @@ export function flowAnchor(ed: Editor): DNode | null {
 export function flowPluses(ed: Editor): { side: JoinSide; p: Point }[] {
 	if (!ed.flowMode || !selects(ed.tool) || ed.selection.length !== 1 || ed.editingTextId || ed.cropId || ed.activeDrag || ed.flowDrag || ed.pen) return [];
 	const n = flowAnchor(ed);
-	if (!n || n.locked || !canJoin(ed.doc, n.id) || n.kit?.kind === "area" || n.kit?.kind === "sheet") return [];
+	if (!n || n.locked || !canJoin(ed.doc, n.id) || n.kit?.kind === "sheet") return [];
 	const b = screenBox(ed, n.id);
 	const mid = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
 	const at: Record<JoinSide, Point> = { top: { x: mid.x, y: b.y - AWAY }, right: { x: b.x + b.width + AWAY, y: mid.y }, bottom: { x: mid.x, y: b.y + b.height + AWAY }, left: { x: b.x - AWAY, y: mid.y } };
@@ -119,26 +119,48 @@ export class FlowEditor {
 		return true;
 	}
 
-	/** The layer a connector let go here would join: a whole piece or screen, or with deep the layer inside it. */
-	private target(screen: Point, deep: boolean, from: string): string | null {
+	/**
+	 * The layer a connector let go here would join: a whole piece, or the item
+	 * under the pointer in a frame. The frame itself is joined over its empty
+	 * space, or anywhere in it with whole.
+	 */
+	private target(screen: Point, whole: boolean, from: string): string | null {
 		const { doc } = this.ed;
-		const path = this.ed.hitPath(this.ed.screenToWorld(screen));
+		// The frames the start is in can't be its target, but what is beside it in them can.
+		const path = this.ed.hitPath(this.ed.screenToWorld(screen), true).filter((n) => !doc.isAncestor(n.id, from));
 		if (!path.length) return null;
 		const piece = pieceOf(doc, path[0].id);
 		const about = doc.get(from)?.kit?.kind;
-		// Annotations point at the very layer; steps lead to whole screens.
-		const inside = deep || about === "note" || about === "numbered" || about === "question";
-		const id = piece?.id ?? (inside ? path[path.length - 1] : path[0]).id;
-		return id !== from && canJoin(doc, id) && !doc.isAncestor(id, from) && doc.get(id)?.kit?.kind !== "area" ? id : null;
+		// Annotations point at the very layer, words included.
+		const exact = about === "note" || about === "numbered" || about === "question";
+		const id = piece?.id ?? (whole ? path[0] : exact ? path[path.length - 1] : this.item(path)).id;
+		return id !== from && canJoin(doc, id) && !doc.isAncestor(id, from) ? id : null;
 	}
 
-	move(screen: Point, deep: boolean): boolean {
+	/** The item meant by a point, given the layers there from the outermost in. */
+	private item(path: DNode[]): DNode {
+		const { doc } = this.ed;
+		// What an instance holds comes from its component, so it is joined whole.
+		const inst = path.findIndex((n) => n.instanceOf);
+		let i = inst >= 0 ? inst : path.length - 1;
+		// The words or icon on a button stand for the button.
+		if (i > 0 && path[i - 1].parent !== this.ed.pageId && (path[i].type === "text" || path[i].type === "icon") && path[i - 1].type === "frame" && path[i - 1].children.length === 1) i--;
+		// A layer that fills the one it is in, such as a background or what holds its content, is that one's empty space.
+		const size = (n: DNode) => {
+			const b = doc.worldBounds(n.id);
+			return b.width * b.height;
+		};
+		while (i > 0 && size(path[i]) >= size(path[i - 1]) * 0.8) i--;
+		return path[i];
+	}
+
+	move(screen: Point, whole: boolean): boolean {
 		const ed = this.ed;
 		const d = ed.flowDrag;
 		if (!d) return false;
 		d.at = screen;
 		d.moved ||= !within(screen, d.start, 4);
-		d.over = d.moved ? this.target(screen, deep, d.from) : null;
+		d.over = d.moved ? this.target(screen, whole, d.from) : null;
 		ed.emit("overlay");
 		return true;
 	}
@@ -151,7 +173,8 @@ export class FlowEditor {
 		if (d.join) {
 			const { id, end } = d.join;
 			const over = d.over;
-			if (over && d.moved) ed.updateNodes([id], (n) => n.join && (n.join = { ...n.join, [end]: over, fromSide: undefined, toSide: undefined }), undefined, "Move the connector");
+			if (over && d.moved)
+				ed.updateNodes([id], (n) => n.join && (n.join = { ...n.join, [end]: over, fromSide: undefined, toSide: undefined }), undefined, "Move the connector");
 		} else if (!d.moved) {
 			const made = addNext(ed, d.from, d.side as JoinSide);
 			if (made.text) this.host.type(made.text);

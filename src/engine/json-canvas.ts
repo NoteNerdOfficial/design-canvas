@@ -1,3 +1,4 @@
+import { isArea } from "./areas";
 import { targetName } from "./find-target";
 import type { Doc } from "./document";
 import type { Editor } from "./editor";
@@ -59,6 +60,7 @@ export function flowToCanvas(doc: Doc, pageId: string, design: string, noteOf: (
 	const joins = doc.must(pageId).children.map((id) => doc.must(id)).filter((n) => n.join);
 	const joined = new Set(joins.flatMap((n) => (n.join ? [top(n.join.from), top(n.join.to)] : [])));
 	const nodes: CanvasNode[] = [];
+	const groups: CanvasNode[] = [];
 	for (const id of doc.must(pageId).children) {
 		const n = doc.must(id);
 		const kind = n.kit?.kind;
@@ -66,11 +68,12 @@ export function flowToCanvas(doc: Doc, pageId: string, design: string, noteOf: (
 		const b = doc.worldBounds(id);
 		const at = { id, x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) };
 		const file = noteOf(id);
-		if (kind === "area") nodes.unshift({ ...at, type: "group", label: pieceText(doc, id) });
+		if (isArea(n)) groups.push({ ...at, type: "group", label: n.name });
 		else if (file) nodes.push({ ...at, type: "file", ...file });
 		else if (!kind && design) nodes.push({ ...at, type: "file", file: design, subpath: `#${targetName(doc, id)}` });
 		else nodes.push({ ...at, type: "text", text: pieceText(doc, id) || n.name });
 	}
+	nodes.unshift(...groups);
 	const there = new Set(nodes.map((n) => n.id));
 	const edges = joins.flatMap((n): CanvasEdge[] => {
 		if (!n.join) return [];

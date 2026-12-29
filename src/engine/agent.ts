@@ -1,3 +1,4 @@
+import { areaContents, isArea } from "./areas";
 import { linksOf, setLinks } from "./node-links";
 import { withText } from "./text-options";
 import { findDesignSystem, mergeDesignSystem } from "./design-systems";
@@ -445,7 +446,14 @@ export function applyAgentOps(ed: Editor, ops: AgentOp[]): AgentResult {
 						tx.mutate(n.id, (m) => applyProps(m, typeof props.name === "string" ? { ...props, name: props.name.trim() } : props, where, frameRef));
 						break;
 					}
+					// What is in an area goes with it, unless this same list has already moved it.
+					const from = { x: n.x, y: n.y };
+					const held = areaContents(doc, n.id).filter((c) => {
+						const was = tx.changes.get(c)?.before;
+						return !was || (was.x === doc.must(c).x && was.y === doc.must(c).y);
+					});
 					tx.mutate(n.id, (m) => applyProps(m, op.props ?? {}, where, frameRef));
+					if (held.length && (n.x !== from.x || n.y !== from.y)) ed.moveBy(tx, held, { x: n.x - from.x, y: n.y - from.y });
 					ed.markEdited(n.id);
 					if (n.type === "text" && (op.props.text !== undefined || op.props.textStyle || op.props.textResize)) ed.fitText(tx, n.id);
 					break;
@@ -617,7 +625,8 @@ export function applyAgentOps(ed: Editor, ops: AgentOp[]): AgentResult {
 				case "set_piece": {
 					const n = node(op.id, where);
 					if (!n.kit) throw new OpError(`${where}: ${n.name} is not a flow piece; use update`);
-					if (op.text !== undefined) {
+					if (op.text !== undefined && isArea(n)) tx.update(n.id, { name: String(op.text) });
+					else if (op.text !== undefined) {
 						const t = partOf(doc, n.id, "label") ?? partOf(doc, n.id, "body");
 						if (!t) throw new OpError(`${where}: ${n.name} has no words of its own; for a sheet use set_sheet`);
 						tx.update(t.id, { text: String(op.text) });

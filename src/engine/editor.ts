@@ -44,9 +44,13 @@ function normalizeDeg(d: number): number {
 	return Math.round((v === -180 ? 180 : v) * 100) / 100;
 }
 import { distanceToPolyline, fittedContours, flattenPath, insideOutlines, isArc, pointInArc, pointInPolygon, polygonPoints } from "./shapes";
+import { canBeArea, isArea, areaContents, areaProps, settleStack, topLayer, withContents } from "./areas";
 import { BooleanOp, DesignFile, DNode, NodeType, isContainer, VariableCollection, VariableType, PathPoint, JoinSide } from "./types";
 
-export type Tool = "move" | "scale" | "hand" | "frame" | "rect" | "ellipse" | "polygon" | "star" | "line" | "arrow" | "text" | "note" | "pen" | "icon";
+export type Tool = "move" | "scale" | "hand" | "frame" | "area" | "rect" | "ellipse" | "polygon" | "star" | "line" | "arrow" | "text" | "note" | "pen" | "icon";
+
+/** The space left between an area and its copy; half of it is the room around what a new area is put round. */
+const AREA_GAP = 80;
 
 /** Tools that select and move layers by clicking and dragging them: move, and scale (whose handles scale everything inside). */
 export function selects(tool: Tool): boolean {
@@ -66,6 +70,7 @@ export function toolLayerType(tool: Tool): NodeType | null {
 		case "arrow":
 			return "line";
 		case "note":
+		case "area":
 			return "frame";
 		default:
 			return tool;
@@ -222,7 +227,7 @@ export class Editor {
 
 	/** Whether a layer on the page is a flow piece that is hidden for now. */
 	flowHidden(n: DNode): boolean {
-		return this.hideFlow && !this.flowMode && !!n.kit;
+		return this.hideFlow && !this.flowMode && !!n.kit && !isArea(n);
 	}
 
 	/** Whether the user can change prototype links in this mode. */
@@ -444,6 +449,7 @@ export class Editor {
 
 	/** Brings auto layout up to date with the edits in a transaction. */
 	private settle(tx: Transaction): void {
+		settleStack(tx);
 		const pinned = new Set(this.selection);
 		if (this.editingTextId) pinned.add(this.editingTextId);
 		const still = this.placed.size ? new Set([...pinned, ...this.placed]) : pinned;
@@ -924,8 +930,8 @@ export class Editor {
 		return Math.min(p.x, p.y, n.width - p.x, n.height - p.y) <= 8 / this.camera.zoom;
 	}
 
-	/** Path from a page child down to the topmost node under the point. */
-	hitPath(world: Point): DNode[] {
+	/** Path from a page child down to the topmost node under the point; with under, one that is under any connectors there. */
+	hitPath(world: Point, under = false): DNode[] {
 		const tol = 3 / this.camera.zoom;
 		const visit = (id: string, path: DNode[]): DNode[] | null => {
 			const n = this.doc.get(id);
@@ -945,8 +951,10 @@ export class Editor {
 		let area: DNode[] | null = null;
 		for (let i = page.children.length - 1; i >= 0; i--) {
 			if (this.hideFlow && this.flowHidden(this.doc.must(page.children[i]))) continue;
+			const top = this.doc.must(page.children[i]);
+			if (under && (top.join || top.kit?.kind === "label")) continue;
 			const hit = visit(page.children[i], []);
-			if (hit && hit[0].kit?.kind !== "area") return hit;
+			if (hit && !isArea(hit[0])) return hit;
 			if (hit && !area && (hit.length > 1 || this.nearEdge(hit[0], world))) area = hit;
 		}
 		return area ?? [];
@@ -1020,7 +1028,8 @@ export class Editor {
 			if (!n.visible || n.locked || n.kit?.kind === "label" || this.flowHidden(n)) return false;
 			const b = this.doc.worldBounds(id);
 			// Frames at page level must be fully covered so dragging across them selects their content instead.
-			if (n.type === "frame" && parentId === this.pageId && n.children.length > 0 && (!n.kit || n.kit.kind === "area")) return rectContainsRect(r, b);
+			if (isArea(n)) return rectContainsRect(r, b);
+			if (n.type === "frame" && parentId === this.pageId && n.children.length > 0 && !n.kit) return rectContainsRect(r, b);
 			return rectsIntersect(r, b);
 		});
 	}
@@ -1028,7 +1037,7 @@ export class Editor {
 	/** Bounds of the name labels drawn above top-level frames, in screen space. */
 	frameLabelRect(id: string): Rect | null {
 		const n = this.doc.get(id);
-		if (!n || n.type !== "frame" || n.parent !== this.pageId || !n.visible || n.kit) return null;
+		if (!n || n.type !== "frame" || n.parent !== this.pageId || !n.visible || (n.kit && !isArea(n))) return null;
 		const tl = this.worldToScreen(apply(this.doc.worldMatrix(id), { x: 0, y: 0 }));
 		const style = { fontFamily: "system-ui", fontSize: 11, fontWeight: 500, lineHeight: null, letterSpacing: 0, align: "left" as const };
 		const width = Math.min(this.measurer.measure(n.name, style) + 2, Math.max(20, n.width * this.camera.zoom));
@@ -1114,8 +1123,8 @@ export class Editor {
 	selectSibling(direction: 1 | -1): void {
 		const n = this.doc.get(this.selection[this.selection.length - 1]);
 		if (!n || !n.parent) {
-			const kids = this.page.children;
-			if (kids.length) this.select([kids[direction > 0 ? kids.length - 1 : 0]]);
+			const first = direction > 0 ? topLayer(this.doc, this.pageId) : this.page.children[0];
+			if (first) this.select([first]);
 			return;
 		}
 		// Tab follows the order of the layers panel.
@@ -1162,6 +1171,31 @@ export class Editor {
 			const start = starts?.get(id) ?? { x: n.x, y: n.y };
 			tx.update(id, { x: start.x + local.x, y: start.y + local.y });
 		}
+	}
+
+	/** What each area held when it was last moved, and where that left it. */
+	private readonly lastHeld = new Map<string, { held: string[]; at: string; time: number }>();
+
+	/** What goes with an area. One moved in quick steps keeps what it set out with, and picks up nothing it passes over. */
+	private heldBy(id: string): string[] {
+		const last = this.lastHeld.get(id);
+		const n = this.doc.must(id);
+		if (last && last.at === `${n.x},${n.y}` && Date.now() - last.time < 1000) return last.held.filter((c) => this.doc.nodes.has(c));
+		return areaContents(this.doc, id);
+	}
+
+	/** Moves layers one at a time, each area with what is in it, apart from layers that are moved themselves. */
+	private carrying(ids: string[]): (tx: Transaction, id: string, delta: Point) => void {
+		const held = new Map(ids.map((id) => [id, this.heldBy(id)]));
+		const moved = new Set(ids);
+		return (tx, id, delta) => {
+			const own = held.get(id) ?? [];
+			const along = own.filter((c) => !moved.has(c));
+			along.forEach((c) => moved.add(c));
+			this.moveBy(tx, [id, ...along], delta);
+			const n = this.doc.must(id);
+			if (isArea(n)) this.lastHeld.set(id, { held: own, at: `${n.x},${n.y}`, time: Date.now() });
+		};
 	}
 
 	/** Puts a node's top-left corner at a world position (rotation unchanged). */
@@ -1224,8 +1258,9 @@ export class Editor {
 		if (name !== n.name) tx.update(id, { name });
 	}
 
+	/** Deletes the selected layers; an area goes with what is in it. */
 	deleteSelection(): void {
-		const ids = this.topSelection();
+		const ids = withContents(this.doc, this.topSelection());
 		if (!ids.length) return;
 		this.transact("Delete", (tx) => {
 			const parents = new Set(ids.map((id) => this.doc.must(id).parent).filter((p): p is string => !!p));
@@ -1294,10 +1329,13 @@ export class Editor {
 	}
 
 	duplicateSelection(): void {
-		const ids = this.topSelection();
+		const top = this.topSelection();
+		const ids = withContents(this.doc, top);
 		if (!ids.length) return;
+		// A copy of an area lying over the first would hold what is in both.
+		const box = top.some((id) => isArea(this.doc.get(id))) ? unionRects(ids.map((id) => this.doc.worldBounds(id))) : null;
 		this.transact("Duplicate", (tx) => {
-			const copies = this.duplicate(tx, ids, { x: 10, y: 10 });
+			const copies = this.duplicate(tx, ids, box ? { x: Math.ceil(box.width) + AREA_GAP, y: 0 } : { x: 10, y: 10 });
 			this.selection = copies;
 			this.refitGroups(tx, copies);
 		});
@@ -1311,7 +1349,8 @@ export class Editor {
 	}
 
 	private wrap(type: "group" | "frame", label?: string, then?: (tx: Transaction, wrapper: string, ids: string[]) => void): void {
-		const ids = this.inPaintOrder(this.topSelection());
+		// Areas stay on the page, behind everything, and connectors above everything, following what they join.
+		const ids = this.inPaintOrder(this.topSelection()).filter((id) => !isArea(this.doc.get(id)) && !this.doc.get(id)?.join);
 		if (!ids.length) return;
 		this.transact(label ?? (type === "group" ? "Group" : "Frame selection"), (tx) => {
 			const topmost = this.doc.must(ids[ids.length - 1]);
@@ -1407,6 +1446,7 @@ export class Editor {
 	 */
 	addAutoLayout(): void {
 		const sel = this.topSelection();
+		if (sel.some((id) => isArea(this.doc.get(id)))) return;
 		if (!sel.length) return;
 		const only = sel.length === 1 ? this.doc.must(sel[0]) : null;
 		if (only && only.type === "frame" && !only.layout) {
@@ -1737,6 +1777,7 @@ export class Editor {
 	/** Makes the selected frame a main component, wrapping other selections in one first. */
 	createComponent(): void {
 		const sel = this.topSelection();
+		if (sel.some((id) => isArea(this.doc.get(id)))) return;
 		if (!sel.length) return;
 		const only = sel.length === 1 ? this.doc.must(sel[0]) : null;
 		if (only && (only.isComponent || only.instanceOf || only.isComponentSet)) return;
@@ -2118,6 +2159,37 @@ export class Editor {
 		this.wrap("frame");
 	}
 
+	/** Puts an area round the selected layers, with room for the names above them. */
+	areaSelection(): void {
+		const tops = new Set(this.topSelection().map((id) => [id, ...this.doc.ancestors(id).map((a) => a.id)].find((a) => this.doc.get(a)?.parent === this.pageId) ?? id));
+		const box = unionRects([...tops].map((id) => this.doc.worldBounds(id)));
+		if (!box) return;
+		this.transact("Add area", (tx) => {
+			const pad = AREA_GAP / 2;
+			const area = makeNode("frame", { ...areaProps(), name: this.nextName("Area"), x: Math.floor(box.x - pad), y: Math.floor(box.y - pad), width: Math.ceil(box.width + pad * 2), height: Math.ceil(box.height + pad * 2) });
+			tx.insert(area, this.pageId, 0);
+			this.selection = [area.id];
+		});
+	}
+
+	/** Turns the selected top-level frames into areas. What was in them goes onto the page, where it was. Returns how many connectors went, since nothing can be joined to an area. */
+	turnIntoAreas(): number {
+		const ids = this.topSelection().filter((id) => canBeArea(this.doc, id));
+		if (!ids.length) return 0;
+		const joins = () => [...this.doc.nodes.values()].filter((n) => n.join).length;
+		const before = joins();
+		this.transact("Turn into area", (tx) => {
+			for (const id of ids) {
+				const n = this.doc.must(id);
+				let at = this.page.children.indexOf(id);
+				for (const c of [...n.children]) tx.reparent(c, this.pageId, ++at);
+				tx.update(id, { kit: { kind: "area" }, layout: undefined, sizing: undefined, clipsContent: false });
+			}
+			this.selection = ids;
+		});
+		return before - joins();
+	}
+
 	ungroupSelection(): void {
 		const ids = this.topSelection().filter((id) => {
 			const t = this.doc.must(id).type;
@@ -2135,10 +2207,11 @@ export class Editor {
 					index++;
 					released.push(c);
 				}
+				released.push(...areaContents(this.doc, id));
 				tx.remove(id);
 				this.refitGroups(tx, [parentId]);
 			}
-			this.selection = released;
+			this.selection = [...new Set(released)].filter((id) => this.doc.nodes.has(id));
 		});
 	}
 
@@ -2200,6 +2273,7 @@ export class Editor {
 		}
 		if (!ref) return;
 		const r = ref;
+		const move = this.carrying(ids);
 		this.transact("Align", (tx) => {
 			for (const id of ids) {
 				const b = this.doc.worldBounds(id);
@@ -2210,7 +2284,7 @@ export class Editor {
 				if (kind === "top") d.y = r.y - b.y;
 				if (kind === "vcenter") d.y = r.y + r.height / 2 - (b.y + b.height / 2);
 				if (kind === "bottom") d.y = r.y + r.height - (b.y + b.height);
-				this.moveBy(tx, [id], d);
+				move(tx, id, d);
 			}
 			this.refitGroups(tx, ids);
 		});
@@ -2253,6 +2327,7 @@ export class Editor {
 		const flowA = this.inFlow(a);
 		const flowB = this.inFlow(b);
 		const parents = [a.parent as string, b.parent as string];
+		const move = this.carrying([a.id, b.id]);
 		this.transact("Swap positions", (tx) => {
 			if (a.parent === b.parent && !flowA && !flowB) {
 				// Mirrored within the space both take up; lined-up edges stay lined up.
@@ -2263,8 +2338,8 @@ export class Editor {
 				};
 				const [ax, bx] = shift(boxA.x, boxA.width, boxB.x, boxB.width);
 				const [ay, by] = shift(boxA.y, boxA.height, boxB.y, boxB.height);
-				this.moveBy(tx, [a.id], { x: ax, y: ay });
-				this.moveBy(tx, [b.id], { x: bx, y: by });
+				move(tx, a.id, { x: ax, y: ay });
+				move(tx, b.id, { x: bx, y: by });
 			} else {
 				const at = (id: string, parent: string) => this.doc.must(parent).children.indexOf(id);
 				const [i, j] = [at(a.id, parents[0]), at(b.id, parents[1])];
@@ -2298,6 +2373,7 @@ export class Editor {
 	distribute(axis: "x" | "y"): void {
 		const ids = this.topSelection();
 		if (ids.length < 3) return;
+		const move = this.carrying(ids);
 		this.transact("Distribute", (tx) => {
 			const items = ids.map((id) => ({ id, b: this.doc.worldBounds(id) }));
 			const pos = (r: Rect) => (axis === "x" ? r.x : r.y);
@@ -2311,7 +2387,7 @@ export class Editor {
 			let cursor = pos(first);
 			for (const it of items) {
 				const delta = cursor - pos(it.b);
-				this.moveBy(tx, [it.id], axis === "x" ? { x: delta, y: 0 } : { x: 0, y: delta });
+				move(tx, it.id, axis === "x" ? { x: delta, y: 0 } : { x: 0, y: delta });
 				cursor += size(it.b) + gap;
 			}
 			this.refitGroups(tx, ids);
@@ -2337,11 +2413,12 @@ export class Editor {
 		const { ids, boxes, groups } = this.spaced();
 		const along = groups[axis];
 		if (!along) return;
+		const move = this.carrying(ids);
 		const moves = gapMoves(boxes, along, axis, gap);
 		this.transact(
 			"Spacing",
 			(tx) => {
-				ids.forEach((id, i) => moves[i] && this.moveBy(tx, [id], axis === "x" ? { x: moves[i], y: 0 } : { x: 0, y: moves[i] }));
+				ids.forEach((id, i) => moves[i] && move(tx, id, axis === "x" ? { x: moves[i], y: 0 } : { x: 0, y: moves[i] }));
 				this.refitGroups(tx, ids);
 			},
 			key,
@@ -2351,10 +2428,11 @@ export class Editor {
 	nudge(dx: number, dy: number): void {
 		const ids = this.topSelection().filter((id) => !this.doc.must(id).locked);
 		if (!ids.length) return;
+		const move = this.carrying(ids);
 		this.transact(
 			"Nudge",
 			(tx) => {
-				this.moveBy(tx, ids, { x: dx, y: dy });
+				for (const id of ids) move(tx, id, { x: dx, y: dy });
 				this.refitGroups(tx, ids);
 			},
 			"nudge",
@@ -2456,6 +2534,7 @@ export class Editor {
 
 	/** Sets world-space position of the selection's top-left from the panel. */
 	setWorldPosition(ids: string[], x: number | null, y: number | null, coalesceKey?: string): void {
+		const move = this.carrying(ids);
 		this.transact(
 			"Move",
 			(tx) => {
@@ -2466,7 +2545,7 @@ export class Editor {
 					const rel = parent && parent.type !== "page" ? apply(this.doc.worldMatrix(parent.id), { x: 0, y: 0 }) : { x: 0, y: 0 };
 					const b = this.doc.worldBounds(id);
 					const d = { x: x === null ? 0 : x + rel.x - b.x, y: y === null ? 0 : y + rel.y - b.y };
-					this.moveBy(tx, [id], d);
+					move(tx, id, d);
 				}
 				this.refitGroups(tx, ids);
 			},
@@ -2623,7 +2702,7 @@ export class Editor {
 	// ---------------------------------------------------------------- clipboard
 
 	copySelection(): string | null {
-		const ids = this.inPaintOrder(withJoins(this.doc, this.topSelection()));
+		const ids = this.inPaintOrder(withJoins(this.doc, withContents(this.doc, this.topSelection())));
 		if (!ids.length) return null;
 		const nodes: Record<string, DNode> = {};
 		const inFrame: Record<string, Matrix> = {};
@@ -2696,6 +2775,11 @@ export class Editor {
 				const fine = placed.every((p) => p.kept) ? rectsIntersect(inside, all) : rectContainsRect(inside, all);
 				if (!fine) shift = { x: (target.width - all.width) / 2 - all.x, y: (target.height - all.height) / 2 - all.y };
 			}
+			// Pasted over the area it was copied from, an area would hold what is in both, so it goes beside it.
+			const areas = placed.filter((p) => isArea(data.nodes[p.id]));
+			const taken = this.page.children.filter((id) => isArea(this.doc.get(id))).map((id) => this.doc.worldBounds(id));
+			const clash = (t: Rect, r: Rect) => rectsIntersect(t, r) && !(rectContainsRect(t, r) && t.width > r.width);
+			while (all && areas.some((p) => taken.some((t) => clash(t, { ...p.box, x: p.box.x + shift.x })))) shift = { x: shift.x + Math.ceil(all.width) + AREA_GAP, y: 0 };
 			const copies = new Map<string, string>();
 			for (const { id: rootId, local } of placed) {
 				const nodes = this.cloneTree(rootId, (id) => data.nodes[id], copies);
