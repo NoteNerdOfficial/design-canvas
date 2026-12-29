@@ -341,7 +341,7 @@ export class Interaction {
 			this.canvas.setPointerCapture(e.pointerId);
 			return;
 		}
-		if (!pan && !this.pen.busy && selects(ed.tool) && this.flow.down(screen)) {
+		if (!pan && !this.pen.busy && selects(ed.tool) && this.flow.down(screen, e.shiftKey)) {
 			this.canvas.setPointerCapture(e.pointerId);
 			return;
 		}

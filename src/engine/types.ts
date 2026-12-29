@@ -395,6 +395,14 @@ export interface Join {
 	toSide?: JoinSide;
 	/** Default elbow. */
 	route?: JoinRoute;
+	/** Where the middle run of an elbow was pulled to; its own place when left out. */
+	bend?: JoinBend;
+}
+
+/** How far a connector's middle run is from where it would be by itself, along one axis. It goes with what it joins. */
+export interface JoinBend {
+	axis: "x" | "y";
+	by: number;
 }
 
 export interface DNode {

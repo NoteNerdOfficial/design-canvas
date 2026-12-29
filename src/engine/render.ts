@@ -21,8 +21,8 @@ import { invert, multiply } from "./geometry";
 import { curvePoint, flowsOf, interactionsOf, linkCurve, liveInteractions, looseCurve, triggerLabel, triggerOf, type LinkCurve } from "./prototype";
 import { findVariable } from "./variables";
 import { linkHandle, screenBox, visibleLinks } from "./proto-edit";
-import { labelOf, hintFor } from "./flow";
-import { dragRoute, flowPluses, joinEnds } from "./flow-edit";
+import { SIDES, hintFor, labelOf, sidePoint } from "./flow";
+import { dragRoute, flowPluses, joinBend, joinEnds } from "./flow-edit";
 import { imageFillOf } from "./crop";
 import { sideLines, sideRing, sideWeights, strokeAlign, strokeCap, strokeDash, strokeJoin, type Weights } from "./stroke";
 import { gradientMarks } from "./gradient-edit";
@@ -1375,6 +1375,31 @@ export class Renderer {
 			ctx.beginPath();
 			ctx.arc(tip.x, tip.y, 4.5, 0, Math.PI * 2);
 			ctx.fill();
+			// The sides it can be let go at.
+			if (d.over) {
+				const b = screenBox(editor, d.over);
+				for (const side of SIDES) {
+					const p = sidePoint(b, side);
+					const on = d.overSide === side;
+					ctx.beginPath();
+					ctx.arc(p.x, p.y, on ? 7 : 5, 0, Math.PI * 2);
+					ctx.fillStyle = on ? theme.accent : theme.handleFill;
+					ctx.fill();
+					ctx.stroke();
+				}
+			}
+		}
+		const bend = joinBend(editor);
+		if (bend) {
+			// A bar along the run, so it reads as something to slide and not as an end.
+			const [w, h] = bend.axis === "x" ? [6, 18] : [18, 6];
+			ctx.beginPath();
+			ctx.roundRect(bend.handle.x - w / 2, bend.handle.y - h / 2, w, h, 3);
+			ctx.fillStyle = theme.handleFill;
+			ctx.strokeStyle = theme.accent;
+			ctx.lineWidth = 2;
+			ctx.fill();
+			ctx.stroke();
 		}
 		for (const h of joinEnds(editor)) {
 			ctx.beginPath();

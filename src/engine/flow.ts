@@ -2,7 +2,7 @@ import { Doc, Transaction, makeNode } from "./document";
 import type { Point, Rect } from "./geometry";
 import { isArea } from "./areas";
 import { pathBox } from "./shapes";
-import type { DNode, Join, JoinRoute, JoinSide, KitKind, PathPoint } from "./types";
+import type { DNode, Join, JoinBend, JoinRoute, JoinSide, KitKind, PathPoint } from "./types";
 
 /**
  * The flow kit's rules: connectors that follow what they join, labels that
@@ -45,54 +45,82 @@ export function sideFacing(r: Rect, p: Point): JoinSide {
 	return Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? "right" : "left") : dy >= 0 ? "bottom" : "top";
 }
 
+/** The run of an elbow that can be pulled to another place. */
+export interface BendRun {
+	a: Point;
+	b: Point;
+	axis: "x" | "y";
+	/** Where it is by itself, and how far it can go. */
+	auto: number;
+	least: number;
+	most: number;
+}
+
 /** The corners of an elbow connector, ends included. */
-export function elbow(a: Rect, fromSide: JoinSide, b: Rect, toSide: JoinSide): Point[] {
+export function elbow(a: Rect, fromSide: JoinSide, b: Rect, toSide: JoinSide, bend?: JoinBend): Point[] {
+	return bentElbow(a, fromSide, b, toSide, bend).points;
+}
+
+/**
+ * An elbow with its middle run where it was pulled to, and the runs that can
+ * be pulled: the middle one, and for ends that face each other, a way round
+ * them, which is how a straight connector gets a bend.
+ */
+export function bentElbow(a: Rect, fromSide: JoinSide, b: Rect, toSide: JoinSide, bend?: JoinBend): { points: Point[]; run: BendRun | null; round: BendRun | null } {
 	const s = sidePoint(a, fromSide);
 	const e = sidePoint(b, toSide);
 	const n = NORMAL[fromSide];
 	const m = NORMAL[toSide];
 	const across = n.x !== 0;
-	const toAcross = m.x !== 0;
-	// Close together, the straight part shortens so the line doesn't double back.
-	const room = across && toAcross && n.x === -m.x ? ((e.x - s.x) * n.x) / 2 : !across && !toAcross && n.y === -m.y ? ((e.y - s.y) * n.y) / 2 : STUB;
-	const stub = room > 0 ? Math.min(STUB, room) : STUB;
-	const p = { x: s.x + n.x * stub, y: s.y + n.y * stub };
-	const q = { x: e.x + m.x * stub, y: e.y + m.y * stub };
-	const mid: Point[] = [];
-	if (across && toAcross) {
-		if (n.x === m.x) {
-			const x = n.x > 0 ? Math.max(p.x, q.x) : Math.min(p.x, q.x);
-			mid.push({ x, y: s.y }, { x, y: e.y });
-		} else if ((q.x - p.x) * n.x >= 0) {
-			const x = (p.x + q.x) / 2;
-			mid.push({ x, y: s.y }, { x, y: e.y });
-		} else {
-			// Facing away from each other: round between them, or below both when they overlap.
-			const gap = s.y <= e.y ? b.y - (a.y + a.height) : a.y - (b.y + b.height);
-			const y = gap > 8 ? (s.y <= e.y ? a.y + a.height + gap / 2 : b.y + b.height + gap / 2) : Math.max(a.y + a.height, b.y + b.height) + STUB;
-			mid.push(p, { x: p.x, y }, { x: q.x, y }, q);
-		}
-	} else if (!across && !toAcross) {
-		if (n.y === m.y) {
-			const y = n.y > 0 ? Math.max(p.y, q.y) : Math.min(p.y, q.y);
-			mid.push({ x: s.x, y }, { x: e.x, y });
-		} else if ((q.y - p.y) * n.y >= 0) {
-			const y = (p.y + q.y) / 2;
-			mid.push({ x: s.x, y }, { x: e.x, y });
-		} else {
-			const gap = s.x <= e.x ? b.x - (a.x + a.width) : a.x - (b.x + b.width);
-			const x = gap > 8 ? (s.x <= e.x ? a.x + a.width + gap / 2 : b.x + b.width + gap / 2) : Math.max(a.x + a.width, b.x + b.width) + STUB;
-			mid.push(p, { x, y: p.y }, { x, y: q.y }, q);
-		}
-	} else {
-		// One turn when both ends can simply run on to meet; otherwise round by their stubs.
-		const corner = across ? { x: e.x, y: s.y } : { x: s.x, y: e.y };
-		const out = (corner.x - s.x) * n.x + (corner.y - s.y) * n.y;
-		const back = (corner.x - e.x) * m.x + (corner.y - e.y) * m.y;
-		if (out >= 0 && back >= 0) mid.push(corner);
-		else mid.push(p, across ? { x: p.x, y: q.y } : { x: q.x, y: p.y }, q);
+	// Written for ends that leave level: the others are the same, turned.
+	if (across === (m.x !== 0)) {
+		const flip = (p: Point): Point => (across ? p : { x: p.y, y: p.x });
+		const box = (r: Rect): Rect => (across ? r : { x: r.y, y: r.x, width: r.height, height: r.width });
+		const turn = (axis: "x" | "y"): "x" | "y" => (across ? axis : axis === "x" ? "y" : "x");
+		const r = levelElbow(box(a), flip(s), flip(n).x, box(b), flip(e), flip(m).x, bend && { ...bend, axis: turn(bend.axis) });
+		const back = (run: BendRun | null) => run && { ...run, a: flip(run.a), b: flip(run.b), axis: turn(run.axis) };
+		return { points: tidy([s, ...r.mid.map(flip), e]), run: back(r.run), round: back(r.round) };
 	}
-	return tidy([s, ...mid, e]);
+	// One turn when both ends can simply run on to meet; otherwise round by their stubs.
+	const p = { x: s.x + n.x * STUB, y: s.y + n.y * STUB };
+	const q = { x: e.x + m.x * STUB, y: e.y + m.y * STUB };
+	const corner = across ? { x: e.x, y: s.y } : { x: s.x, y: e.y };
+	const out = (corner.x - s.x) * n.x + (corner.y - s.y) * n.y;
+	const back = (corner.x - e.x) * m.x + (corner.y - e.y) * m.y;
+	const mid = out >= 0 && back >= 0 ? [corner] : [p, across ? { x: p.x, y: q.y } : { x: q.x, y: p.y }, q];
+	return { points: tidy([s, ...mid, e]), run: null, round: null };
+}
+
+/** The corners between two ends that leave and arrive level, going n and m along x. */
+function levelElbow(a: Rect, s: Point, n: number, b: Rect, e: Point, m: number, bend?: JoinBend): { mid: Point[]; run: BendRun; round: BendRun | null } {
+	// Close together, the straight part shortens so the line doesn't double back.
+	const room = n === -m ? ((e.x - s.x) * n) / 2 : STUB;
+	const stub = room > 0 ? Math.min(STUB, room) : STUB;
+	const p = { x: s.x + n * stub, y: s.y };
+	const q = { x: e.x + m * stub, y: e.y };
+	const pulled = (axis: "x" | "y", auto: number, least = -Infinity, most = Infinity) => Math.min(most, Math.max(least, auto + (bend?.axis === axis ? bend.by : 0)));
+	const upright = (auto: number, least: number, most: number) => {
+		const x = pulled("x", auto, least, most);
+		const [c, d] = [{ x, y: s.y }, { x, y: e.y }];
+		return { mid: [c, d], run: { a: c, b: d, axis: "x" as const, auto, least, most } };
+	};
+	const level = (auto: number) => {
+		const y = pulled("y", auto);
+		const [c, d] = [{ x: p.x, y }, { x: q.x, y }];
+		return { mid: [p, c, d, q], run: { a: c, b: d, axis: "y" as const, auto, least: -Infinity, most: Infinity } };
+	};
+	if (n === m) {
+		const x = n > 0 ? Math.max(p.x, q.x) : Math.min(p.x, q.x);
+		return { ...upright(x, n > 0 ? x : -Infinity, n > 0 ? Infinity : x), round: null };
+	}
+	if ((q.x - p.x) * n >= 0) {
+		const round = (q.x - p.x) * n > 1 ? level((s.y + e.y) / 2) : null;
+		if (round && bend?.axis === "y") return { ...round, round: round.run };
+		return { ...upright((p.x + q.x) / 2, Math.min(p.x, q.x), Math.max(p.x, q.x)), round: round?.run ?? null };
+	}
+	// Facing away from each other: round between them, or below both when they overlap.
+	const gap = s.y <= e.y ? b.y - (a.y + a.height) : a.y - (b.y + b.height);
+	return { ...level(gap > 8 ? (s.y <= e.y ? a.y + a.height + gap / 2 : b.y + b.height + gap / 2) : Math.max(a.y + a.height, b.y + b.height) + STUB), round: null };
 }
 
 /** Without repeated points or ones in the middle of a straight run. */
@@ -165,11 +193,11 @@ export function rounded(pts: Point[], radius = CORNER): PathPoint[] {
 }
 
 /** A connector's points and the place for its label, both on the canvas. */
-export function routeBetween(a: Rect, b: Rect, join: Pick<Join, "fromSide" | "toSide" | "route">, obstacles: Rect[] = []): { points: PathPoint[]; mid: Point } {
+export function routeBetween(a: Rect, b: Rect, join: Pick<Join, "fromSide" | "toSide" | "route" | "bend">, obstacles: Rect[] = []): { points: PathPoint[]; mid: Point } {
 	const route: JoinRoute = join.route ?? "elbow";
 	const { from, to } = bestSides(a, b, obstacles, join.fromSide, join.toSide);
 	if (route === "elbow") {
-		const pts = elbow(a, from, b, to);
+		const pts = elbow(a, from, b, to, join.bend);
 		return { points: rounded(pts), mid: labelSpot(pts) };
 	}
 	const s = sidePoint(a, from);
@@ -208,6 +236,11 @@ export function obstaclesFor(doc: Doc, from: string, to: string): Rect[] {
 		out.push(doc.worldBounds(id));
 	}
 	return out;
+}
+
+/** The side to fix a connector to when it was pulled from one: none where it would leave from there anyway, so it stays free to follow. */
+export function pulledSide(doc: Doc, from: string, to: string, side: JoinSide, toSide?: JoinSide): JoinSide | undefined {
+	return bestSides(doc.worldBounds(from), doc.worldBounds(to), obstaclesFor(doc, from, to), undefined, toSide).from === side ? undefined : side;
 }
 
 /** The connectors that start or end at a layer. */

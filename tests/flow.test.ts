@@ -3,7 +3,7 @@ import { emptyFile, makeNode } from "../src/engine/document";
 import { Editor } from "../src/engine/editor";
 import { topLayer } from "../src/engine/areas";
 import { bestSides, elbow, joinsOf, labelOf, partOf, readFlow } from "../src/engine/flow";
-import { FlowEditor, flowPluses } from "../src/engine/flow-edit";
+import { FlowEditor, flowPluses, joinBend, joinEnds } from "../src/engine/flow-edit";
 import { addNext, addPart, connectLayers, dropPiece, putPiece, screenBars, setAnswered, setBlockStyle, setGesture, setLook, setMarker, setPart, setScreenSize, setShape, setStatusBar, setTone } from "../src/engine/flow-kit";
 import { SECTIONS, addSection, addSheets, isPlainSheet, moveSection, readiness, renewSheets, sheetFor, sheetSections } from "../src/engine/flow-sheets";
 import { FLOW_TEMPLATES, addTemplate } from "../src/engine/flow-templates";
@@ -334,6 +334,137 @@ describe("connectors over large frames", () => {
 		ed.groupSelection();
 		expect(ed.doc.must(ed.selection[0]).children).toEqual([a, b]);
 		expect(ed.page.children.at(-1)).toBe(join);
+	});
+
+	it("go to the side an end is dragged to, and back to choosing one themselves", () => {
+		const { ed, a, b } = board(false);
+		const id = connectLayers(ed, a, b);
+		const sides = () => { const j = ed.doc.must(id).join!; return [j.from, j.fromSide, j.to, j.toSide]; };
+		const dragEnd = (end: "from" | "to", ...to: { x: number; y: number }[]) => {
+			ed.select([id]);
+			const flow = new FlowEditor(ed, { type: () => undefined });
+			flow.down(joinEnds(ed).find((h) => h.end === end)!.p);
+			for (const p of to) flow.move(ed.worldToScreen(p), false);
+			flow.up();
+		};
+		// Along the top edge, away from its middle, and just outside it.
+		dragEnd("to", { x: 1080, y: 205 });
+		expect(sides()).toEqual([a, undefined, b, "top"]);
+		dragEnd("to", { x: 1150, y: 610 });
+		expect(sides()).toEqual([a, undefined, b, "bottom"]);
+		const last = ed.doc.worldBounds(id);
+		expect(last.y + last.height).toBeGreaterThanOrEqual(600);
+		// The other end keeps the side it was given.
+		dragEnd("from", { x: 350, y: 205 });
+		expect(sides()).toEqual([a, "top", b, "bottom"]);
+		dragEnd("to", { x: 1150, y: 400 });
+		expect(sides()).toEqual([a, "top", b, undefined]);
+		ed.undo();
+		expect(sides()).toEqual([a, "top", b, "bottom"]);
+	});
+
+	it("take a side of another frame only at its dot", () => {
+		const { ed, a, b } = board(false);
+		dragPlus(ed, { x: 1005, y: 300 });
+		const id = joinsOf(ed.doc, a)[0].id;
+		expect(ed.doc.must(id).join).toEqual({ from: a, to: b });
+		// Joining the same two again at a dot moves the connector there is.
+		ed.select([a]);
+		dragPlus(ed, { x: 1150, y: 206 });
+		expect(joinsOf(ed.doc, a)).toHaveLength(1);
+		expect(ed.doc.must(id).join?.toSide).toBe("top");
+	});
+
+	it("can still take an end to an item near the edge of its frame, or to the frame with the key held", () => {
+		const { ed, a, b } = board(false);
+		const item = ed.transact("Add", (tx) => tx.insert(makeNode("frame", { x: 4, y: 100, width: 40, height: 16 }), b).id);
+		const id = connectLayers(ed, a, b);
+		const dragEnd = (x: number, y: number, whole: boolean) => {
+			ed.select([id]);
+			const flow = new FlowEditor(ed, { type: () => undefined });
+			flow.down(joinEnds(ed).find((h) => h.end === "to")!.p);
+			flow.move(ed.worldToScreen({ x, y }), whole);
+			flow.up();
+			return ed.doc.must(id).join?.to;
+		};
+		expect(dragEnd(1015, 308, false)).toBe(item);
+		expect(dragEnd(1005, 308, true)).toBe(b);
+	});
+
+	it("take the sides shown when the same two are joined again", () => {
+		const { ed, a, b } = board(false);
+		const id = connectLayers(ed, a, b, { fromSide: "left", toSide: "top" });
+		ed.select([a]);
+		dragPlus(ed, { x: 1150, y: 400 });
+		const { fromSide, toSide } = ed.doc.must(id).join!;
+		expect([fromSide, toSide]).toEqual([undefined, undefined]);
+	});
+
+	it("leave from the side they were pulled from to an empty spot", () => {
+		const { ed, a } = board(false);
+		addNext(ed, a, "top", "step", { x: 900, y: 1200 });
+		expect(joinsOf(ed.doc, a)[0].join?.fromSide).toBe("top");
+		const { ed: other, a: from } = board(false);
+		addNext(other, from, "right");
+		expect(joinsOf(other.doc, from)[0].join?.fromSide).toBeUndefined();
+	});
+
+	const pullBend = (ed: Editor, id: string, dx: number, dy: number, keep = true) => {
+		ed.select([id]);
+		const at = joinBend(ed)!.handle;
+		const flow = new FlowEditor(ed, { type: () => undefined });
+		expect(flow.down(at)).toBe(true);
+		flow.move({ x: at.x + dx / 2, y: at.y + dy / 2 }, false);
+		flow.move({ x: at.x + dx, y: at.y + dy }, false);
+		if (keep) flow.up();
+		else flow.cancel();
+	};
+	const xs = (ed: Editor, id: string) => { const n = ed.doc.must(id); return [...new Set(n.points!.map((p) => Math.round(n.x + p.x)))]; };
+
+	it("bend where their middle run is pulled to, which goes with what they join", () => {
+		const { ed, a, b } = board(false);
+		ed.setWorldPosition([b], null, 700);
+		const id = connectLayers(ed, a, b, { fromSide: "right", toSide: "left" });
+		expect(xs(ed, id)).toContain(750);
+		pullBend(ed, id, 120, 0);
+		expect(ed.doc.must(id).join?.bend).toEqual({ axis: "x", by: 120 });
+		expect(xs(ed, id)).toContain(870);
+		ed.setWorldPosition([b], 1200, null);
+		expect(xs(ed, id)).toContain(970);
+		// As far as the end's own straight part, and no further.
+		pullBend(ed, id, 900, 0);
+		expect(xs(ed, id)).toContain(1176);
+		ed.undo();
+		expect(ed.doc.must(id).join?.bend?.by).toBe(120);
+		pullBend(ed, id, 40, 0, false);
+		expect(ed.doc.must(id).join?.bend?.by).toBe(120);
+		pullBend(ed, id, -118, 0);
+		expect(ed.doc.must(id).join?.bend).toBeUndefined();
+	});
+
+	it("go round something when a straight one is pulled aside", () => {
+		const { ed, a, b } = board(false);
+		const id = connectLayers(ed, a, b);
+		expect(ed.doc.must(id).height).toBe(0);
+		pullBend(ed, id, 0, -300);
+		expect(ed.doc.must(id).join?.bend).toEqual({ axis: "y", by: -300 });
+		expect([ed.doc.must(id).y, ed.doc.must(id).height]).toEqual([100, 300]);
+		// Another end or side starts afresh.
+		ed.select([id]);
+		const flow = new FlowEditor(ed, { type: () => undefined });
+		flow.down(joinEnds(ed).find((h) => h.end === "to")!.p);
+		flow.move(ed.worldToScreen({ x: 1150, y: 596 }), false);
+		flow.up();
+		expect(ed.doc.must(id).join?.bend).toBeUndefined();
+	});
+
+	it("leave from the side they were pulled from", () => {
+		const { ed, a, b } = board(false);
+		const flow = new FlowEditor(ed, { type: () => undefined });
+		flow.down(flowPluses(ed).find((h) => h.side === "top")!.p);
+		flow.move(ed.worldToScreen({ x: 1150, y: 400 }), false);
+		flow.up();
+		expect(joinsOf(ed.doc, a)[0].join).toEqual({ from: a, to: b, fromSide: "top" });
 	});
 
 	it("start from an item in a frame", () => {

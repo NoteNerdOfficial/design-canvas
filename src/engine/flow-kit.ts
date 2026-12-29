@@ -2,7 +2,7 @@ import type { Transaction, Doc } from "./document";
 import { makeNode } from "./document";
 import type { Editor } from "./editor";
 import { breakpointFor } from "./devices";
-import { isFlowShape, joinsOf, labelOf, makeConnector, partOf, pieceOf } from "./flow";
+import { isFlowShape, joinsOf, labelOf, makeConnector, partOf, pieceOf, pulledSide } from "./flow";
 import type { Point, Rect } from "./geometry";
 import { isArea } from "./areas";
 import { type KitToken, type Part, HUG, blockCollection, blockStyleOf, box, ensureBlocks, ensureKit, kitCollection, layersOf, pad, plainColor, renewBlocks, row, tokensFor, words } from "./kit-parts";
@@ -301,6 +301,8 @@ export function connect(ed: Editor, tx: Transaction, from: string, to: string, o
 	const had = joinsOf(ed.doc, from).find((n) => n.join?.from === from && n.join.to === to);
 	if (had) {
 		if (o.label !== undefined) setLabel(ed, tx, had.id, o.label);
+		// Sides that are given, none included, replace the ones it had.
+		if ("fromSide" in o || "toSide" in o) tx.mutate(had.id, (n) => n.join && (n.join = { ...n.join, bend: undefined, ...("fromSide" in o ? { fromSide: o.fromSide } : {}), ...("toSide" in o ? { toSide: o.toSide } : {}) }));
 		return had.id;
 	}
 	const tokens = ensureKit(tx);
@@ -383,7 +385,7 @@ export function addNext(ed: Editor, from: string, side: JoinSide, piece?: string
 		ed.placeAt(tx, root.id, { x: Math.round(place.x), y: Math.round(place.y) });
 		const ways = joinsOf(ed.doc, from).filter((j) => j.join?.from === from).length;
 		const said = n.kit?.kind === "choice" ? ["Yes", "No"][ways] : undefined;
-		connect(ed, tx, from, root.id, { label: said, ...o });
+		connect(ed, tx, from, root.id, { label: said, ...(at ? { fromSide: pulledSide(ed.doc, from, root.id, side) } : {}), ...o });
 		ed.selection = [root.id];
 		return { id: root.id, text: (partOf(ed.doc, root.id, "label") ?? partOf(ed.doc, root.id, "body"))?.id ?? null };
 	});

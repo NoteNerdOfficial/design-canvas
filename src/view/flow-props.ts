@@ -7,7 +7,7 @@ import { MORE_SECTIONS, type Readiness, SECTIONS, addSection, addSheets, isHando
 import { annotationText, screenFacts } from "../engine/flow-text";
 import { GESTURES, MARKERS, PIECES } from "../engine/kit-pieces";
 import { flowFrames } from "../engine/prototype";
-import type { DNode, JoinRoute, KitTone } from "../engine/types";
+import type { DNode, JoinRoute, JoinSide, KitTone } from "../engine/types";
 import { type Field, iconButton, segmented } from "./fields";
 import type { FlowNotes } from "./flow-notes";
 import { statusTile } from "./kit-panel";
@@ -225,9 +225,19 @@ function renderConnector(p: FlowPanel, nodes: DNode[]): void {
 		{ value: "solid", icon: "minus", tooltip: "Solid" },
 		{ value: "dashed", icon: "ellipsis", tooltip: "Dashed" },
 	], () => same(dashed), (v: "solid" | "dashed") => ed.updateNodes(ids, (n) => n.strokes[0] && (n.strokes[0].style = v), undefined, "Change the line")));
+	for (const [label, key] of [["Leaves from", "fromSide"], ["Arrives at", "toSide"]] as const) {
+		p.add(segmented<JoinSide | "auto">(row(body, label), [
+			{ value: "auto", icon: "wand-2", tooltip: "Whichever side reads best" },
+			{ value: "top", icon: "arrow-up-to-line", tooltip: "Top" },
+			{ value: "right", icon: "arrow-right-to-line", tooltip: "Right" },
+			{ value: "bottom", icon: "arrow-down-to-line", tooltip: "Bottom" },
+			{ value: "left", icon: "arrow-left-to-line", tooltip: "Left" },
+		], () => same((id) => join(id)?.[key] ?? "auto"), (v) => ed.updateNodes(ids, (n) => n.join && (n.join = { ...n.join, bend: undefined, [key]: v === "auto" ? undefined : v }), undefined, "Change the connector")));
+	}
 	button(body, "arrow-left-right", "Reverse direction", () => ed.updateNodes(ids, (n) => {
 		if (n.join) n.join = { ...n.join, from: n.join.to, to: n.join.from, fromSide: n.join.toSide, toSide: n.join.fromSide };
 	}, undefined, "Reverse the connector"));
+	if (ids.some((id) => join(id)?.bend)) button(body, "undo-2", "Reset the bend", () => ed.updateNodes(ids, (n) => n.join && (n.join = { ...n.join, bend: undefined }), undefined, "Reset the bend"), "Puts the line back where it runs by itself");
 	const j = one && join(one);
 	if (j) {
 		for (const [label, id] of [["From", j.from], ["To", j.to]]) {
