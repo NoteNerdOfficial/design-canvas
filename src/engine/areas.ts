@@ -72,7 +72,7 @@ export function topLayer(doc: Doc, pageId: string): string | undefined {
 /**
  * Keeps each page's stack in order: areas behind everything, larger ones
  * behind smaller, and connectors above everything, with their labels over
- * them. Areas stay on the page, with nothing inside them in the layer tree.
+ * them. Areas stay on the page, upright, with nothing inside them in the layer tree.
  */
 export function settleStack(tx: Transaction): void {
 	const { doc } = tx;
@@ -83,6 +83,7 @@ export function settleStack(tx: Transaction): void {
 		pages.add(page.id);
 		const n = doc.must(id);
 		if (!isArea(n)) continue;
+		if (n.rotation) tx.update(id, { rotation: 0 });
 		if (n.parent !== page.id) tx.reparent(id, page.id);
 		for (const c of [...n.children]) tx.reparent(c, page.id);
 	}

@@ -830,6 +830,8 @@ export class PropertiesPanel {
 		const grid = body.createDiv({ cls: "dc-grid2" });
 		this.add(numberField(grid, ed, { label: "X", get: () => common(this.nodes(), (n) => Math.round(rel(n).x * 100) / 100), set: (v) => ed.setWorldPosition(ids(), v, null, "x") }));
 		this.add(numberField(grid, ed, { label: "Y", get: () => common(this.nodes(), (n) => Math.round(rel(n).y * 100) / 100), set: (v) => ed.setWorldPosition(ids(), null, v, "y") }));
+		// An area holds what lies in it by where it is, so it doesn't turn or flip.
+		if (this.nodes().some(isArea)) return;
 		const grid2 = body.createDiv({ cls: "dc-grid2" });
 		this.add(numberField(grid2, ed, { label: "icon:rotate-cw", tooltip: "Rotation", suffix: "°", precision: 1, get: () => common(this.nodes(), (n) => n.rotation), set: (v) => ed.setRotation(ids(), v, "rot") }));
 		const turns = grid2.createDiv({ cls: "dc-button-group" });

@@ -212,7 +212,8 @@ export class Interaction {
 		for (const h of selectionHandles(box)) {
 			if (Math.hypot(screen.x - h.p.x, screen.y - h.p.y) <= 6) return { handle: h, rotate: false };
 		}
-		if (!box.isLine && !pointInPolygon(screen, box.corners)) {
+		// A name starts right by a corner: a press on it is for the name. Areas don't turn.
+		if (!box.isLine && !pointInPolygon(screen, box.corners) && !this.editor.labelAt(screen) && !this.editor.selectedNodes().some(isArea)) {
 			for (const c of box.corners) {
 				const d = Math.hypot(screen.x - c.x, screen.y - c.y);
 				if (d > 5 && d < 18) return { handle: null, rotate: true };

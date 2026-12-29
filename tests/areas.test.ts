@@ -56,6 +56,16 @@ describe("areas", () => {
 		}
 	});
 
+	it("don't turn or flip", () => {
+		const { ed, a, s, at } = setUp();
+		ed.select([s]);
+		ed.setRotation([s], 30);
+		ed.rotateSelectionBy(90);
+		ed.flipSelection("x");
+		ed.transact("Turn", (tx) => tx.update(s, { rotation: 15 }));
+		expect([ed.doc.must(s).rotation, at(s), at(a)]).toEqual([0, [0, 0], [100, 100]]);
+	});
+
 	it("move once what is selected along with them", () => {
 		const { ed, a, s, at } = setUp();
 		ed.select([s, a]);

@@ -2559,6 +2559,7 @@ export class Editor {
 			"Rotate",
 			(tx) => {
 				for (const id of ids) {
+					if (isArea(this.doc.get(id))) continue;
 					const n = this.doc.must(id);
 					const c = apply(this.doc.worldMatrix(id), { x: n.width / 2, y: n.height / 2 });
 					const delta = deg - n.rotation;
@@ -2572,7 +2573,7 @@ export class Editor {
 
 	/** Turns the selection by a number of degrees about the selection's centre. */
 	rotateSelectionBy(delta: number): void {
-		const ids = this.topSelection().filter((id) => !this.doc.must(id).locked);
+		const ids = this.topSelection().filter((id) => !this.doc.must(id).locked && !isArea(this.doc.get(id)));
 		if (!ids.length) return;
 		const b = unionRects(ids.map((id) => this.doc.worldBounds(id)));
 		if (!b) return;
@@ -2590,7 +2591,7 @@ export class Editor {
 	 * reading the right way round.
 	 */
 	flipSelection(axis: "x" | "y"): void {
-		const ids = this.topSelection().filter((id) => !this.doc.must(id).locked);
+		const ids = this.topSelection().filter((id) => !this.doc.must(id).locked && !isArea(this.doc.get(id)));
 		if (!ids.length) return;
 		const b = unionRects(ids.map((id) => this.doc.worldBounds(id)));
 		if (!b) return;
