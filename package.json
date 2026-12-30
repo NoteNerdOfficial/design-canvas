@@ -1,6 +1,6 @@
 {
   "name": "design-canvas",
-  "version": "0.8.4",
+  "version": "0.8.5",
   "description": "An agent-first design canvas for Obsidian",
   "main": "main.js",
   "scripts": {
