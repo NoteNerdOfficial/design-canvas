@@ -3,7 +3,8 @@ import { emptyFile, makeNode } from "../src/engine/document";
 import { Editor } from "../src/engine/editor";
 import { topLayer } from "../src/engine/areas";
 import { bestSides, elbow, joinsOf, labelOf, partOf, readFlow } from "../src/engine/flow";
-import { FlowEditor, flowPluses, joinBend, joinEnds } from "../src/engine/flow-edit";
+import { reversed, sharpCorners } from "../src/engine/flow-bends";
+import { FlowEditor, bendHandles, flowPluses, joinEnds, setSteer } from "../src/engine/flow-edit";
 import { addNext, addPart, connectLayers, dropPiece, putPiece, screenBars, setAnswered, setBlockStyle, setGesture, setLook, setMarker, setPart, setScreenSize, setShape, setStatusBar, setTone } from "../src/engine/flow-kit";
 import { SECTIONS, addSection, addSheets, isPlainSheet, moveSection, readiness, renewSheets, sheetFor, sheetSections } from "../src/engine/flow-sheets";
 import { FLOW_TEMPLATES, addTemplate } from "../src/engine/flow-templates";
@@ -388,7 +389,7 @@ describe("connectors over large frames", () => {
 			return ed.doc.must(id).join?.to;
 		};
 		expect(dragEnd(1015, 308, false)).toBe(item);
-		expect(dragEnd(1005, 308, true)).toBe(b);
+		expect(dragEnd(1005, 340, true)).toBe(b);
 	});
 
 	it("take the sides shown when the same two are joined again", () => {
@@ -409,53 +410,252 @@ describe("connectors over large frames", () => {
 		expect(joinsOf(other.doc, from)[0].join?.fromSide).toBeUndefined();
 	});
 
-	const pullBend = (ed: Editor, id: string, dx: number, dy: number, keep = true) => {
+	/** Pulls the handle on a run, or on one of its halves; the longest run when none is named. */
+	const pullBend = (ed: Editor, id: string, dx: number, dy: number, o: { run?: number; half?: 0 | 1; keep?: boolean; free?: boolean } = {}) => {
 		ed.select([id]);
-		const at = joinBend(ed)!.handle;
+		const at = bendHandles(ed).find((h) => h.index === (o.run ?? 0) && h.half === o.half)!.p;
 		const flow = new FlowEditor(ed, { type: () => undefined });
 		expect(flow.down(at)).toBe(true);
-		flow.move({ x: at.x + dx / 2, y: at.y + dy / 2 }, false);
-		flow.move({ x: at.x + dx, y: at.y + dy }, false);
-		if (keep) flow.up();
-		else flow.cancel();
+		flow.move({ x: at.x + dx / 2, y: at.y + dy / 2 }, false, o.free);
+		flow.move({ x: at.x + dx, y: at.y + dy }, false, o.free);
+		if (o.keep === false) flow.cancel();
+		else flow.up();
 	};
-	const xs = (ed: Editor, id: string) => { const n = ed.doc.must(id); return [...new Set(n.points!.map((p) => Math.round(n.x + p.x)))]; };
+	const doubleClick = (ed: Editor, id: string, run: number) => {
+		ed.select([id]);
+		return new FlowEditor(ed, { type: () => undefined }).doubleClick(bendHandles(ed).find((h) => h.index === run && h.kind !== "dot")!.p);
+	};
+	const corners = (ed: Editor, id: string) => {
+		const n = ed.doc.must(id);
+		return sharpCorners(n.points!).map((p) => [Math.round(n.x + p.x), Math.round(n.y + p.y)]);
+	};
+	const square = (pts: number[][]) => pts.every((p, i) => !i || p[0] === pts[i - 1][0] || p[1] === pts[i - 1][1]);
+	const runs = (ed: Editor, id: string) => ed.doc.must(id).join?.bends?.runs;
+	/** Two frames far apart, one lower than the other, with others between them. */
+	const crowd = () => {
+		const { ed, a, b } = board(false);
+		ed.setWorldPosition([b], 2000, 700);
+		const between = [[700, 100], [700, 620], [1200, 60], [1200, 580]].map(([x, y]) => ed.transact("Add", (tx) => tx.insert(makeNode("frame", { name: "Between", x, y, width: 300, height: 400 }), ed.pageId).id));
+		return { ed, a, b, between };
+	};
+	const over = (ed: Editor, id: string, ids: string[]) => {
+		const pts = corners(ed, id);
+		return ids.filter((other) => {
+			const r = ed.doc.worldBounds(other);
+			return pts.some((p, i) => i && Math.max(p[0], pts[i - 1][0]) > r.x && Math.min(p[0], pts[i - 1][0]) < r.x + r.width && Math.max(p[1], pts[i - 1][1]) > r.y && Math.min(p[1], pts[i - 1][1]) < r.y + r.height);
+		});
+	};
 
-	it("bend where their middle run is pulled to, which goes with what they join", () => {
+	it("slide their middle run, as far as the straight part at an end, and go back to their own way", () => {
 		const { ed, a, b } = board(false);
 		ed.setWorldPosition([b], null, 700);
 		const id = connectLayers(ed, a, b, { fromSide: "right", toSide: "left" });
-		expect(xs(ed, id)).toContain(750);
-		pullBend(ed, id, 120, 0);
-		expect(ed.doc.must(id).join?.bend).toEqual({ axis: "x", by: 120 });
-		expect(xs(ed, id)).toContain(870);
-		ed.setWorldPosition([b], 1200, null);
-		expect(xs(ed, id)).toContain(970);
-		// As far as the end's own straight part, and no further.
-		pullBend(ed, id, 900, 0);
-		expect(xs(ed, id)).toContain(1176);
+		expect(corners(ed, id)).toEqual([[500, 400], [750, 400], [750, 900], [1000, 900]]);
+		pullBend(ed, id, 120, 0, { run: 1 });
+		expect(runs(ed, id)).toEqual([870]);
+		pullBend(ed, id, 900, 0, { run: 1 });
+		expect(runs(ed, id)).toEqual([976]);
 		ed.undo();
-		expect(ed.doc.must(id).join?.bend?.by).toBe(120);
-		pullBend(ed, id, 40, 0, false);
-		expect(ed.doc.must(id).join?.bend?.by).toBe(120);
-		pullBend(ed, id, -118, 0);
-		expect(ed.doc.must(id).join?.bend).toBeUndefined();
+		expect(runs(ed, id)).toEqual([870]);
+		pullBend(ed, id, 40, 0, { run: 1, keep: false });
+		expect(runs(ed, id)).toEqual([870]);
+		pullBend(ed, id, -118, 0, { run: 1 });
+		expect(ed.doc.must(id).join?.bends).toBeUndefined();
+		expect(corners(ed, id)[1][0]).toBe(750);
 	});
 
-	it("go round something when a straight one is pulled aside", () => {
+	it("can be bent at every run, and grow a bend beside a layer from the run that starts there", () => {
+		const { ed, a, b } = board(false);
+		ed.setWorldPosition([b], null, 700);
+		const id = connectLayers(ed, a, b, { fromSide: "right", toSide: "left" });
+		ed.select([id]);
+		expect(bendHandles(ed).filter((h) => h.kind === "bar").map((h) => h.index)).toEqual([0, 1, 2]);
+		pullBend(ed, id, 0, -330, { free: true });
+		expect(corners(ed, id)).toEqual([[500, 400], [524, 400], [524, 70], [750, 70], [750, 900], [1000, 900]]);
+		pullBend(ed, id, 0, 150, { run: 4, free: true });
+		expect(corners(ed, id)).toEqual([[500, 400], [524, 400], [524, 70], [750, 70], [750, 1050], [976, 1050], [976, 900], [1000, 900]]);
+		// Half of a long run.
+		pullBend(ed, id, 60, 0, { run: 3, half: 1, free: true });
+		expect(corners(ed, id).slice(3, 7)).toEqual([[750, 70], [750, 560], [810, 560], [810, 1050]]);
+		// Undone one at a time.
+		ed.undo();
+		ed.undo();
+		ed.undo();
+		expect(ed.doc.must(id).join?.bends).toBeUndefined();
+	});
+
+	it("can be bent where they turn a corner", () => {
+		const { ed, a, b } = board(false);
+		ed.setWorldPosition([b], null, 900);
+		const id = connectLayers(ed, a, b, { fromSide: "right", toSide: "top" });
+		expect(corners(ed, id)).toHaveLength(3);
+		pullBend(ed, id, -200, 0, { run: 1, free: true });
+		expect(corners(ed, id)).toEqual([[500, 400], [950, 400], [950, 876], [1150, 876], [1150, 900]]);
+	});
+
+	it("join runs that are pulled in line, and lose one that is double-clicked", () => {
+		const { ed, a, b } = board(false);
+		ed.setWorldPosition([b], null, 700);
+		const id = connectLayers(ed, a, b, { fromSide: "right", toSide: "left" });
+		pullBend(ed, id, 0, 250, { free: true });
+		expect(corners(ed, id)).toHaveLength(6);
+		pullBend(ed, id, 0, 246, { run: 2 });
+		expect(corners(ed, id)).toEqual([[500, 400], [524, 400], [524, 900], [1000, 900]]);
+		pullBend(ed, id, 0, -200, { run: 2, free: true });
+		expect(corners(ed, id)).toHaveLength(6);
+		expect(doubleClick(ed, id, 2)).toBe(true);
+		expect(corners(ed, id)).toHaveLength(4);
+		expect(square(corners(ed, id))).toBe(true);
+		// With nothing bent by hand it is left to type a label.
+		const other = connectLayers(ed, b, a, { fromSide: "right", toSide: "left" });
+		expect(doubleClick(ed, other, 1)).toBe(false);
+	});
+
+	it("snap to the middle of a gap, unless the key is held", () => {
+		const { ed, a, b, between } = crowd();
+		const id = connectLayers(ed, a, b, { fromSide: "right", toSide: "left" });
+		const mid = corners(ed, id)[1][0];
+		pullBend(ed, id, 608 - mid, 0, { run: 1 });
+		expect(runs(ed, id)).toEqual([600]);
+		pullBend(ed, id, 8, 0, { run: 1, free: true });
+		expect(runs(ed, id)).toEqual([608]);
+		expect(ed.guides).toEqual([]);
+		// Over all of them in two pulls.
+		pullBend(ed, id, 0, -400, { free: true });
+		pullBend(ed, id, 1300, 0, { run: 3, free: true });
+		expect(over(ed, id, between)).toEqual([]);
+	});
+
+	it("keep their bends where they are when one layer moves, and take them along when both do", () => {
+		const { ed, a, b } = board(false);
+		ed.setWorldPosition([b], null, 700);
+		const id = connectLayers(ed, a, b, { fromSide: "right", toSide: "left" });
+		pullBend(ed, id, 0, -330, { free: true });
+		const was = runs(ed, id)!;
+		ed.setWorldPosition([b], 1300, 500);
+		expect(runs(ed, id)).toEqual(was);
+		ed.select([a, b]);
+		ed.nudge(40, 10);
+		expect(runs(ed, id)).toEqual([was[0] + 40, was[1] + 10, was[2] + 40]);
+		ed.undo();
+		expect(runs(ed, id)).toEqual(was);
+		// Copies too.
+		ed.select([a, b]);
+		ed.duplicateSelection();
+		const copy = [...ed.doc.nodes.values()].find((n) => n.join && n.id !== id)!;
+		const by = ed.doc.worldBounds(copy.join!.from).x - ed.doc.worldBounds(a).x;
+		expect(copy.join!.bends!.runs[0]).toBe(was[0] + by);
+	});
+
+	it("still leave and arrive the right way when a layer is moved past its bends", () => {
+		const { ed, a, b } = board(false);
+		ed.setWorldPosition([b], null, 700);
+		const id = connectLayers(ed, a, b, { fromSide: "right", toSide: "left" });
+		pullBend(ed, id, 0, 560, { free: true });
+		const was = [corners(ed, id), runs(ed, id)];
+		for (const x of [100, 500, 740, 1400, 2200]) for (const y of [-600, 0, 500, 900, 1500]) {
+			ed.setWorldPosition([a], x, y);
+			const pts = corners(ed, id);
+			expect(square(pts)).toBe(true);
+			expect(pts[1][0]).toBeGreaterThan(pts[0][0]);
+			expect(pts.at(-1)![0]).toBeGreaterThan(pts.at(-2)![0]);
+			if (Math.abs(x - 1000) >= 350 || Math.abs(y - 700) >= 650) expect(over(ed, id, [a, b])).toEqual([]);
+		}
+		ed.setWorldPosition([a], 200, 200);
+		expect([corners(ed, id), runs(ed, id)]).toEqual(was);
+	});
+
+	it("run back along the same line when reversed", () => {
+		const { ed, a, b } = board(false);
+		ed.setWorldPosition([b], null, 700);
+		const id = connectLayers(ed, a, b, { fromSide: "right", toSide: "left" });
+		pullBend(ed, id, 0, -330, { free: true });
+		const was = corners(ed, id);
+		ed.updateNodes([id], (n) => void (n.join = reversed(n.join!)));
+		expect(corners(ed, id)).toEqual([...was].reverse());
+	});
+
+	it("keep a bend from an older design, which can be bent further", () => {
+		const { ed, a, b } = board(false);
+		ed.setWorldPosition([b], null, 700);
+		const id = connectLayers(ed, a, b, { fromSide: "right", toSide: "left" });
+		ed.updateNodes([id], (n) => void (n.join = { ...n.join!, bend: { axis: "x", by: 120 } }));
+		expect(corners(ed, id)[1][0]).toBe(870);
+		ed.setWorldPosition([b], 1200, null);
+		expect(corners(ed, id)[1][0]).toBe(970);
+		pullBend(ed, id, 30, 0, { run: 1, free: true });
+		expect(ed.doc.must(id).join?.bend).toBeUndefined();
+		expect(runs(ed, id)).toEqual([1000]);
+	});
+
+	it("start afresh at another end or side", () => {
 		const { ed, a, b } = board(false);
 		const id = connectLayers(ed, a, b);
 		expect(ed.doc.must(id).height).toBe(0);
-		pullBend(ed, id, 0, -300);
-		expect(ed.doc.must(id).join?.bend).toEqual({ axis: "y", by: -300 });
-		expect([ed.doc.must(id).y, ed.doc.must(id).height]).toEqual([100, 300]);
-		// Another end or side starts afresh.
+		pullBend(ed, id, 0, -300, { free: true });
+		expect(corners(ed, id)).toEqual([[500, 400], [524, 400], [524, 100], [976, 100], [976, 400], [1000, 400]]);
 		ed.select([id]);
 		const flow = new FlowEditor(ed, { type: () => undefined });
 		flow.down(joinEnds(ed).find((h) => h.end === "to")!.p);
 		flow.move(ed.worldToScreen({ x: 1150, y: 596 }), false);
 		flow.up();
-		expect(ed.doc.must(id).join?.bend).toBeUndefined();
+		expect(ed.doc.must(id).join?.toSide).toBe("bottom");
+		expect(ed.doc.must(id).join?.bends).toBeUndefined();
+	});
+
+	it("find their own way round frames, and again when one is moved into it", () => {
+		const { ed, a, b, between } = crowd();
+		const id = connectLayers(ed, a, b, { fromSide: "right", toSide: "left" });
+		expect(over(ed, id, between)).not.toEqual([]);
+		setSteer(ed, [id], true);
+		expect(over(ed, id, between)).toEqual([]);
+		const pts = corners(ed, id);
+		expect(square(pts)).toBe(true);
+		const [p, q] = pts.slice(1).map((c, i) => [pts[i], c]).sort((m, n) => Math.hypot(n[0][0] - n[1][0], n[0][1] - n[1][1]) - Math.hypot(m[0][0] - m[1][0], m[0][1] - m[1][1]))[0];
+		ed.setWorldPosition([between[1]], (p[0] + q[0]) / 2 - 150, (p[1] + q[1]) / 2 - 200);
+		expect(corners(ed, id)).not.toEqual(pts);
+		expect(over(ed, id, between)).toEqual([]);
+		ed.undo();
+		expect(corners(ed, id)).toEqual(pts);
+		// Turned off, it stays as it is, to bend by hand.
+		setSteer(ed, [id], false);
+		expect(corners(ed, id)).toEqual(pts);
+		expect(ed.doc.must(id).join).toMatchObject({ steer: undefined, bends: { from: "right", to: "left" } });
+	});
+
+	it("can be led through another gap while they steer, and let go again", () => {
+		const { ed, a, b, between } = crowd();
+		const id = connectLayers(ed, a, b, { fromSide: "right", toSide: "left" });
+		setSteer(ed, [id], true);
+		const own = corners(ed, id);
+		ed.select([id]);
+		const bar = bendHandles(ed).filter((h) => h.level).sort((p, q) => Math.abs(p.p.x - 1100) - Math.abs(q.p.x - 1100))[0];
+		const flow = new FlowEditor(ed, { type: () => undefined });
+		expect(flow.down(bar.p)).toBe(true);
+		flow.move(ed.worldToScreen({ x: 1350, y: 1100 }), false);
+		flow.move(ed.worldToScreen({ x: 1350, y: 1010 }), false);
+		flow.up();
+		const via = ed.doc.must(id).join!.via!;
+		expect(via).toHaveLength(1);
+		expect(over(ed, id, between)).toEqual([]);
+		expect(corners(ed, id).some((c, i, all) => i && c[1] === Math.round(via[0].y) && all[i - 1][1] === c[1])).toBe(true);
+		const pin = bendHandles(ed).find((h) => h.kind === "pin")!;
+		expect(flow.doubleClick(pin.p)).toBe(true);
+		expect(corners(ed, id)).toEqual(own);
+	});
+
+	it("steer from any side to any other, always at right angles and never backwards", () => {
+		const { ed, a, b, between } = crowd();
+		const out = { top: [0, -1], right: [1, 0], bottom: [0, 1], left: [-1, 0] };
+		for (const f of ["top", "right", "bottom", "left"] as const) for (const t of ["top", "right", "bottom", "left"] as const) {
+			const id = connectLayers(ed, a, b, { fromSide: f, toSide: t });
+			setSteer(ed, [id], true);
+			const pts = corners(ed, id);
+			expect(square(pts)).toBe(true);
+			expect([Math.sign(pts[1][0] - pts[0][0]), Math.sign(pts[1][1] - pts[0][1])]).toEqual(out[f]);
+			expect([Math.sign(pts.at(-2)![0] - pts.at(-1)![0]), Math.sign(pts.at(-2)![1] - pts.at(-1)![1])]).toEqual(out[t]);
+			expect(over(ed, id, [...between, a, b])).toEqual([]);
+		}
 	});
 
 	it("leave from the side they were pulled from", () => {

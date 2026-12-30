@@ -2,6 +2,8 @@ import { Notice, setIcon, setTooltip } from "obsidian";
 import type { Editor } from "../engine/editor";
 import { DEVICE_KINDS, DEVICES, deviceOf } from "../engine/devices";
 import { STATUSES, isFlowShape, joinsOf, labelOf, partOf, pieceOf, pieceText, statusLook } from "../engine/flow";
+import { reversed, unbent } from "../engine/flow-bends";
+import { setSteer } from "../engine/flow-edit";
 import { markerOf, screenBars, setAnswered, setGesture, setLabel, setMarker, setPart, setScreenSize, setShape, setStatusBar, setTone, showGestureName } from "../engine/flow-kit";
 import { MORE_SECTIONS, type Readiness, SECTIONS, addSection, addSheets, isHandoffReady, isPlainSheet, isReady, moveSection, readiness, removeSection, renewSheets, sheetFor, sheetSections } from "../engine/flow-sheets";
 import { annotationText, screenFacts } from "../engine/flow-text";
@@ -232,12 +234,14 @@ function renderConnector(p: FlowPanel, nodes: DNode[]): void {
 			{ value: "right", icon: "arrow-right-to-line", tooltip: "Right" },
 			{ value: "bottom", icon: "arrow-down-to-line", tooltip: "Bottom" },
 			{ value: "left", icon: "arrow-left-to-line", tooltip: "Left" },
-		], () => same((id) => join(id)?.[key] ?? "auto"), (v) => ed.updateNodes(ids, (n) => n.join && (n.join = { ...n.join, bend: undefined, [key]: v === "auto" ? undefined : v }), undefined, "Change the connector")));
+		], () => same((id) => join(id)?.[key] ?? "auto"), (v) => ed.updateNodes(ids, (n) => n.join && (n.join = { ...unbent(n.join), [key]: v === "auto" ? undefined : v }), undefined, "Change the connector")));
 	}
+	if (ids.every((id) => route(id) === "elbow")) p.switchRow(body, "Route around frames", "The line finds its own way round what is between its ends, and again when that moves. Off leaves it as it is, to bend by hand", () => ids.every((id) => !!join(id)?.steer), (v) => setSteer(ed, ids, v));
 	button(body, "arrow-left-right", "Reverse direction", () => ed.updateNodes(ids, (n) => {
-		if (n.join) n.join = { ...n.join, from: n.join.to, to: n.join.from, fromSide: n.join.toSide, toSide: n.join.fromSide };
+		if (n.join) n.join = reversed(n.join);
 	}, undefined, "Reverse the connector"));
-	if (ids.some((id) => join(id)?.bend)) button(body, "undo-2", "Reset the bend", () => ed.updateNodes(ids, (n) => n.join && (n.join = { ...n.join, bend: undefined }), undefined, "Reset the bend"), "Puts the line back where it runs by itself");
+	const bent = (id: string) => !!(join(id)?.bend || join(id)?.bends || join(id)?.via?.length) && route(id) === "elbow";
+	if (ids.some(bent)) button(body, "undo-2", "Reset the bends", () => ed.updateNodes(ids, (n) => n.join && (n.join = unbent(n.join)), undefined, "Reset the bends"), "Puts the line back where it runs by itself");
 	const j = one && join(one);
 	if (j) {
 		for (const [label, id] of [["From", j.from], ["To", j.to]]) {

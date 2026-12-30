@@ -1,22 +1,20 @@
 import { Doc, Transaction, makeNode } from "./document";
-import type { Point, Rect } from "./geometry";
+import { type Point, type Rect, rectContainsRect } from "./geometry";
 import { isArea } from "./areas";
+import { bentRoute, withEnds } from "./flow-bends";
+import { NORMAL, bestSides, elbow, rounded, sidePoint } from "./flow-route";
+import { steer } from "./flow-steer";
 import { pathBox } from "./shapes";
-import type { DNode, Join, JoinBend, JoinRoute, JoinSide, KitKind, PathPoint } from "./types";
+import type { DNode, Join, JoinRoute, JoinSide, KitKind, PathPoint } from "./types";
 
 /**
  * The flow kit's rules: connectors that follow what they join, labels that
  * stay on their connector, and annotations that move with their layer. The
- * pieces themselves are in flow-kit.ts.
+ * pieces themselves are in flow-kit.ts, and where a connector runs in
+ * flow-route.ts.
  */
 
-export const SIDES: JoinSide[] = ["top", "right", "bottom", "left"];
-const NORMAL: Record<JoinSide, Point> = { top: { x: 0, y: -1 }, right: { x: 1, y: 0 }, bottom: { x: 0, y: 1 }, left: { x: -1, y: 0 } };
-export const OPPOSITE: Record<JoinSide, JoinSide> = { top: "bottom", right: "left", bottom: "top", left: "right" };
-
-/** How far a connector runs straight out of a side before it turns. */
-const STUB = 24;
-const CORNER = 10;
+export { OPPOSITE, SIDES, bestSides, elbow, sideFacing, sidePoint } from "./flow-route";
 
 /** The piece of the kit a layer is, or is part of. */
 export function pieceOf(doc: Doc, id: string | null | undefined): DNode | null {
@@ -33,168 +31,11 @@ export function canJoin(doc: Doc, id: string | null | undefined): boolean {
 	return !!n && n.type !== "page" && !n.join && n.kit?.kind !== "label" && !isArea(n);
 }
 
-export function sidePoint(r: Rect, side: JoinSide): Point {
-	const n = NORMAL[side];
-	return { x: r.x + (r.width * (n.x + 1)) / 2, y: r.y + (r.height * (n.y + 1)) / 2 };
-}
-
-/** The side of a box nearest a point outside it. */
-export function sideFacing(r: Rect, p: Point): JoinSide {
-	const dx = (p.x - (r.x + r.width / 2)) / Math.max(1, r.width);
-	const dy = (p.y - (r.y + r.height / 2)) / Math.max(1, r.height);
-	return Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? "right" : "left") : dy >= 0 ? "bottom" : "top";
-}
-
-/** The run of an elbow that can be pulled to another place. */
-export interface BendRun {
-	a: Point;
-	b: Point;
-	axis: "x" | "y";
-	/** Where it is by itself, and how far it can go. */
-	auto: number;
-	least: number;
-	most: number;
-}
-
-/** The corners of an elbow connector, ends included. */
-export function elbow(a: Rect, fromSide: JoinSide, b: Rect, toSide: JoinSide, bend?: JoinBend): Point[] {
-	return bentElbow(a, fromSide, b, toSide, bend).points;
-}
-
-/**
- * An elbow with its middle run where it was pulled to, and the runs that can
- * be pulled: the middle one, and for ends that face each other, a way round
- * them, which is how a straight connector gets a bend.
- */
-export function bentElbow(a: Rect, fromSide: JoinSide, b: Rect, toSide: JoinSide, bend?: JoinBend): { points: Point[]; run: BendRun | null; round: BendRun | null } {
-	const s = sidePoint(a, fromSide);
-	const e = sidePoint(b, toSide);
-	const n = NORMAL[fromSide];
-	const m = NORMAL[toSide];
-	const across = n.x !== 0;
-	// Written for ends that leave level: the others are the same, turned.
-	if (across === (m.x !== 0)) {
-		const flip = (p: Point): Point => (across ? p : { x: p.y, y: p.x });
-		const box = (r: Rect): Rect => (across ? r : { x: r.y, y: r.x, width: r.height, height: r.width });
-		const turn = (axis: "x" | "y"): "x" | "y" => (across ? axis : axis === "x" ? "y" : "x");
-		const r = levelElbow(box(a), flip(s), flip(n).x, box(b), flip(e), flip(m).x, bend && { ...bend, axis: turn(bend.axis) });
-		const back = (run: BendRun | null) => run && { ...run, a: flip(run.a), b: flip(run.b), axis: turn(run.axis) };
-		return { points: tidy([s, ...r.mid.map(flip), e]), run: back(r.run), round: back(r.round) };
-	}
-	// One turn when both ends can simply run on to meet; otherwise round by their stubs.
-	const p = { x: s.x + n.x * STUB, y: s.y + n.y * STUB };
-	const q = { x: e.x + m.x * STUB, y: e.y + m.y * STUB };
-	const corner = across ? { x: e.x, y: s.y } : { x: s.x, y: e.y };
-	const out = (corner.x - s.x) * n.x + (corner.y - s.y) * n.y;
-	const back = (corner.x - e.x) * m.x + (corner.y - e.y) * m.y;
-	const mid = out >= 0 && back >= 0 ? [corner] : [p, across ? { x: p.x, y: q.y } : { x: q.x, y: p.y }, q];
-	return { points: tidy([s, ...mid, e]), run: null, round: null };
-}
-
-/** The corners between two ends that leave and arrive level, going n and m along x. */
-function levelElbow(a: Rect, s: Point, n: number, b: Rect, e: Point, m: number, bend?: JoinBend): { mid: Point[]; run: BendRun; round: BendRun | null } {
-	// Close together, the straight part shortens so the line doesn't double back.
-	const room = n === -m ? ((e.x - s.x) * n) / 2 : STUB;
-	const stub = room > 0 ? Math.min(STUB, room) : STUB;
-	const p = { x: s.x + n * stub, y: s.y };
-	const q = { x: e.x + m * stub, y: e.y };
-	const pulled = (axis: "x" | "y", auto: number, least = -Infinity, most = Infinity) => Math.min(most, Math.max(least, auto + (bend?.axis === axis ? bend.by : 0)));
-	const upright = (auto: number, least: number, most: number) => {
-		const x = pulled("x", auto, least, most);
-		const [c, d] = [{ x, y: s.y }, { x, y: e.y }];
-		return { mid: [c, d], run: { a: c, b: d, axis: "x" as const, auto, least, most } };
-	};
-	const level = (auto: number) => {
-		const y = pulled("y", auto);
-		const [c, d] = [{ x: p.x, y }, { x: q.x, y }];
-		return { mid: [p, c, d, q], run: { a: c, b: d, axis: "y" as const, auto, least: -Infinity, most: Infinity } };
-	};
-	if (n === m) {
-		const x = n > 0 ? Math.max(p.x, q.x) : Math.min(p.x, q.x);
-		return { ...upright(x, n > 0 ? x : -Infinity, n > 0 ? Infinity : x), round: null };
-	}
-	if ((q.x - p.x) * n >= 0) {
-		const round = (q.x - p.x) * n > 1 ? level((s.y + e.y) / 2) : null;
-		if (round && bend?.axis === "y") return { ...round, round: round.run };
-		return { ...upright((p.x + q.x) / 2, Math.min(p.x, q.x), Math.max(p.x, q.x)), round: round?.run ?? null };
-	}
-	// Facing away from each other: round between them, or below both when they overlap.
-	const gap = s.y <= e.y ? b.y - (a.y + a.height) : a.y - (b.y + b.height);
-	return { ...level(gap > 8 ? (s.y <= e.y ? a.y + a.height + gap / 2 : b.y + b.height + gap / 2) : Math.max(a.y + a.height, b.y + b.height) + STUB), round: null };
-}
-
-/** Without repeated points or ones in the middle of a straight run. */
-function tidy(pts: Point[]): Point[] {
-	const out: Point[] = [];
-	for (const p of pts) {
-		const last = out[out.length - 1];
-		if (last && Math.abs(last.x - p.x) < 0.01 && Math.abs(last.y - p.y) < 0.01) continue;
-		const before = out[out.length - 2];
-		if (last && before && ((Math.abs(before.x - last.x) < 0.01 && Math.abs(last.x - p.x) < 0.01) || (Math.abs(before.y - last.y) < 0.01 && Math.abs(last.y - p.y) < 0.01)) && (last.x - before.x) * (p.x - last.x) + (last.y - before.y) * (p.y - last.y) >= 0) out.pop();
-		out.push(p);
-	}
-	return out;
-}
-
-const lengthOf = (pts: Point[]) => pts.reduce((sum, p, i) => (i ? sum + Math.hypot(p.x - pts[i - 1].x, p.y - pts[i - 1].y) : 0), 0);
-
-/** Whether a straight, upright or level run passes through a box, its edges left out. */
-function crosses(a: Point, b: Point, r: Rect): boolean {
-	const e = 1;
-	return Math.max(a.x, b.x) > r.x + e && Math.min(a.x, b.x) < r.x + r.width - e && Math.max(a.y, b.y) > r.y + e && Math.min(a.y, b.y) < r.y + r.height - e;
-}
-
-/** The sides a connector reads best between: towards each other, clear of what lies between, and short. */
-export function bestSides(a: Rect, b: Rect, obstacles: Rect[] = [], from?: JoinSide, to?: JoinSide): { from: JoinSide; to: JoinSide } {
-	const dx = b.x + b.width / 2 - (a.x + a.width / 2);
-	const dy = b.y + b.height / 2 - (a.y + a.height / 2);
-	const gapX = Math.max(b.x - (a.x + a.width), a.x - (b.x + b.width));
-	const gapY = Math.max(b.y - (a.y + a.height), a.y - (b.y + b.height));
-	// Side by side reads across; one above the other reads down.
-	const first: JoinSide = gapX >= gapY ? (dx >= 0 ? "right" : "left") : dy >= 0 ? "bottom" : "top";
-	let best = { from: from ?? first, to: to ?? OPPOSITE[from ?? first] };
-	let least = Infinity;
-	for (const f of from ? [from] : SIDES) {
-		for (const t of to ? [to] : SIDES) {
-			const pts = elbow(a, f, b, t);
-			let cost = lengthOf(pts) + (pts.length - 2) * 30 + (f === first ? 0 : 60) + (t === OPPOSITE[first] ? 0 : 60);
-			// Through its own ends is worst: the line would run over their words.
-			for (let i = 1; i < pts.length; i++) {
-				for (const r of [a, b]) if (crosses(pts[i - 1], pts[i], r)) cost += 4000;
-				for (const r of obstacles) if (crosses(pts[i - 1], pts[i], r)) cost += 1200;
-			}
-			if (cost < least) {
-				least = cost;
-				best = { from: f, to: t };
-			}
-		}
-	}
-	return best;
-}
-
-/** Corners as path points, rounded where there is room. */
-export function rounded(pts: Point[], radius = CORNER): PathPoint[] {
-	const out: PathPoint[] = [];
-	// The handle length that draws a quarter circle.
-	const K = 0.5523;
-	pts.forEach((p, i) => {
-		const a = pts[i - 1];
-		const b = pts[i + 1];
-		if (!a || !b) return void out.push({ x: p.x, y: p.y });
-		const la = Math.hypot(p.x - a.x, p.y - a.y);
-		const lb = Math.hypot(b.x - p.x, b.y - p.y);
-		const r = Math.min(radius, la / 2, lb / 2);
-		if (r < 1) return void out.push({ x: p.x, y: p.y });
-		const ua = { x: (p.x - a.x) / la, y: (p.y - a.y) / la };
-		const ub = { x: (b.x - p.x) / lb, y: (b.y - p.y) / lb };
-		out.push({ x: p.x - ua.x * r, y: p.y - ua.y * r, out: { x: ua.x * r * K, y: ua.y * r * K } }, { x: p.x + ub.x * r, y: p.y + ub.y * r, in: { x: -ub.x * r * K, y: -ub.y * r * K } });
-	});
-	return out;
-}
-
 /** A connector's points and the place for its label, both on the canvas. */
-export function routeBetween(a: Rect, b: Rect, join: Pick<Join, "fromSide" | "toSide" | "route" | "bend">, obstacles: Rect[] = []): { points: PathPoint[]; mid: Point } {
+export function routeBetween(a: Rect, b: Rect, join: Omit<Join, "from" | "to">, obstacles: Rect[] = [], names: Rect[] = []): { points: PathPoint[]; mid: Point } {
 	const route: JoinRoute = join.route ?? "elbow";
+	const made = route !== "elbow" ? null : join.steer ? steer(a, b, join, obstacles, names) : join.bends ? bentRoute(a, b, join.bends) : null;
+	if (made) return { points: rounded(made), mid: labelSpot(made) };
 	const { from, to } = bestSides(a, b, obstacles, join.fromSide, join.toSide);
 	if (route === "elbow") {
 		const pts = elbow(a, from, b, to, join.bend);
@@ -229,13 +70,30 @@ export function obstaclesFor(doc: Doc, from: string, to: string): Rect[] {
 	const page = doc.pageOf(from);
 	if (!page) return [];
 	const skip = new Set([from, to, ...doc.ancestors(from).map((n) => n.id), ...doc.ancestors(to).map((n) => n.id)]);
+	const ends = [from, to].map((id) => doc.worldBounds(id));
 	const out: Rect[] = [];
 	for (const id of page.children) {
 		const n = doc.get(id);
 		if (!n?.visible || skip.has(id) || n.join || n.kit?.kind === "label" || isArea(n) || n.kit?.kind === "marker" || n.kit?.kind === "spacing") continue;
-		out.push(doc.worldBounds(id));
+		const r = doc.worldBounds(id);
+		// There is no way round what an end lies on, such as a backdrop.
+		if (!ends.some((e) => rectContainsRect(r, e))) out.push(r);
 	}
 	return out;
+}
+
+/** How much room a screen's name takes above it. */
+const NAME = 20;
+
+/** The names over the page's screens, which a line should not run through either. */
+export function namesOn(doc: Doc, layer: string): Rect[] {
+	const page = doc.pageOf(layer);
+	return (page?.children ?? []).flatMap((id) => {
+		const n = doc.get(id);
+		if (!n?.visible || n.type !== "frame" || n.kit) return [];
+		const b = doc.worldBounds(id);
+		return [{ x: b.x, y: b.y - NAME, width: b.width, height: NAME }];
+	});
 }
 
 /** The side to fix a connector to when it was pulled from one: none where it would leave from there anyway, so it stays free to follow. */
@@ -417,6 +275,7 @@ export function settleFlow(tx: Transaction, held: ReadonlySet<string>): void {
 		}
 	}
 	const spots = new Map<string, Point>();
+	const shuffled = joins.some((n) => n.join?.steer) && pageMoved(tx);
 	for (const n of joins) {
 		const j = n.join as Join;
 		const page = doc.pageOf(n.id)?.id;
@@ -425,8 +284,11 @@ export function settleFlow(tx: Transaction, held: ReadonlySet<string>): void {
 			continue;
 		}
 		const label = labels.find((l) => l.kit?.for === n.id);
-		if (!touched(tx, n.id) && !touched(tx, j.from) && !touched(tx, j.to) && !(label && tx.changes.has(label.id))) continue;
-		const r = routeBetween(doc.worldBounds(j.from), doc.worldBounds(j.to), j, obstaclesFor(doc, j.from, j.to));
+		if (!touched(tx, n.id) && !touched(tx, j.from) && !touched(tx, j.to) && !(label && tx.changes.has(label.id)) && !(j.steer && shuffled)) continue;
+		const [a, b] = [doc.worldBounds(j.from), doc.worldBounds(j.to)];
+		const now = withEnds(j, a, b);
+		if (now !== j) tx.update(n.id, { join: now });
+		const r = routeBetween(a, b, now, obstaclesFor(doc, j.from, j.to), j.steer ? namesOn(doc, j.from) : []);
 		spots.set(n.id, r.mid);
 		layPath(tx, n, r.points);
 	}
@@ -437,6 +299,18 @@ export function settleFlow(tx: Transaction, held: ReadonlySet<string>): void {
 			if (at) moveTo(tx, l, { x: at.x - l.width / 2, y: at.y - l.height / 2 });
 		}
 	}
+}
+
+/** Whether anything a connector steers round was added, moved, resized, hidden or taken away. */
+function pageMoved(tx: Transaction): boolean {
+	const { doc } = tx;
+	const own = (n: DNode | null | undefined) => (n && !n.join && n.kit?.kind !== "label" && doc.get(n.parent)?.type === "page" ? n : null);
+	for (const [id, { before }] of tx.changes) {
+		const [was, is] = [own(before), own(doc.get(id))];
+		if (!was !== !is) return true;
+		if (was && is && !(near(was.x, is.x) && near(was.y, is.y) && near(was.width, is.width) && near(was.height, is.height) && was.visible === is.visible && was.rotation === is.rotation)) return true;
+	}
+	return false;
 }
 
 /** Keeps an annotation where it was from its layer, or remembers its new place. */

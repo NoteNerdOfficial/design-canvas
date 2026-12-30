@@ -536,7 +536,7 @@ export class Interaction {
 		const d = this.drag;
 		if (!d && this.crop.move(world)) return;
 		if (!d && this.gradient.move(world, { shift: e.shiftKey, free: e.ctrlKey && !e.metaKey })) return;
-		if (!d && this.flow.move(screen, e.metaKey || e.ctrlKey)) return this.updateCursor(screen);
+		if (!d && this.flow.move(screen, e.metaKey || e.ctrlKey, e.ctrlKey && !e.metaKey)) return this.updateCursor(screen);
 		if (!d && this.proto.move(screen)) return this.setCursor("grabbing");
 		if (!d && this.pen.move(world, e.shiftKey)) return;
 		if (!d) return this.updateHover(screen, world, e);
@@ -1173,6 +1173,7 @@ export class Interaction {
 		if (this.pen.doubleClick(ed.screenToWorld(screen))) return;
 		if (!selects(ed.tool)) return;
 		if (ed.frameMarkAt(screen)) return;
+		if (this.flow.doubleClick(screen)) return this.updateCursor(screen);
 		const label = ed.labelAt(screen);
 		if (label) {
 			if (ed.allowEdit()) this.host.renameLabel?.(label);

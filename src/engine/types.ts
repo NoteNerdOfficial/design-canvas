@@ -395,8 +395,33 @@ export interface Join {
 	toSide?: JoinSide;
 	/** Default elbow. */
 	route?: JoinRoute;
-	/** Where the middle run of an elbow was pulled to; its own place when left out. */
+	/** Where the middle run of an elbow was pulled to, in designs from before bends. */
 	bend?: JoinBend;
+	/** An elbow's runs, where they were put by hand; its own way when left out. */
+	bends?: JoinBends;
+	/** An elbow that finds its own way round what lies between, again whenever that moves. */
+	steer?: boolean;
+	/** Places a steering elbow has to pass, from its start on. */
+	via?: JoinVia[];
+	/** Where the two layers were when bends or via were last right: when both move alike, those go along. */
+	ends?: [JoinSpot, JoinSpot];
+}
+
+export interface JoinSpot {
+	x: number;
+	y: number;
+}
+
+/** The sides a hand-bent elbow runs between, and one place on the canvas for each run between its first and its last, which start from the layers. The runs are level and upright in turn. */
+export interface JoinBends {
+	from: JoinSide;
+	to: JoinSide;
+	runs: number[];
+}
+
+/** A place a run goes through; axis is the one it stays put on, so x for an upright run. */
+export interface JoinVia extends JoinSpot {
+	axis: "x" | "y";
 }
 
 /** How far a connector's middle run is from where it would be by itself, along one axis. It goes with what it joins. */

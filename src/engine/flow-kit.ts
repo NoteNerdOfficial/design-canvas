@@ -3,6 +3,7 @@ import { makeNode } from "./document";
 import type { Editor } from "./editor";
 import { breakpointFor } from "./devices";
 import { isFlowShape, joinsOf, labelOf, makeConnector, partOf, pieceOf, pulledSide } from "./flow";
+import { unbent } from "./flow-bends";
 import type { Point, Rect } from "./geometry";
 import { isArea } from "./areas";
 import { type KitToken, type Part, HUG, blockCollection, blockStyleOf, box, ensureBlocks, ensureKit, kitCollection, layersOf, pad, plainColor, renewBlocks, row, tokensFor, words } from "./kit-parts";
@@ -302,7 +303,7 @@ export function connect(ed: Editor, tx: Transaction, from: string, to: string, o
 	if (had) {
 		if (o.label !== undefined) setLabel(ed, tx, had.id, o.label);
 		// Sides that are given, none included, replace the ones it had.
-		if ("fromSide" in o || "toSide" in o) tx.mutate(had.id, (n) => n.join && (n.join = { ...n.join, bend: undefined, ...("fromSide" in o ? { fromSide: o.fromSide } : {}), ...("toSide" in o ? { toSide: o.toSide } : {}) }));
+		if ("fromSide" in o || "toSide" in o) tx.mutate(had.id, (n) => n.join && (n.join = { ...unbent(n.join), ...("fromSide" in o ? { fromSide: o.fromSide } : {}), ...("toSide" in o ? { toSide: o.toSide } : {}) }));
 		return had.id;
 	}
 	const tokens = ensureKit(tx);

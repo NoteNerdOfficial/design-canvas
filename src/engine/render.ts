@@ -22,7 +22,7 @@ import { curvePoint, flowsOf, interactionsOf, linkCurve, liveInteractions, loose
 import { findVariable } from "./variables";
 import { linkHandle, screenBox, visibleLinks } from "./proto-edit";
 import { SIDES, hintFor, labelOf, sidePoint } from "./flow";
-import { dragRoute, flowPluses, joinBend, joinEnds } from "./flow-edit";
+import { bendHandles, dragRoute, flowPluses, joinEnds } from "./flow-edit";
 import { imageFillOf } from "./crop";
 import { sideLines, sideRing, sideWeights, strokeAlign, strokeCap, strokeDash, strokeJoin, type Weights } from "./stroke";
 import { gradientMarks } from "./gradient-edit";
@@ -1389,15 +1389,16 @@ export class Renderer {
 				}
 			}
 		}
-		const bend = joinBend(editor);
-		if (bend) {
-			// A bar along the run, so it reads as something to slide and not as an end.
-			const [w, h] = bend.axis === "x" ? [6, 18] : [18, 6];
+		for (const h of bendHandles(editor)) {
 			ctx.beginPath();
-			ctx.roundRect(bend.handle.x - w / 2, bend.handle.y - h / 2, w, h, 3);
-			ctx.fillStyle = theme.handleFill;
-			ctx.strokeStyle = theme.accent;
-			ctx.lineWidth = 2;
+			if (h.kind === "bar") {
+				// A bar along the run, so it reads as something to slide and not as an end.
+				const [w, tall] = h.level ? [18, 6] : [6, 18];
+				ctx.roundRect(h.p.x - w / 2, h.p.y - tall / 2, w, tall, 3);
+			} else ctx.arc(h.p.x, h.p.y, h.kind === "pin" ? 6 : 3.5, 0, Math.PI * 2);
+			ctx.fillStyle = h.kind === "pin" ? theme.accent : theme.handleFill;
+			ctx.strokeStyle = h.kind === "pin" ? theme.handleFill : theme.accent;
+			ctx.lineWidth = h.kind === "dot" ? 1.5 : 2;
 			ctx.fill();
 			ctx.stroke();
 		}

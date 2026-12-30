@@ -148,6 +148,7 @@ Obsidian rule: load Node and Electron modules with `require()`, never `import()`
 - [x] Flow kit in four short lists with previews; wireframe tray over the toolbar with blocks, keyboards and screen sizes
 - [x] Block styles (Muted, Paper, Bright) and hand-drawn strokes with a wobble setting
 - [x] Areas: regions behind everything that carry what is in them, drawn, put round a selection or made from a frame
+- [x] Connectors that bend at every run, with snapping to the gaps between frames, or find their own way round them
 - [x] Markers, gestures and status icons; sheets with icons, chips and rows; a Handoff view with actions
 
 ## How we work
