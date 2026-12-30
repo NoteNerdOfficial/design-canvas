@@ -210,6 +210,11 @@ export class AgentCompanion {
 		return this.el.isShown() && !this.el.hasClass("is-leaving");
 	}
 
+	/** Where on the stage it stands; none while it isn't there. */
+	get spot(): { x: number; y: number } | null {
+		return this.at;
+	}
+
 	/** Waves off and goes, as after a long quiet; it comes back if the agent works again. */
 	leave(): void {
 		if (!this.el.isShown()) return;
@@ -257,7 +262,8 @@ export class AgentCompanion {
 			const delay = mood === "clicking" && this.el.hasClass("is-moving") ? GLIDE_MS * 0.7 : 0;
 			window.setTimeout(() => {
 				this.pop(this.el, `is-${mood}`);
-				if (mood === "clicking" && a.point) this.ripple(a.point);
+				// The view can have moved since.
+				if (mood === "clicking" && a.point && this.at) this.ripple(this.at);
 			}, delay);
 			this.moodTimer = window.setTimeout(() => this.el.removeClass(`is-${mood}`), delay + (mood === "clicking" ? CLICK_MS : BUSY_MS));
 		}

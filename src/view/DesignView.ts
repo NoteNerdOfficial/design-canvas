@@ -36,6 +36,7 @@ import { canPickFromScreen, pickFromScreen } from "./color-picker";
 import { AgentMarks } from "./agent-marks";
 import { glide } from "./glide";
 import { NotePeek, type PeekNote } from "./note-peek";
+import { agentSpot } from "../engine/agent-spot";
 import { AgentCompanion, Expression, Mood } from "./agent-companion";
 import type { AgentIdentity } from "../mcp/protocol";
 import { TERMINUS_FIX, fixTerminus, teamFrames, terminusState } from "../team";
@@ -2477,7 +2478,10 @@ export class DesignView extends TextFileView {
 			this.companions.set(key, entry);
 		} else if (!agent) entry.c.setName(agentName());
 		const companion = entry;
-		const ids = (a.ids ?? []).filter((id) => ed.doc.get(id) && ed.pageOf(id) === ed.pageId);
+		const here = (all: string[]) => all.filter((id) => ed.doc.get(id) && ed.pageOf(id) === ed.pageId);
+		let ids = here(a.ids ?? []);
+		// Before it has touched a layer, it waits at the frames it was given.
+		if (!ids.length && !companion.c.spot) ids = here(agent?.frames ?? []);
 		let point: { x: number; y: number } | null = null;
 		if (ids.length) {
 			const b = unionRects(ids.map((id) => ed.doc.worldBounds(id)));
@@ -2496,17 +2500,14 @@ export class DesignView extends TextFileView {
 						ed.setCamera({ zoom: ed.camera.zoom, x: ed.camera.x + mid.x - c.x, y: ed.camera.y + mid.y - c.y });
 					} else ed.zoomToRect(b, 64, ed.camera.zoom);
 				}
-				// The top-left corner of what it works on, kept inside the canvas and clear of the toolbar.
-				const v = ed.visibleRect();
-				const s = ed.worldToScreen({ x: b.x, y: b.y });
-				const e = ed.worldToScreen({ x: b.x + b.width, y: b.y + b.height });
-				const x = Math.max(v.x + 24, Math.min(v.x + v.width - 60, s.x + Math.min(24, (e.x - s.x) / 2)));
-				const y = Math.max(v.y + 24, Math.min(v.y + v.height - 140, s.y + Math.min(24, (e.y - s.y) / 2)));
-				point = { x, y };
-				companion.world = ed.screenToWorld(point);
+				const at = ed.screenToWorld({ x: vis.x, y: vis.y });
+				const { zoom } = ed.camera;
+				point = ed.worldToScreen(agentSpot(b, { x: at.x, y: at.y, width: vis.width / zoom, height: vis.height / zoom }, zoom, companion.c.spot ? companion.world : null));
 			}
 		}
 		companion.c.show({ doing: a.doing, target: a.target, point, mood: a.mood ?? null, expression: a.expression });
+		// Wherever it stands, it belongs to that place on the canvas, not to the window.
+		companion.world = companion.c.spot && ed.screenToWorld(companion.c.spot);
 	}
 
 	/** Draws everything again, as after icons or images change. */
