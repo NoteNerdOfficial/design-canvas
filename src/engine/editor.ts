@@ -795,6 +795,11 @@ export class Editor {
 		this.placeCamera(cam);
 	}
 
+	/** Whether the view is easing to a place it was sent to. */
+	get gliding(): boolean {
+		return this.glide !== 0;
+	}
+
 	private stopGlide(): void {
 		if (this.glide) this.glideClock?.cancel(this.glide);
 		this.glide = 0;

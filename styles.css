@@ -10236,6 +10236,57 @@ button.dc-agent-handle.is-hidden:not(.clickable-icon),
 	display: none;
 }
 
+/* At the edge of the canvas, towards an agent that works out of sight. */
+button.dc-agent-away:not(.clickable-icon) {
+	--dc-agent-accent: var(--color-orange, #e8834e);
+	position: absolute;
+	left: 0;
+	top: 0;
+	z-index: 2;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 28px;
+	padding: 0 8px 0 10px;
+	border-radius: 14px;
+	border: 1px solid color-mix(in srgb, var(--dc-agent-accent) 55%, var(--background-modifier-border));
+	background: var(--background-primary);
+	box-shadow: var(--shadow-s);
+	color: var(--text-normal);
+	font-size: var(--font-ui-smaller);
+	transform: translate(var(--dc-away-x, 0), var(--dc-away-y, 0));
+}
+
+button.dc-agent-away:not(.clickable-icon):hover {
+	background: color-mix(in srgb, var(--dc-agent-accent) 14%, var(--background-primary));
+}
+
+.dc-agent-away-dot {
+	flex: none;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--dc-agent-accent);
+}
+
+.dc-agent-away-name {
+	max-width: 140px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.dc-agent-away-arrow {
+	display: flex;
+	color: var(--dc-agent-accent);
+	transform: rotate(var(--dc-away-angle, 0deg));
+}
+
+.dc-agent-away-arrow svg {
+	width: 14px;
+	height: 14px;
+}
+
 /* Beside the zoom, while agent characters are on the canvas: clears them. */
 button.dc-agents-clear:not(.clickable-icon) {
 	position: absolute;

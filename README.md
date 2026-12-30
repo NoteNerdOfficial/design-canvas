@@ -305,7 +305,7 @@ Design Canvas runs a small agent server so coding agents that speak MCP can desi
 
 Agents build with auto layout: the built-in guides tell them to make every container a frame with a direction, gap and padding, so a design they make stays tidy when you change its content. If an edit leaves a frame with layers placed side by side by hand, the agent is told which frame and the auto layout that would hold it.
 
-A pixel character walks to whatever an agent is working on and says what it is doing, so you can watch the design come together. A moving outline marks the layers being changed, and they light up briefly when the work is done. Click the character to hide it from its menu, or press `⇧ ⌘ \`. When there is nothing to do, it waits in Review: say hello.
+A pixel character walks to whatever an agent is working on and says what it is doing, so you can watch the design come together. A moving outline marks the layers being changed, and they light up briefly when the work is done. Click the character to hide it from its menu, or press `⇧ ⌘ \`. It stays at its work when you look elsewhere: a marker at the edge of the canvas points to it, and a click takes you there. When there is nothing to do, it waits in Review: say hello.
 
 ![An agent building a profile card on the canvas: the character walks to each new layer and says what it is adding, then the card turns to liquid glass](docs/media/agent.gif)
 

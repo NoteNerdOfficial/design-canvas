@@ -37,6 +37,7 @@ import { AgentMarks } from "./agent-marks";
 import { glide } from "./glide";
 import { NotePeek, type PeekNote } from "./note-peek";
 import { agentSpot } from "../engine/agent-spot";
+import { AgentsAway } from "./agent-away";
 import { AgentCompanion, Expression, Mood } from "./agent-companion";
 import type { AgentIdentity } from "../mcp/protocol";
 import { TERMINUS_FIX, fixTerminus, teamFrames, terminusState } from "../team";
@@ -223,7 +224,13 @@ export class DesignView extends TextFileView {
 	/** One character per agent: "main" for one using the main token, else the agent's id. */
 	/** Outlines on the layers agents are changing. */
 	private agentMarks: AgentMarks | null = null;
-	private companions = new Map<string, { c: AgentCompanion; world: { x: number; y: number } | null }>();
+	private companions = new Map<string, { c: AgentCompanion; world: { x: number; y: number } | null; name: string; color: string | null; work: string[] }>();
+	/** Points to the characters that are out of sight. */
+	private agentsAway: AgentsAway | null = null;
+	/** The user moved the view while an agent worked, so the agent's steps don't move it any more. */
+	private userSteers = false;
+	/** The view is on its way to an agent the user asked for. */
+	private goingToAgent = false;
 	private systemsModal: DesignSystemsModal | null = null;
 	/** Each panel text field's value when it was last applied or focused, to tell typing apart from applied values. */
 	private readonly fieldValues = new WeakMap<HTMLInputElement, string>();
@@ -1005,6 +1012,11 @@ export class DesignView extends TextFileView {
 		// The agent companion stays over the same spot of the design as the view moves.
 		this.register(this.editor.on("camera", () => {
 			for (const { c, world } of this.companions.values()) c.follow(world ? this.editor.worldToScreen(world) : null);
+			if (!(this.goingToAgent && this.editor.gliding)) {
+				this.goingToAgent = false;
+				this.userSteers = !!this.companions.get("main")?.c.shown;
+			}
+			this.placeAgentsAway();
 		}));
 		this.register(this.editor.on("page", () => this.hideAgentCompanion()));
 		// Placing an icon opens the picker, so choosing which icon is the next step.
@@ -1154,6 +1166,8 @@ export class DesignView extends TextFileView {
 		this.libraryPanel?.dispose();
 		for (const { c } of this.companions.values()) c.dispose();
 		this.companions.clear();
+		this.agentsAway?.dispose();
+		this.agentsAway = null;
 		closeMenus();
 		this.props?.dispose();
 		this.images.dispose();
@@ -2473,10 +2487,15 @@ export class DesignView extends TextFileView {
 				menu.addItem((i) => i.setTitle("Hide agent characters").setHint("⇧⌘\\").setIcon("eye-off").onClick(() => void this.plugin.toggleAgentCompanion()));
 				menu.showAtMouseEvent(e);
 			});
-			c.onShownChange = () => this.updateAgentsClear();
-			entry = { c, world: null };
+			c.onShownChange = (shown) => {
+				// Gone and back, it starts afresh: its work is brought into view again.
+				if (!agent && !shown) this.userSteers = false;
+				this.updateAgentsClear();
+				this.placeAgentsAway();
+			};
+			entry = { c, world: null, name: agent?.name ?? agentName(), color: agent?.color ?? null, work: [] };
 			this.companions.set(key, entry);
-		} else if (!agent) entry.c.setName(agentName());
+		} else if (!agent) entry.c.setName((entry.name = agentName()));
 		const companion = entry;
 		const here = (all: string[]) => all.filter((id) => ed.doc.get(id) && ed.pageOf(id) === ed.pageId);
 		let ids = here(a.ids ?? []);
@@ -2486,19 +2505,21 @@ export class DesignView extends TextFileView {
 		if (ids.length) {
 			const b = unionRects(ids.map((id) => ed.doc.worldBounds(id)));
 			if (b) {
-				// Work out of sight is brought into view, so the user can watch it happen.
+				companion.work = ids;
+				// Work out of sight is brought into view, so the user can watch it happen, until they look elsewhere.
 				const vis = ed.visibleRect();
 				const tl = ed.screenToWorld({ x: vis.x, y: vis.y });
 				const br = ed.screenToWorld({ x: vis.x + vis.width, y: vis.y + vis.height });
 				const seen = b.x < br.x && b.x + b.width > tl.x && b.y < br.y && b.y + b.height > tl.y;
 				// Agents kept to a frame never move the view: several work at once, and the user steers.
-				if (!seen && !agent) {
+				if (!seen && !agent && !this.userSteers) {
 					const fits = b.width * ed.camera.zoom < vis.width * 0.9 && b.height * ed.camera.zoom < vis.height * 0.9;
 					if (fits) {
 						const c = ed.worldToScreen({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
 						const mid = ed.visibleCenter();
 						ed.setCamera({ zoom: ed.camera.zoom, x: ed.camera.x + mid.x - c.x, y: ed.camera.y + mid.y - c.y });
 					} else ed.zoomToRect(b, 64, ed.camera.zoom);
+					this.userSteers = false;
 				}
 				const at = ed.screenToWorld({ x: vis.x, y: vis.y });
 				const { zoom } = ed.camera;
@@ -2508,6 +2529,30 @@ export class DesignView extends TextFileView {
 		companion.c.show({ doing: a.doing, target: a.target, point, mood: a.mood ?? null, expression: a.expression });
 		// Wherever it stands, it belongs to that place on the canvas, not to the window.
 		companion.world = companion.c.spot && ed.screenToWorld(companion.c.spot);
+		this.placeAgentsAway();
+	}
+
+	private placeAgentsAway(): void {
+		if (!this.stageEl) return;
+		this.agentsAway ??= new AgentsAway(this.stageEl, this.editor, (key) => this.goToAgent(key));
+		this.agentsAway.place([...this.companions].flatMap(([key, { c, world, name, color }]) => (c.shown && world ? [{ key, name, color, world }] : [])));
+	}
+
+	/** Shows what an agent is working on. Its next steps are followed again, until the user looks elsewhere. */
+	private goToAgent(key: string): void {
+		const ed = this.editor;
+		const entry = this.companions.get(key);
+		if (!entry?.world) return;
+		const { x, y } = entry.world;
+		const work = unionRects(entry.work.filter((id) => ed.doc.get(id) && ed.pageOf(id) === ed.pageId).map((id) => ed.doc.worldBounds(id)));
+		// Where it stands counts too: its work can have moved since.
+		const r = unionRects([{ x, y, width: 1, height: 1 }, ...(work ? [work] : [])]);
+		if (!r) return;
+		const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+		this.goingToAgent = true;
+		ed.glideToRect(r, 72, ed.camera.zoom, still ? undefined : { request: (cb) => window.requestAnimationFrame(cb), cancel: (id) => window.cancelAnimationFrame(id) });
+		this.goingToAgent = ed.gliding;
+		this.userSteers = false;
 	}
 
 	/** Draws everything again, as after icons or images change. */
@@ -2679,6 +2724,7 @@ export class DesignView extends TextFileView {
 		const free = stage.clientWidth - (narrow ? 0 : (parseFloat(stage.style.getPropertyValue("--dc-inset-left")) || 0) + right);
 		stage.toggleClass("is-tight", free < 660);
 		stage.toggleClass("is-snug", free < 460);
+		this.placeAgentsAway();
 		this.applyToolbarDock();
 		// What is being built is kept clear of the wireframe tray.
 		if (this.wire?.isOpen) {

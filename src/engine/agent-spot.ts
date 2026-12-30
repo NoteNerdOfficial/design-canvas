@@ -20,3 +20,25 @@ export function agentSpot(work: Rect, view: Rect, zoom: number, now: Point | nul
 	if (now && now.x >= work.x && now.x <= work.x + work.width && now.y >= work.y && now.y <= work.y + work.height) return now;
 	return { x: Math.min(free.right, Math.max(free.left, corner.x)), y: Math.min(free.bottom, Math.max(free.top, corner.y)) };
 }
+
+/** What a character takes up from the point it stands at, on screen: less of it than this in view counts as out of sight. */
+const BODY = 60;
+/** What markers keep clear of at the edges of the view, on screen: the modes above, the toolbar below. */
+const EDGE = { left: 12, top: 60, right: 12, bottom: 84 };
+
+/**
+ * Where a marker for a character out of sight goes, by its middle: at the
+ * edge of the view in the character's direction, given as an angle in
+ * degrees. None while the character is in view. All on screen.
+ */
+export function awaySpot(view: Rect, at: Point, size: { width: number; height: number }): (Point & { angle: number }) | null {
+	if (at.x < view.x + view.width && at.x + BODY > view.x && at.y < view.y + view.height && at.y + BODY > view.y) return null;
+	const left = view.x + EDGE.left + size.width / 2;
+	const top = view.y + EDGE.top + size.height / 2;
+	const halfWidth = Math.max(0, view.x + view.width - EDGE.right - size.width / 2 - left) / 2;
+	const halfHeight = Math.max(0, view.y + view.height - EDGE.bottom - size.height / 2 - top) / 2;
+	const middle = { x: left + halfWidth, y: top + halfHeight };
+	const [dx, dy] = [at.x - middle.x, at.y - middle.y];
+	const k = Math.min(1, dx ? halfWidth / Math.abs(dx) : 1, dy ? halfHeight / Math.abs(dy) : 1);
+	return { x: middle.x + dx * k, y: middle.y + dy * k, angle: (Math.atan2(dy, dx) * 180) / Math.PI };
+}
